@@ -2982,6 +2982,53 @@ class AppLocalizationsZh extends AppLocalizations {
   String get acknowledgementsMoreLibs => '其余第三方库见「开源许可」列表。';
 
   @override
+  String get sponsorSupport => '赞助支持';
+
+  @override
+  String get sponsorSupportDesc => '请作者喝杯咖啡，感谢每一份支持';
+
+  @override
+  String get sponsorGoStar => '去点 Star';
+
+  @override
+  String get sponsorIntro =>
+      'NexHub 永久免费开源，赞助完全自愿、不与任何功能挂钩。所有赞助将用于服务器与开发成本，感谢每一份心意 🧡';
+
+  @override
+  String get sponsorRoleDeveloper => '开发者';
+
+  @override
+  String get sponsorRoleCollaborator => '协作者';
+
+  @override
+  String get sponsorDevNote => '随缘赞助，金额不限，一分也是心意。';
+
+  @override
+  String get sponsorSaveQr => '保存赞赏码';
+
+  @override
+  String get sponsorSaveHint => '保存后打开微信「扫一扫」→ 相册，选中这张图即可赞赏';
+
+  @override
+  String get sponsorSlotEmpty => '虚位以待';
+
+  @override
+  String get sponsorSlotBody => '协作者赞赏码占位\n后续写作者可在此展示';
+
+  @override
+  String get starPromptTitle => '觉得 NexHub 好用吗？';
+
+  @override
+  String get starPromptBody =>
+      '你已经使用 NexHub 一段时间了。如果它帮到了你，欢迎去 GitHub 点个 Star ⭐ —— 这是给作者最直接的支持，也能让更多人发现这个项目。';
+
+  @override
+  String get starPromptLater => '下次再说';
+
+  @override
+  String get starPromptNever => '不再提醒';
+
+  @override
   String get projectRepository => '项目仓库';
 
   @override

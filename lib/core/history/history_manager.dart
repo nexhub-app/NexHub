@@ -189,6 +189,12 @@ class HistoryManager extends ChangeNotifier {
 
   final Map<SourceType, List<HistoryEntry>> _cache = {};
 
+  /// 是否存在任何历史条目（含已隐藏的，隐藏仍证明用过）。
+  ///
+  /// 作为「存量老用户」凭证使用（如 GitHub Star 提醒的老用户授档），
+  /// 无需逐模块展开查询。
+  bool get hasAnyEntries => _cache.values.any((l) => l.isNotEmpty);
+
   /// 持久化桶：视频/音频源与影视源共用媒体桶（见 [SourceType.mediaBucket]），
   /// 保证媒体书籍架/历史能查到它们，条目不会落进无人查询的孤儿桶。
   List<HistoryEntry>? _bucket(SourceType type) => _cache[type.mediaBucket];

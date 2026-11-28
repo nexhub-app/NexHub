@@ -192,6 +192,7 @@ flutter:
     - assets/sniffer/
     - assets/novel/
     - assets/announcements.json
+    - assets/sponsor/
     - assets/shaders/anime4k/
     # 内置开源字体的许可全文（SIL OFL 1.1 要求随字体分发），main.dart 注册
     # 进「关于 → 许可」页。字体文件本身走下方 fonts 段，不要加进 assets

@@ -3038,6 +3038,55 @@ class AppLocalizationsEn extends AppLocalizations {
       'Other third-party libraries are listed under \"Open source licenses\".';
 
   @override
+  String get sponsorSupport => 'Sponsor';
+
+  @override
+  String get sponsorSupportDesc => 'Buy the author a coffee — every bit helps';
+
+  @override
+  String get sponsorGoStar => 'Star on GitHub';
+
+  @override
+  String get sponsorIntro =>
+      'NexHub is free and open source forever. Sponsoring is entirely voluntary and never gates any feature. Donations go toward servers and development — every bit is appreciated 🧡';
+
+  @override
+  String get sponsorRoleDeveloper => 'Developer';
+
+  @override
+  String get sponsorRoleCollaborator => 'Collaborator';
+
+  @override
+  String get sponsorDevNote => 'Tips are voluntary — any amount counts.';
+
+  @override
+  String get sponsorSaveQr => 'Save QR code';
+
+  @override
+  String get sponsorSaveHint =>
+      'After saving, open WeChat\'s Scan → Album and pick this image to tip';
+
+  @override
+  String get sponsorSlotEmpty => 'Open slot';
+
+  @override
+  String get sponsorSlotBody =>
+      'Reserved for collaborators\nFuture authors can show their QR here';
+
+  @override
+  String get starPromptTitle => 'Enjoying NexHub?';
+
+  @override
+  String get starPromptBody =>
+      'You\'ve been using NexHub for a while now. If it has been helpful, a Star on GitHub ⭐ is the most direct way to support the author and help others discover the project.';
+
+  @override
+  String get starPromptLater => 'Maybe later';
+
+  @override
+  String get starPromptNever => 'Don\'t remind me';
+
+  @override
   String get projectRepository => 'Project repository';
 
   @override

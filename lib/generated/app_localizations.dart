@@ -5840,6 +5840,96 @@ abstract class AppLocalizations {
   /// **'Other third-party libraries are listed under \"Open source licenses\".'**
   String get acknowledgementsMoreLibs;
 
+  /// No description provided for @sponsorSupport.
+  ///
+  /// In en, this message translates to:
+  /// **'Sponsor'**
+  String get sponsorSupport;
+
+  /// No description provided for @sponsorSupportDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Buy the author a coffee — every bit helps'**
+  String get sponsorSupportDesc;
+
+  /// No description provided for @sponsorGoStar.
+  ///
+  /// In en, this message translates to:
+  /// **'Star on GitHub'**
+  String get sponsorGoStar;
+
+  /// No description provided for @sponsorIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'NexHub is free and open source forever. Sponsoring is entirely voluntary and never gates any feature. Donations go toward servers and development — every bit is appreciated 🧡'**
+  String get sponsorIntro;
+
+  /// No description provided for @sponsorRoleDeveloper.
+  ///
+  /// In en, this message translates to:
+  /// **'Developer'**
+  String get sponsorRoleDeveloper;
+
+  /// No description provided for @sponsorRoleCollaborator.
+  ///
+  /// In en, this message translates to:
+  /// **'Collaborator'**
+  String get sponsorRoleCollaborator;
+
+  /// No description provided for @sponsorDevNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Tips are voluntary — any amount counts.'**
+  String get sponsorDevNote;
+
+  /// No description provided for @sponsorSaveQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Save QR code'**
+  String get sponsorSaveQr;
+
+  /// No description provided for @sponsorSaveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'After saving, open WeChat\'s Scan → Album and pick this image to tip'**
+  String get sponsorSaveHint;
+
+  /// No description provided for @sponsorSlotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Open slot'**
+  String get sponsorSlotEmpty;
+
+  /// No description provided for @sponsorSlotBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Reserved for collaborators\nFuture authors can show their QR here'**
+  String get sponsorSlotBody;
+
+  /// No description provided for @starPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enjoying NexHub?'**
+  String get starPromptTitle;
+
+  /// No description provided for @starPromptBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve been using NexHub for a while now. If it has been helpful, a Star on GitHub ⭐ is the most direct way to support the author and help others discover the project.'**
+  String get starPromptBody;
+
+  /// No description provided for @starPromptLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Maybe later'**
+  String get starPromptLater;
+
+  /// No description provided for @starPromptNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t remind me'**
+  String get starPromptNever;
+
   /// No description provided for @projectRepository.
   ///
   /// In en, this message translates to:

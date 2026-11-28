@@ -6,6 +6,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
+import '../../../core/services/github_star_prompt.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/update/update_manager.dart';
 import '../../../core/utils/app_haptics.dart';
@@ -14,6 +15,7 @@ import '../../../core/widgets/app_glass_bar.dart';
 import './widgets/settings_widgets.dart';
 import './settings_announcements_screen.dart';
 import './settings_update_screen.dart';
+import './sponsor_screen.dart';
 
 /// 致谢条目数据模型（文件作用域）。
 class _AcknowledgementCredit {
@@ -71,8 +73,8 @@ class _AcknowledgementCard extends StatelessWidget {
   }
 }
 
-/// Project repository URL opened via url_launcher.
-const String _kProjectRepositoryUrl = 'https://github.com/nexhub-app/nexhub';
+/// Project repository URL: shared [kNexhubRepositoryUrl] (see
+/// github_star_prompt.dart).
 
 /// 官方 QQ 开发交流群号（与官网页脚保持一致）。
 const String kQqGroupNumber = '1132306726';
@@ -131,7 +133,7 @@ class _AboutScreenState extends State<AboutScreen> {
 
   Future<void> _openRepository() async {
     AppHaptics.selectionClick();
-    await _openExternal(_kProjectRepositoryUrl);
+    await _openExternal(kNexhubRepositoryUrl);
   }
 
   /// 打开官方 QQ 开发交流群（qm.qq.com 加群链接，手机端拉起 QQ，桌面端走浏览器）。
@@ -257,6 +259,12 @@ class _AboutScreenState extends State<AboutScreen> {
                 onTap: () => _showAcknowledgements(l10n),
               ),
               SettingsTile(
+                icon: Icons.volunteer_activism_rounded,
+                title: l10n.sponsorSupport,
+                subtitle: l10n.sponsorSupportDesc,
+                onTap: _openSponsor,
+              ),
+              SettingsTile(
                 icon: Icons.system_update_alt_rounded,
                 title: l10n.updateSettings,
                 subtitle: l10n.updateSettingsDesc,
@@ -306,6 +314,16 @@ class _AboutScreenState extends State<AboutScreen> {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => const SettingsUpdateScreen(),
+      ),
+    );
+  }
+
+  /// 打开赞助独立页（赞助说明、赞赏码与保存图片）。
+  void _openSponsor() {
+    AppHaptics.selectionClick();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const SponsorScreen(),
       ),
     );
   }

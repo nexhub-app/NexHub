@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../core/services/github_star_prompt.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/two_pane_detail.dart';
@@ -49,6 +52,62 @@ class _HomeScreenState extends State<HomeScreen> {
       GeneralSettingsStore.instance.load().then((s) {
         if (mounted) setState(() => _index = s.launchTab.index);
       });
+    }
+    // GitHub Star 提醒：开始累计前台使用时长，稍后在主页空闲时判定弹窗。
+    GithubStarPrompt.instance.ensureTracking();
+    _maybePromptStar();
+  }
+
+  /// Star 提醒判定：进主页稍候片刻（避开启动转场），仅在主页路由位于
+  /// 栈顶（用户没在阅读/播放等深层页面）时弹，一次启动至多判定一次。
+  Future<void> _maybePromptStar() async {
+    await Future<void>.delayed(const Duration(seconds: 8));
+    await GithubStarPrompt.instance.ensureTracking();
+    if (!mounted) return;
+    if (!GithubStarPrompt.instance.shouldPromptNow()) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    GithubStarPrompt.instance.recordPrompted();
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AppAlertDialog(
+        title: Text(l10n.starPromptTitle),
+        content: Text(l10n.starPromptBody),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () {
+              GithubStarPrompt.instance.markNever();
+              Navigator.pop(ctx);
+            },
+            child: Text(l10n.starPromptNever),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.starPromptLater),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              GithubStarPrompt.instance.markNever();
+              Navigator.pop(ctx);
+              _openRepository();
+            },
+            icon: const Icon(Icons.star_rounded, size: 18),
+            label: Text(l10n.sponsorGoStar),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 用系统外部应用打开项目仓库；失败时静默。
+  Future<void> _openRepository() async {
+    final Uri uri = Uri.parse(kNexhubRepositoryUrl);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    } on Object {
+      // 打开失败不影响页面。
     }
   }
 

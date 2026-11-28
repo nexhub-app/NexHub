@@ -36,6 +36,7 @@ import '../../core/history/media_watched_manager.dart';
 import '../../core/history/media_playback_position_manager.dart';
 import '../../core/scraper/media_api_service.dart';
 import '../../core/services/bangumi/bangumi_auth.dart';
+import '../../core/services/github_star_prompt.dart';
 import '../../core/services/bangumi/bangumi_client.dart';
 import '../../core/services/bangumi/bangumi_ech_proxy.dart';
 import '../../core/services/bangumi/bangumi_proxy_config.dart';
@@ -318,6 +319,9 @@ class _SplashScreenState extends State<SplashScreen> {
     await favoritesManager.init();
     final historyManager = HistoryManager();
     await historyManager.init();
+    // Star 提醒老用户凭证：存量安装的历史记录证明「上线前就在用」，
+    // 喂给提醒服务做一次性授档（更新后首次进主页即弹，不必重攒 1 小时）。
+    GithubStarPrompt.instance.noteVeteranData(historyManager.hasAnyEntries);
     final rssManager = RssManager();
     await rssManager.init();
     final rssUpdateChecker = RssUpdateChecker(rssManager: rssManager);
