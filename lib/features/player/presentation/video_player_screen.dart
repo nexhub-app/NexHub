@@ -311,6 +311,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<void>? _stallSub;
+  /// 直播追回订阅：长暂停恢复 / 持续缓冲时由边缘监控触发，重开回直播
+  /// 边缘（见 [PlayerController.liveRejoinStream]）。
+  StreamSubscription<LiveRejoinReason>? _liveRejoinSub;
   StreamSubscription<String>? _decodeFallbackSub;
   /// 底层流错误订阅：mpv 端流死亡（连接中断 / 直播流到期）可能既不触发
   /// completed 也不满足 stall 检测条件（playing=false 时 stall 检测跳过），
@@ -1268,6 +1271,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _completedSub = _controller.completedStream.listen(_onCompleted);
     // 监听 stall（卡顿）事件：提示并自动重连
     _stallSub = _controller.stallStream.listen((_) => _onStall());
+    // 监听直播追回事件：长暂停恢复 / 持续缓冲 → 重开回直播边缘（mpv 不会
+    // 自动追直播边缘，重开是唯一可靠的回边手段）。
+    _liveRejoinSub = _controller.liveRejoinStream.listen(_onLiveRejoin);
     // 监听底层流错误：mpv 端流死亡可能既不触发 completed 也不满足 stall
     // 条件（playing=false 时 stall 检测跳过），统一交由 [_onStreamError]
     // 延迟确认后自动重连。
@@ -1282,10 +1288,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 缓冲开始轮询 mpv cache-speed 显示网速，结束停止。
       if (b) {
         _startSpeedProbe();
-        // 连续缓冲看门狗：30s 仍在缓冲则自动重连。直播流一次断流若只靠
-        // stall 检测（要求 playing=true 且位置冻结）可能漏检，此处兜底。
+        // 连续缓冲看门狗：直播 12s / 点播 30s 仍在缓冲则自动重连。直播
+        // 一次断流若只靠 stall 检测（要求 playing=true 且位置冻结）可能
+        // 漏检，此处兜底；直播缓冲意味着正在落后直播边缘，越落后越
+        // 可能断流（旧分片被服务器移除），早重开早回边缘——而点播重开
+        // 的代价是回跳进度，须给足缓冲时间。
         _bufferingWatchdogTimer?.cancel();
-        _bufferingWatchdogTimer = Timer(const Duration(seconds: 30), () {
+        _bufferingWatchdogTimer =
+            Timer(Duration(seconds: _controller.isLive ? 12 : 30), () {
           if (_disposed || !mounted) return;
           if (!_isBuffering || _reconnecting || _reconnectExhausted) return;
           // seek / 重连后的重新缓冲属正常现象，宽限期内不打断。
@@ -3072,7 +3082,36 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     unawaited(_reconnect());
   }
 
-  /// 底层流错误处理：延迟确认 mpv 已进入 idle（文件因错误终止）才自动重连。
+  /// 直播追回处理：重开回直播边缘。
+  ///
+  /// 长暂停恢复直接重开（routine 动作，不走重连预算——预算留给真正的
+  /// 播放失败）；持续缓冲走 [_reconnect] 完整链路（重连预算 + 线路故障
+  /// 切换），它本质是「网络持续跟不上码率」的失败模式，应参与预算与
+  /// 换线升级，避免无声循环重开。
+  void _onLiveRejoin(LiveRejoinReason reason) {
+    if (!mounted || _disposed) return;
+    if (_reconnecting || _reconnectExhausted) return;
+    final url = _playUrl;
+    if (url == null || url.isEmpty) return;
+    switch (reason) {
+      case LiveRejoinReason.longPause:
+        AppLog.instance.i('[直播追回] 长暂停后恢复，重开回直播边缘');
+        _reconnecting = true;
+        unawaited(() async {
+          try {
+            // resumeAt 传 zero：直播重开跳过恢复 seek，从直播边缘续播。
+            await _reopenAndResume(url, _playHeaders, Duration.zero);
+          } on Object {
+            // 重开失败静默，stall / 看门狗 / 错误流接管后续恢复。
+          } finally {
+            _reconnecting = false;
+          }
+        }());
+      case LiveRejoinReason.persistentBuffering:
+        AppLog.instance.w('[直播追回] 持续缓冲（网络跟不上码率），触发重连');
+        unawaited(_reconnect());
+    }
+  }
   ///
   /// 瞬态错误（可恢复的 demuxer 抖动 / 单帧失败）下播放会自行恢复，不去
   /// 动播放器；真正断流时 mpv 进入 idle 态——此前这条路径上没有任何恢复
@@ -4231,6 +4270,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
+    _liveRejoinSub?.cancel();
     _decodeFallbackSub?.cancel();
     _errorSub?.cancel();
     _bufferingSub?.cancel();
@@ -4298,6 +4338,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
+    _liveRejoinSub?.cancel();
     _decodeFallbackSub?.cancel();
     _errorSub?.cancel();
     _bufferingSub?.cancel();

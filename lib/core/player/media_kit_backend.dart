@@ -130,11 +130,16 @@ class MediaKitBackend extends VideoPlayerBackend {
     await _setProperty('demuxer-max-back-bytes', '$maxBackBytes');
   }
 
-  /// open 前按地址准备 demuxer 格式。
+  /// open 前按地址准备 demuxer 格式与 lavf 选项。
   ///
   /// HLS（.m3u8）强制 `demuxer-lavf-format=hls`，跳过 FFmpeg 内容探测——
   /// 部分 CMS 媒体服务器的 m3u8 首段被误探为 mpegts 导致时长缺失 / 黑屏；
-  /// 非 HLS 地址复位为自动探测，避免普通 mp4 被错误按 hls 解析。
+  /// 同时加 `demuxer-lavf-o` 兼容选项：不少直播站分片没有标准扩展名
+  ///（甚至动态脚本地址），hls demuxer 默认扩展名白名单会静默丢片
+  ///（黑屏 / 零分片），`allowed_extensions=ALL` 放行全部；`http_persistent`
+  /// 复用 HTTP 连接，减少逐分片握手的间歇卡顿。选项仅在强制 hls 分支
+  /// 设置，非 HLS 地址复位为空，避免普通 mp4 被错误按 hls 解析或选项
+  /// 泄漏到其他 demuxer。
   ///
   /// rtsp / rtmp 等天生直播协议在 open 前即应用直播配方（这些协议无可拖动
   /// 时长，默认的 `force-seekable=yes` + 大缓存对直播有害）；m3u8 是否直播
@@ -142,6 +147,10 @@ class MediaKitBackend extends VideoPlayerBackend {
   Future<void> prepareDemuxerForUrl(String url) async {
     final isHls = url.toLowerCase().contains('.m3u8');
     await _setProperty('demuxer-lavf-format', isHls ? 'hls' : '');
+    await _setProperty(
+      'demuxer-lavf-o',
+      isHls ? 'allowed_extensions=ALL,http_persistent=1' : '',
+    );
     if (LiveStreamPolicy.isLiveProtocolUrl(url)) {
       await _applyLiveBudget();
       await _setProperty('force-seekable', 'no');

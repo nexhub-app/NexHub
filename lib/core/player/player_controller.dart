@@ -17,6 +17,17 @@ import 'player_capability.dart';
 import 'subtitle_memory_store.dart';
 import 'video_player_backend.dart';
 
+/// 直播追回原因。
+enum LiveRejoinReason {
+  /// 长暂停后恢复：续播要读的旧分片大概率已被服务器移出分片窗口，
+  /// 缓冲耗尽即断流，应直接重开回直播边缘。
+  longPause,
+
+  /// 持续缓冲：观察窗内缓冲占比过半，网络持续跟不上码率，原地硬拉
+  /// 只会越落后越卡，应重开回直播边缘重新起跑。
+  persistentBuffering,
+}
+
 /// 播放统计快照（mpv 只读属性），供「播放统计」面板与软/硬解诊断使用。
 class PlayerStats {
   const PlayerStats({
@@ -400,6 +411,8 @@ class PlayerController extends ChangeNotifier {
   // rtsp 等天生直播协议的缓存配方已在 prepareDemuxerForUrl 应用，此处
   // 探测仍会确认 isLive 供 UI / 恢复逻辑使用）。
     _isLive = false;
+   // 新媒体打开：旧直播边缘监控立即失效（判定为新直播后会重新启动）。
+    _stopLiveEdgeMonitor();
     final generation = ++_openGeneration;
     unawaited(_detectLiveStream(generation));
   // 记录当前媒体 URL，异步恢复字幕记忆（不阻塞打开，失败静默）。
@@ -459,8 +472,104 @@ class PlayerController extends ChangeNotifier {
         AppLog.instance.i('[直播] 判定为直播流（duration 恒 0 且位置推进），'
             '已应用直播缓存配方');
         notifyListeners();
+        _startLiveEdgeMonitor();
         return;
       }
+    }
+  }
+
+ // ─────────────────────── 直播边缘追回 ───────────────────────
+
+ /// 直播追回事件流：边缘监控检测到长暂停恢复 / 持续缓冲时触发，UI 侧
+ /// 据此重开回直播边缘。mpv 不会自动追直播边缘，且 seek 只落在已缓冲
+ /// 区间内（配方只缓冲数秒），落后到服务器边缘之外无法靠 seek 追回，
+ /// 重开是唯一可靠的回边手段。
+  final StreamController<LiveRejoinReason> _liveRejoinController =
+      StreamController<LiveRejoinReason>.broadcast();
+
+ /// 直播追回事件流（见 [_liveRejoinController]）。
+  Stream<LiveRejoinReason> get liveRejoinStream =>
+      _liveRejoinController.stream;
+
+ /// 边缘监控定时器：判定为直播后启动，open 换媒体 / 释放时自停。
+  Timer? _liveEdgeTimer;
+
+ /// 暂停起点（null = 当前未处于暂停）。监控发现 playing=false 记录，
+ /// 恢复播放时判定是否超过长暂停阈值需要追回。
+  DateTime? _livePausedAt;
+
+ /// 上次追回时刻：冷却期内不重复触发，防止连续重开循环。
+  DateTime _lastLiveRejoinAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+ /// 缓冲状态滚动采样（按时间序，true = 缓冲中），供持续缓冲判定。
+  final List<bool> _liveBufferingSamples = <bool>[];
+
+ /// 启动直播边缘监控（判定为直播后调用；代次失效 / 非直播 / 释放时自停）。
+  void _startLiveEdgeMonitor() {
+    _livePausedAt = null;
+    _liveBufferingSamples.clear();
+    _liveEdgeTimer?.cancel();
+    _liveEdgeTimer = Timer.periodic(
+      LiveStreamPolicy.edgePollInterval,
+      (_) => _checkLiveEdge(),
+    );
+  }
+
+  void _stopLiveEdgeMonitor() {
+    _liveEdgeTimer?.cancel();
+    _liveEdgeTimer = null;
+    _livePausedAt = null;
+    _liveBufferingSamples.clear();
+  }
+
+ /// 边缘监控单次检查：长暂停恢复追回 + 持续缓冲追回。
+  void _checkLiveEdge() {
+    if (_released || !_isLive) {
+      _stopLiveEdgeMonitor();
+      return;
+    }
+    final player = _backend.player;
+ // 冷却期内不重复触发（重开由 UI 侧串行执行，失败另有预算/看门狗兜底）。
+    final cooling =
+        DateTime.now().difference(_lastLiveRejoinAt) <
+            LiveStreamPolicy.rejoinCooldown;
+    if (!player.state.playing) {
+ // mpv 缓冲（paused-for-cache）不改变 playing，此处 false 即用户暂停。
+      _livePausedAt ??= DateTime.now();
+      return;
+    }
+ // 暂停恢复：超过长暂停阈值 → 追回。暂停期间旧分片大概率已被服务器
+ // 移除，续播会在缓冲耗尽后断流，主动重开直接站回直播边缘。
+    final pausedAt = _livePausedAt;
+    _livePausedAt = null;
+    if (pausedAt != null &&
+        !cooling &&
+        LiveStreamPolicy.shouldReseekAfterLongPause(
+          DateTime.now().difference(pausedAt),
+        )) {
+      _lastLiveRejoinAt = DateTime.now();
+      AppLog.instance.i('[直播] 长暂停后恢复，请求重开回直播边缘');
+      _emitLiveRejoin(LiveRejoinReason.longPause);
+      return;
+    }
+ // 播放中：滚动采样缓冲占比。持续缓冲占比过半说明网络已跟不上码率。
+    _liveBufferingSamples.add(player.state.buffering);
+    while (_liveBufferingSamples.length >
+        LiveStreamPolicy.bufferingSampleWindow) {
+      _liveBufferingSamples.removeAt(0);
+    }
+    if (!cooling &&
+        LiveStreamPolicy.shouldRejoinLiveEdge(_liveBufferingSamples)) {
+      _lastLiveRejoinAt = DateTime.now();
+      _liveBufferingSamples.clear();
+      AppLog.instance.w('[直播] 观察窗内持续缓冲占比过半，请求重开回直播边缘');
+      _emitLiveRejoin(LiveRejoinReason.persistentBuffering);
+    }
+  }
+
+  void _emitLiveRejoin(LiveRejoinReason reason) {
+    if (!_liveRejoinController.isClosed) {
+      _liveRejoinController.add(reason);
     }
   }
 
@@ -1141,6 +1250,8 @@ class PlayerController extends ChangeNotifier {
     _stallPositionSub?.cancel();
     _stallPlayingSub?.cancel();
     _stallController.close();
+    _stopLiveEdgeMonitor();
+    _liveRejoinController.close();
     _decodeLogSub?.cancel();
     _decodeFallbackController.close();
   // 取消字幕记忆恢复订阅。
