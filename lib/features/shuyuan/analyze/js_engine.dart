@@ -578,27 +578,42 @@ class JsEngine {
               }
             }
             if (allReady) {
+              // legado `SharedJsScope`：任一脚本执行失败都不缓存 scope（下次
+              // 重新下载/执行）。旧实现在这里无条件标记已应用，失败脚本
+              // 永久不再重试。
+              var allOk = true;
               for (final u in urls) {
                 final code = activeCtx.ajaxCache[u] ?? '';
                 final r = _evalLibSource(code);
                 if (r.isError) {
+                  allOk = false;
                   AppLog.instance.w('[书源JS] jsLib 下载脚本执行失败 $u: ${r.stringResult}');
                 }
               }
-              _jsLibApplied = activeCtx.jsLib;
+              if (allOk) {
+                _jsLibApplied = activeCtx.jsLib;
+              } else {
+                // 清掉标记，下一轮重新执行（成功的部分会重复执行一次，
+                // 与基准「失败不缓存 scope、整体重建」一致）。
+                _jsLibApplied = null;
+              }
             }
           } else {
-            _jsLibApplied = activeCtx.jsLib;
             final r = _evalLibSource(activeCtx.jsLib);
             if (r.isError) {
+              _jsLibApplied = null;
               AppLog.instance.w('[书源JS] jsLib 执行失败: ${r.stringResult}');
+            } else {
+              _jsLibApplied = activeCtx.jsLib;
             }
           }
         } else {
-          _jsLibApplied = activeCtx.jsLib;
           final r = _evalLibSource(activeCtx.jsLib);
           if (r.isError) {
+            _jsLibApplied = null;
             AppLog.instance.w('[书源JS] jsLib 执行失败: ${r.stringResult}');
+          } else {
+            _jsLibApplied = activeCtx.jsLib;
           }
         }
       }

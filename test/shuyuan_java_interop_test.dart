@@ -394,5 +394,20 @@ Packages.java.util.Base64.getEncoder().encodeToString(
         expect(ctx.ajaxDelays['https://x.com/sleep'], 150);
       });
     });
+
+    test('getFile 与基准则一致：拿不到 File，返回 null 而非 TypeError', () {
+      final ctx = ShuyuanSourceContext('java-getfile');
+      ShuyuanSourceContext.run(ctx, () {
+        final e = JsEngine();
+        for (final expr in <String>[
+          'java.getFile("/tmp/x")',
+          'java.getSource().getFile("/tmp/x")',
+        ]) {
+          final out = e.eval("var r;"
+              "try { r = String($expr); } catch (err) { r = 'ERR'; } r");
+          expect(out, 'null', reason: '$expr 应返回 null（File 受保护）');
+        }
+      });
+    });
   });
 }

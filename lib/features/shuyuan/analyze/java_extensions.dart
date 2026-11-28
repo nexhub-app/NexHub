@@ -211,6 +211,11 @@ const String sourceContextJsPrelude = r'''
 
   var source = {
     getKey: function () { return syCtx().sourceKey || syCtx().sourceId; },
+    // legado `JsExtensions.getFile(path)` 声明了该方法，但 `java.io.File` 在
+    // RhinoClassShutter 保护名单里、不可见返回值一律为 null，脚本实际拿不到
+    // 可操作的 File。这里同样返回 null（而不是抛 TypeError），让 `if (f)`
+    // 分支与基准一致；文件能力不对外开放。
+    getFile: function (path) { return null; },
     // legado `BaseSource.getTag()`：小说源返回 bookSourceName。
     getTag: function () {
       var meta = syCtx().sourceMeta;
@@ -1078,6 +1083,9 @@ const String sourceContextJsPrelude = r'''
       }
     });
     global.java.getSource = function () { return global.source; };
+    // 与 source.getFile 同口径：基准受 File 保护，永远拿不到可操作的 File，
+    // 这里显式返回 null，避免脚本因 TypeError 走进不同的 catch 分支。
+    global.java.getFile = function () { return null; };
     // 批请求编号：legado 每次 ajaxAll/ajaxTestAll 都是一次独立的
     // `mapAsync(threadCount)` 批次，批与批之间串行（前一批的 cookie/会话
     // 结果可能被后一批依赖）。编号随 op 透传，宿主按编号分组结算。
