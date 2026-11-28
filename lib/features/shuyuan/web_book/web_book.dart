@@ -339,11 +339,15 @@ class WebBook {
         intro: sb.intro,
         kind: sb.kind,
         lastChapter: sb.lastChapter,
+        latestChapterTitle: sb.latestChapterTitle ?? sb.lastChapter,
         tocUrl: sb.tocUrl,
         wordCount: sb.wordCount,
         bookInfoHtml: sb.infoHtml,
         tocHtml: sb.tocHtml,
         type: sb.type,
+        origin: sb.origin ?? sb.bookSourceUrl,
+        originName: sb.originName ?? sb.bookSourceName,
+        originOrder: sb.originOrder,
       )..variableMap.addAll(sb.variableMap);
 
   /// 获取书籍详情：抓取 `bookUrl` 并通过 `ruleBookInfo` 解析。

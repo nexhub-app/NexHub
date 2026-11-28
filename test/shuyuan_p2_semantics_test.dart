@@ -8,6 +8,7 @@
 /// - ExploreRule.pageParam JSON 往返。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 import 'package:nexhub/features/shuyuan/analyze/string_utils.dart';
 import 'package:nexhub/features/shuyuan/model/book_source.dart';
 import 'package:nexhub/features/shuyuan/model/rule_explore.dart';
+import 'package:nexhub/features/shuyuan/model/search_book.dart';
 import 'package:nexhub/features/shuyuan/model/xiaoshuo_book.dart';
 import 'package:nexhub/features/shuyuan/model/xiaoshuo_book_chapter.dart';
 import 'package:nexhub/features/shuyuan/web_book/book_content.dart';
@@ -360,6 +362,38 @@ void main() {
       final registry =
           File('lib/core/models/plugin_config.dart').readAsStringSync();
       expect(registry, contains("selectors?['xiaoshuo'] is Map<String, dynamic>"));
+    });
+  });
+
+  group('SearchBook 跨阶段字段（L26）', () {
+    test('toBook 复制 origin 元数据与 latestChapterTitle', () {
+      final sb = SearchBook(
+        bookUrl: 'https://x/b',
+        name: 'B',
+        lastChapter: '第10章',
+        latestChapterTitle: '第10章 全量标题',
+      )
+        ..origin = 'https://x'
+        ..originName = '源'
+        ..originOrder = 7;
+      final book = sb.toBook();
+      expect(book.origin, 'https://x');
+      expect(book.originName, '源');
+      expect(book.originOrder, 7);
+      expect(book.latestChapterTitle, '第10章 全量标题');
+      expect(book.lastChapter, '第10章');
+    });
+
+    test('JSON 往返保留 origin 元数据', () {
+      final sb = SearchBook(bookUrl: 'https://x/b', name: 'B')
+        ..origin = 'https://x'
+        ..originName = '源'
+        ..originOrder = 3;
+      final back = SearchBook.fromJson(
+          jsonDecode(jsonEncode(sb.toJson())) as Map<String, dynamic>);
+      expect(back.origin, 'https://x');
+      expect(back.originName, '源');
+      expect(back.originOrder, 3);
     });
   });
 

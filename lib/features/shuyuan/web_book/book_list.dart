@@ -356,6 +356,10 @@ class BookList {
         wordCount: wordCount.isEmpty ? null : wordCount,
         bookSourceUrl: bookSource.bookSourceUrl,
         bookSourceName: bookSource.bookSourceName,
+        // legado BookList：列表条目直接带上来源元数据（排序/来源展示用）。
+        origin: bookSource.bookSourceUrl,
+        originName: bookSource.bookSourceName,
+        originOrder: bookSource.customOrder,
         type: bookSource.bookTypeMask,
         variableMap: Map<String, String>.from(vars),
       );

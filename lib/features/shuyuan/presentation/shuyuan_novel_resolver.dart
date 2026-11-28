@@ -194,6 +194,10 @@ class ShuyuanNovelResolver
       // 目录阶段免二次请求。
       tocHtml: sb.tocHtml,
       type: sb.type,
+      // legado Book 的来源元数据：列表阶段写入后跨阶段保留（排序/展示）。
+      origin: sb.origin ?? sb.bookSourceUrl,
+      originName: sb.originName ?? sb.bookSourceName,
+      originOrder: sb.originOrder,
       // legado：列表阶段写入的变量随书进入详情/目录（@get/java.get 续命）。
     )..variableMap.addAll(sb.variableMap);
   }

@@ -101,6 +101,10 @@ class BookInfo {
       try {
         final lastChapter = analyzeRule.getString(bookInfoRule.lastChapter!);
         if (lastChapter.isNotEmpty) {
+          // legado `BookInfo.analyzeBookInfo` 只写 `latestChapterTitle`
+          // （全量，不截断）；NexHub 另有 `lastChapter` 展示别名，两者同步
+          // 写入，避免实体字段一边空一边有值。
+          book.latestChapterTitle = lastChapter;
           book.lastChapter = lastChapter;
         }
       } catch (_) {}

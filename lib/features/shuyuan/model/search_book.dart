@@ -19,6 +19,12 @@ class SearchBook {
   String? wordCount;
   String? bookSourceUrl;
   String? bookSourceName;
+
+  /// 来源书源地址/名称/自定义排序（legado `SearchBook.origin*`：列表阶段
+  /// 由 BookList 写入，随 `toBook()` 进入 Book 实体，供排序与来源展示）。
+  String? origin;
+  String? originName;
+  int originOrder;
   int type;
 
   /// 列表响应体（legado BookList 在「列表基址即书籍地址」时存入）：
@@ -47,6 +53,9 @@ class SearchBook {
     this.wordCount,
     this.bookSourceUrl,
     this.bookSourceName,
+    this.origin,
+    this.originName,
+    this.originOrder = 0,
     this.type = 0,
     this.infoHtml,
     this.tocHtml,
@@ -67,6 +76,10 @@ class SearchBook {
       wordCount: json['wordCount'] as String?,
       bookSourceUrl: json['bookSourceUrl'] as String?,
       bookSourceName: json['bookSourceName'] as String?,
+      origin: json['origin'] as String? ?? json['bookSourceUrl'] as String?,
+      originName:
+          json['originName'] as String? ?? json['bookSourceName'] as String?,
+      originOrder: json['originOrder'] as int? ?? 0,
       type: json['type'] as int? ?? 0,
       variableMap: (json['variableMap'] as Map?)?.map(
         (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
@@ -87,6 +100,9 @@ class SearchBook {
         if (wordCount != null) 'wordCount': wordCount,
         if (bookSourceUrl != null) 'bookSourceUrl': bookSourceUrl,
         if (bookSourceName != null) 'bookSourceName': bookSourceName,
+        if (origin != null) 'origin': origin,
+        if (originName != null) 'originName': originName,
+        if (originOrder != 0) 'originOrder': originOrder,
         'type': type,
         if (variableMap.isNotEmpty) 'variableMap': variableMap,
       };
@@ -113,6 +129,9 @@ class SearchBook {
       tocUrl: tocUrl,
       wordCount: wordCount,
       type: type,
+      origin: origin ?? bookSourceUrl,
+      originName: originName ?? bookSourceName,
+      originOrder: originOrder,
       bookInfoHtml: infoHtml,
       tocHtml: tocHtml,
     )..variableMap.addAll(variableMap);
