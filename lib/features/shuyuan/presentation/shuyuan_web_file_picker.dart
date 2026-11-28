@@ -180,11 +180,19 @@ Future<_WebFileImportStage> _downloadToLocal(
   required String bookName,
   required String bookAuthor,
 }) async {
+  final String name = picked.name;
+  // 格式预检（legado `handleWebFileSelection` 先判 isSupported）：未知格式
+  // 直接拒绝，不再先下载整份响应再返回「不支持」——错误链接/超大附件的
+  // 流量与内存成本已经发生且无法回滚。
+  final bool asBook = isWebBookFile(name);
+  final bool asArchive = !asBook && isWebArchiveFile(name);
+  if (!asBook && !asArchive) {
+    return const _WebFileImportStage.unsupported();
+  }
   final Uint8List bytes = await service.downloadWebFile(source, picked.url);
   final Directory support = await getApplicationSupportDirectory();
-  final String name = picked.name;
 
-  if (isWebBookFile(name)) {
+  if (asBook) {
     final String exportName = webBookExportName(
       bookName: bookName,
       author: bookAuthor,
@@ -198,7 +206,7 @@ Future<_WebFileImportStage> _downloadToLocal(
     return _WebFileImportStage.book(target.path);
   }
 
-  if (isWebArchiveFile(name)) {
+  if (asArchive) {
     final Directory dir =
         Directory(p.join(support.path, 'novel_imports', 'web_archives'));
     await dir.create(recursive: true);

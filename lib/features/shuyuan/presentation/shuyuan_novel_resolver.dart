@@ -638,6 +638,13 @@ class ShuyuanNovelResolver
                 url: chapterUrl,
                 title: vars['chapterTitle'] ?? '',
               );
+          // 渲染回灌与直连链路同口径：正文规则里的 `chapter.nextChapterUrl`
+          // / 停止点判定都要拿到下一章地址（旧实现只传 baseUrl，脚本读空）。
+          final renderedNextChapterUrl = _resolveNextChapterUrl(
+            vars['nextChapterUrl'] ?? '',
+            contentBookId,
+            chapter,
+          );
           final isMediaSource = bookSource.bookSourceType == 1 ||
               bookSource.bookSourceType == 4;
           final blocks = BookContent.analyzeContent(
@@ -648,6 +655,8 @@ class ShuyuanNovelResolver
             redirectUrl: chapterUrl,
             body: html,
             mediaSource: isMediaSource,
+            nextChapterUrl:
+                renderedNextChapterUrl.isEmpty ? null : renderedNextChapterUrl,
             // 整章后处理（subContent / title / replaceRegex / 缩进）统一交给
             // assembleChapter：与直连链路同一实现，渲染回灌不再丢附加正文。
             processTitle: false,
@@ -662,6 +671,8 @@ class ShuyuanNovelResolver
             redirectUrl: chapterUrl,
             blocks: blocks,
             mediaSource: isMediaSource,
+            nextChapterUrl:
+                renderedNextChapterUrl.isEmpty ? null : renderedNextChapterUrl,
           );
           if (assembly.blocks.isEmpty) {
             throw SourceResolveException(
@@ -689,6 +700,11 @@ class ShuyuanNovelResolver
                     url: videoChapterUrl,
                     title: vars['chapterTitle'] ?? '',
                   );
+          final videoNextChapterUrl = _resolveNextChapterUrl(
+            vars['nextChapterUrl'] ?? '',
+            videoBookId,
+            videoChapter,
+          );
           final videoBlocks = BookContent.analyzeContent(
             bookSource: bookSource,
             book: videoBook,
@@ -697,6 +713,8 @@ class ShuyuanNovelResolver
             redirectUrl: videoChapterUrl,
             body: html,
             mediaSource: true,
+            nextChapterUrl:
+                videoNextChapterUrl.isEmpty ? null : videoNextChapterUrl,
           );
           final renderedUrl = _normalizeMediaUrl(
             _firstMediaLine(videoBlocks
@@ -1536,6 +1554,11 @@ class ShuyuanNovelResolver
     );
     // 正文阶段按章节 URL 复用目录对象（index / variableMap 跨阶段贯通）。
     _rememberChapters(id, chapters);
+    if (_webBook.lastTocTruncated) {
+      // 截断不是「读完了」：显式留痕，避免用户以为后面没有章节。
+      AppLog.instance
+          .w('[书源目录] 结果被安全上限截断（部分目录）：${source.name} / $id');
+    }
     return episodesFromChapters(
       chapters.where((c) => !c.isVolume).toList(),
       isComic: source.type == SourceType.mangaSource,

@@ -1,6 +1,8 @@
 /// 搜索结果书籍模型：搜索/发现列表中的单本书籍。
 library;
 
+import 'dart:convert';
+
 import 'xiaoshuo_book.dart';
 
 class SearchBook {
@@ -81,10 +83,32 @@ class SearchBook {
           json['originName'] as String? ?? json['bookSourceName'] as String?,
       originOrder: json['originOrder'] as int? ?? 0,
       type: json['type'] as int? ?? 0,
-      variableMap: (json['variableMap'] as Map?)?.map(
-        (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
-      ),
+      variableMap: _variableMapFromJson(json),
     );
+  }
+
+  /// 变量载荷解析：以 `variableMap` 为主，缺失/为空时回退 legado 唯一的
+  /// 序列化字段 `variable`（JSON 串）——只带 `variable` 的存档此前解析成
+  /// 空表，列表期 `@put` 的签名参数在详情阶段全部失效。
+  static Map<String, String> _variableMapFromJson(Map<String, dynamic> json) {
+    final out = <String, String>{};
+    final rawMap = json['variableMap'];
+    if (rawMap is Map && rawMap.isNotEmpty) {
+      rawMap.forEach((k, v) => out[k.toString()] = v?.toString() ?? '');
+      return out;
+    }
+    final variable = json['variable'];
+    if (variable is String && variable.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(variable);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            if (v != null) out[k.toString()] = v.toString();
+          });
+        }
+      } catch (_) {}
+    }
+    return out;
   }
 
   Map<String, dynamic> toJson() => {

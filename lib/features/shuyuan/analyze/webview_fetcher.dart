@@ -20,6 +20,7 @@ class ShuyuanWebviewResult {
     this.finalUrl = '',
     this.cookieHeaders = const <String, String>{},
     this.matchedUrl,
+    this.ruleWrites,
   });
 
   final String html;
@@ -34,6 +35,41 @@ class ShuyuanWebviewResult {
 
   /// `sourceRegex`/`overrideUrlRegex` 命中的资源 URL（legado 嗅探正文）。
   final String? matchedUrl;
+
+  /// 规则模式下页面脚本对 `source`/`cache` 的写（`vars`/`cache`/`cacheDel`）。
+  final Map<String, dynamic>? ruleWrites;
+}
+
+/// WebView 抓取时序参数（legado `BackstageWebView` 对照可调）。
+///
+/// 默认值等于此前硬编码的口径：1200ms 渲染沉降、600ms JS 沉降、1s×30 次
+/// 且 30s 总预算的空结果重试。规则层需要复现基准的严格时序时显式传入。
+class ShuyuanWebviewTuning {
+  const ShuyuanWebviewTuning({
+    this.renderSettle = const Duration(milliseconds: 1200),
+    this.jsSettle = const Duration(milliseconds: 600),
+    this.jsRetryMax = 30,
+    this.jsRetryBudget = const Duration(seconds: 30),
+    this.jsEmptyFallsBackToHtml = true,
+  });
+
+  /// 页面加载完成后的固定沉降（等前端路由/懒加载渲染）。
+  final Duration renderSettle;
+
+  /// JS 求值成功后的固定沉降（等脚本写入的异步副作用落地）。
+  final Duration jsSettle;
+
+  /// 空结果重试上限（legado `retry > 30` 判超时）。
+  final int jsRetryMax;
+
+  /// 空结果重试总预算。
+  final Duration jsRetryBudget;
+
+  /// JS 重试耗尽后是否回退 `getHtml()`。
+  ///
+  /// legado 直接报「js执行超时」；NexHub 默认保留更稳健的回退，需要严格
+  /// 对齐时把此项置 false。
+  final bool jsEmptyFallsBackToHtml;
 }
 
 class ShuyuanWebviewFetcher {
@@ -51,14 +87,9 @@ class ShuyuanWebviewFetcher {
     String? overrideUrlRegex,
   })? debugFetchOverride;
 
-  static const Duration _renderSettle = Duration(milliseconds: 1200);
-  static const Duration _jsSettle = Duration(milliseconds: 600);
-
-  /// legado `BackstageWebView.EvalJsRunnable`：JS 结果为空/`null` 时每秒重试，
-  /// `retry > 30` 才判超时。异步渲染、延迟签名的页面靠这段重试拿到真值。
+  /// legado `BackstageWebView.EvalJsRunnable`：JS 结果为空/`null` 时每秒
+  /// 重试，`retry > 30` 才判超时（次数/预算见 [ShuyuanWebviewTuning]）。
   static const Duration _jsRetryInterval = Duration(seconds: 1);
-  static const int _jsRetryMax = 30;
-  static const Duration _jsRetryBudget = Duration(seconds: 30);
   static const Duration _loadTimeout = Duration(seconds: 45);
   static const String _defaultUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -96,6 +127,8 @@ class ShuyuanWebviewFetcher {
     Map<String, String>? headers,
     String? sourceRegex,
     String? overrideUrlRegex,
+    ShuyuanWebviewTuning tuning = const ShuyuanWebviewTuning(),
+    String? rulePrelude,
   }) async {
     final override = debugFetchOverride;
     if (override != null) {
@@ -149,6 +182,10 @@ class ShuyuanWebviewFetcher {
     HeadlessInAppWebView? webview;
     final created = Completer<InAppWebViewController>();
     final loaded = Completer<void>();
+    // 渲染进程崩溃（Android 26+）/主框架硬失败：结果不可信，直接返回 null，
+    // 不能让 `finally` 的清理掩盖成「空正文」。
+    var renderGone = false;
+    String? mainFrameError;
     try {
       webview = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(
@@ -197,11 +234,27 @@ class ShuyuanWebviewFetcher {
             loaded.complete();
           }
         },
-        onReceivedError: (_, request, __) {
+        onReceivedError: (_, request, error) {
           final scheme = request.url.scheme;
-          if ((scheme == 'http' || scheme == 'https') && !loaded.isCompleted) {
-            loaded.complete();
+          // legado 只把主框架失败当作页面结束；子资源（图片/统计/广告）
+          // 加载失败不应提前完成——否则拿到的是半渲染的 DOM。
+          final isMain = request.isForMainFrame ?? true;
+          if ((scheme == 'http' || scheme == 'https') && isMain) {
+            mainFrameError ??= '${error.type}: ${error.description}';
+            if (!loaded.isCompleted) loaded.complete();
           }
+        },
+        // legado WebViewClient.onReceivedSslError 一律 `proceed()`：书源站点
+        // 常见自签/过期证书，后台取数不承担证书校验职责。
+        onReceivedServerTrustAuthRequest: (_, challenge) async =>
+            ServerTrustAuthResponse(
+                action: ServerTrustAuthResponseAction.PROCEED),
+        // 渲染进程退出：清理由 finally 负责，这里只标记失败原因。
+        onRenderProcessGone: (_, detail) {
+          renderGone = true;
+          mainFrameError ??=
+              'render process gone (didCrash=${detail.didCrash})';
+          if (!loaded.isCompleted) loaded.complete();
         },
         // headless 无 UI：站点的 alert/confirm 必须接管，否则阻塞 JS 队列。
         onJsAlert: (controller, request) async =>
@@ -235,7 +288,7 @@ class ShuyuanWebviewFetcher {
           baseUrl: WebUri(hasUrl ? startUrl : 'about:blank'),
         );
         if (matchedUrl == null) {
-          await Future<void>.delayed(_renderSettle);
+          await Future<void>.delayed(tuning.renderSettle);
         }
       } else {
         if (!directNavigation) {
@@ -247,8 +300,12 @@ class ShuyuanWebviewFetcher {
           );
         }
         await loaded.future.timeout(_loadTimeout, onTimeout: () {});
+        if (renderGone) {
+          debugPrint('[书源webView] 渲染进程退出，放弃本次抓取：$mainFrameError');
+          return null;
+        }
         if (matchedUrl == null) {
-          await Future<void>.delayed(_renderSettle);
+          await Future<void>.delayed(tuning.renderSettle);
         }
       }
 
@@ -257,13 +314,19 @@ class ShuyuanWebviewFetcher {
         if (delayMs > 0) {
           await Future<void>.delayed(Duration(milliseconds: delayMs));
         }
-        final jsCode = (js ?? '').trim();
+        final rawJs = (js ?? '').trim();
+        // 规则模式：先装 cache/source/java 别名，再跑规则脚本（legado
+        // BackstageWebView 的 `var cache=…,source=…,java=…` 前置同形）。
+        final jsCode = (rulePrelude == null || rulePrelude.trim().isEmpty)
+            ? rawJs
+            : '${rulePrelude.trim()}\n$rawJs';
         if (jsCode.isNotEmpty) {
           // legado：结果为空（或 "null"）时每秒重试，最多 30 次；这里同样
-          // 有界重试，并用 30 秒总预算兜底，避免慢页面把整次抓取拖死。
-          // 重试耗尽后仍为空 → 保留原有的 getHtml() 回退（NexHub 更稳健的
-          // 选择，legado 会直接报「js执行超时」）。
-          final retryDeadline = DateTime.now().add(_jsRetryBudget);
+          // 有界重试，并用总预算兜底，避免慢页面把整次抓取拖死。
+          // 重试耗尽后按 [ShuyuanWebviewTuning.jsEmptyFallsBackToHtml] 决定
+          // 回退 `getHtml()`（默认保留 NexHub 更稳健的回退；置 false 时与
+          // 基准一致——空结果即失败）。
+          final retryDeadline = DateTime.now().add(tuning.jsRetryBudget);
           var retry = 0;
           while (true) {
             try {
@@ -277,12 +340,35 @@ class ShuyuanWebviewFetcher {
               debugPrint('[书源webView] js 执行失败(忽略): $e');
             }
             retry++;
-            if (retry > _jsRetryMax || !DateTime.now().isBefore(retryDeadline)) {
+            if (retry > tuning.jsRetryMax ||
+                !DateTime.now().isBefore(retryDeadline)) {
               break;
             }
             await Future<void>.delayed(_jsRetryInterval);
           }
-          await Future<void>.delayed(_jsSettle);
+          if ((evaluated == null || evaluated.isEmpty) &&
+              !tuning.jsEmptyFallsBackToHtml) {
+            debugPrint('[书源webView] js 执行超时且未回退 getHtml()');
+            return null;
+          }
+          await Future<void>.delayed(tuning.jsSettle);
+        }
+      }
+      // 规则模式的写缓冲：脚本跑完再取一次，避免每步回主 isolate。
+      Map<String, dynamic>? ruleWrites;
+      if (rulePrelude != null && rulePrelude.trim().isNotEmpty) {
+        try {
+          final raw = await c.evaluateJavascript(
+              source: 'JSON.stringify(window.__syRuleWrites||null)');
+          final text = raw?.toString() ?? '';
+          if (text.isNotEmpty && text != 'null') {
+            final decoded = jsonDecode(text);
+            if (decoded is Map) {
+              ruleWrites = Map<String, dynamic>.from(decoded);
+            }
+          }
+        } on Object catch (e) {
+          debugPrint('[书源webView] 规则写缓冲读取失败(忽略): $e');
         }
       }
       final pageUrl = (await c.getUrl())?.toString() ?? '';
@@ -302,6 +388,7 @@ class ShuyuanWebviewFetcher {
         finalUrl: finalUrl,
         cookieHeaders: cookieHeaders,
         matchedUrl: matchedUrl,
+        ruleWrites: ruleWrites,
       );
     } on Object catch (e) {
       debugPrint('[书源webView] 无头取源失败: $e');

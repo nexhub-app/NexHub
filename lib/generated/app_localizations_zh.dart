@@ -10695,4 +10695,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get verificationCodeHint => '请输入图片中的验证码';
+
+  @override
+  String get bookSourceLoginHeader => '登录头';
+
+  @override
+  String get bookSourceLoginHeaderEmpty => '该源尚未写入登录头';
+
+  @override
+  String get bookSourceLoginHeaderCleared => '已清除登录头';
 }

@@ -154,8 +154,10 @@ class BookInfo {
         bookInfoRule.downloadUrls,
         isUrl: true,
       );
-      book.downloadUrls =
-          urls.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+      // legado `BookInfo`：`book.downloadUrls = getStringList(...)` 原样保存，
+      // 只做整体判空。旧实现额外 trim 并丢弃空项，会把「下载阶段要按索引
+      // 对齐」「URL 首尾空格是签名一部分」的源改坏。
+      book.downloadUrls = List<String>.from(urls);
       AppLog.instance.d('[书源详情] 文件下载链接='
           '${(book.downloadUrls ?? const <String>[]).length}条');
       if (book.downloadUrls == null || book.downloadUrls!.isEmpty) {

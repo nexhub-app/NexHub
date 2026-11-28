@@ -29,6 +29,9 @@ import '../../novel/presentation/novel_online_list_screen.dart';
 import '../model/source_callback_result.dart';
 import 'shuyuan_login_dialog.dart';
 
+/// 已打开的登录路由（源 id）：`java.open('login')` 的重复调用去重依据。
+final Set<String> _openLoginRoutes = <String>{};
+
 /// 消费一次回调产生的界面效果（剪贴板 + 打开的页面）。
 Future<void> drainShuyuanCallbackEffects(
   BuildContext context,
@@ -56,12 +59,20 @@ Future<void> drainShuyuanCallbackEffects(
     switch (name) {
       case 'login':
         final PluginConfig target = _findTarget(repo, source, origin);
+        // legado `SourceLoginJsExtensions.open`：同一源的登录页只保留一个
+        // 路由实例，重复 open 直接复用当前页（脚本常在一次求值里多次触发）。
+        if (!_openLoginRoutes.add(target.id)) {
+          AppLog.instance.d('[书源回调] 登录页已打开，忽略重复 open(login): ${target.id}');
+          continue;
+        }
         // 独立任务：弹窗生命周期不阻塞其余 open 动作。
         unawaited(() async {
           try {
             await showShuyuanLogin(context, target);
           } catch (e) {
             AppLog.instance.w('[书源回调] open(login) 失败: $e');
+          } finally {
+            _openLoginRoutes.remove(target.id);
           }
         }());
       case 'search':

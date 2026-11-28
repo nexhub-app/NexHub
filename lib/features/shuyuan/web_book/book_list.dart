@@ -449,7 +449,13 @@ class BookList {
         (detailBookUrl != null && detailBookUrl.isNotEmpty)
             ? detailBookUrl
             : baseUrl;
-    final book = XiaoshuoBook(bookUrl: targetUrl, name: '');
+    // legado `BookList.getInfoItem`：条目在详情规则求值前就带上来源与类型，
+    // 否则详情脚本读 `book.origin` / `book.type`（媒体位）拿到的是空/0。
+    final book = XiaoshuoBook(bookUrl: targetUrl, name: '')
+      ..type = bookSource.bookTypeMask
+      ..origin = bookSource.bookSourceUrl
+      ..originName = bookSource.bookSourceName
+      ..originOrder = bookSource.customOrder;
     BookInfo.analyzeBookInfo(
       bookSource: bookSource,
       book: book,
@@ -464,13 +470,21 @@ class BookList {
       return null;
     }
     if (book.name.isEmpty) return null;
+    // legado 两个回退分支的截断方向相反：普通列表把全量写
+    // `latestChapterTitle`、`lastChapter` 截 200；整页回退是从 Book 转
+    // SearchBook，同样要保留全量字段后才截别名。
+    final latest = book.latestChapterTitle ?? book.lastChapter;
+    final lastChapterAlias = (latest != null && latest.length > 200)
+        ? latest.substring(0, 200)
+        : latest;
     return SearchBook(
       bookUrl: book.bookUrl.isNotEmpty ? book.bookUrl : targetUrl,
       name: book.name,
       author: book.author,
       coverUrl: book.coverUrl,
       kind: book.kind,
-      lastChapter: book.lastChapter,
+      lastChapter: lastChapterAlias,
+      latestChapterTitle: latest,
       intro: book.intro,
       tocUrl: book.tocUrl,
       wordCount: book.wordCount,

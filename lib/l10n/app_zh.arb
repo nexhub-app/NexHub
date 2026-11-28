@@ -6190,5 +6190,8 @@
   "mediaChapterPlay": "播放",
   "mediaChapterHint": "本章为书源提供的媒体流，点击播放开始收听/观看",
   "verificationCodeTitle": "输入验证码",
-  "verificationCodeHint": "请输入图片中的验证码"
+  "verificationCodeHint": "请输入图片中的验证码",
+  "bookSourceLoginHeader": "登录头",
+  "bookSourceLoginHeaderEmpty": "该源尚未写入登录头",
+  "bookSourceLoginHeaderCleared": "已清除登录头"
 }

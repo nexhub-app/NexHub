@@ -135,23 +135,32 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
     var body = '';
     var code = 0;
     var finalUrl = url;
+    var responseHeaders = const <String, String>{};
     if (outcome != null) {
       for (final e in outcome.cookieHeaders.entries) {
         ctx.syncCookies(e.key, e.value);
       }
       if (refetch && url.isNotEmpty) {
-        try {
-          final analyze = AnalyzeUrl(
-            url: url,
-            baseUrl: pluginSource.site.baseUrl,
-            source: bookSource,
-          );
-          body = await analyze
-              .getStrResponse()
-              .timeout(const Duration(seconds: 45));
-          code = analyze.lastStatusCode ?? 200;
-          finalUrl = analyze.lastFinalUrl ?? url;
-        } catch (_) {}
+        final analyze = AnalyzeUrl(
+          url: url,
+          baseUrl: pluginSource.site.baseUrl,
+          source: bookSource,
+        );
+        // legado `JsExtensions.startBrowserAwait`：重取走真实请求，异常
+        // （验证/网络）直接上抛——把失败吞成 code=0 会让脚本把「没拿到」
+        // 当成成功响应继续解析，最终表现为整章空正文且无任何提示。
+        body = await analyze
+            .getStrResponse()
+            .timeout(const Duration(seconds: 45));
+        code = analyze.lastStatusCode ?? 200;
+        finalUrl = analyze.lastFinalUrl ?? url;
+        final headers = analyze.lastResponseHeaders;
+        if (headers != null) {
+          responseHeaders = <String, String>{
+            for (final e in headers.entries)
+              if (e.value.isNotEmpty) e.key: e.value.last,
+          };
+        }
       } else {
         body = outcome.html;
         finalUrl = outcome.finalUrl.isEmpty ? url : outcome.finalUrl;
@@ -162,6 +171,7 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
       'body': body,
       'code': code,
       'url': finalUrl,
+      'headers': responseHeaders,
     });
     fetched++;
   }
@@ -216,7 +226,13 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
       imageUrl,
       headers: headers,
     );
-    ctx.verificationCodeCache[key] = input ?? '';
+    // legado `SourceVerificationHelp`：等待方对空结果抛「验证结果为空」。
+    // 把空串当成功值缓存，会让脚本带着空验证码继续请求，真实失败原因
+    //（验证未完成）被完全掩盖。
+    if (input == null || input.isEmpty) {
+      throw Exception('验证结果为空：用户取消或未填写验证码');
+    }
+    ctx.verificationCodeCache[key] = input;
     fetched++;
   }
 

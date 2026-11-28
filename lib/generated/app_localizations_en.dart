@@ -10986,4 +10986,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get verificationCodeHint => 'Enter the code shown in the image';
+
+  @override
+  String get bookSourceLoginHeader => 'Login headers';
+
+  @override
+  String get bookSourceLoginHeaderEmpty => 'This source has no login headers';
+
+  @override
+  String get bookSourceLoginHeaderCleared => 'Login headers cleared';
 }

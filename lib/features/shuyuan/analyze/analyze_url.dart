@@ -94,6 +94,11 @@ class AnalyzeUrl {
   /// headerMapF 下仍合并 CookieStore，显式 Cookie 优先）。
   bool _headerMapReplaced = false;
 
+  /// 内部标记 `_syArbitraryMethod`：okhttp3 垫片显式声明「任意 HTTP 方法」。
+  /// 普通 URL 选项里的未知 method 按 legado `UrlOption.setMethod` 降为 GET，
+  /// 只有这条通道保留 PUT/DELETE/PATCH/OPTIONS 原值。
+  bool _arbitraryMethod = false;
+
   /// 本实例最后一次真实抓取写入的阶段缓存键。loginCheck 重取同一地址前
   /// 移除它：legado 的 `java.getStrResponse()` 是真实请求，不能命中首取
   /// 写入的阶段缓存（否则重取原样返回旧墙页）。
@@ -114,6 +119,13 @@ class AnalyzeUrl {
   /// `.raw().request().url()` 都依赖它）。页面缓存命中时为 null（无新请求）。
   int? lastStatusCode;
   Map<String, List<String>>? lastResponseHeaders;
+
+  /// HTTP 原因短语（legado `StrResponse.message`）。loginCheck 脚本里
+  /// `result.message()` 读它；阶段缓存命中时按快照恢复。
+  String? lastStatusMessage;
+
+  /// 最近一次请求耗时（毫秒，legado `StrResponse.callTime`）。
+  int? lastCallTimeMs;
   String? lastFinalUrl;
 
   /// legado `StrResponse.isRedirect`：响应最终地址与请求地址不同即视为重定向。
@@ -447,6 +459,18 @@ class AnalyzeUrl {
     return _evalJs(expr, url);
   }
 
+  /// legado `UrlOption.setMethod`：只认 GET/POST/HEAD（大小写不敏感），
+  /// 其余取值在 `AnalyzeUrl` 的 if/else 分派里等价于 GET。
+  ///
+  /// 唯一例外是 okhttp3 垫片（内部标记 [arbitrary]）：脚本用
+  /// `Request.Builder().put(...)` 时方法必须是真实 PUT，不能被降级。
+  static String? _normalizeOptionMethod(String? raw, {bool arbitrary = false}) {
+    final m = raw?.trim().toUpperCase();
+    if (m == null || m.isEmpty) return null;
+    if (m == 'GET' || m == 'POST' || m == 'HEAD') return m;
+    return arbitrary ? m : 'GET';
+  }
+
   void analyzeUrl() {
     final originalUrl = url;
     final paramPattern = RegExp(r',\s*\{');
@@ -463,11 +487,13 @@ class AnalyzeUrl {
       final optionStr = originalUrl.substring(paramMatch.end - 1);
       final option = parseJsonLenient(optionStr);
       if (option != null) {
+        if (option['_syArbitraryMethod'] == true) _arbitraryMethod = true;
         // 字段处理次序对齐 legado `AnalyzeUrl.analyzeUrl`：
         // method → headers → body → type → charset → retry → webView →
         // webJs → bodyJs → dnsIp → js → serverID → webViewDelayTime。
         // 选项 js 永远最后执行，且此前所有字段都已就位。
-        method = option['method']?.toString();
+        method = _normalizeOptionMethod(option['method']?.toString(),
+            arbitrary: option['_syArbitraryMethod'] == true);
 
         final headers = option['headers'];
         if (headers is Map) {
@@ -683,12 +709,16 @@ class AnalyzeUrl {
 
   /// legado `encodeQueryParams`：安全字符原样，其余按字符取 charset 字节
   /// 百分号编码（大写十六进制）。
+  ///
+  /// 按**码点**遍历：emoji 等非 BMP 字符在 Dart 字符串里是代理对（两个
+  /// UTF-16 code unit），逐 code unit 编码会把一个字符拆成两段各自编码，
+  /// 服务端收到的是两个非法码点（legado 走 Kotlin `Character.codePointAt`
+  /// 的完整码点编码）。
   String _encodeQueryLegado(String query, String? charsetLower) {
     final sb = StringBuffer();
-    for (var i = 0; i < query.length; i++) {
-      final ch = query[i];
-      final c = query.codeUnitAt(i);
-      if (c < 128 && _querySafeChars.contains(ch)) {
+    for (final rune in query.runes) {
+      final ch = String.fromCharCode(rune);
+      if (rune < 128 && _querySafeChars.contains(ch)) {
         sb.write(ch);
       } else {
         for (final b in _charsetBytes(ch, charsetLower)) {
@@ -1099,6 +1129,12 @@ class AnalyzeUrl {
         if (hit != null) {
           // 重放命中：恢复该响应当初的最终地址（legado 重放=重跑，res.url 不变）。
           lastFinalUrl = activeCtx.pageCacheFinalUrl[webviewCacheKey];
+          // WebView 渲染结果没有 HTTP 状态/响应头/原始字节：清掉上一次请求
+          // 的残留，避免 loginCheck/字节消费者读到别人的响应（同 HTTP 分支）。
+          lastStatusCode = activeCtx.pageCacheStatus[webviewCacheKey];
+          lastStatusMessage = activeCtx.pageCacheMessage[webviewCacheKey];
+          lastResponseHeaders = activeCtx.pageCacheHeaders[webviewCacheKey];
+          lastResponseBytes = activeCtx.pageCacheBytes[webviewCacheKey];
           // 与 HTTP 分支同款：记录本次响应对应的缓存键，loginCheck 重取前
           // 才会被精确撤销（否则重取命中旧墙页/旧登录态）。
           _lastCacheKey = webviewCacheKey;
@@ -1310,6 +1346,13 @@ class AnalyzeUrl {
       if (hit != null) {
         // 重放命中：恢复该响应当初的最终地址（legado 重放=重跑，res.url 不变）。
         lastFinalUrl = activeCtx.pageCacheFinalUrl[cacheKey];
+        // 状态码/原因短语/响应头/原始字节一并恢复：只还原正文会让
+        // loginCheck 的 `result.code()`、字节消费者读到上一次请求的残留值。
+        lastStatusCode = activeCtx.pageCacheStatus[cacheKey];
+        lastStatusMessage = activeCtx.pageCacheMessage[cacheKey];
+        lastResponseHeaders = activeCtx.pageCacheHeaders[cacheKey];
+        final cachedBytes = activeCtx.pageCacheBytes[cacheKey];
+        lastResponseBytes = cachedBytes;
         AppLog.instance.d('[书源HTTP] 阶段缓存命中 $url');
         return hit;
       }
@@ -1386,6 +1429,7 @@ class AnalyzeUrl {
       // `url` 字段保持模板展开后的原文；POST 用 `urlNoQuery` +
       // `encodedForm`（表单）或 body 原文。
       final requestUrl = _requestUrl;
+      final requestWatch = Stopwatch()..start();
       while (true) {
         try {
           final m = method?.toUpperCase();
@@ -1474,6 +1518,8 @@ class AnalyzeUrl {
       final bytes = Uint8List.fromList(response.data ?? <int>[]);
       lastResponseBytes = bytes;
       lastStatusCode = response.statusCode;
+      lastStatusMessage = response.statusMessage ?? '';
+      lastCallTimeMs = requestWatch.elapsedMilliseconds;
       lastResponseHeaders = response.headers.map;
       lastFinalUrl = response.realUri.toString();
       _storeResponseCookies(activeCtx, url, response.headers.map);
@@ -1595,7 +1641,15 @@ class AnalyzeUrl {
 
     if (activeCtx != null && cacheKey != null && !skipPageCache) {
       _lastCacheKey = cacheKey;
-      activeCtx.pageCachePut(cacheKey, body, finalUrl: lastFinalUrl);
+      activeCtx.pageCachePut(
+        cacheKey,
+        body,
+        finalUrl: lastFinalUrl,
+        statusCode: lastStatusCode,
+        statusMessage: lastStatusMessage,
+        headers: lastResponseHeaders,
+        bytes: lastResponseBytes,
+      );
     }
     return body;
   }
@@ -1620,6 +1674,8 @@ class AnalyzeUrl {
       body,
       responseUrl: lastFinalUrl ?? url,
       responseHeaders: lastResponseHeaders,
+      responseMessage: lastStatusMessage,
+      callTimeMs: lastCallTimeMs,
     );
     if (outcome.code == 500) {
       throw ShuyuanLoginRequiredException(
@@ -1663,7 +1719,7 @@ class AnalyzeUrl {
         // retry、webJs、delay、charset 变化时不能复用上一轮的页面。
         '${proxy ?? ''}\n${dnsIp ?? ''}\n$retry\n'
         '${useWebView ? 'wv' : ''}\n${webJs ?? ''}\n$webViewDelayTime\n'
-        '${charset ?? ''}\n$h';
+        '${charset ?? ''}\n$h${_arbitraryMethod ? '\narb' : ''}';
   }
 
   /// 响应 Set-Cookie 落库（legado `CookieManager.saveResponse` 对等）。
@@ -2389,6 +2445,8 @@ class AnalyzeUrl {
     String body, {
     String? responseUrl,
     Map<String, List<String>>? responseHeaders,
+    String? responseMessage,
+    int? callTimeMs,
   }) async {
     // 复用 per-source 引擎：loginCheckJs 每次请求都会求值，不能每次新建
     // QuickJS 运行时。上下文种子由 JsEngine.eval 统一注入。
@@ -2406,6 +2464,8 @@ class AnalyzeUrl {
     var curBody = body;
     var curUrl = responseUrl ?? url;
     var curHeaders = responseHeaders;
+    var curMessage = responseMessage ?? '';
+    var curCallTime = callTimeMs ?? 0;
     _LoginCheckOutcome outcome = _LoginCheckOutcome(code, null);
     // `java.initUrl()` 的副作用按 op 去重：重放轮次里再次执行只跳过，不再
     // 二次重解析（否则模板里的时间戳/nonce 会一轮一个新值）。
@@ -2424,10 +2484,11 @@ class AnalyzeUrl {
         'options': _loginCheckOptionSnapshot(),
       });
       // legado 里检查脚本拿到的是 StrResponse：url() 为重定向后的最终地址，
-      // headers() 为真实响应头（多值头取第一条，Java Map.get 同形）。
+      // headers() 为真实响应头（okhttp `Headers.toMap()` 同名多值取**最后
+      // 一条**，`get` 同口径）。
       final lcHeaders = <String, String>{};
       curHeaders?.forEach((k, v) {
-        if (v.isNotEmpty) lcHeaders[k] = v.first;
+        if (v.isNotEmpty) lcHeaders[k] = v.last;
       });
       final before = activeCtx == null
           ? const <String>{}
@@ -2437,6 +2498,8 @@ class AnalyzeUrl {
             };
       final wrapped = 'var __lcBody = ${jsonEncode(curBody)};\n'
           'var __lcUrl = ${jsonEncode(curUrl)};\n'
+          'var __lcMsg = ${jsonEncode(curMessage)};\n'
+          'var __lcCt = $curCallTime;\n'
           'var result = new String(__lcBody);\n'
           'result.__code = $code;\n'
             'result.body = (function () {\n'
@@ -2456,7 +2519,11 @@ class AnalyzeUrl {
             '})();\n'
             'result.code = function () { return result.__code; };\n'
             'result.url = function () { return __lcUrl; };\n'
-            'result.message = function () { return ""; };\n'
+            'result.message = function () { return __lcMsg; };\n'
+            'result.isSuccessful = function () {\n'
+            '  return result.__code >= 200 && result.__code < 300;\n'
+            '};\n'
+            'result.callTime = function () { return __lcCt; };\n'
             'result.headers = function () {\n'
             '  var m = ${jsonEncode(lcHeaders)};\n'
             '  Object.defineProperty(m, "get", { value: function (n) {\n'
@@ -2465,6 +2532,21 @@ class AnalyzeUrl {
             '    return null;\n'
             '  }, enumerable: false });\n'
             '  return m;\n'
+            '};\n'
+            // `errorBody()`：okhttp 语义——仅非 2xx 时给出响应体文本。
+            'result.errorBody = function () {\n'
+            '  return result.isSuccessful() ? null : result.body;\n'
+            '};\n'
+            // `raw()`：脚本从 StrResponse 退到 okhttp Response 读同名字段时
+            // 的最小可用面（code/message/headers/body）。
+            'result.raw = function () {\n'
+            '  return {\n'
+            '    code: function () { return result.__code; },\n'
+            '    message: function () { return __lcMsg; },\n'
+            '    headers: function () { return result.headers(); },\n'
+            '    body: function () { return result.body; },\n'
+            '    isSuccessful: function () { return result.isSuccessful(); }\n'
+            '  };\n'
             '};\n'
             'globalThis.__syLoginBegin(${jsonEncode(seed)});\n'
             'var __lcCode = null;\n'

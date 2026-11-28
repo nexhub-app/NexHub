@@ -65,7 +65,15 @@ class AnalyzeRule {
         ..._variables,
       };
 
+  /// 设置待解析内容。
+  ///
+  /// legado `AnalyzeRule.setContent` 对 null 直接断言失败（内容为 null 的
+  /// 规则链没有「空结果」语义，后续 getString 会在错误 DOM 上产出伪值）。
+  /// 这里同步抛错，让缺 `init` 命中/空响应的调用方显式失败。
   AnalyzeRule setContent(dynamic newContent, [String? newBaseUrl]) {
+    if (newContent == null) {
+      throw ArgumentError.notNull('newContent');
+    }
     content = newContent;
     if (newContent is! Node) {
       isJson = _isJsonString(newContent?.toString() ?? '');
@@ -876,8 +884,19 @@ class AnalyzeRule {
     final cached = ctx.webviewCache[key];
     if (cached != null) return cached;
     // 参数位与 settleWebview 对齐：
-    // [html, url, js, delayMs, window.result, sourceRegex, overrideUrlRegex]
-    ctx.webviewArgs[key] = <String>[html, url, jsStr, '0', resultJson, '', ''];
+    // [html, url, js, delayMs, window.result, sourceRegex, overrideUrlRegex, ruleMode]
+    // 规则片标记 ruleMode=1：页面上下文注入 legado `isRule` 模式的
+    // cache/source/java 别名（规则求值才需要，普通取源路径不暴露）。
+    ctx.webviewArgs[key] = <String>[
+      html,
+      url,
+      jsStr,
+      '0',
+      resultJson,
+      '',
+      '',
+      '1',
+    ];
     if (!ctx.webviewPending.contains(key)) {
       ctx.webviewPending.add(key);
     }

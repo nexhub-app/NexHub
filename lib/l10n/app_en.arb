@@ -6231,5 +6231,8 @@
   "mediaChapterPlay": "Play",
   "mediaChapterHint": "This chapter is a media stream from the source. Tap play to start playback.",
   "verificationCodeTitle": "Enter verification code",
-  "verificationCodeHint": "Enter the code shown in the image"
+  "verificationCodeHint": "Enter the code shown in the image",
+  "bookSourceLoginHeader": "Login headers",
+  "bookSourceLoginHeaderEmpty": "This source has no login headers",
+  "bookSourceLoginHeaderCleared": "Login headers cleared"
 }

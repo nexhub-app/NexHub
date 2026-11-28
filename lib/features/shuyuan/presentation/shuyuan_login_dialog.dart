@@ -16,6 +16,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -509,13 +510,17 @@ ShuyuanLoginScriptOutcome _loginOutcome(bool ok, String? error) {
 
 /// 书源登录入口：按 loginUrl 形态分派（应用内浏览器 / 表单脚本）。
 Future<void> showShuyuanLogin(BuildContext context, PluginConfig source) async {
-  final loginUrl = shuyuanLoginUrl(source);
-  if (loginUrl == null) {
+  final rawLoginUrl = shuyuanLoginUrl(source);
+  if (rawLoginUrl == null) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('该源未声明登录方式（loginUrl）')),
     );
     return;
   }
+  // legado `SourceLoginViewModel`：打开前先
+  // `NetworkUtils.getAbsoluteURL(source.key, loginUrl)`——相对 loginUrl
+  //（`/login`、`login.php`）必须按书源地址补全，否则浏览器打开的是非法地址。
+  final loginUrl = _absoluteLoginUrl(source, rawLoginUrl);
   final isScript =
       loginUrl.startsWith('@js:') || loginUrl.contains('<js>');
   if (!isScript) {
@@ -540,6 +545,30 @@ Future<void> showShuyuanLogin(BuildContext context, PluginConfig source) async {
     return;
   }
   await _runFormLogin(context, source, loginUrl);
+}
+
+/// loginUrl 绝对化（legado `NetworkUtils.getAbsoluteURL(source.key, loginUrl)`）。
+///
+/// 脚本形态（`@js:` / `<js>`）与非 http(s) 协议（`data:`/`javascript:`）原样
+/// 保留——它们不是网络地址，不能当相对路径拼。
+String _absoluteLoginUrl(PluginConfig source, String loginUrl) {
+  if (loginUrl.startsWith('@js:') || loginUrl.contains('<js>')) return loginUrl;
+  final lower = loginUrl.toLowerCase();
+  if (lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('javascript:')) {
+    return loginUrl;
+  }
+  final xiaoshuo = source.selectors?['xiaoshuo'];
+  final key = xiaoshuo is Map ? '${xiaoshuo['bookSourceUrl'] ?? ''}'.trim() : '';
+  final base = key.isNotEmpty ? key : source.site.baseUrl;
+  if (base.isEmpty) return loginUrl;
+  try {
+    return Uri.parse(base).resolve(loginUrl).toString();
+  } catch (_) {
+    return loginUrl;
+  }
 }
 
 Future<void> _runFormLogin(
@@ -632,6 +661,13 @@ Future<void> _runFormLogin(
         ),
       ),
       actions: <Widget>[
+        // legado `SourceLoginViewModel` 的 ShowLoginHeader/DeleteLoginHeader/
+        // CopyLoginHeader 三项操作面：脚本写入的登录头此前只能靠脚本自己
+        // 删除，用户无从检查/清理。
+        TextButton(
+          onPressed: () => _showLoginHeaderSheet(context, ctx, l10n),
+          child: Text(l10n.bookSourceLoginHeader),
+        ),
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
           child: Text(
@@ -644,7 +680,24 @@ Future<void> _runFormLogin(
       ],
     ),
   );
-  if (saved != true) return;
+  if (saved != true) {
+    // legado `SourceLoginViewModel`：取消/返回时把当前表单写回登录信息
+    //（草稿），下次打开保留用户已填内容。旧实现直接丢弃本次修改。
+    var draftChanged = false;
+    for (final row in rows) {
+      if (row.type == 'button' || row.type == 'label') continue;
+      final value = values[row.name] ?? '';
+      if (ctx.loginInfo[row.name] != value) {
+        ctx.loginInfo[row.name] = value;
+        draftChanged = true;
+      }
+    }
+    if (draftChanged) {
+      ctx.loginDirty = true;
+      await ctx.persistIfNeeded();
+    }
+    return;
+  }
 
   // 表单值写入 ctx.loginInfo（登录脚本经 source.getLoginInfoMap 读取），
   // 并标记为待持久化：重启后表单预填值仍在（legado putLoginInfo 落盘）。
@@ -685,6 +738,73 @@ Future<void> _runFormLogin(
               : l10n.failed;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(message)),
+  );
+}
+
+/// 登录头查看/复制/删除（legado `SourceLoginViewModel` 三项 UI action）。
+///
+/// 展示 `loginHeaderRaw` 原文（脚本可能写入非 JSON 私有格式），空则回落到
+/// 解析后的键值对；删除同时清 `loginHeader` 与原文，并标脏落盘。
+Future<void> _showLoginHeaderSheet(
+  BuildContext context,
+  ShuyuanSourceContext ctx,
+  AppLocalizations l10n,
+) async {
+  final raw = ctx.loginHeaderRaw.trim();
+  final text = raw.isNotEmpty
+      ? raw
+      : ctx.loginHeader.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+  final messenger = ScaffoldMessenger.of(context);
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(l10n.bookSourceLoginHeader),
+      content: SizedBox(
+        width: 420,
+        child: text.isEmpty
+            ? Text(l10n.bookSourceLoginHeaderEmpty,
+                style: Theme.of(dialogContext).textTheme.bodySmall)
+            : SingleChildScrollView(
+                child: SelectableText(
+                  text,
+                  style: Theme.of(dialogContext).textTheme.bodySmall,
+                ),
+              ),
+      ),
+      actions: <Widget>[
+        if (text.isNotEmpty)
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (!dialogContext.mounted) return;
+              Navigator.of(dialogContext).pop();
+              messenger.showSnackBar(
+                SnackBar(content: Text(l10n.shareCopied)),
+              );
+            },
+            child: Text(MaterialLocalizations.of(dialogContext).copyButtonLabel),
+          ),
+        if (text.isNotEmpty)
+          TextButton(
+            onPressed: () async {
+              ctx.loginHeader.clear();
+              ctx.loginHeaderRaw = '';
+              ctx.loginDirty = true;
+              await ctx.persistIfNeeded();
+              if (!dialogContext.mounted) return;
+              Navigator.of(dialogContext).pop();
+              messenger.showSnackBar(
+                SnackBar(content: Text(l10n.bookSourceLoginHeaderCleared)),
+              );
+            },
+            child: Text(l10n.delete),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: Text(MaterialLocalizations.of(dialogContext).cancelButtonLabel),
+        ),
+      ],
+    ),
   );
 }
 

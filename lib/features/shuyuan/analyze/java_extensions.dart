@@ -1616,6 +1616,19 @@ const String sourceContextJsPrelude = r'''
       // 实现挂在 javaExtensions 预置（另一 IIFE）的 global 工具上。
       return global.__syMd5Hex16(String(s));
     }
+    // legado `AnalyzeUrl(url).urlOption.type`：只取 URL 选项里的 type。
+    function syTypeOption(url) {
+      var u = String(url == null ? '' : url);
+      var optIdx = u.indexOf(',{');
+      if (optIdx < 0) return '';
+      try {
+        var o = JSON.parse(u.substring(optIdx + 1));
+        if (o && typeof o.type === 'string' && o.type) {
+          return String(o.type).replace(/[^A-Za-z0-9]/g, '');
+        }
+      } catch (e) {}
+      return '';
+    }
     // legado downloadFile 路径后缀：AnalyzeUrl 选项里的 type，否则 URL 后缀。
     function syUrlSuffix(url) {
       var u = String(url == null ? '' : url);
@@ -1690,8 +1703,12 @@ const String sourceContextJsPrelude = r'''
     global.java.downloadFile = function (a, b) {
       if (b != null) {
         // 已废弃的 downloadFile(hexContent, url)：内容即完整 hex 字节。
+        // legado 只在 URL 选项声明了 type 时才落文件，缺 type 返回空串
+        //（不再用 URL 后缀或 `bin` 造一个假路径——调用方会拿它去解压/读取）。
         var url = String(b == null ? '' : b);
-        var path = 'shuyuan_cache/' + syMd5Hex16(url) + '.' + syUrlSuffix(url);
+        var type = syTypeOption(url);
+        if (!type) return '';
+        var path = 'shuyuan_cache/' + syMd5Hex16(url) + '.' + type;
         global.__fsBytes[path] = global.__syB64FromBytes(
             global.__syHexToBytes(String(a == null ? '' : a))
                 .map(function (x) { return x & 0xff; }));
@@ -3692,23 +3709,32 @@ const String javaExtensionsJsPrelude = r'''
     if (numGlyphs <= 0) return null;
     var locFormat = ttfI16(bytes, head.offset + 50);
 
-    // cmap：优先 format 12（含增补平面），否则 format 4（BMP）
+    // cmap：优先 format 12（含增补平面）→ 4（BMP）→ 6（修剪映射）→ 0
+    //（Apple 字节表）。legado `QueryTTF.readCmapTable` 四档全支持，只认
+    // 4/12 会漏掉老字体（format 6 常见于子集化反爬字体）。
     var map = {};
     var count = 0;
     var nSub = ttfU16(bytes, cmap.offset + 2);
     var best = -1, bestFmt = 0;
+    function fmtRank(f) {
+      if (f === 12) return 4;
+      if (f === 4) return 3;
+      if (f === 6) return 2;
+      if (f === 0) return 1;
+      return 0;
+    }
     for (var s = 0; s < nSub; s++) {
       var rec = cmap.offset + 4 + s * 8;
       if (rec + 8 > bytes.length) break;
       var sub = cmap.offset + ttfU32(bytes, rec + 4);
       if (sub + 2 > bytes.length) continue;
       var fmt = ttfU16(bytes, sub);
-      if (fmt === 12 && bestFmt < 12) { best = sub; bestFmt = 12; }
-      else if (fmt === 4 && bestFmt < 4) { best = sub; bestFmt = 4; }
+      var rank = fmtRank(fmt);
+      if (rank > 0 && rank > bestFmt) { best = sub; bestFmt = rank; }
     }
     if (best < 0) return null;
 
-    if (bestFmt === 12) {
+    if (bestFmt === 4) {
       var nGroups = ttfU32(bytes, best + 12);
       for (var g = 0; g < nGroups && count < 0x20000; g++) {
         var go = best + 16 + g * 12;
@@ -3722,7 +3748,7 @@ const String javaExtensionsJsPrelude = r'''
           count++;
         }
       }
-    } else {
+    } else if (bestFmt === 3) {
       var segX2 = ttfU16(bytes, best + 6);
       var segs = segX2 >> 1;
       var endO = best + 14;
@@ -3752,6 +3778,30 @@ const String javaExtensionsJsPrelude = r'''
           }
         }
       }
+    } else if (bestFmt === 2) {
+      // format 6：firstCode + entryCount + glyphIdArray（修剪映射）。
+      var firstCode = ttfU16(bytes, best + 6);
+      var entryCount = ttfU16(bytes, best + 8);
+      for (var e6 = 0; e6 < entryCount && count < 0x20000; e6++) {
+        var go6 = best + 10 + e6 * 2;
+        if (go6 + 2 > bytes.length) break;
+        var gid6 = ttfU16(bytes, go6);
+        if (!gid6) continue;
+        map[firstCode + e6] = gid6;
+        count++;
+      }
+    } else {
+      // format 0：256 项字节映射（Apple 旧格式）。
+      var len0 = ttfU16(bytes, best + 2);
+      var n0 = len0 - 6;
+      for (var c0 = 0; c0 < n0 && count < 0x20000; c0++) {
+        var off0 = best + 6 + c0;
+        if (off0 >= bytes.length) break;
+        var gid0 = bytes[off0];
+        if (!gid0) continue;
+        map[c0] = gid0;
+        count++;
+      }
     }
     if (count === 0) return null;
 
@@ -3779,8 +3829,22 @@ const String javaExtensionsJsPrelude = r'''
       getGlyphId: function (cp) { return map[cp] || 0; },
       getGlyfByUnicode: function (cp) { return glyfOf(map[cp]); },
       hashOf: function (g) { return ttfHash(g); },
+      // legado `QueryTTF.isBlankUnicode`：空白码点表（字体反爬替换时跳过，
+      // 否则空格会被当成缺失字形删掉或替换成乱码）。
+      isBlankUnicode: function (cp) {
+        switch (cp) {
+          case 0x0009: case 0x0020: case 0x00a0: case 0x2002:
+          case 0x2003: case 0x2007: case 0x200a: case 0x200b:
+          case 0x200c: case 0x200d: case 0x202f: case 0x205f:
+            return true;
+          default:
+            return false;
+        }
+      },
       getUnicodeByGlyf: function (g) {
-        if (!g || !g.length) return -1;
+        // legado `getUnicodeByGlyf` 缺失返回 0（不是 -1）：调用方用 `!= 0`
+        // 判定命中，-1 会被误当成有效码点。
+        if (!g || !g.length) return 0;
         if (!reverse) {
           reverse = {};
           for (var code in map) {
@@ -3792,7 +3856,7 @@ const String javaExtensionsJsPrelude = r'''
           }
         }
         var h2 = ttfHash(g);
-        return reverse[h2] === undefined ? -1 : reverse[h2];
+        return reverse[h2] === undefined ? 0 : reverse[h2];
       },
     };
   }
@@ -3819,8 +3883,14 @@ const String javaExtensionsJsPrelude = r'''
         }
       }
       var g = errFont.getGlyfByUnicode(cp);
-      var u = (g && g.length) ? okFont.getUnicodeByGlyf(g) : -1;
-      if (u >= 0) {
+      // legado `replaceFont`：正常空白字符原样保留（不参与替换/过滤）。
+      if (errFont.isBlankUnicode && errFont.isBlankUnicode(cp)) {
+        out += s.substring(i, i + step);
+        i += step;
+        continue;
+      }
+      var u = (g && g.length) ? okFont.getUnicodeByGlyf(g) : 0;
+      if (u !== 0) {
         out += ttfFromCodePoint(u);
       } else if (!filter) {
         out += ttfFromCodePoint(cp);
@@ -6634,6 +6704,12 @@ const String javaExtensionsJsPrelude = r'''
     var opts = {};
     if (hasHeaders) opts.headers = headers;
     if (method !== 'GET') opts.method = method;
+    // 任意方法标记：AnalyzeUrl 的 URL 选项只认 GET/POST/HEAD（其余按 legado
+    // 降为 GET），okhttp3 垫片的 PUT/DELETE/PATCH/OPTIONS 靠这个内部标记
+    // 保留真实方法。
+    if (method !== 'GET' && method !== 'POST' && method !== 'HEAD') {
+      opts._syArbitraryMethod = true;
+    }
     if (bodyB64 != null) opts._syBodyB64 = bodyB64;
     else if (body != null) opts.body = body;
     var merged = jMergeUrlOpts(url, opts);

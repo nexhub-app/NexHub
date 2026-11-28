@@ -6,6 +6,8 @@
 /// 直接基于 XiaoshuoHttp/AnalyzeUrl + 静态分析方法实现，便于在新项目架构下复用。
 library;
 
+import 'dart:convert';
+
 import 'package:meta/meta.dart';
 
 import '../../../core/download/download_settings.dart';
@@ -151,7 +153,17 @@ class WebBook {
       // 对照 legado `BookSourceExtensions`：发现分类脚本异常生成
       // `ERROR:<message>` 条目（不可浏览，UI 显示具体原因）。旧实现只回调
       // 错误并返回空列表，用户看到的是「分类一片空白」。
-      return <ExploreKind>[ExploreKind(title: 'ERROR:$scriptError')];
+      // 诊断信息带上源地址：同一本书的多个源都报错时，只给 message 无法
+      // 定位是哪个源的脚本炸了（legado 直接塞 stackTraceToString()）。
+      return <ExploreKind>[
+        ExploreKind(title: 'ERROR:$scriptError @${source.bookSourceUrl}'),
+      ];
+    }
+    if (scriptError != null) {
+      // 部分分类成功时错误项会被 UI 省略：至少留一条日志，避免脚本异常
+      // 完全无声（分类数量比源声明少时无迹可查）。
+      AppLog.instance.w(
+          '[书源发现] 分类脚本异常（部分成功）：$scriptError @${source.bookSourceUrl}');
     }
     return kinds;
   }
@@ -325,7 +337,10 @@ class WebBook {
       baseUrl: resolvedUrl,
       body: body,
       isSearch: false,
-      ruleData: analyzeUrl.urlVariables,
+      // legado：`ruleData is Book -> RuleData()`——列表解析换成空规则数据，
+      // Book 的 variableMap（以及 URL 阶段写进 Book 的变量）不泄漏进
+      // `{{$.field}}`/`@get` 列表模板。旧实现把 urlVariables 整份传下去。
+      ruleData: const <String, String>{},
       detailBookUrl: _detailBookUrl(analyzeUrl),
     );
     return (resolvedUrl, searchBooks.map(_fromSearchBook).toList());
@@ -429,12 +444,20 @@ class WebBook {
   /// "首屏快显前若干章 + 底部加载中 + 后台续抓"的体验。每个批次的章节
   /// [XiaoshuoBookChapter.index] 已被重编号为**全局连续序号**（0 起），便于
   /// 上层按 id 去重合并。
+  /// 上一次 [getChapterList] 是否因安全上限被截断（部分结果）。
+  ///
+  /// legado 只靠 visited 终止、没有页数上限；NexHub 保留 2000 页上限作
+  /// 兜底，但调用方必须能区分「完整目录」与「截断目录」——只在日志里写
+  /// 一行会让超长目录被当成读完了。
+  bool lastTocTruncated = false;
+
   Future<List<XiaoshuoBookChapter>> getChapterList({
     required XiaoshuoBookSource source,
     required XiaoshuoBook book,
     void Function(List<XiaoshuoBookChapter>)? onBatch,
     bool runPerJs = false,
   }) async {
+    lastTocTruncated = false;
     // 变量贯通：注入搜索/发现阶段暂存的本书变量（书可能来自详情缓存或
     // 上层裸建，统一按 bookUrl 兜底补齐，供 @get/java.get 求值）。
     final stagedVars = ShuyuanSourceContext.current?.bookItemVars[book.bookUrl];
@@ -671,6 +694,7 @@ class WebBook {
         nextUrl = pageNextUrls.isNotEmpty ? pageNextUrls.first : '';
       }
       if (tocPageLimitHit) {
+        lastTocTruncated = true;
         AppLog.instance.w('[书源目录] 分页达到安全上限 $maxTocPages 页，已停止：'
             '${source.bookSourceName} / ${source.bookSourceUrl}');
       }
@@ -1027,6 +1051,17 @@ class WebBook {
     for (final block in blocks) {
       if (block is NovelTextBlock) {
         add(block.text);
+      } else if (block is NovelImageBlock) {
+        // 图片块按 legado 的 `<img src="url[,{...}]">` 形态还原：纯文本投影
+        // 直接丢掉插图，会让只读 content 的消费方（导出/脚本回读）拿不到图。
+        final opt = <String, String>{};
+        final click = block.clickScript?.trim();
+        if (click != null && click.isNotEmpty) opt['click'] = click;
+        if (block.inline) opt['style'] = 'text';
+        final src = block.url.replaceAll('"', '%22');
+        add(opt.isEmpty
+            ? '<img src="$src">'
+            : '<img src="$src,${jsonEncode(opt)}">');
       } else if (block is NovelMediaBlock) {
         add(block.url);
       }

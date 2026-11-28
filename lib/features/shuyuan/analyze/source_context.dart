@@ -307,13 +307,33 @@ class ShuyuanSourceContext {
   /// 相对链接解析、bookUrlPattern 匹配都依赖它）在重放中保持稳定。
   final Map<String, String> pageCacheFinalUrl = <String, String>{};
 
+  /// 缓存响应的状态码/原因短语/响应头/原始字节。
+  ///
+  /// 命中缓存时只恢复正文会让 `lastStatusCode`/`lastResponseHeaders`/
+  /// `lastResponseBytes` 沿用上一次请求的残留值——loginCheck 的
+  /// `result.code()`、字节消费者（图片解密、`java.bytesToStr`）会读到别人的
+  /// 响应。legado 的重放是「重跑」，这里按整份快照恢复。
+  final Map<String, int> pageCacheStatus = <String, int>{};
+  final Map<String, String> pageCacheMessage = <String, String>{};
+  final Map<String, Map<String, List<String>>> pageCacheHeaders =
+      <String, Map<String, List<String>>>{};
+  final Map<String, Uint8List> pageCacheBytes = <String, Uint8List>{};
+
   /// 缓存容量按字符数封顶（UTF-16 下约 8MB），超限按插入序淘汰最旧，
   /// 避免长目录（200 页 × 每页几十 KB）把内存顶穿。
   static const int _pageCacheMaxChars = 4 * 1024 * 1024;
   int _pageCacheChars = 0;
 
   /// 写入页面缓存（单页过大不缓存；超容量淘汰最旧）。
-  void pageCachePut(String key, String body, {String? finalUrl}) {
+  void pageCachePut(
+    String key,
+    String body, {
+    String? finalUrl,
+    int? statusCode,
+    String? statusMessage,
+    Map<String, List<String>>? headers,
+    Uint8List? bytes,
+  }) {
     if (body.length > _pageCacheMaxChars) return;
     final prev = pageCache.remove(key);
     if (prev != null) _pageCacheChars -= prev.length;
@@ -324,11 +344,30 @@ class ShuyuanSourceContext {
     } else {
       pageCacheFinalUrl.remove(key);
     }
+    if (statusCode != null) {
+      pageCacheStatus[key] = statusCode;
+    } else {
+      pageCacheStatus.remove(key);
+    }
+    if (statusMessage != null && statusMessage.isNotEmpty) {
+      pageCacheMessage[key] = statusMessage;
+    } else {
+      pageCacheMessage.remove(key);
+    }
+    if (headers != null && headers.isNotEmpty) {
+      pageCacheHeaders[key] = headers;
+    } else {
+      pageCacheHeaders.remove(key);
+    }
+    if (bytes != null) {
+      pageCacheBytes[key] = bytes;
+    } else {
+      pageCacheBytes.remove(key);
+    }
     while (_pageCacheChars > _pageCacheMaxChars && pageCache.isNotEmpty) {
       final oldest = pageCache.keys.first;
       _pageCacheChars -= pageCache[oldest]!.length;
-      pageCache.remove(oldest);
-      pageCacheFinalUrl.remove(oldest);
+      _dropPageCacheEntry(oldest);
     }
   }
 
@@ -337,13 +376,26 @@ class ShuyuanSourceContext {
   void pageCacheRemove(String key) {
     final prev = pageCache.remove(key);
     if (prev != null) _pageCacheChars -= prev.length;
+    _dropPageCacheEntry(key);
+  }
+
+  /// 清掉一个键在各快照表里的全部副本身份。
+  void _dropPageCacheEntry(String key) {
     pageCacheFinalUrl.remove(key);
+    pageCacheStatus.remove(key);
+    pageCacheMessage.remove(key);
+    pageCacheHeaders.remove(key);
+    pageCacheBytes.remove(key);
   }
 
   /// 阶段开始：清空重放相关的全部瞬态缓存（页面 / ajax / webview / 待抓取队列）。
   void clearStageCaches() {
     pageCache.clear();
     pageCacheFinalUrl.clear();
+    pageCacheStatus.clear();
+    pageCacheMessage.clear();
+    pageCacheHeaders.clear();
+    pageCacheBytes.clear();
     _pageCacheChars = 0;
     ajaxCache.clear();
     ajaxPending.clear();
@@ -418,6 +470,9 @@ class ShuyuanSourceContext {
       final resultJson = args.length > 4 ? args[4] : '';
       final sourceRegex = args.length > 5 ? args[5] : '';
       final overrideUrlRegex = args.length > 6 ? args[6] : '';
+      // 第 8 位：`@webjs:` 规则片（legado `BackstageWebView(isRule=true)`），
+      // 需要注入 cache/source/java 原生别名。
+      final ruleMode = args.length > 7 && args[7] == '1';
       final headers = <String, String>{};
       final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
       if (host.isNotEmpty) {
@@ -446,11 +501,17 @@ class ShuyuanSourceContext {
           headers: headers,
           sourceRegex: sourceRegex.isEmpty ? null : sourceRegex,
           overrideUrlRegex: overrideUrlRegex.isEmpty ? null : overrideUrlRegex,
+          rulePrelude: ruleMode ? ctx.buildRuleWebJsPrelude() : null,
         ).timeout(const Duration(seconds: 45));
         ctx.webviewCache[key] = result?.html ?? '';
-        if (result != null && ctx.cookieJarEnabled) {
-          for (final e in result.cookieHeaders.entries) {
-            ctx.syncCookies(e.key, e.value);
+        if (result != null) {
+          // 页面上下文里对 source/cache 的写先缓存在 window 上，取回后
+          // 回写上下文并标脏（脚本语义与 Rhino 侧一致）。
+          ctx.applyRuleWebJsWrites(result.ruleWrites);
+          if (ctx.cookieJarEnabled) {
+            for (final e in result.cookieHeaders.entries) {
+              ctx.syncCookies(e.key, e.value);
+            }
           }
         }
       } catch (_) {
@@ -470,6 +531,168 @@ class ShuyuanSourceContext {
 
   /// 排空时标记：源变量有写（需持久化）。
   bool sourceVarsDirty = false;
+
+  /// `@webjs` 规则模式（legado `BackstageWebView(isRule=true)`）的页面预置。
+  ///
+  /// 基准会在执行规则 JS 前拼上
+  /// `var cache=...,source=...,java=...` 三个原生别名。NexHub 的规则求值在
+  /// 页面上下文里，没有 Java 反射桥，这里给出**同步、可写**的等价子集：
+  /// - `source.getKey/getName/getVariable/putVariable/getLoginInfo`
+  /// - `cache.get/put/remove/delete`
+  /// - `java`：纯字符串工具（base64/hex/bytes/encodeURI/log/toast）
+  ///
+  /// 写入先进 `window.__syRuleWrites`，抓取结束后由
+  /// [applyRuleWebJsWrites] 回写上下文；需要宿主回取的
+  /// `java.ajax/getString/getElement` 在页面上下文无法同步返回，保持未定义。
+  String buildRuleWebJsPrelude() {
+    // 快照限额：cache 可能装着整章正文，全量注入会拖慢页面初始化。
+    final snapshot = <String, String>{};
+    var budget = 256 * 1024;
+    for (final e in cache.entries) {
+      if (snapshot.length >= 200 || budget <= 0) break;
+      if (_cacheExpired(e.key)) continue;
+      snapshot[e.key] = e.value;
+      budget -= e.value.length;
+    }
+    final payload = jsonEncode(<String, dynamic>{
+      'key': bookSourceUrl.isNotEmpty ? bookSourceUrl : sourceId,
+      'name': sourceMeta['bookSourceName'] ?? '',
+      'variable': sourceVars['__variable'] ?? '',
+      'vars': sourceVars,
+      'login': loginInfo,
+      'cache': snapshot,
+    });
+    return '''
+(function () {
+  var S = $payload;
+  var W = window.__syRuleWrites = { vars: {}, cache: {}, cacheDel: [] };
+  function str(v) { return v === null || v === undefined ? '' : String(v); }
+  function varMap() {
+    var m = {};
+    for (var k in S.vars) m[k] = S.vars[k];
+    for (var k2 in W.vars) m[k2] = W.vars[k2];
+    return m;
+  }
+  var source = {
+    getKey: function () { return S.key; },
+    getName: function () { return S.name; },
+    getVariable: function (k) {
+      if (arguments.length === 0) {
+        return W.vars['__variable'] !== undefined ? W.vars['__variable'] : S.variable;
+      }
+      var m = varMap();
+      return m[str(k)] !== undefined ? m[str(k)] : '';
+    },
+    setVariable: function (v) { W.vars['__variable'] = str(v); },
+    putVariable: function (k, v) {
+      if (arguments.length < 2) { W.vars['__variable'] = str(k); }
+      else { W.vars[str(k)] = str(v); }
+    },
+    getLoginInfo: function (k) {
+      var m = S.login || {};
+      return m[str(k)] !== undefined ? m[str(k)] : '';
+    }
+  };
+  var cache = {
+    get: function (k) {
+      var key = str(k);
+      if (W.cache[key] !== undefined) return W.cache[key];
+      return S.cache[key] !== undefined ? S.cache[key] : '';
+    },
+    put: function (k, v) { W.cache[str(k)] = str(v); },
+    remove: function (k) { W.cacheDel.push(str(k)); },
+    delete: function (k) { W.cacheDel.push(str(k)); }
+  };
+  var java = {
+    log: function (v) { if (window.console && console.log) console.log(str(v)); },
+    toast: function () {},
+    base64Encode: function (v) {
+      var b = java.strToBytes(str(v)), s = '';
+      for (var i = 0; i < b.length; i += 3) {
+        var n = (b[i] & 255) << 16 | ((b[i + 1] || 0) & 255) << 8 | ((b[i + 2] || 0) & 255);
+        s += 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(n >> 18) & 63]
+          + 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(n >> 12) & 63]
+          + (i + 1 < b.length ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[(n >> 6) & 63] : '=')
+          + (i + 2 < b.length ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'[n & 63] : '=');
+      }
+      return s;
+    },
+    base64Decode: function (v) {
+      var s = str(v).replace(/[^A-Za-z0-9+/=]/g, ''), out = [], buf = 0, bits = 0;
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charAt(i);
+        if (c === '=') break;
+        var idx = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'.indexOf(c);
+        if (idx < 0) continue;
+        buf = (buf << 6) | idx; bits += 6;
+        if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 255); }
+      }
+      return java.bytesToStr(out);
+    },
+    strToBytes: function (v) {
+      var s = unescape(encodeURIComponent(str(v))), out = [];
+      for (var i = 0; i < s.length; i++) {
+        var b = s.charCodeAt(i) & 255;
+        out.push(b > 127 ? b - 256 : b);
+      }
+      return out;
+    },
+    bytesToStr: function (arr) {
+      var s = '';
+      for (var i = 0; i < arr.length; i++) s += '%' + ('0' + ((arr[i] & 255).toString(16))).slice(-2);
+      try { return decodeURIComponent(s); } catch (e) { return unescape(s); }
+    },
+    hexEncodeToString: function (arr) {
+      var s = '';
+      for (var i = 0; i < arr.length; i++) s += ('0' + ((arr[i] & 255).toString(16))).slice(-2);
+      return s;
+    },
+    hexDecodeToString: function (h) {
+      var t = str(h), out = [];
+      for (var i = 0; i + 1 < t.length; i += 2) out.push(parseInt(t.substring(i, i + 2), 16));
+      return java.bytesToStr(out);
+    },
+    encodeURI: function (v) { return encodeURIComponent(str(v)); }
+  };
+  try { window.source = source; window.cache = cache; window.java = java; } catch (e) {}
+})();
+''';
+  }
+
+  /// 回写 `@webjs` 规则模式在页面上下文里写下的变量与缓存。
+  void applyRuleWebJsWrites(Map<String, dynamic>? writes) {
+    if (writes == null || writes.isEmpty) return;
+    final vars = writes['vars'];
+    if (vars is Map) {
+      vars.forEach((k, v) {
+        final key = k.toString();
+        final value = v?.toString() ?? '';
+        if (key == '__variable') {
+          sourceVars['__variable'] = value;
+        } else {
+          sourceVars[key] = value;
+        }
+        sourceVarsDirty = true;
+      });
+    }
+    final puts = writes['cache'];
+    if (puts is Map) {
+      puts.forEach((k, v) {
+        cache[k.toString()] = v?.toString() ?? '';
+        cacheDirty = true;
+      });
+    }
+    final dels = writes['cacheDel'];
+    if (dels is List) {
+      for (final k in dels) {
+        final key = k?.toString() ?? '';
+        if (key.isEmpty) continue;
+        cache.remove(key);
+        cacheDeadlines.remove(key);
+        cacheDirty = true;
+      }
+    }
+  }
 
   // ── 作用域：Zone 传递（异步安全 / 并发隔离） ──
   //
@@ -1066,11 +1289,16 @@ class ShuyuanSourceContext {
   /// `putLoginHeader`）同样是脚本写入、需要跨重启保留的状态。
   Future<void> persistIfNeeded() async {
     if (sourceVarsDirty) {
+      // 先清标记再写：写失败时恢复标记，下一次排空重试——旧实现先清后吞
+      // 异常，失败后 dirty 为 false，内存里的新值会被旧快照永久覆盖。
       sourceVarsDirty = false;
+      final payload = Map<String, String>.from(sourceVars);
       try {
-        await ShuyuanVariableStore.save(
-            sourceId, Map<String, String>.from(sourceVars));
-      } catch (_) {}
+        await ShuyuanVariableStore.save(sourceId, payload);
+      } catch (e) {
+        sourceVarsDirty = true;
+        AppLog.instance.w('[书源状态] 源变量持久化失败（下轮重试）：$e');
+      }
     }
     if (loginDirty) {
       loginDirty = false;
@@ -1089,7 +1317,10 @@ class ShuyuanSourceContext {
           };
         }
         await prefs.setString(_loginStoreKey, jsonEncode(_loginCache));
-      } catch (_) {}
+      } catch (e) {
+        loginDirty = true;
+        AppLog.instance.w('[书源状态] 登录信息持久化失败（下轮重试）：$e');
+      }
     }
     if (!cookiesDirty && !cacheDirty) return;
     if (cookiesDirty) {
@@ -1102,7 +1333,10 @@ class ShuyuanSourceContext {
             e.key: {'value': e.value['value'] ?? '', 'host': e.value['host'] ?? ''}
         };
         await prefs.setString(_cookieStoreKey, jsonEncode(_cookieCache));
-      } catch (_) {}
+      } catch (e) {
+        cookiesDirty = true;
+        AppLog.instance.w('[书源状态] Cookie 持久化失败（下轮重试）：$e');
+      }
     }
     if (!cacheDirty) return;
     cacheDirty = false;
@@ -1121,7 +1355,10 @@ class ShuyuanSourceContext {
           e.key: <String, dynamic>{'v': '', 'd': 0, 'b': e.value},
       };
       await prefs.setString(_cacheStoreKey, jsonEncode(_cacheStore));
-    } catch (_) {}
+    } catch (e) {
+      cacheDirty = true;
+      AppLog.instance.w('[书源状态] 脚本缓存持久化失败（下轮重试）：$e');
+    }
   }
 
   /// 删除源：清除其持久化的 cookie 覆盖层与源变量（源已不存在，
@@ -1271,6 +1508,22 @@ class ShuyuanSourceContext {
     seedLogin(ctx, _loginCache?[ctx.sourceId]);
   }
 
+  /// 消费脚本累积的 `Thread.sleep`：按本轮最大值等待一次后清空。
+  ///
+  /// 逐键延迟只在脚本「sleep 后立刻发一条请求」时记录了一条，基准里它是
+  /// 阻塞整个脚本线程——本轮所有请求（含 `ajaxAll` 的其余项）都要等。
+  static Future<void> _drainScriptSleep(ShuyuanSourceContext ctx) async {
+    if (ctx.ajaxDelays.isEmpty) return;
+    var max = 0;
+    for (final v in ctx.ajaxDelays.values) {
+      if (v > max) max = v;
+    }
+    ctx.ajaxDelays.clear();
+    if (max > 0) {
+      await Future<void>.delayed(Duration(milliseconds: max));
+    }
+  }
+
   /// settle：抓取 ajaxPending 中未满足的请求写入 ajaxCache（登录脚本等
   /// 非阶段流程复用；resolver 阶段循环委托本方法）。
   /// POST 记录键为 `url||POST||body` 组合（shim 约定），拆分后组装
@@ -1286,6 +1539,11 @@ class ShuyuanSourceContext {
     XiaoshuoBookSource source, {
     DateTime? deadline,
   }) async {
+    // `Thread.sleep` 在基准是**阻塞脚本线程**：同一轮里后续所有请求都被
+    // 推后，而不是只拖慢「下一条」。沙箱把等待挪到宿主后按整批处理：
+    // 先取本轮最大的 sleep 等一次，再并发/串行发请求。
+    // 没有任何网络待办时也照等——脚本 sleep 后的副作用时序不变。
+    await _drainScriptSleep(ctx);
     var fetched = 0;
     // bodyAsBytes 与 java.ajax 可能记录同一 URL：按并集各抓一次，
     // 依各自的待办标志分别填充文本/二进制缓存。
@@ -1325,12 +1583,6 @@ class ShuyuanSourceContext {
         return;
       }
       var url = _stripAjaxDupSuffix(key);
-      // 脚本 `Thread.sleep(ms)`：在真正发这条请求前等待（legado 阻塞脚本
-      // 线程，沙箱把等待挪到宿主 settle，时序等价）。
-      final scriptDelay = ctx.ajaxDelays.remove(key);
-      if (scriptDelay != null && scriptDelay > 0) {
-        await Future<void>.delayed(Duration(milliseconds: scriptDelay));
-      }
       final isDup = url != key;
       String? postBody;
       const marker = '||POST||';

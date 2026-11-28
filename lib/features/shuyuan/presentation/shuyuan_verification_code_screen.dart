@@ -123,6 +123,9 @@ class _ShuyuanVerificationCodeScreenState
   }
 
   void _submit() {
-    Navigator.of(context).pop<String>(_controller.text.trim());
+    // 原样回传用户输入（legado `VerificationCodeDialog` 的 OK 直接
+    // `setResult(editText.text.toString())`）：首尾空格可能是验证码的一部分，
+    // 空值/取消由宿主按「验证失败」处理，不在这里静默改写。
+    Navigator.of(context).pop<String>(_controller.text);
   }
 }

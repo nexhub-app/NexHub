@@ -20414,6 +20414,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enter the code shown in the image'**
   String get verificationCodeHint;
+
+  /// No description provided for @bookSourceLoginHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Login headers'**
+  String get bookSourceLoginHeader;
+
+  /// No description provided for @bookSourceLoginHeaderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no login headers'**
+  String get bookSourceLoginHeaderEmpty;
+
+  /// No description provided for @bookSourceLoginHeaderCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Login headers cleared'**
+  String get bookSourceLoginHeaderCleared;
 }
 
 class _AppLocalizationsDelegate
