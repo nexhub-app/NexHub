@@ -1118,7 +1118,15 @@ const String sourceContextJsPrelude = r'''
       // settle 时按该键的超时发起真实请求（缺省用宿主默认）。
       var to = (timeoutMs === undefined || timeoutMs === null)
         ? '' : String(timeoutMs);
-      syOp('ajax', key, to, flags ? String(flags) : 's');
+      // `Thread.sleep` 累积的时长随下一条请求透传（flags 尾缀 `+w<ms>`），
+      // 由宿主 settle 在真正发请求前等待——脚本内不能阻塞 isolate。
+      var flagsOut = flags ? String(flags) : 's';
+      var sleepMs = global.__sySleepMs || 0;
+      if (sleepMs > 0) {
+        global.__sySleepMs = 0;
+        flagsOut += '+w' + sleepMs;
+      }
+      syOp('ajax', key, to, flagsOut);
       global.__ajaxN = (global.__ajaxN || 0) + 1;
       return '__AJAX_' + global.__ajaxN + '__';
     };
@@ -5065,6 +5073,27 @@ const String javaExtensionsJsPrelude = r'''
   }
   function jsBytes(v) { return juBytes(v).map(signedByte); }
 
+  /// Java `String.getBytes(charset)`：UTF-8 走完整编码；单字节字符集
+  /// （US-ASCII / ISO-8859-1 / windows-1252）按 Java 规则把不可映射字符
+  /// 编码成 `'?'`；其余字符集沙箱没有编码器，保持 UTF-8 口径（与
+  /// StrResponse.charset 的降级一致）。
+  function jBytesWithCharset(v, charset) {
+    var s = String(v == null ? '' : v);
+    var cs = String(charset == null ? '' : charset).trim().toLowerCase()
+        .replace(/[\-_]/g, '');
+    if (cs === '' || cs === 'utf8') return jsBytes(s);
+    if (cs === 'usascii' || cs === 'ascii' || cs === 'iso88591' ||
+        cs === 'latin1' || cs === 'cp1252' || cs === 'windows1252') {
+      var out = [];
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        out.push(signedByte(c <= 0xff ? c : 0x3f));
+      }
+      return out;
+    }
+    return jsBytes(s);
+  }
+
   function jmark(cls, name) {
     try {
       Object.defineProperty(cls, '__javaClass', { value: true });
@@ -5121,7 +5150,7 @@ const String javaExtensionsJsPrelude = r'''
   JavaString.prototype.toString = function () { return this.__jstr; };
   JavaString.prototype.valueOf = function () { return this.__jstr; };
   JavaString.prototype.getBytes = function (charset) {
-    return jsBytes(this.__jstr);
+    return jBytesWithCharset(this.__jstr, charset);
   };
   JavaString.prototype.length = function () { return this.__jstr.length; };
   JavaString.prototype.equals = function (o) {
@@ -5138,7 +5167,19 @@ const String javaExtensionsJsPrelude = r'''
     return this.__jstr.indexOf(String(o == null ? '' : o));
   };
   JavaString.prototype.substring = function (a, b) {
-    return b == null ? this.__jstr.substring(a) : this.__jstr.substring(a, b);
+    // Java `String.substring(begin[, end])`：负索引、end>length、begin>end
+    // 都抛 StringIndexOutOfBoundsException。JS 的 substring 会自动交换参数
+    // 并把越界值夹到边界，会让错误规则静默拿到别的子串。
+    var s = this.__jstr;
+    var len = s.length;
+    var begin = Number(a);
+    var end = (b == null || b === undefined) ? len : Number(b);
+    if (!isFinite(begin) || !isFinite(end) ||
+        begin < 0 || end > len || begin > end) {
+      throw new Error('java.lang.StringIndexOutOfBoundsException: '
+          + 'begin ' + begin + ', end ' + end + ', length ' + len);
+    }
+    return s.substring(begin, end);
   };
   JavaString.prototype.trim = function () { return this.__jstr.trim(); };
   JavaString.prototype.toLowerCase = function () {
@@ -5155,7 +5196,9 @@ const String javaExtensionsJsPrelude = r'''
   try {
     if (!String.prototype.getBytes) {
       Object.defineProperty(String.prototype, 'getBytes', {
-        value: function (charset) { return jsBytes(String(this)); },
+        value: function (charset) {
+          return jBytesWithCharset(String(this), charset);
+        },
         enumerable: false,
         configurable: true,
         writable: true,
@@ -5164,9 +5207,40 @@ const String javaExtensionsJsPrelude = r'''
   } catch (e) {}
 
   // ── java.util.Base64（Java 8）与 android.util.Base64 ──
-  function jB64Decoder(urlSafe) {
+  // java.util.Base64 的 Basic/URL 解码器是**严格**的：字母表外字符、非法
+  // 填充、`长度 % 4 == 1` 都抛 IllegalArgumentException；只有 MIME 解码器
+  // 才忽略非字母表字符。android.util.Base64 与 Hutool 仍是宽容口径。
+  function jB64StrictBytes(raw, urlSafe) {
+    var s = String(raw == null ? '' : raw);
+    if (urlSafe) s = s.replace(/-/g, '+').replace(/_/g, '/');
+    var body = s;
+    var pad = 0;
+    while (body.length > 0 && body.charAt(body.length - 1) === '=') {
+      pad++;
+      body = body.substring(0, body.length - 1);
+    }
+    if (pad > 2 || body.indexOf('=') >= 0 ||
+        (pad > 0 && (body.length + pad) % 4 !== 0)) {
+      throw new Error('java.lang.IllegalArgumentException: '
+          + 'Input byte array has incorrect ending byte');
+    }
+    for (var i = 0; i < body.length; i++) {
+      var ch = body.charAt(i);
+      if (B64REV[ch] === undefined) {
+        throw new Error('java.lang.IllegalArgumentException: '
+            + 'Illegal base64 character ' + ch.charCodeAt(0).toString(16));
+      }
+    }
+    if (body.length % 4 === 1) {
+      throw new Error('java.lang.IllegalArgumentException: '
+          + 'Input byte array has wrong 4-byte ending unit');
+    }
+    return bytesFromB64(body);
+  }
+  function jB64Decoder(urlSafe, strict) {
     return {
       decode: function (s) {
+        if (strict) return jB64StrictBytes(s, urlSafe);
         var str = String(s == null ? '' : s);
         if (urlSafe) str = str.replace(/-/g, '+').replace(/_/g, '/');
         return bytesFromB64(str);
@@ -5189,11 +5263,11 @@ const String javaExtensionsJsPrelude = r'''
   }
   var JavaBase64 = jmark(function JavaBase64() {},
       'java.util.Base64');
-  JavaBase64.getDecoder = function () { return jB64Decoder(false); };
+  JavaBase64.getDecoder = function () { return jB64Decoder(false, true); };
   JavaBase64.getEncoder = function () { return jB64Encoder(false); };
-  JavaBase64.getUrlDecoder = function () { return jB64Decoder(true); };
+  JavaBase64.getUrlDecoder = function () { return jB64Decoder(true, true); };
   JavaBase64.getUrlEncoder = function () { return jB64Encoder(true); };
-  JavaBase64.getMimeDecoder = function () { return jB64Decoder(false); };
+  JavaBase64.getMimeDecoder = function () { return jB64Decoder(false, false); };
   JavaBase64.getMimeEncoder = function () { return jB64Encoder(false); };
 
   var AndroidBase64 = jmark(function AndroidBase64() {},
@@ -5507,8 +5581,18 @@ const String javaExtensionsJsPrelude = r'''
     exit: function () { return null; },
     gc: function () { return null; },
   }, 'java.lang.System');
+  // `Thread.sleep(ms)` / `java.sleep(ms)`：legado 是阻塞调用，沙箱不能阻塞
+  // isolate，改为把时长累积到全局，由**下一条网络请求**在宿主 settle 时
+  // 真实等待（脚本「先等再取」的限速写法仍然生效）。
+  function sySleepAccumulate(ms) {
+    var v = parseInt(ms, 10);
+    if (!isFinite(v) || v <= 0) return null;
+    global.__sySleepMs = (global.__sySleepMs || 0) + v;
+    return null;
+  }
+  global.__sySleepAccumulate = sySleepAccumulate;
   var JavaThread = jmark({
-    sleep: function (ms) { return null; },
+    sleep: sySleepAccumulate,
     yield: function () { return null; },
     currentThread: function () {
       return { getName: function () { return 'main'; } };
@@ -7959,7 +8043,9 @@ const String javaExtensionsJsPrelude = r'''
     webview: function (html, url, js) { return java.webView(html, url, js); },
     // ajax/ajaxAll/ajaxTestAll 由注入对象预置脚本挂到同一 java 对象上
     // （需要 __ajaxReq 与 __ajaxMetaCache），此处不再提供转发桩。
-    sleep: function (ms) { return null; },
+    sleep: function (ms) {
+      return global.__sySleepAccumulate ? global.__sySleepAccumulate(ms) : null;
+    },
     toURL: function (url, baseUrl) {
       try { return makeJsUrl(url, baseUrl); } catch (e) { return null; }
     },
@@ -8184,6 +8270,11 @@ const String javaExtensionsJsPrelude = r'''
   global.__syInstallChapterHelpers = __syInstallChapterHelpers;
   global.__syChapterAbsUrl = __syChapterAbsUrl;
 
+  // Rhino 里 `java` 是包对象，书源常写 `java.lang.Thread.sleep(...)`；
+  // legado 把 `java` 绑成扩展对象后该写法本不可用，这里挂上常用包别名，
+  // 让 `java.lang.*` 与 `Packages.java.lang.*` 同源（超集兼容，不改变
+  // 既有 `java.md5Encode` 一类方法的解析）。
+  java.lang = P_java_lang;
   global.java = java;
 })(globalThis);
 ''';

@@ -698,7 +698,8 @@ class JsEngine {
   NexJsEvalResult _evalTopLevel(String jsStr) {
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
-          'globalThis.__asymGenSeq = 0;');
+          'globalThis.__asymGenSeq = 0;'
+          'globalThis.__sySleepMs = 0;');
     } catch (_) {}
     return runtime.evaluate('eval(${jsonEncode(jsStr)})');
   }

@@ -199,6 +199,10 @@ class ShuyuanSourceContext {
   /// 未指定（ajax/connect 的 null）时用宿主默认。
   final Map<String, int> ajaxTimeouts = <String, int>{};
 
+  /// 脚本 `Thread.sleep(ms)` 累积的等待：请求键 → ms。settle 在真正发起该
+  /// 请求前等待这段时长（legado 是阻塞脚本线程，沙箱不能阻塞 isolate）。
+  final Map<String, int> ajaxDelays = <String, int>{};
+
   /// `java.ajaxAll` 批请求的限流豁免集合：settle 发请求时跳过
   /// concurrentRate 门（legado 逐键透传 getStrResponseAwait(skipRateLimit)）。
   final Set<String> ajaxSkipRateLimit = <String>{};
@@ -344,6 +348,7 @@ class ShuyuanSourceContext {
     ajaxCache.clear();
     ajaxPending.clear();
     ajaxTimeouts.clear();
+    ajaxDelays.clear();
     ajaxSkipRateLimit.clear();
     ajaxBatch.clear();
     ajaxBatchIds.clear();
@@ -638,7 +643,16 @@ class ShuyuanSourceContext {
           // 记 `s`（legado 每次调用阻塞完成后才继续，后一个请求可能依赖
           // 前一个写入的 cookie/token，不能并发）。
           final flags = op['c']?.toString() ?? '';
-          final m = RegExp(r'^([bt])(1?)(.*)$').firstMatch(flags);
+          // 尾缀 `+w<ms>`：脚本 `Thread.sleep` 累积的等待时长，settle 在
+          // 真正发这条请求前等待（沙箱不能阻塞 isolate）。
+          var mainFlags = flags;
+          final sleepMatch = RegExp(r'\+w(\d+)$').firstMatch(flags);
+          if (sleepMatch != null) {
+            mainFlags = flags.substring(0, sleepMatch.start);
+            final sleepMs = int.tryParse(sleepMatch.group(1) ?? '') ?? 0;
+            if (sleepMs > 0) ajaxDelays[a] = sleepMs;
+          }
+          final m = RegExp(r'^([bt])(1?)(.*)$').firstMatch(mainFlags);
           if (m != null) {
             ajaxBatch.add(a);
             ajaxBatchIds[a] = m.group(3) ?? '';
@@ -1311,6 +1325,12 @@ class ShuyuanSourceContext {
         return;
       }
       var url = _stripAjaxDupSuffix(key);
+      // 脚本 `Thread.sleep(ms)`：在真正发这条请求前等待（legado 阻塞脚本
+      // 线程，沙箱把等待挪到宿主 settle，时序等价）。
+      final scriptDelay = ctx.ajaxDelays.remove(key);
+      if (scriptDelay != null && scriptDelay > 0) {
+        await Future<void>.delayed(Duration(milliseconds: scriptDelay));
+      }
       final isDup = url != key;
       String? postBody;
       const marker = '||POST||';

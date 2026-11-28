@@ -346,4 +346,53 @@ Packages.java.util.Base64.getEncoder().encodeToString(
           allOf(contains('||POST||{"a":1}'), contains('"method":"POST"')));
     });
   });
+
+  group('Java String / Base64 严格口径（R42 / R57）', () {
+    test('String.substring 按 Java 越界规则抛错', () {
+      final e = engine();
+      expect(e.eval('new Packages.java.lang.String("abcdef").substring(1,4)'),
+          'bcd');
+      for (final bad in <String>['4,1', '-1,2', '0,99']) {
+        final out = e.eval("var r;"
+            "try { new Packages.java.lang.String('abcdef').substring($bad);"
+            " r = 'NO_THROW'; } catch (err) { r = 'CAUGHT'; } r");
+        expect(out, 'CAUGHT', reason: 'substring($bad) 在 Java 里越界');
+      }
+    });
+
+    test('String.getBytes 支持单字节字符集（不可映射转 ?）', () {
+      final e = engine();
+      expect(e.eval('String("中文").getBytes("UTF-8").length'), '6');
+      expect(e.eval('String("A中").getBytes("ISO-8859-1").join(",")'), '65,63');
+      expect(e.eval('String("A中").getBytes("US-ASCII").join(",")'), '65,63');
+    });
+
+    test('java.util.Base64 解码严格，MIME/android 保持宽容', () {
+      final e = engine();
+      expect(
+          e.eval('Packages.java.util.Base64.getDecoder()'
+              '.decode("5Lit5paH").length'),
+          '6');
+      final strict = e.eval("var r;"
+          "try { Packages.java.util.Base64.getDecoder().decode('5Lit\$5paH');"
+          " r = 'NO_THROW'; } catch (err) { r = 'CAUGHT'; } r");
+      expect(strict, 'CAUGHT');
+      expect(
+          e.eval('Packages.java.util.Base64.getMimeDecoder()'
+              '.decode("5Lit\\n5paH").length'),
+          '6');
+      expect(
+          e.eval('Packages.android.util.Base64.decode("5Lit\$5paH", 0).length'),
+          '6');
+    });
+
+    test('java.lang.Thread.sleep 的等待挂到下一条请求', () {
+      final ctx = ShuyuanSourceContext('java-sleep');
+      ShuyuanSourceContext.run(ctx, () {
+        final e = JsEngine();
+        e.eval("java.lang.Thread.sleep(150); java.ajax('https://x.com/sleep')");
+        expect(ctx.ajaxDelays['https://x.com/sleep'], 150);
+      });
+    });
+  });
 }

@@ -136,4 +136,14 @@ void main() {
       expect(key, contains('"followRedirects":false'));
     });
   });
+
+  test('Thread.sleep 的等待挂到下一条请求（沙箱不阻塞 isolate）', () {
+    final ctx = ShuyuanSourceContext('sleep_ajax');
+    ShuyuanSourceContext.run(ctx, () {
+      final e = JsEngine();
+      e.eval("java.lang.Thread.sleep(120); java.ajax('https://x.com/s')");
+      expect(ctx.ajaxPending, ['https://x.com/s']);
+      expect(ctx.ajaxDelays['https://x.com/s'], 120);
+    });
+  });
 }
