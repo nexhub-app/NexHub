@@ -160,6 +160,14 @@ class ShuyuanWebviewFetcher {
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           userAgent: ua.isEmpty ? (hasHtml ? _defaultUa : null) : ua,
+          // 对齐 legado BackstageWebView.createWebView：DOM storage 必须开启
+          // （登录页/前端路由把令牌放 localStorage），混合内容一律放行。
+          domStorageEnabled: true,
+          databaseEnabled: true,
+          mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+          // 基准默认 blockNetworkImage=true（后台取 HTML 不需要图片）；
+          // 嗅探模式例外——图片 URL 本身就是我们要的正文，不能拦。
+          blockNetworkImage: !sniffing,
           useOnLoadResource: sniffing,
           useShouldOverrideUrlLoading: sniffing,
         ),
