@@ -3047,8 +3047,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sponsorGoStar => 'Star on GitHub';
 
   @override
+  String get sponsorIntroTitle => 'About sponsorship';
+
+  @override
   String get sponsorIntro =>
-      'NexHub is free and open source forever. Sponsoring is entirely voluntary and never gates any feature. Donations go toward servers and development — every bit is appreciated 🧡';
+      'NexHub is free and open source forever, with every feature open to everyone. Sponsoring is entirely voluntary — any amount counts, and nothing is ever gated. Every donation directly supports the developer\'s ongoing work. Thank you 🧡';
 
   @override
   String get sponsorRoleDeveloper => 'Developer';

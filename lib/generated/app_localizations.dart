@@ -5858,10 +5858,16 @@ abstract class AppLocalizations {
   /// **'Star on GitHub'**
   String get sponsorGoStar;
 
+  /// No description provided for @sponsorIntroTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'About sponsorship'**
+  String get sponsorIntroTitle;
+
   /// No description provided for @sponsorIntro.
   ///
   /// In en, this message translates to:
-  /// **'NexHub is free and open source forever. Sponsoring is entirely voluntary and never gates any feature. Donations go toward servers and development — every bit is appreciated 🧡'**
+  /// **'NexHub is free and open source forever, with every feature open to everyone. Sponsoring is entirely voluntary — any amount counts, and nothing is ever gated. Every donation directly supports the developer\'s ongoing work. Thank you 🧡'**
   String get sponsorIntro;
 
   /// No description provided for @sponsorRoleDeveloper.

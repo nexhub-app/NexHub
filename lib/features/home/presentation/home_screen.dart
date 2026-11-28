@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/services/github_star_prompt.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/app_animations.dart';
@@ -64,8 +65,16 @@ class _HomeScreenState extends State<HomeScreen> {
     await Future<void>.delayed(const Duration(seconds: 8));
     await GithubStarPrompt.instance.ensureTracking();
     if (!mounted) return;
-    if (!GithubStarPrompt.instance.shouldPromptNow()) return;
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    // 判定快照进日志：没弹时可在日志页直接看到差在哪一项。
+    AppLog.instance.i('[Star提醒] ${GithubStarPrompt.instance.trace}');
+    if (!GithubStarPrompt.instance.shouldPromptNow()) {
+      AppLog.instance.i('[Star提醒] 未达档位，跳过本次');
+      return;
+    }
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      AppLog.instance.i('[Star提醒] 主页不在栈顶（正处其他页面），跳过');
+      return;
+    }
     GithubStarPrompt.instance.recordPrompted();
     final AppLocalizations l10n = AppLocalizations.of(context);
     showDialog<void>(

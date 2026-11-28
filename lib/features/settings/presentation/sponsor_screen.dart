@@ -1,15 +1,18 @@
 /// Sponsor screen —— 赞助支持独立页。
 ///
-/// 结构：页首赞助说明卡 + [PageView] 作者卡横向滑动（开发者赞赏码 /
-/// 协作者占位空位），底部圆点指示器可点击切换。
-/// 每张作者卡：身份徽标 + 作者名 + 赞赏码 + 可选说明 + 「保存赞赏码」
-/// （经 [ImageSaver] 落相册/下载目录，带 SnackBar 反馈）。
+/// 结构：页首「赞助说明」卡 + [PageView] 作者卡横向滑动（开发者赞赏码 /
+/// 协作者占位空位），底部箭头 + 圆点指示器导航。
+/// 桌面端 PageView 默认不响应鼠标拖动，经 [ScrollConfiguration] 把鼠标
+/// （及触控板/手写笔）纳入 dragDevices 才能左右滑。
+/// 每张作者卡：渐变徽标 + 作者名 + 身份标签 + 赞赏码（衬底相框）+ 可选说明
+/// + 「保存赞赏码」（经 [ImageSaver] 落相册/下载目录，带 SnackBar 反馈）。
 /// 新增作者只需往 `_SponsorAuthor` 列表追加一条（带赞赏码资产即成实页，
 /// 不带则为占位空页）。
 library;
 
 import 'dart:typed_data' show ByteData, Uint8List;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
@@ -99,8 +102,9 @@ class _SponsorScreenState extends State<SponsorScreen> {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    final TextTheme textTheme = Theme.of(context).textTheme;
     final List<_SponsorAuthor> authors = _authors(l10n);
+    // 第 0 页 = 赞助说明，跟随横滑；其后为作者卡。
+    final int pageCount = authors.length + 1;
 
     return Scaffold(
       appBar: AppBar(
@@ -113,68 +117,60 @@ class _SponsorScreenState extends State<SponsorScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // ── 页首赞助说明 ──
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              context.pageInset(AppTokens.spaceLg).left,
-              AppTokens.spaceLg,
-              context.pageInset(AppTokens.spaceLg).right,
-              0,
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(AppTokens.spaceMd),
-              decoration: _cardDecoration(context),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Icon(
-                    Icons.favorite_rounded,
-                    size: 20,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                  const SizedBox(width: AppTokens.spaceMd),
-                  Expanded(
-                    child: Text(
-                      l10n.sponsorIntro,
-                      style: textTheme.bodyMedium,
-                    ),
-                  ),
-                ],
+          // ── 横向滑动区（说明页 + 作者卡；桌面端把鼠标拖动纳入 dragDevices）──
+          Expanded(
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(context).copyWith(
+                dragDevices: <PointerDeviceKind>{
+                  PointerDeviceKind.mouse,
+                  PointerDeviceKind.touch,
+                  PointerDeviceKind.stylus,
+                  PointerDeviceKind.trackpad,
+                  PointerDeviceKind.invertedStylus,
+                },
+              ),
+              child: PageView.builder(
+                controller: _controller,
+                itemCount: pageCount,
+                onPageChanged: (int i) => setState(() => _page = i),
+                itemBuilder: (BuildContext ctx, int i) {
+                  if (i == 0) {
+                    return const _IntroPage();
+                  }
+                  return _AuthorCard(
+                    author: authors[i - 1],
+                    onSave: _saveQr,
+                  );
+                },
               ),
             ),
           ),
 
-          // ── 作者卡横向滑动 ──
-          Expanded(
-            child: PageView.builder(
-              controller: _controller,
-              itemCount: authors.length,
-              onPageChanged: (int i) => setState(() => _page = i),
-              itemBuilder: (BuildContext ctx, int i) =>
-                  _AuthorCard(author: authors[i], onSave: _saveQr),
-            ),
-          ),
-
-          // ── 圆点指示器（点击切换）──
+          // ── 箭头 + 圆点导航（点击切换；两端自动置灰）──
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceLg),
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceMd),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                for (int i = 0; i < authors.length; i++) ...<Widget>[
+                _NavArrow(
+                  icon: Icons.chevron_left_rounded,
+                  enabled: _page > 0,
+                  onTap: () => _goTo(_page - 1),
+                ),
+                const SizedBox(width: AppTokens.spaceMd),
+                for (int i = 0; i < pageCount; i++) ...<Widget>[
                   if (i > 0) const SizedBox(width: AppTokens.spaceSm),
                   _Dot(
                     active: i == _page,
-                    onTap: () {
-                      AppHaptics.selectionClick();
-                      _controller.animateToPage(
-                        i,
-                        duration: AppTokens.durSpring,
-                        curve: Curves.easeOutCubic,
-                      );
-                    },
+                    onTap: () => _goTo(i),
                   ),
                 ],
+                const SizedBox(width: AppTokens.spaceMd),
+                _NavArrow(
+                  icon: Icons.chevron_right_rounded,
+                  enabled: _page < pageCount - 1,
+                  onTap: () => _goTo(_page + 1),
+                ),
               ],
             ),
           ),
@@ -183,15 +179,106 @@ class _SponsorScreenState extends State<SponsorScreen> {
     );
   }
 
-  /// 描边圆角卡（与设置子页的连体卡观感一致：发丝线 + 大圆角）。
-  BoxDecoration _cardDecoration(BuildContext context) {
-    return BoxDecoration(
-      color: Theme.of(context).colorScheme.surface,
-      borderRadius: const BorderRadius.all(Radius.circular(AppTokens.radiusLg)),
-      border: Border.all(
-        color: Theme.of(context).colorScheme.outlineVariant,
-        width: 1,
-      ),
+  void _goTo(int index) {
+    final int pageCount = _authors(AppLocalizations.of(context)).length + 1;
+    if (index < 0 || index >= pageCount) {
+      return;
+    }
+    AppHaptics.selectionClick();
+    _controller.animateToPage(
+      index,
+      duration: AppTokens.durSpring,
+      curve: Curves.easeOutCubic,
+    );
+  }
+}
+
+/// 赞助说明页（滑动区第 0 页，整页居中版式）。
+class _IntroPage extends StatelessWidget {
+  const _IntroPage();
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final EdgeInsets inset = context.pageInset(AppTokens.spaceLg);
+
+    return CustomScrollView(
+      slivers: <Widget>[
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              inset.left,
+              AppTokens.spaceLg,
+              inset.right,
+              AppTokens.spaceSm,
+            ),
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 420),
+                padding: const EdgeInsets.all(AppTokens.spaceXl),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      Color.lerp(cs.primaryContainer, cs.surface, 0.72)!,
+                      Color.lerp(cs.tertiaryContainer, cs.surface, 0.78)!,
+                    ],
+                  ),
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(AppTokens.radiusLg),
+                  ),
+                  border: Border.all(color: cs.outlineVariant, width: 1),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: <Color>[
+                            cs.primary,
+                            Color.lerp(cs.primary, cs.tertiary, 0.65)!,
+                          ],
+                        ),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.favorite_rounded,
+                        size: 30,
+                        color: cs.onPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceLg),
+                    Text(
+                      l10n.sponsorIntroTitle,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceMd),
+                    Text(
+                      l10n.sponsorIntro,
+                      textAlign: TextAlign.center,
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        height: 1.6,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -223,7 +310,32 @@ class _Dot extends StatelessWidget {
   }
 }
 
-/// 单张作者卡：身份徽标 + 名字 + 赞赏码（或占位）+ 说明 + 保存按钮。
+/// 左右切换箭头（_disabled 时置灰）。
+class _NavArrow extends StatelessWidget {
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+  const _NavArrow({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return Opacity(
+      opacity: enabled ? 1 : 0.35,
+      child: IconButton(
+        onPressed: enabled ? onTap : null,
+        icon: Icon(icon, size: 22, color: cs.onSurfaceVariant),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+}
+
+/// 单张作者卡：渐变徽标 + 名字 + 身份标签 + 赞赏码（衬底相框）+ 说明 + 保存。
 class _AuthorCard extends StatelessWidget {
   final _SponsorAuthor author;
   final Future<void> Function(BuildContext, String) onSave;
@@ -237,8 +349,12 @@ class _AuthorCard extends StatelessWidget {
     final EdgeInsets inset = context.pageInset(AppTokens.spaceLg);
 
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(inset.left, AppTokens.spaceLg, inset.right,
-          AppTokens.spaceSm),
+      padding: EdgeInsets.fromLTRB(
+        inset.left,
+        AppTokens.spaceLg,
+        inset.right,
+        AppTokens.spaceSm,
+      ),
       child: Container(
         padding: const EdgeInsets.all(AppTokens.spaceLg),
         decoration: BoxDecoration(
@@ -250,15 +366,22 @@ class _AuthorCard extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            // ── 身份徽标 + 作者名 ──
+            // ── 渐变徽标（呼应全局氛围底的 primary→tertiary 渐变语言）──
             Container(
               width: 56,
               height: 56,
               decoration: BoxDecoration(
-                color: cs.primaryContainer,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: <Color>[
+                    cs.primary,
+                    Color.lerp(cs.primary, cs.tertiary, 0.65)!,
+                  ],
+                ),
                 shape: BoxShape.circle,
               ),
-              child: Icon(author.icon, size: 28, color: cs.onPrimaryContainer),
+              child: Icon(author.icon, size: 28, color: cs.onPrimary),
             ),
             const SizedBox(height: AppTokens.spaceMd),
             Text(
@@ -289,15 +412,21 @@ class _AuthorCard extends StatelessWidget {
 
             const SizedBox(height: AppTokens.spaceLg),
 
-            // ── 赞赏码 / 占位空位 ──
+            // ── 赞赏码（衬底相框）/ 占位空位 ──
             if (author.qrAsset != null) ...<Widget>[
-              ClipRRect(
-                borderRadius:
-                    const BorderRadius.all(Radius.circular(AppTokens.radiusMd)),
+              Container(
+                padding: const EdgeInsets.all(AppTokens.spaceMd),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLowest,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(AppTokens.radiusMd),
+                  ),
+                  border: Border.all(color: cs.outlineVariant, width: 1),
+                ),
                 child: Image.asset(
                   author.qrAsset!,
-                  width: 240,
-                  height: 240,
+                  width: 220,
+                  height: 220,
                   fit: BoxFit.cover,
                 ),
               ),
@@ -317,8 +446,8 @@ class _AuthorCard extends StatelessWidget {
               ),
             ] else ...<Widget>[
               Container(
-                width: 240,
-                height: 240,
+                width: 248,
+                height: 248,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerLowest,
@@ -351,7 +480,8 @@ class _AuthorCard extends StatelessWidget {
               Text(
                 author.note!,
                 textAlign: TextAlign.center,
-                style: textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                style:
+                    textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
             ],
           ],

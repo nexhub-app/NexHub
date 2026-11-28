@@ -2991,8 +2991,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sponsorGoStar => '去点 Star';
 
   @override
+  String get sponsorIntroTitle => '赞助说明';
+
+  @override
   String get sponsorIntro =>
-      'NexHub 永久免费开源，赞助完全自愿、不与任何功能挂钩。所有赞助将用于服务器与开发成本，感谢每一份心意 🧡';
+      'NexHub 永久免费开源，全部功能无差别开放，赞助完全自愿、金额不限、不与任何功能挂钩。每一份赞助都是对开发者持续更新维护的直接支持，感谢每一份心意 🧡';
 
   @override
   String get sponsorRoleDeveloper => '开发者';

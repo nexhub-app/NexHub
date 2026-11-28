@@ -108,6 +108,10 @@ class GithubStarPrompt with WidgetsBindingObserver {
         _usageMs >= _stepMs * (_count + 1);
   }
 
+  /// 判定依据快照（日志诊断用）：累计分钟 / 已弹次数 / 是否永久静默。
+  String get trace => '累计${_usageMs ~/ 60000}分钟 · 已弹$_count次'
+      ' · 静默=$_never · 老用户凭证=$_veteranHasData';
+
   /// 记一次已弹（抬升下一档阈值）。
   Future<void> recordPrompted() async {
     _count += 1;
