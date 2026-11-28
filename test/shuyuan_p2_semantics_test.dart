@@ -365,6 +365,58 @@ void main() {
     });
   });
 
+  test('空 kind/intro/wordCount 按基准保留（L22）', () {
+    final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://x.test',
+      'bookSourceName': 's',
+      'ruleSearch': <String, dynamic>{
+        'bookList': '.item',
+        'name': '.n@text',
+        'bookUrl': '.n@href',
+      },
+    });
+    String? seenKind = 'unset';
+    final books = BookList.analyzeBookList(
+      bookSource: source,
+      baseUrl: 'https://x.test/search',
+      body: '<div class="item"><a class="n" href="/b/1">书一</a></div>',
+      isSearch: true,
+      searchKey: '书',
+      filter: (name, author, kind) {
+        seenKind = kind;
+        return true;
+      },
+    );
+    expect(seenKind, isNull, reason: 'kind 规则未配置 → filter 收到 null');
+    expect(books.single.intro, '', reason: 'intro 规则未配置 → 空串而非 null');
+    expect(books.single.wordCount, '');
+
+    // 规则已配置但没命中：kind 是空串（与「未配置」的 null 区分）。
+    final withKind = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://x.test',
+      'bookSourceName': 's',
+      'ruleSearch': <String, dynamic>{
+        'bookList': '.item',
+        'name': '.n@text',
+        'bookUrl': '.n@href',
+        'kind': '.k@text',
+      },
+    });
+    String? seenKind2 = 'unset';
+    BookList.analyzeBookList(
+      bookSource: withKind,
+      baseUrl: 'https://x.test/search',
+      body: '<div class="item"><a class="n" href="/b/1">书一</a></div>',
+      isSearch: true,
+      searchKey: '书',
+      filter: (name, author, kind) {
+        seenKind2 = kind;
+        return true;
+      },
+    );
+    expect(seenKind2, '', reason: '规则存在但没命中 → 空串');
+  });
+
   group('SearchBook 跨阶段字段（L26）', () {
     test('toBook 复制 origin 元数据与 latestChapterTitle', () {
       final sb = SearchBook(

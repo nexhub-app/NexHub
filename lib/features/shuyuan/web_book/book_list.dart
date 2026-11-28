@@ -259,19 +259,22 @@ class BookList {
         itemBook.author = author;
       }
 
-      var kind = '';
+      // legado：kind 只在规则配置时赋值——规则未配置是 null，规则命中为空
+      // 结果是空串，两者语义不同。旧实现把空串一并归一成 null 传给 filter。
+      String? kind;
       try {
         if (ruleKind.isNotEmpty) {
-          kind = analyzeRule.getStringListFromRules(ruleKind).join(',');
-          if (kind.length > 1000) kind = kind.substring(0, 1000);
-          itemBook.kind = kind;
+          var kindText =
+              analyzeRule.getStringListFromRules(ruleKind).join(',');
+          if (kindText.length > 1000) kindText = kindText.substring(0, 1000);
+          kind = kindText;
+          itemBook.kind = kindText;
         }
       } catch (_) {}
 
       // legado BookList.getSearchItem：filter 在 kind 之后、字数/最新章节/
       // 简介/封面/详情链接之前调用；返回 false 丢弃条目并跳过后续求值。
-      if (filter != null &&
-          !filter(name, author, kind.isEmpty ? null : kind)) {
+      if (filter != null && !filter(name, author, kind)) {
         return null;
       }
 
@@ -352,8 +355,10 @@ class BookList {
         coverUrl: coverUrl,
         kind: kind,
         lastChapter: lastChapter,
-        intro: intro.isEmpty ? null : intro,
-        wordCount: wordCount.isEmpty ? null : wordCount,
+        // legado 每项都直接赋值（可能为空串），不把空串归一成 null——
+        // 空串与"规则未配置"在名单序列化和后续覆盖判断里语义不同。
+        intro: intro,
+        wordCount: wordCount,
         bookSourceUrl: bookSource.bookSourceUrl,
         bookSourceName: bookSource.bookSourceName,
         // legado BookList：列表条目直接带上来源元数据（排序/来源展示用）。
