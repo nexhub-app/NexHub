@@ -28,6 +28,7 @@ import 'package:nexhub/features/shuyuan/model/xiaoshuo_book.dart';
 import 'package:nexhub/features/shuyuan/model/xiaoshuo_book_chapter.dart';
 import 'package:nexhub/features/shuyuan/web_book/book_content.dart';
 import 'package:nexhub/features/shuyuan/web_book/book_list.dart';
+import 'package:nexhub/features/shuyuan/web_book/web_book.dart';
 
 XiaoshuoBookSource _source({
   Map<String, dynamic>? search,
@@ -415,6 +416,25 @@ void main() {
       },
     );
     expect(seenKind2, '', reason: '规则存在但没命中 → 空串');
+  });
+
+  test('目录合并按 url 去重并保持工作顺序（R56）', () {
+    final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://x.test',
+      'bookSourceName': 's',
+    });
+    final book = XiaoshuoBook(bookUrl: 'https://x.test/b', name: '');
+    XiaoshuoBookChapter c(String u) =>
+        XiaoshuoBookChapter(bookUrl: book.bookUrl, url: u, title: u);
+    final merged = WebBook().mergeChapterList(
+      source,
+      book,
+      <XiaoshuoBookChapter>[c('u1'), c('u2'), c('u1'), c('u3')],
+      listReversed: false,
+    );
+    // 基准：合并 → 工作序去重（保留首现）→ 终序 → 重编号。
+    expect(merged.map((e) => e.url).toList(), <String>['u2', 'u1', 'u3']);
+    expect(merged.map((e) => e.index).toList(), <int>[0, 1, 2]);
   });
 
   group('SearchBook 跨阶段字段（L26）', () {
