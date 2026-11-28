@@ -630,11 +630,23 @@ const String sourceContextJsPrelude = r'''
     },
     // legado CacheManager 数值/内存族（内存层与磁盘层同源：本实现 put 后
     // 两处都写，数值 getter 直接按字符串解析，缺失/非数值返回 null）。
-    getFromMemory: function (k) { return cache.getMemory(k); },
-    getInt: function (k) { return __cacheToInt(cache.get(k)); },
-    getLong: function (k) { return __cacheToInt(cache.get(k)); },
-    getDouble: function (k) { return __cacheToDouble(cache.get(k)); },
-    getFloat: function (k) { return __cacheToDouble(cache.get(k)); },
+    getFromMemory: function (k) {
+      var key = String(k);
+      var mem = syCtx().cacheMemoryCleared;
+      // legado `CacheManager.deleteMemory` 只清 LRU 内存层：`get` 仍能从
+      // 持久层读到同一个值（审计 RJ105，旧实现把 deleteMemory 接成 delete，
+      // 连磁盘/持久条目一起删掉）。
+      if (mem && mem[key]) return null;
+      return cache.get(key);
+    },
+    getMemory: function (k) { return cache.get(k); },
+    // legado `CacheManager.deleteMemory`：仅内存层失效，不落盘删除。
+    deleteMemory: function (k) {
+      var key = String(k);
+      var mem = syCtx().cacheMemoryCleared || (syCtx().cacheMemoryCleared = {});
+      mem[key] = 1;
+      return null;
+    },
     // legado `CacheManager.getByteArray(key): ByteArray?`：命中返回字节副本
     // （有符号 byte[]，与 readFile/bodyAsBytes 同口径），否则 null。
     getByteArray: function (k) {
@@ -650,9 +662,11 @@ const String sourceContextJsPrelude = r'''
       syOp('cacheDel', k, '');
       return null;
     },
+    getInt: function (k) { return __cacheToInt(cache.get(k)); },
+    getLong: function (k) { return __cacheToInt(cache.get(k)); },
+    getDouble: function (k) { return __cacheToDouble(cache.get(k)); },
+    getFloat: function (k) { return __cacheToDouble(cache.get(k)); },
     putMemory: function (k, v) { return cache.put(k, v); },
-    getMemory: function (k) { return cache.get(k); },
-    deleteMemory: function (k) { return cache.delete(k); },
     putFile: function (k, v, saveTime) { return cache.put(k, v, saveTime); },
     getFile: function (k) { return cache.get(k); },
   };
@@ -1238,10 +1252,11 @@ const String sourceContextJsPrelude = r'''
     global.java.importScript = function (path) {
       var key = String(path == null ? '' : path);
       // legado：http(s) 走 cacheFile（网络重放），其余按私有数据目录相对
-      // 路径读虚拟文本表。
+      // 路径读虚拟文本表。cacheFile 已返回正文（审计 RJ103），不能再套
+      // readTxtFile。
       var body;
       if (/^https?:\/\//i.test(key)) {
-        body = String(global.java.readTxtFile(global.java.cacheFile(key)));
+        body = String(global.java.cacheFile(key));
       } else {
         body = String(global.java.readTxtFile(key));
       }
@@ -1567,17 +1582,34 @@ const String sourceContextJsPrelude = r'''
     global.__cacheFiles = global.__cacheFiles || Object.create(null);
     global.__fsBytes = global.__fsBytes || Object.create(null);
     global.__fileOpCache = global.__fileOpCache || Object.create(null);
-    // cacheFile(url) + readTxtFile(path)：脚本注入的常用组合
-    // （`eval(java.cacheFile('https://x/sign.js'))`）。内容走 __ajaxReq
-    // 的确定性重放，按「虚拟路径」存文本表。
-    global.java.cacheFile = function (url, saveTime) {
+    // legado `CacheManager` 键：cacheFile 缓存的是「文件路径」，不是正文。
+    var syCacheKey = function (u) { return 'cacheFile:' + syMd5Hex16(u); };
+    // legado `JsExtensions.cacheFile(url, saveTime)`：命中缓存路径且文件仍在
+    // → 直接读；否则下载后登记路径与 TTL（saveTime 秒，0=永久）。
+    function syCacheFilePath(url, saveTime) {
       var u = String(url == null ? '' : url);
       if (!u) return '';
-      // 先把 url 喂给 __ajaxReq：命中缓存返回真内容，未命中记录请求返回占位。
+      var key = syCacheKey(u);
+      var cached = cache.get(key);
+      if (cached &&
+          (global.__cacheFiles[cached] != null ||
+              global.__fsBytes[cached] != null)) {
+        return String(cached);
+      }
+      var p = 'shuyuan_cache/' + syMd5Hex16(u) + '.' + syUrlSuffix(u);
+      // 网络内容沿用 __ajaxReq 的确定性重放（首轮占位，宿主抓取后重放命中）。
       var content = global.java.__ajaxReq(u);
-      var path = 'shuyuan_cache:' + syHash(u) + ':' + u.length;
-      global.__cacheFiles[path] = content;
-      return path;
+      global.__cacheFiles[p] = content;
+      // 占位轮不落缓存：否则下一轮命中带 `__AJAX_n__` 的脏值，永远不再抓取。
+      if (!/^__AJAX_/.test(String(content))) cache.put(key, p, saveTime);
+      return p;
+    }
+    // 对照 legado：`cacheFile` 返回**文件正文**（不是路径）。审计 RJ103：
+    // 旧实现把路径当返回值，`eval(java.cacheFile(url))` 这类写法拿到的是
+    // 一串虚拟路径而不是脚本文本；`saveTime` 也完全没生效。
+    global.java.cacheFile = function (url, saveTime) {
+      var p = syCacheFilePath(url, saveTime);
+      return p ? String(global.java.readTxtFile(p)) : '';
     };
 
     function syMd5Hex16(s) {
@@ -1684,8 +1716,9 @@ const String sourceContextJsPrelude = r'''
     global.java.readTxtFile = function (path, charsetName) {
       var p = String(path == null ? '' : path);
       if (!p) return '';
-      // 传入 URL 而非路径时先缓存再读（legado 同样接受 URL）。
-      if (/^https?:\/\//i.test(p)) p = global.java.cacheFile(p);
+      // 传入 URL 而非路径时先缓存再读（legado 同样接受 URL）。cacheFile
+      // 返回正文（审计 RJ103），这里要的是路径，走内部 helper。
+      if (/^https?:\/\//i.test(p)) p = syCacheFilePath(p);
       var cs = charsetName == null ? '' : String(charsetName);
       var files = global.__cacheFiles;
       if (files[p] != null) return files[p];

@@ -366,20 +366,25 @@ class WebBook {
     // legado `WebBook.getBookInfoAwait`：非 fixedType 时按书源类型重置书籍
     // 类型位掩码，且必须在 infoHtml 复用与字段解析之前完成——否则文件/目录
     // 分支按旧 type 走错（downloadUrls 与 tocUrl 判定依赖它）。
-    if (seed != null && seed.fixedType == 0) {
-      seed.type = source.bookTypeMask;
+    //
+    // 审计 MO01：只创建一次 Book。无种子时旧实现用默认 type=0 的临时对象
+    // 请求（URL 模板变量只写进临时对象），登录后才另建最终 Book；现在请求、
+    // 登录检查与详情解析共用同一对象。
+    final book = seed ?? XiaoshuoBook(bookUrl: bookUrl, name: '');
+    if (book.fixedType == 0) {
+      book.type = source.bookTypeMask;
     }
     // legado WebBook.getBookInfoAwait：搜索/发现阶段已把列表响应体存进
     // book.infoHtml 时直接解析，不再请求同一页面（redirectUrl 取 bookUrl）。
-    if (seed != null && (seed.bookInfoHtml ?? '').isNotEmpty) {
+    if ((book.bookInfoHtml ?? '').isNotEmpty) {
       BookInfo.analyzeBookInfo(
         bookSource: source,
-        book: seed,
+        book: book,
         baseUrl: bookUrl,
         redirectUrl: bookUrl,
-        body: seed.bookInfoHtml!,
+        body: book.bookInfoHtml!,
       );
-      return seed;
+      return book;
     }
 
     final analyzeUrl = AnalyzeUrl(
@@ -389,7 +394,7 @@ class WebBook {
       // legado WebBook.getBookInfoAwait：`ruleData = book`——详情 URL 模板
       // 里的 `{{book.name}}`、`book.getVariable()`、`java.get()` 读的是同一
       // 本书的变量表（旧实现只带 itemContext，书变量在这里断链）。
-      ruleData: seed ?? XiaoshuoBook(bookUrl: bookUrl, name: ''),
+      ruleData: book,
       // ruleData 贯通：API 返回的 URL 字段含 {{\$.field}} 模板时，
       // 以搜索阶段暂存的条目为求值根。
       itemContext: _bookItemContext(bookUrl),
@@ -398,9 +403,6 @@ class WebBook {
     var body = await analyzeUrl.getStrResponse();
     body = await analyzeUrl.applyLoginCheck(body);
 
-    final book = seed ??
-        (XiaoshuoBook(bookUrl: bookUrl, name: '')
-          ..type = source.bookTypeMask);
     BookInfo.analyzeBookInfo(
       bookSource: source,
       book: book,
@@ -689,7 +691,8 @@ class WebBook {
             ruleData: book,
           );
           final pageBody = await pageAnalyze.getStrResponse();
-          if (pageBody.isEmpty) return const <XiaoshuoBookChapter>[];
+          // 审计 TC04：空响应体与串行分页同口径——仍进入规则层，由规则
+          // 命中情况与最终空目录判定决定失败形态，不在并发分支提前丢弃页面。
           return BookChapterList.analyzeChapterList(
             bookSource: source,
             book: book,
@@ -906,7 +909,8 @@ class WebBook {
               // 时得到空值，基准如此）。
             );
             final body = await analyze.getStrResponse();
-            if (body.isEmpty) return const <NovelBlock>[];
+            // 审计 TC04：空响应体与串行正文分页同口径——仍进入正文规则，
+            // 由规则结果与最终空正文判定决定失败形态，不再提前返回空块。
             return BookContent.analyzeContent(
               bookSource: source,
               book: book,

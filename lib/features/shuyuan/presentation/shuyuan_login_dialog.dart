@@ -257,6 +257,7 @@ class ShuyuanLoginForm extends StatefulWidget {
     required this.rows,
     required this.values,
     this.onAction,
+    this.onChanged,
   });
 
   final List<ShuyuanLoginRow> rows;
@@ -266,6 +267,9 @@ class ShuyuanLoginForm extends StatefulWidget {
   /// `isLongClick` 绑定（按钮行长按为 true）。
   final Future<void> Function(ShuyuanLoginRow row, bool isLongClick)?
       onAction;
+
+  /// 单值变更回调（legado `SourceLoginViewModel`：编辑立即写回 loginInfo）。
+  final void Function(ShuyuanLoginRow row, String value)? onChanged;
 
   @override
   State<ShuyuanLoginForm> createState() => _ShuyuanLoginFormState();
@@ -346,6 +350,7 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
         onPressed: () {
           final next = shuyuanLoginToggleNext(current, row.chars);
           setState(() => widget.values[row.name] = next);
+          widget.onChanged?.call(row, next);
           widget.onAction?.call(row, false);
         },
         onLongPress: () => widget.onAction?.call(row, true),
@@ -359,6 +364,7 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
         onSelected: (value) {
           if (value == current) return;
           setState(() => widget.values[row.name] = value);
+          widget.onChanged?.call(row, value);
           widget.onAction?.call(row, false);
         },
         itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -409,7 +415,10 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
       controller: controller,
       focusNode: node,
       obscureText: row.type == 'password',
-      onChanged: (value) => widget.values[row.name] = value,
+      onChanged: (value) {
+        widget.values[row.name] = value;
+        widget.onChanged?.call(row, value);
+      },
       onSubmitted: (_) => widget.onAction?.call(row, false),
       decoration: InputDecoration(isDense: true, labelText: row.title),
     );
@@ -599,6 +608,13 @@ Future<void> _runFormLogin(
               ShuyuanLoginForm(
                 rows: rows,
                 values: values,
+                // 审计 UN31：编辑即写回 ctx.loginInfo 并标 dirty，后续行
+                // action（source.getLoginInfoMap / result）读到的是最新值，
+                // 不再停留在打开表单时的快照。
+                onChanged: (row, value) {
+                  ctx.loginInfo[row.name] = value;
+                  ctx.loginDirty = true;
+                },
                 onAction: (row, isLongClick) => _runRowAction(
                   context,
                   ctx,
@@ -698,6 +714,10 @@ Future<void> _runRowAction(
   }
   ctx.clearStageCaches();
   engine.resetReplayCaches();
+  // 审计 UN31：行 action 执行前把本地表单值合并进 ctx.loginInfo——文本行
+  // 的 onChanged 可能尚未触发（焦点未离开），只读 ctx 的脚本会拿到旧值。
+  ctx.loginInfo.addAll(values);
+  ctx.loginDirty = true;
   final script = loginJs.isEmpty ? action : '$loginJs\n$action';
   await evalShuyuanLoginScript(
     ctx,

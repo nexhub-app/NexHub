@@ -324,10 +324,11 @@ void main() {
   });
 
   group('cacheFile / readTxtFile', () {
-    test('首轮占位 + 待抓取，缓存回填后读出内容', () {
+    test('cacheFile 返回正文；首轮占位 + 待抓取，回填后读出内容', () {
       final e = engine();
       final ctx = ShuyuanSourceContext('cf-test');
-      const js = "java.readTxtFile(java.cacheFile('https://x.test/sign.js'))";
+      // legado `cacheFile(url)` 返回文件正文（审计 RJ103），不再返回虚拟路径。
+      const js = "java.cacheFile('https://x.test/sign.js')";
 
       ShuyuanSourceContext.run(ctx, () {
         final first = e.eval(js);
@@ -347,6 +348,19 @@ void main() {
         ctx.ajaxCache['https://x.test/direct.js'] = 'console.log(1);';
         expect(e.eval("java.readTxtFile('https://x.test/direct.js')"),
             'console.log(1);');
+      });
+    });
+
+    test('deleteMemory 只清内存层，持久值仍可读（审计 RJ105）', () {
+      final e = engine();
+      final ctx = ShuyuanSourceContext('cf-delmem');
+      ShuyuanSourceContext.run(ctx, () {
+        e.eval("java.cache.put('k1', 'v1')");
+        expect(e.eval("java.cache.get('k1')"), 'v1');
+        e.eval("java.cache.deleteMemory('k1')");
+        // legado CacheManager.deleteMemory：仅 LRU 失效，get 仍走持久层。
+        expect(e.eval("java.cache.getFromMemory('k1')"), isNull);
+        expect(e.eval("java.cache.get('k1')"), 'v1');
       });
     });
   });

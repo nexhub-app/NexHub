@@ -84,6 +84,33 @@ void main() {
           ['https://img.example.com/a.jpg']);
     });
 
+    test('重复页保留（审计 PE107：交付序列不去重）', () {
+      final blocks = <NovelBlock>[
+        const NovelImageBlock('https://img.example.com/same.jpg'),
+        const NovelImageBlock('https://img.example.com/same.jpg'),
+        const NovelImageBlock('https://img.example.com/next.jpg'),
+      ];
+      expect(ShuyuanNovelResolver.imageUrlsFromBlocks(blocks), [
+        'https://img.example.com/same.jpg',
+        'https://img.example.com/same.jpg',
+        'https://img.example.com/next.jpg',
+      ]);
+    });
+
+    test('文本块里的行内 <img> 按出现顺序并入', () {
+      final blocks = <NovelBlock>[
+        const NovelImageBlock('https://img.example.com/1.jpg'),
+        const NovelTextBlock(
+            '前言<img src="https://img.example.com/2.jpg">后记'),
+        const NovelImageBlock('https://img.example.com/3.jpg'),
+      ];
+      expect(ShuyuanNovelResolver.imageUrlsFromBlocks(blocks), [
+        'https://img.example.com/1.jpg',
+        'https://img.example.com/2.jpg',
+        'https://img.example.com/3.jpg',
+      ]);
+    });
+
     List<String> fromText(String text, {String? base}) =>
         ShuyuanNovelResolver.imageUrlsFromBlocks(
           [NovelTextBlock(text)],

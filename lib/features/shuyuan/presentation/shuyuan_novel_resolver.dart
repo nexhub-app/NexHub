@@ -111,6 +111,21 @@ class ShuyuanNovelResolver
 
   XiaoshuoBook? _seedFor(String bookUrl) => _searchSeedCache[bookUrl];
 
+  /// 按来源校验后的种子（审计 LI07）。
+  ///
+  /// 种子缓存只按 `bookUrl` 索引，而解析器实例跨源共享：两个源产出相同
+  /// 书籍地址时，后写入的种子会被另一个源的详情/目录规则复用。legado 由
+  /// 持久 SearchBook 的 `origin` 选源，这里至少在取种子时校验来源一致；
+  /// 不一致宁可放弃免抓取，也不拿错书的搜索期字段去解析详情。
+  XiaoshuoBook? _seedForSource(String bookUrl, XiaoshuoBookSource source) {
+    final seed = _seedFor(bookUrl);
+    if (seed == null) return null;
+    final origin = (seed.origin ?? '').trim();
+    final expected = source.bookSourceUrl.trim();
+    if (origin.isEmpty || expected.isEmpty) return seed;
+    return origin == expected ? seed : null;
+  }
+
   /// 目录阶段解析出的章节对象（含 index / 目录期 @put 的 variableMap），
   /// 供随后的正文请求复用——legado 的 BookChapter 实体跨阶段携带这些字段，
   /// NexHub 各阶段只回传 URL，不暂存则正文的 `chapter.index/variableMap`
@@ -1443,7 +1458,7 @@ class ShuyuanNovelResolver
     final book = await _webBook.getBookInfo(
       source: bookSource,
       bookUrl: id,
-      seedBook: _seedFor(id),
+      seedBook: _seedForSource(id, bookSource),
     );
     _rememberBookInfo(book);
     return _xiaoshuoBookToMediaItem(book, source);
@@ -1462,7 +1477,7 @@ class ShuyuanNovelResolver
       throw ArgumentError('related requires vars["id"]');
     }
     final book = _bookInfoCache[id] ??
-        _seedFor(id) ??
+        _seedForSource(id, bookSource) ??
         XiaoshuoBook(bookUrl: id, name: '');
     final modules = await RelatedBooks.load(book: book, source: bookSource);
     return <MediaItem>[
@@ -1494,14 +1509,14 @@ class ShuyuanNovelResolver
         book = await _webBook.getBookInfo(
           source: bookSource,
           bookUrl: id,
-          seedBook: _seedFor(id),
+          seedBook: _seedForSource(id, bookSource),
         );
         _rememberBookInfo(book);
       } on Object {
         book = null;
       }
     }
-    book ??= _seedFor(id) ?? XiaoshuoBook(bookUrl: id, name: '');
+    book ??= _seedForSource(id, bookSource) ?? XiaoshuoBook(bookUrl: id, name: '');
     final chapters = await _webBook.getChapterList(
       source: bookSource,
       book: book,
@@ -1593,24 +1608,48 @@ class ShuyuanNovelResolver
     }
   }
 
-  /// 从图文块收集图片 URL：插图块直取；纯文本兜底支持整段 URL 列表
-  /// （换行/`&&`/JSON 数组/引号逗号分隔），相对路径按 [baseUrl] 绝对化。
+  /// 从图文块收集图片 URL：按块顺序扫描插图块与文本块里的 `<img>`，
+  /// 保留重复页（审计 PE107：去重会让漫画的重复 URL 页消失）；没有任何
+  /// 插图时兜底解析纯 URL 文本行（URL 列表形态的漫画源）。
   @visibleForTesting
   static List<String> imageUrlsFromBlocks(
     List<NovelBlock> blocks, {
     String? baseUrl,
   }) {
     final urls = <String>[];
-    final seen = <String>{};
     void add(String url) {
       final trimmed = url.trim();
-      if (trimmed.isEmpty || !seen.add(trimmed)) return;
-      urls.add(trimmed);
+      if (trimmed.isNotEmpty) urls.add(trimmed);
     }
 
+    final hasBase = baseUrl != null && baseUrl.trim().isNotEmpty;
+    // legado BookHelp.flowImages：全文每次 `<img>` 都产出一页，顺序与重复
+    // 均不改写。文本块里的行内图片（替换后残留、段评图标等）同样要收集。
+    final imgTagPattern = RegExp(
+      r'''<img[^>]*\s(?:data-src|src)\s*=\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    );
     for (final b in blocks) {
-      if (b is NovelImageBlock && b.url.trim().isNotEmpty) {
+      if (b is NovelImageBlock) {
         add(b.url);
+        continue;
+      }
+      if (b is! NovelTextBlock) continue;
+      for (final m in imgTagPattern.allMatches(b.text)) {
+        var raw = AnalyzeRule.unescapeHtml(m.group(1) ?? '').trim();
+        if (raw.isEmpty) continue;
+        // `<img src="url,{...}">`：选项串是元数据，不是地址的一部分。
+        final optIdx = raw.indexOf(',{');
+        if (optIdx > 0) raw = raw.substring(0, optIdx);
+        if (raw.startsWith('data:image')) {
+          add(raw);
+        } else if (raw.startsWith('http://') || raw.startsWith('https://')) {
+          add(raw);
+        } else if (hasBase &&
+            !raw.startsWith('javascript:') &&
+            !raw.startsWith('about:')) {
+          add(AnalyzeRule.absoluteUrl(baseUrl, raw));
+        }
       }
     }
     if (urls.isNotEmpty) return urls;
@@ -1622,7 +1661,6 @@ class ShuyuanNovelResolver
       r'\.(?:jpe?g|png|webp|gif|bmp|avif|svg)(?:[?#].*)?$',
       caseSensitive: false,
     );
-    final hasBase = baseUrl != null && baseUrl.trim().isNotEmpty;
 
     for (final b in blocks) {
       if (b is! NovelTextBlock) continue;

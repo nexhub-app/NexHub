@@ -298,7 +298,16 @@ class BookContent {
     if (contentRule.imageStyle != null && contentRule.imageStyle!.isNotEmpty) {
       final style = contentRule.imageStyle!;
       blocks = blocks.map((b) => b is NovelImageBlock
-          ? NovelImageBlock(b.url, source: b.source, style: style)
+          ? NovelImageBlock(
+              b.url,
+              source: b.source,
+              style: style,
+              // 审计 TC17：按 URL 重建块时必须带回原块元数据，否则源声明的
+              // imageStyle 一开，内嵌可点击图标（clickScript）与行内标记
+              // （inline）就被抹掉，退化成普通插图。
+              clickScript: b.clickScript,
+              inline: b.inline,
+            )
           : b).toList();
     }
 

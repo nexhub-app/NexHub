@@ -2136,6 +2136,21 @@ class AnalyzeUrl {
         charset: charset,
       );
     }
+    // 其余声明字符集（ISO-8859-x / windows-125x / KOI8 / UTF-16 等）走与
+    // 请求编码同一注册表（审计 UN10）：此前一律回落 UTF-8，声明 charset
+    // 被忽略，非 UTF-8 站点整页乱码。未知标签仍按 UTF-8 容错兜底，避免
+    // 一个错标（如 `charset=x-user-defined`）让整页请求失败。
+    final normalized = ShuyuanCharset.normalize(charset);
+    if (normalized != null && normalized != 'utf-8') {
+      try {
+        return (
+          text: ShuyuanCharset.decode(bytes, normalized),
+          charset: charset,
+        );
+      } on ShuyuanUnsupportedCharsetException {
+        // Dart 生态缺编码器（shift_jis 等）：保持原有 UTF-8 容错路径。
+      }
+    }
     return (
       text: utf8.decode(bytes, allowMalformed: true),
       charset: charset,
