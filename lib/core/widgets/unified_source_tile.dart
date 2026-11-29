@@ -26,6 +26,7 @@ class UnifiedSourceTile extends StatelessWidget {
   final String loginTooltip; // 来自 l10n（「源登录」）
   final String incognitoTooltip; // 来自 l10n（「无痕模式」）
   final String incognitoOnLabel; // 来自 l10n（「已无痕」，菜单项开启态文字）
+  final String groupTooltip; // 来自 l10n（「移动到分组」）
   final bool isIncognito; // 该源是否已开启无痕
   final SourceAgeRating? ageRating; // 年龄分级（null/未声明不显示）
   final bool showNotLoggedIn; // 源需登录但尚未登录（显示「未登录」徽章）
@@ -38,6 +39,7 @@ class UnifiedSourceTile extends StatelessWidget {
   final VoidCallback? onMigrate;
   final VoidCallback? onNetworkOverride; // 网络覆盖（走代理/自定义 Hosts 等）
   final VoidCallback? onLogin;
+  final VoidCallback? onGroup; // 移动到分组（仅源管理页传入）
   final ValueChanged<bool>? onIncognitoToggle; // 切换无痕模式
   final ValueChanged<bool>? onToggle;
   const UnifiedSourceTile({
@@ -61,6 +63,7 @@ class UnifiedSourceTile extends StatelessWidget {
     this.loginTooltip = '',
     this.incognitoTooltip = '',
     this.incognitoOnLabel = '',
+    this.groupTooltip = '',
     this.isIncognito = false,
     this.ageRating,
     this.showNotLoggedIn = false,
@@ -73,6 +76,7 @@ class UnifiedSourceTile extends StatelessWidget {
     this.onMigrate,
     this.onNetworkOverride,
     this.onLogin,
+    this.onGroup,
     this.onIncognitoToggle,
     this.onToggle,
   });
@@ -200,6 +204,7 @@ class UnifiedSourceTile extends StatelessWidget {
       onMigrate != null ||
       onNetworkOverride != null ||
       onLogin != null ||
+      onGroup != null ||
       onIncognitoToggle != null;
 
   PopupMenuEntry<String> _menuItem(
@@ -231,6 +236,8 @@ class UnifiedSourceTile extends StatelessWidget {
               'incognito',
               Icons.privacy_tip_rounded,
               isIncognito ? incognitoOnLabel : incognitoTooltip),
+        if (onGroup != null)
+          _menuItem('group', Icons.drive_file_move_rounded, groupTooltip),
         if (onEdit != null) _menuItem('edit', Icons.edit_rounded, editTooltip),
         if (onVars != null) _menuItem('vars', Icons.tune_rounded, varsTooltip),
         if (onDelete != null)
@@ -252,6 +259,9 @@ class UnifiedSourceTile extends StatelessWidget {
         break;
       case 'login':
         onLogin?.call();
+        break;
+      case 'group':
+        onGroup?.call();
         break;
       case 'incognito':
         onIncognitoToggle?.call(!isIncognito);

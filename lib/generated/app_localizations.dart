@@ -3980,6 +3980,66 @@ abstract class AppLocalizations {
   /// **'Export plugin configurations'**
   String get exportPluginsDesc;
 
+  /// No description provided for @sourceExportScopeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose export scope'**
+  String get sourceExportScopeTitle;
+
+  /// No description provided for @sourceExportScopeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All sources'**
+  String get sourceExportScopeAll;
+
+  /// No description provided for @sourceExportScopeEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled sources only'**
+  String get sourceExportScopeEnabled;
+
+  /// No description provided for @sourceExportScopePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick sources'**
+  String get sourceExportScopePick;
+
+  /// No description provided for @sourceExportScopePickHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check from your imported sources'**
+  String get sourceExportScopePickHint;
+
+  /// No description provided for @sourceExportPickTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose sources to export (imported only)'**
+  String get sourceExportPickTitle;
+
+  /// Confirm button in the source export picker
+  ///
+  /// In en, this message translates to:
+  /// **'Export {count, plural, =1{1 source} other{{count} sources}}'**
+  String sourceExportPickConfirm(int count);
+
+  /// Source count under an export scope option
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source} other{{count} sources}}'**
+  String sourceExportScopeHint(int count);
+
+  /// No description provided for @sourceExportEmptyScope.
+  ///
+  /// In en, this message translates to:
+  /// **'No sources in this scope'**
+  String get sourceExportEmptyScope;
+
+  /// No description provided for @sourceExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Export sources'**
+  String get sourceExport;
+
   /// No description provided for @selectExportFolder.
   ///
   /// In en, this message translates to:
@@ -7735,6 +7795,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Select a source'**
   String get searchSelectSource;
+
+  /// No description provided for @searchSourceVerifyPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification not passed or dismissed'**
+  String get searchSourceVerifyPending;
+
+  /// No description provided for @searchFailedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'View details'**
+  String get searchFailedDetail;
+
+  /// Inline banner when some sources failed during a search
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source failed} other{{count} sources failed}}'**
+  String searchSourcesFailedSummary(int count);
+
+  /// Empty state title when every selected source failed
+  ///
+  /// In en, this message translates to:
+  /// **'All {count} sources failed — this is not an empty result'**
+  String searchAllSourcesFailed(int count);
+
+  /// First diagnostic reason among failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'First error: {reason}'**
+  String searchSourcesFailedFirst(String reason);
 
   /// No description provided for @searchByWork.
   ///
@@ -14329,6 +14419,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Network override'**
   String get sourceNetworkOverride;
+
+  /// No description provided for @sourceGroupAssignTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to group'**
+  String get sourceGroupAssignTitle;
+
+  /// Confirmation before deleting a source group
+  ///
+  /// In en, this message translates to:
+  /// **'Delete group \"{name}\"? Its sources will move back to ungrouped; the sources themselves are kept.'**
+  String sourceGroupDeleteConfirm(String name);
+
+  /// Number of sources inside a group
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources'**
+  String sourceGroupCount(int count);
+
+  /// Button to reveal the remaining sources in an oversized group card
+  ///
+  /// In en, this message translates to:
+  /// **'Show all {count} sources'**
+  String sourceGroupShowAll(int count);
 
   /// No description provided for @sourceNetworkScopeNote.
   ///

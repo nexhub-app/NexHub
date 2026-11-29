@@ -2058,6 +2058,53 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exportPluginsDesc => 'Export plugin configurations';
 
   @override
+  String get sourceExportScopeTitle => 'Choose export scope';
+
+  @override
+  String get sourceExportScopeAll => 'All sources';
+
+  @override
+  String get sourceExportScopeEnabled => 'Enabled sources only';
+
+  @override
+  String get sourceExportScopePick => 'Pick sources';
+
+  @override
+  String get sourceExportScopePickHint => 'Check from your imported sources';
+
+  @override
+  String get sourceExportPickTitle =>
+      'Choose sources to export (imported only)';
+
+  @override
+  String sourceExportPickConfirm(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return 'Export $_temp0';
+  }
+
+  @override
+  String sourceExportScopeHint(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get sourceExportEmptyScope => 'No sources in this scope';
+
+  @override
+  String get sourceExport => 'Export sources';
+
+  @override
   String get selectExportFolder => 'Select Export Folder';
 
   @override
@@ -4055,6 +4102,34 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchSelectSource => 'Select a source';
+
+  @override
+  String get searchSourceVerifyPending =>
+      'Verification not passed or dismissed';
+
+  @override
+  String get searchFailedDetail => 'View details';
+
+  @override
+  String searchSourcesFailedSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources failed',
+      one: '1 source failed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String searchAllSourcesFailed(int count) {
+    return 'All $count sources failed — this is not an empty result';
+  }
+
+  @override
+  String searchSourcesFailedFirst(String reason) {
+    return 'First error: $reason';
+  }
 
   @override
   String get searchByWork => 'Search by title';
@@ -7610,6 +7685,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceNetworkOverride => 'Network override';
+
+  @override
+  String get sourceGroupAssignTitle => 'Move to group';
+
+  @override
+  String sourceGroupDeleteConfirm(String name) {
+    return 'Delete group \"$name\"? Its sources will move back to ungrouped; the sources themselves are kept.';
+  }
+
+  @override
+  String sourceGroupCount(int count) {
+    return '$count sources';
+  }
+
+  @override
+  String sourceGroupShowAll(int count) {
+    return 'Show all $count sources';
+  }
 
   @override
   String get sourceNetworkScopeNote =>

@@ -3873,6 +3873,34 @@
   "networkErrorInvalidDomain": "域名无效",
   "networkErrorInvalidDohUrl": "DoH 地址无效（必须为 https）",
   "sourceNetworkOverride": "网络覆盖",
+  "sourceGroupAssignTitle": "移动到分组",
+  "sourceGroupDeleteConfirm": "删除分组「{name}」？组内源将移回未分组，源本身保留。",
+  "@sourceGroupDeleteConfirm": {
+    "description": "删除源分组前的二次确认文案",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceGroupCount": "{count} 个源",
+  "@sourceGroupCount": {
+    "description": "分组内的源数量",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceGroupShowAll": "显示全部 {count} 个源",
+  "@sourceGroupShowAll": {
+    "description": "分组卡内超过一屏行数时展开剩余源的按钮",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sourceNetworkScopeNote": "这些设置仅作用于该源的抓取，逐方面覆盖全局网络设置；未开启的方面继承全局配置。",
   "sourceNetworkFromSourceNote": "该源自带了网络配置，已自动沿用，无需重新配置；如需调整可直接修改并保存为自定义覆盖。",
   "networkOverrideEnable": "覆盖全局",

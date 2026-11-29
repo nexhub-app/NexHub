@@ -26,6 +26,7 @@ import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/explore_kinds_panel.dart';
 import '../../../core/services/source_repository.dart';
+import '../../../core/services/source_group_store.dart';
 
 class OnlineSourceBrowserScreen extends StatefulWidget {
   /// 当前模块过滤类型
@@ -90,6 +91,7 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     final repo = context.watch<SourceRepository>();
+    final groupStore = context.watch<SourceGroupStore>();
     final sources = repo.byType(widget.sourceType);
     final tiles = widget.mediaServerTiles ?? const <Widget>[];
 
@@ -116,11 +118,82 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
         actionLabel: l10n.addSource,
         onAction: widget.onAddSource,
       );
-    } else {
+    } else if (q.isEmpty) {
+      // 分组视图（默认）：媒体服务器入口行前置，其后每组一张可折叠圆角卡
+      // （与源管理页同一套分组与折叠持久化），卡间 12px 分隔。
+      final List<
+          ({String key, String name, List<PluginConfig> members})> sections =
+          _onlineSections(l10n, groupStore, filtered);
       final Widget list = CustomScrollView(
         slivers: <Widget>[
-          // 搜索框并入同一条滚动流（不再吸顶）：跟源列表一起滚走。
-          // SliverToBoxAdapter 的子级常驻挂载、不随滚动销毁，输入状态不丢。
+          // 搜索框并入同一条滚动流（不吸顶）：SliverToBoxAdapter 的子级
+          // 常驻挂载、不随滚动销毁，输入状态不丢。
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              AppTokens.spaceMd,
+              AppTokens.spaceXs,
+              AppTokens.spaceMd,
+              AppTokens.spaceXs,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: AppSearchField(
+                controller: _searchController,
+                hint: l10n.searchSourceHint,
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                onChanged: (String v) => setState(() => _query = v),
+              ),
+            ),
+          ),
+          if (tiles.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(
+                AppTokens.spaceMd,
+                AppTokens.spaceXs,
+                AppTokens.spaceMd,
+                0,
+              ),
+              sliver: SliverList.builder(
+                itemCount: tiles.length,
+                itemBuilder: (context, i) => Padding(
+                  padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+                  child: tiles[i],
+                ),
+              ),
+            ),
+          SliverPadding(
+            // 卡间横向 12px；行首图标可点：移动端避让玻璃底栏。
+            padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceMd,
+                  AppTokens.spaceXs,
+                  AppTokens.spaceMd,
+                  0,
+                ) +
+                context.glassBarInset,
+            sliver: SliverList.builder(
+              itemCount: sections.length,
+              itemBuilder: (context, i) {
+                final bool last = i == sections.length - 1;
+                return Padding(
+                  padding: EdgeInsets.only(
+                    bottom: last ? 0 : AppTokens.spaceSm,
+                  ),
+                  child: _buildOnlineGroupCard(
+                    context,
+                    l10n,
+                    scheme,
+                    sections[i],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      body = list;
+    } else {
+      // 搜索进行中：跨组拍平的单卡连体列表（原行为，禁用分组卡头）。
+      final Widget list = CustomScrollView(
+        slivers: <Widget>[
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
               AppTokens.spaceMd,
@@ -170,10 +243,6 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
                 // 之上无缝相融），行间发丝分隔线。
                 final bool first = idx == 0;
                 final bool last = idx == filtered.length - 1;
-                final bool expandable = _hasExplore(source);
-                final bool expanded = expandable && _expandedId == source.id;
-                final Widget? statusChip =
-                    _buildStatusChip(source, scheme, l10n);
                 return Material(
                   color: AppTheme.cardContainer(scheme),
                   shape: RoundedRectangleBorder(
@@ -196,69 +265,7 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
                           indent: AppTokens.spaceLg,
                           endIndent: AppTokens.spaceLg,
                         ),
-                      ListTile(
-                        onTap: () => _openSource(context, source),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.spaceLg,
-                          vertical: AppTokens.spaceXs,
-                        ),
-                        leading: Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: _sourceColor(source.type, scheme)
-                                .withValues(alpha: 0.15),
-                            borderRadius:
-                                BorderRadius.circular(AppTokens.radiusSm),
-                          ),
-                          child: Icon(
-                            _sourceIcon(source.type),
-                            color: _sourceColor(source.type, scheme),
-                            size: 22,
-                          ),
-                        ),
-                        title: Row(
-                          children: <Widget>[
-                            _buildAgeDot(source, scheme, l10n),
-                            const SizedBox(width: AppTokens.spaceSm),
-                            Expanded(
-                              child: Text(
-                                source.name,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodyMedium
-                                    ?.copyWith(
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: statusChip == null
-                            ? null
-                            : Padding(
-                                padding: const EdgeInsets.only(
-                                    top: AppTokens.spaceXs),
-                                child: statusChip,
-                              ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.open_in_new_rounded),
-                          tooltip: l10n.openSourceWebsite,
-                          onPressed: () => openInAppBrowser(
-                              context, source.site.baseUrl,
-                              source: source),
-                        ),
-                      ),
-                      if (expanded)
-                        ExploreKindsPanel(
-                          result: _kinds[source.id],
-                          loading: _loading.contains(source.id),
-                          onRefresh: () => _loadKinds(source, refresh: true),
-                          onOpenUrl: (kind) => _openKindUrl(source, kind),
-                          onValueChanged: (kind, value) =>
-                              _setKindValue(source, kind, value),
-                          onRunAction: (kind) => _runKindAction(source, kind),
-                        ),
+                      _sourceRowContent(context, source, scheme, l10n),
                     ],
                   ),
                 );
@@ -279,6 +286,219 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     // 搜索框已并入列表滚动流（见上方 CustomScrollView 首个滑块，不再
     // 吸顶）；无源也无媒体服务器入口时无可搜，随空态省略。
     return body;
+  }
+
+  /// 在线列表分组切段：只显示当前视图有成员的组；未分组段殿后
+  /// （key = [SourceGroupStore.ungroupedId]）。折叠状态与源管理页共用。
+  List<({String key, String name, List<PluginConfig> members})>
+      _onlineSections(
+    AppLocalizations l10n,
+    SourceGroupStore store,
+    List<PluginConfig> filtered,
+  ) {
+    final Map<String, List<PluginConfig>> byGroup =
+        <String, List<PluginConfig>>{};
+    for (final PluginConfig s in filtered) {
+      final String? gid = store.groupIdOf(s.id);
+      if (gid == null) continue;
+      (byGroup[gid] ??= <PluginConfig>[]).add(s);
+    }
+    final List<({String key, String name, List<PluginConfig> members})>
+        sections =
+        <({String key, String name, List<PluginConfig> members})>[];
+    for (final SourceGroup g in store.groups) {
+      final List<PluginConfig>? members = byGroup[g.id];
+      if (members != null && members.isNotEmpty) {
+        sections.add((key: g.id, name: g.name, members: members));
+      }
+    }
+    // 指向已不存在分组的源按未分组兜底（同源管理页 [_groupSections]）。
+    final Set<String> knownGroupIds = store.groups.map((g) => g.id).toSet();
+    final List<PluginConfig> ungrouped = filtered
+        .where((s) {
+          final String? gid = store.groupIdOf(s.id);
+          return gid == null || !knownGroupIds.contains(gid);
+        })
+        .toList(growable: false);
+    if (ungrouped.isNotEmpty) {
+      sections.add((
+        key: SourceGroupStore.ungroupedId,
+        name: l10n.groupUngrouped,
+        members: ungrouped,
+      ));
+    }
+    return sections;
+  }
+
+  /// 分组视图的单张卡：卡头（组名 + 计数 + 折叠箭头，点击折叠并持久化）
+  /// + 卡内源行（发丝分隔线）。在线页无拖拽排序，静态 Material 收口即可。
+  Widget _buildOnlineGroupCard(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    ({String key, String name, List<PluginConfig> members}) section,
+  ) {
+    final SourceGroupStore store = context.read<SourceGroupStore>();
+    final bool collapsed = store.isCollapsed(section.key);
+    final ThemeData theme = Theme.of(context);
+    final Widget header = InkWell(
+      onTap: () => store.setCollapsed(section.key, !collapsed),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.spaceLg,
+          AppTokens.spaceSm,
+          AppTokens.spaceMd,
+          AppTokens.spaceSm,
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                section.name,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: scheme.primary,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: AppTokens.spaceSm),
+            Text(
+              l10n.sourceGroupCount(section.members.length),
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: AppTokens.spaceSm),
+            AnimatedRotation(
+              turns: collapsed ? -0.25 : 0,
+              duration: const Duration(milliseconds: 150),
+              child: Icon(
+                Icons.expand_more_rounded,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (collapsed) {
+      return Material(
+        color: AppTheme.cardContainer(scheme),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: header,
+      );
+    }
+    return Material(
+      color: AppTheme.cardContainer(scheme),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: <Widget>[
+          header,
+          const Divider(
+            height: 1,
+            thickness: 1,
+            indent: AppTokens.spaceLg,
+            endIndent: AppTokens.spaceLg,
+          ),
+          for (int i = 0; i < section.members.length; i++) ...<Widget>[
+            if (i > 0)
+              const Divider(
+                height: 1,
+                thickness: 1,
+                indent: AppTokens.spaceLg,
+                endIndent: AppTokens.spaceLg,
+              ),
+            _sourceRowContent(context, section.members[i], scheme, l10n),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 源行内容（无自带卡底，底色由外层 Material 提供）：拍平搜索行与
+  /// 分组卡行共用。书源带 exploreUrl 时就地展开选项栏（单开，见
+  /// [_openSource]）。
+  Widget _sourceRowContent(
+    BuildContext context,
+    PluginConfig source,
+    ColorScheme scheme,
+    AppLocalizations l10n,
+  ) {
+    final bool expandable = _hasExplore(source);
+    final bool expanded = expandable && _expandedId == source.id;
+    final Widget? statusChip = _buildStatusChip(source, scheme, l10n);
+    return Column(
+      children: <Widget>[
+        ListTile(
+          onTap: () => _openSource(context, source),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceLg,
+            vertical: AppTokens.spaceXs,
+          ),
+          leading: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color:
+                  _sourceColor(source.type, scheme).withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            ),
+            child: Icon(
+              _sourceIcon(source.type),
+              color: _sourceColor(source.type, scheme),
+              size: 22,
+            ),
+          ),
+          title: Row(
+            children: <Widget>[
+              _buildAgeDot(source, scheme, l10n),
+              const SizedBox(width: AppTokens.spaceSm),
+              Expanded(
+                child: Text(
+                  source.name,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+          subtitle: statusChip == null
+              ? null
+              : Padding(
+                  padding:
+                      const EdgeInsets.only(top: AppTokens.spaceXs),
+                  child: statusChip,
+                ),
+          trailing: IconButton(
+            icon: const Icon(Icons.open_in_new_rounded),
+            tooltip: l10n.openSourceWebsite,
+            onPressed: () => openInAppBrowser(
+                context, source.site.baseUrl,
+                source: source),
+          ),
+        ),
+        if (expanded)
+          ExploreKindsPanel(
+            result: _kinds[source.id],
+            loading: _loading.contains(source.id),
+            onRefresh: () => _loadKinds(source, refresh: true),
+            onOpenUrl: (kind) => _openKindUrl(source, kind),
+            onValueChanged: (kind, value) =>
+                _setKindValue(source, kind, value),
+            onRunAction: (kind) => _runKindAction(source, kind),
+          ),
+      ],
+    );
   }
 
   /// 书源是否声明了 exploreUrl（有发现页选项栏可展开）。

@@ -27,6 +27,7 @@ import '../../core/locale/locale_controller.dart';
 import '../../core/models/hive_adapters.dart';
 import '../../core/network/network_config_service.dart';
 import '../../core/network/source_network_override_store.dart';
+import '../../core/services/source_group_store.dart';
 import '../../core/novel/novel_toc_store.dart';
 import '../../core/utils/app_log.dart';
 import '../../core/resolver/resolver_registry.dart';
@@ -555,6 +556,9 @@ class _SplashScreenState extends State<SplashScreen> {
               ),
               ChangeNotifierProvider<SourceAuthManager>(
                 create: (_) => SourceAuthManager(),
+              ),
+              ChangeNotifierProvider<SourceGroupStore>(
+                create: (_) => SourceGroupStore()..load(),
               ),
               ChangeNotifierProvider<SourceLibraryBookmarks>(
                 create: (_) => SourceLibraryBookmarks()..load(),

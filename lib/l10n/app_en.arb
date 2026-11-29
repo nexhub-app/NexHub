@@ -3914,6 +3914,34 @@
   "networkErrorInvalidDomain": "Invalid domain",
   "networkErrorInvalidDohUrl": "Invalid DoH URL (must be https)",
   "sourceNetworkOverride": "Network override",
+  "sourceGroupAssignTitle": "Move to group",
+  "sourceGroupDeleteConfirm": "Delete group \"{name}\"? Its sources will move back to ungrouped; the sources themselves are kept.",
+  "@sourceGroupDeleteConfirm": {
+    "description": "Confirmation before deleting a source group",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceGroupCount": "{count} sources",
+  "@sourceGroupCount": {
+    "description": "Number of sources inside a group",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceGroupShowAll": "Show all {count} sources",
+  "@sourceGroupShowAll": {
+    "description": "Button to reveal the remaining sources in an oversized group card",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sourceNetworkScopeNote": "These settings only affect this source's scraping. They override the global network settings per aspect; aspects left off inherit the global configuration.",
   "sourceNetworkFromSourceNote": "This source ships its own network configuration, which is applied automatically — no manual setup required. Edit the values below and save to keep a custom override.",
   "networkOverrideEnable": "Override global",

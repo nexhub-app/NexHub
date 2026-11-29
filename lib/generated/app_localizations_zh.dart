@@ -2021,6 +2021,40 @@ class AppLocalizationsZh extends AppLocalizations {
   String get exportPluginsDesc => '导出插件配置';
 
   @override
+  String get sourceExportScopeTitle => '选择导出范围';
+
+  @override
+  String get sourceExportScopeAll => '全部源';
+
+  @override
+  String get sourceExportScopeEnabled => '仅启用的源';
+
+  @override
+  String get sourceExportScopePick => '选择源';
+
+  @override
+  String get sourceExportScopePickHint => '从导入的源中勾选';
+
+  @override
+  String get sourceExportPickTitle => '选择要导出的源（仅显示导入的源）';
+
+  @override
+  String sourceExportPickConfirm(int count) {
+    return '导出 $count 个源';
+  }
+
+  @override
+  String sourceExportScopeHint(int count) {
+    return '共 $count 个源';
+  }
+
+  @override
+  String get sourceExportEmptyScope => '该范围没有可导出的源';
+
+  @override
+  String get sourceExport => '导出源';
+
+  @override
   String get selectExportFolder => '选择导出文件夹';
 
   @override
@@ -3970,6 +4004,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get searchSelectSource => '选择一个源';
+
+  @override
+  String get searchSourceVerifyPending => '验证未通过或已取消';
+
+  @override
+  String get searchFailedDetail => '查看详情';
+
+  @override
+  String searchSourcesFailedSummary(int count) {
+    return '$count 个源失败';
+  }
+
+  @override
+  String searchAllSourcesFailed(int count) {
+    return '全部 $count 个源都失败了，这不是「没有结果」';
+  }
+
+  @override
+  String searchSourcesFailedFirst(String reason) {
+    return '首个原因：$reason';
+  }
 
   @override
   String get searchByWork => '按作品名搜索';
@@ -7432,6 +7487,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourceNetworkOverride => '网络覆盖';
+
+  @override
+  String get sourceGroupAssignTitle => '移动到分组';
+
+  @override
+  String sourceGroupDeleteConfirm(String name) {
+    return '删除分组「$name」？组内源将移回未分组，源本身保留。';
+  }
+
+  @override
+  String sourceGroupCount(int count) {
+    return '$count 个源';
+  }
+
+  @override
+  String sourceGroupShowAll(int count) {
+    return '显示全部 $count 个源';
+  }
 
   @override
   String get sourceNetworkScopeNote =>
