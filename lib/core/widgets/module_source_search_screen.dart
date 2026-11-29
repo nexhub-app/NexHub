@@ -121,6 +121,14 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 验证弹窗串行链：并发多源搜索同时命中验证时排队逐个处理，避免弹窗叠加。
   Future<void> _verificationChain = Future<void>.value();
 
+  /// 本次搜索中失败的源（按到达顺序；名称与原因分开存，详情弹层需要）。
+  ///
+  /// 单个源失败一直是静默跳过；但全部源都失败时列表也是空的，界面上就和
+  /// 「真的没有这本书」完全一样。留痕后空态与结果页都能说明「是源挂了」，
+  /// 点开提示条还能看到每个源的完整原因。
+  final List<({String id, String name, String reason})> _failedSources =
+      <({String id, String name, String reason})>[];
+
   @override
   void initState() {
     super.initState();
@@ -231,6 +239,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           _loading = false;
           _needSource = false;
           _sourcesWithMore.clear();
+          _failedSources.clear();
         });
       }
       return;
@@ -266,6 +275,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _page = 1;
       _networkKeyword = null;
       _sourcesWithMore.clear();
+      _failedSources.clear();
       _results = List<MediaItem>.of(localResults);
       _resultIds
         ..clear()
@@ -300,13 +310,13 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     bool cnFallback = false,
   }) async {
     try {
-      List<MediaItem> items = await _fetchSourcePage(source, keyword, page);
+      List<MediaItem> items = await _fetchSourcePage(source, keyword, page, gen: gen);
       // 简繁兜底：单源首搜为空时，用简↔繁互转关键词再试一次；命中则后续
       // 翻页沿用转换后关键词（_networkKeyword），避免翻页与首搜错位。
       if (cnFallback && page == 1 && items.isEmpty) {
         final alt = _alternativeChineseKeyword(keyword);
         if (alt != null && alt != keyword) {
-          final retried = await _fetchSourcePage(source, alt, page);
+          final retried = await _fetchSourcePage(source, alt, page, gen: gen);
           if (retried.isNotEmpty) {
             items = retried;
             if (gen == _searchGen) _networkKeyword = alt;
@@ -330,10 +340,34 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         _results = <MediaItem>[..._results, ...fresh];
       });
       return added;
-    } catch (_) {
-      // 单个源失败不影响其他源。
+    } on Object catch (e) {
+      // 单个源失败不影响其他源，但要留痕：全部源都失败时如果仍显示
+      // 「没有找到结果」，用户会误判成「这个源搜不到这本书」。
+      _recordFailure(source, e, gen);
       return 0;
     }
+  }
+
+  /// 记录一个失败源（同源只记首条原因；过期搜索按代际丢弃）。
+  void _recordFailure(PluginConfig source, Object error, int gen) {
+    if (!mounted || gen != _searchGen) return;
+    final String reason = _shortErrorMessage(error);
+    setState(() {
+      if (!_failedSources.any((f) => f.id == source.id)) {
+        _failedSources.add(
+          (id: source.id, name: source.name, reason: reason),
+        );
+      }
+    });
+  }
+
+  /// 把异常压成单段可读原因：压平换行、剥掉 Dart 前缀；上限 300 字符
+  /// （提示条会自动省略号截断，详情弹层用完整段落）。
+  static String _shortErrorMessage(Object error) {
+    String text = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    const String prefix = 'Exception: ';
+    if (text.startsWith(prefix)) text = text.substring(prefix.length);
+    return text.length <= 300 ? text : '${text.substring(0, 300)}…';
   }
 
   /// 该源的搜索路由 URL 是否声明了 `{page}` 占位符。
@@ -392,8 +426,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   Future<List<MediaItem>> _fetchSourcePage(
     PluginConfig source,
     String keyword,
-    int page,
-  ) async {
+    int page, {
+    required int gen,
+  }) async {
     // 翻页请求：未声明 {page} 的源第 2 页起跳过（重复拉第 1 页毫无意义）。
     if (page > 1 && !_sourcePaged(source)) return const <MediaItem>[];
     final mediaService = context.read<MediaApiService>();
@@ -459,8 +494,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       return narrow(items);
     } catch (e) {
       if (!VerificationNavigator.isVerificationError(e)) {
-        // 单个源失败不影响其他源。
-        return const <MediaItem>[];
+        // 单源失败上抛：由 [_runSourceSearch] 统一留痕并跳过。在这里吞掉
+        // 会让「全部源失败」伪装成「没有结果」——用户会误判源搜不到这本书。
+        rethrow;
       }
       if (!mounted) return const <MediaItem>[];
       // 验证异常：跳验证后重试该源（验证弹窗经串行链排队，避免并发多源
@@ -488,7 +524,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           onRenderedHtml: (html) => renderedHtml = html,
         );
       });
-      // 验证未通过：该源无结果，不影响其他源。
+      // 验证未通过：该源无结果，但同样留痕——要让用户看到「没验证」，
+      // 而不是当成真空结果。
+      if (!handled && mounted) {
+        _recordFailure(
+          source,
+          AppLocalizations.of(context).searchSourceVerifyPending,
+          gen,
+        );
+      }
       return handled ? retryItems : const <MediaItem>[];
     }
   }
@@ -857,6 +901,63 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     }
   }
 
+  /// 部分源失败时的顶部提示条：结果照常展示，只提醒「还有源没搜成」；
+  /// 点开可查看每个失败源的完整原因。
+  Widget _buildFailedSourcesBar(BuildContext context, AppLocalizations l10n) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: () => _showFailedSourcesSheet(),
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg, AppTokens.spaceSm, AppTokens.spaceLg, 0),
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceMd, vertical: AppTokens.spaceSm),
+        decoration: BoxDecoration(
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        ),
+        child: Row(
+          children: <Widget>[
+            Icon(Icons.cloud_off_rounded,
+                size: 16, color: scheme.onErrorContainer),
+            const SizedBox(width: AppTokens.spaceXs),
+            Expanded(
+              child: Text(
+                '${l10n.searchSourcesFailedSummary(_failedSources.length)} · '
+                '${l10n.searchSourcesFailedFirst(_failedSummaryText(_failedSources.first))}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: scheme.onErrorContainer),
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded,
+                size: 16, color: scheme.onErrorContainer),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 一条失败记录的展示文本（"源名 · 原因"）。
+  String _failedSummaryText(({String id, String name, String reason}) e) =>
+      '${e.name} · ${e.reason}';
+
+  /// 失败源详情弹层：逐源列出完整原因（可长按选择复制）。
+  void _showFailedSourcesSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext ctx) => _FailedSourcesSheet(
+        entries: List<({String id, String name, String reason})>.of(
+            _failedSources),
+      ),
+    );
+  }
+
   Widget _buildResults(BuildContext context, AppLocalizations l10n) {
     if (_needSource) {
       return AppEmptyState(
@@ -866,10 +967,23 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     Widget mainBody;
     if (_results.isEmpty) {
       // 搜索中且尚无任何结果 → 全屏加载；全部源落定仍为空 → 空态。
-      mainBody = _loading
-          ? const Center(child: AppLoadingIndicator())
-          : AppEmptyState(
-              icon: Icons.search_rounded, message: l10n.emptySearch);
+      if (_loading) {
+        mainBody = const Center(child: AppLoadingIndicator());
+      } else if (_failedSources.isEmpty) {
+        mainBody = AppEmptyState(
+            icon: Icons.search_rounded, message: l10n.emptySearch);
+      } else {
+        // 全部源都失败：不能显示「没有找到结果」，否则故障会被当成真空结果。
+        mainBody = AppEmptyState(
+          icon: Icons.cloud_off_rounded,
+          message: '${l10n.searchAllSourcesFailed(_failedSources.length)}\n'
+              '${l10n.searchSourcesFailedFirst(_failedSummaryText(_failedSources.first))}',
+          actionLabel: l10n.retry,
+          onAction: () => _doSearch(_controller.text),
+          secondaryActionLabel: l10n.searchFailedDetail,
+          onSecondaryAction: _showFailedSourcesSheet,
+        );
+      }
     } else {
       // 结果逐源到达即插入列表；仍有源在搜/翻页追加时底部细进度条提示。
       mainBody = NotificationListener<ScrollNotification>(
@@ -885,6 +999,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         },
         child: Column(
           children: <Widget>[
+            if (_failedSources.isNotEmpty)
+              _buildFailedSourcesBar(context, l10n),
             Expanded(child: _grid ? _buildGrid(context) : _buildList(context)),
             if (_loading || _loadingMore)
               const LinearProgressIndicator(minHeight: 2),
@@ -1099,5 +1215,78 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       } on Object {/* 忽略 */}
     }
     return null;
+  }
+}
+
+/// 失败源详情弹层：逐源列出完整原因，长按可选择复制。
+class _FailedSourcesSheet extends StatelessWidget {
+  const _FailedSourcesSheet({
+    required this.entries,
+  });
+
+  final List<({String id, String name, String reason})> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final ThemeData theme = Theme.of(context);
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppTokens.spaceLg,
+                AppTokens.spaceLg,
+                AppTokens.spaceLg,
+                AppTokens.spaceSm,
+              ),
+              child: Text(
+                l10n.searchSourcesFailedSummary(entries.length),
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: AppTokens.spaceLg),
+                itemCount: entries.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (BuildContext ctx, int i) {
+                  final ({String id, String name, String reason}) e =
+                      entries[i];
+                  return ListTile(
+                    dense: true,
+                    title: Text(
+                      e.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    subtitle: e.reason.isEmpty
+                        ? null
+                        : Padding(
+                            padding:
+                                const EdgeInsets.only(top: AppTokens.spaceXs),
+                            child: SelectableText(
+                              e.reason,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

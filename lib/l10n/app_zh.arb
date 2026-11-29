@@ -970,6 +970,32 @@
   "exportSubscriptionDesc": "仅导出 RSS 订阅",
   "exportPlugins": "导出插件",
   "exportPluginsDesc": "导出插件配置",
+  "sourceExportScopeTitle": "选择导出范围",
+  "sourceExportScopeAll": "全部源",
+  "sourceExportScopeEnabled": "仅启用的源",
+  "sourceExportScopePick": "选择源",
+  "sourceExportScopePickHint": "从导入的源中勾选",
+  "sourceExportPickTitle": "选择要导出的源（仅显示导入的源）",
+  "sourceExportPickConfirm": "导出 {count} 个源",
+  "@sourceExportPickConfirm": {
+    "description": "Confirm button in the source export picker",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportScopeHint": "共 {count} 个源",
+  "@sourceExportScopeHint": {
+    "description": "Source count under an export scope option",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportEmptyScope": "该范围没有可导出的源",
+  "sourceExport": "导出源",
   "selectExportFolder": "选择导出文件夹",
   "exportFolderCustom": "可以自定义导出文件夹",
   "downloadListTab": "下载列表",
@@ -2070,6 +2096,35 @@
   "searchAggregate": "聚合全部源",
   "searchSingle": "单源",
   "searchSelectSource": "选择一个源",
+  "searchSourceVerifyPending": "验证未通过或已取消",
+  "searchFailedDetail": "查看详情",
+  "searchSourcesFailedSummary": "{count} 个源失败",
+  "@searchSourcesFailedSummary": {
+    "description": "Inline banner when some sources failed during a search",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchAllSourcesFailed": "全部 {count} 个源都失败了，这不是「没有结果」",
+  "@searchAllSourcesFailed": {
+    "description": "Empty state title when every selected source failed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchSourcesFailedFirst": "首个原因：{reason}",
+  "@searchSourcesFailedFirst": {
+    "description": "First diagnostic reason among failed sources",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "searchByWork": "按作品名搜索",
   "searchFieldAuthor": "作者",
   "searchFieldDirector": "导演",

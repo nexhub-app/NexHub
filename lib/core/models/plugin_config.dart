@@ -1345,15 +1345,22 @@ class PluginConfig {
           'homeSections': homeSections.map((e) => e.toJson()).toList(),
         if (filters != null) 'filters': filters!.toJson(),
         'stealthMode': stealthMode,
+        // 三个宿主字段曾漏写：fromJson 能读、toJson 不写，而用户导入源正是
+        // 经 toJson 落盘（SourceRepository._runPersistImported），导入即丢。
         'antiHotlinking': {
           'referer': antiHotlinking.referer,
           if (antiHotlinking.userAgent != null)
             'userAgent': antiHotlinking.userAgent,
+          if (antiHotlinking.headers != null &&
+              antiHotlinking.headers!.isNotEmpty)
+            'headers': antiHotlinking.headers,
         },
         if (mediaHostRewrite != null) 'mediaHostRewrite': mediaHostRewrite,
         'webviewConfig': {
           'adblock': webviewConfig.adblock,
           'timeoutSeconds': webviewConfig.timeoutSeconds,
+          if (webviewConfig.extraUserAgent != null)
+            'extraUserAgent': webviewConfig.extraUserAgent,
         },
         if (comments != null) 'comments': comments!.toJson(),
         'deprecated': deprecated,
@@ -1361,6 +1368,7 @@ class PluginConfig {
         'enabledExplore': enabledExplore,
         'isHidden': isHidden,
         if (migrationMessage != null) 'migrationMessage': migrationMessage,
+        if (engine != null) 'engine': engine,
         if (network != null) 'network': network!.toJson(),
         if (announcement != null) 'announcement': announcement!.toJson(),
         if (webFavorite != null) 'webFavorite': webFavorite!.toJson(),

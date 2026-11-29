@@ -983,6 +983,32 @@
   "exportSubscriptionDesc": "Export only RSS subscriptions",
   "exportPlugins": "Export Plugins",
   "exportPluginsDesc": "Export plugin configurations",
+  "sourceExportScopeTitle": "Choose export scope",
+  "sourceExportScopeAll": "All sources",
+  "sourceExportScopeEnabled": "Enabled sources only",
+  "sourceExportScopePick": "Pick sources",
+  "sourceExportScopePickHint": "Check from your imported sources",
+  "sourceExportPickTitle": "Choose sources to export (imported only)",
+  "sourceExportPickConfirm": "Export {count, plural, =1{1 source} other{{count} sources}}",
+  "@sourceExportPickConfirm": {
+    "description": "Confirm button in the source export picker",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportScopeHint": "{count, plural, =1{1 source} other{{count} sources}}",
+  "@sourceExportScopeHint": {
+    "description": "Source count under an export scope option",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportEmptyScope": "No sources in this scope",
+  "sourceExport": "Export sources",
   "selectExportFolder": "Select Export Folder",
   "exportFolderCustom": "Custom export folder supported",
   "downloadListTab": "Download List",
@@ -2094,6 +2120,35 @@
   "searchAggregate": "All sources",
   "searchSingle": "Single source",
   "searchSelectSource": "Select a source",
+  "searchSourceVerifyPending": "Verification not passed or dismissed",
+  "searchFailedDetail": "View details",
+  "searchSourcesFailedSummary": "{count, plural, =1{1 source failed} other{{count} sources failed}}",
+  "@searchSourcesFailedSummary": {
+    "description": "Inline banner when some sources failed during a search",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchAllSourcesFailed": "All {count} sources failed — this is not an empty result",
+  "@searchAllSourcesFailed": {
+    "description": "Empty state title when every selected source failed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchSourcesFailedFirst": "First error: {reason}",
+  "@searchSourcesFailedFirst": {
+    "description": "First diagnostic reason among failed sources",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "searchByWork": "Search by title",
   "searchFieldAuthor": "Author",
   "searchFieldDirector": "Director",

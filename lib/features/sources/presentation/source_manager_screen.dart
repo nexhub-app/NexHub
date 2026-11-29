@@ -35,6 +35,7 @@ import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/app_url_input_bar.dart';
 import '../../../core/widgets/unified_source_tile.dart';
 import 'source_import_preview_screen.dart';
+import 'source_export_sheet.dart';
 import 'source_mirror_screen.dart';
 import 'source_network_override_screen.dart';
 import 'source_login_screen.dart';
@@ -651,6 +652,11 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       appBar: AppBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.ios_share_rounded),
+            tooltip: l10n.sourceExport,
+            onPressed: () => showSourceExportSheet(context),
+          ),
           IconButton(
             icon: Icon(
               _showHidden

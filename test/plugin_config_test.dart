@@ -399,5 +399,58 @@ void main() {
       expect(reparsed.comments!.hasList, isTrue);
       expect(reparsed.comments!.login!.checkCookie, 'token');
     });
+
+    test('toJson round-trips host fields read by fromJson', () {
+      final source = build(<String, dynamic>{
+        'id': 'p', 'name': 'p', 'type': 'animeSource',
+        'site': {'baseUrl': 'https://x.com'},
+        'parser': {'type': 'builtin'},
+        'routes': {'latest': {'url': '/l'}},
+        'engine': 'quickjs',
+        'antiHotlinking': {
+          'referer': 'https://x.com/',
+          'userAgent': 'UA/1.0',
+          'headers': {'X-Token': 'abc', 'X-Lang': 'zh'},
+        },
+        'webviewConfig': {
+          'adblock': false,
+          'timeoutSeconds': 30,
+          'extraUserAgent': 'Mobile/1.0',
+        },
+      });
+
+      // 用户导入源经 toJson 落盘，落盘内容必须自带这三个字段，
+      // 否则重启后 fromJson 读不回来（extraUserAgent 直接决定无头抓取 UA）。
+      final json = source.toJson();
+      expect(json['engine'], 'quickjs');
+      expect((json['antiHotlinking'] as Map)['headers'],
+          {'X-Token': 'abc', 'X-Lang': 'zh'});
+      expect((json['webviewConfig'] as Map)['extraUserAgent'], 'Mobile/1.0');
+
+      final reparsed = PluginConfig.fromJson(json);
+      expect(reparsed.engine, 'quickjs');
+      expect(reparsed.antiHotlinking.headers,
+          {'X-Token': 'abc', 'X-Lang': 'zh'});
+      expect(reparsed.antiHotlinking.userAgent, 'UA/1.0');
+      expect(reparsed.webviewConfig.extraUserAgent, 'Mobile/1.0');
+      expect(reparsed.webviewConfig.adblock, isFalse);
+      expect(reparsed.webviewConfig.timeoutSeconds, 30);
+    });
+
+    test('toJson omits unset host fields instead of writing null', () {
+      final source = build(baseJson());
+      final json = source.toJson();
+      expect(json.containsKey('engine'), isFalse);
+      expect((json['antiHotlinking'] as Map).containsKey('headers'), isFalse);
+      expect(
+        (json['webviewConfig'] as Map).containsKey('extraUserAgent'),
+        isFalse,
+      );
+      // 空字段不写，缺省回灌后仍是缺省值。
+      final reparsed = PluginConfig.fromJson(json);
+      expect(reparsed.engine, isNull);
+      expect(reparsed.antiHotlinking.headers, isNull);
+      expect(reparsed.webviewConfig.extraUserAgent, isNull);
+    });
   });
 }
