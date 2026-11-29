@@ -1,6 +1,8 @@
 /// 发现规则：书源 `ruleExplore` 段，定义发现页书列表的解析规则。
 library;
 
+import 'json_lenient.dart';
+
 class ExploreRule {
   String? bookList;
   String? bookName;
@@ -37,22 +39,22 @@ class ExploreRule {
     // 与 SearchRule 一致：兼容 legado 原文键名（name/author/coverUrl/
     // kind/lastChapter/intro/wordCount）与内部命名（bookName/...），原名优先。
     String? pick(String legado, String internal) {
-      final v = json[legado] as String?;
+      final v = lenientString(json[legado]);
       if (v != null && v.isNotEmpty) return v;
       return json[internal] as String?;
     }
     return ExploreRule(
-      bookList: json['bookList'] as String?,
+      bookList: lenientString(json['bookList']),
       bookName: pick('name', 'bookName'),
       bookAuthor: pick('author', 'bookAuthor'),
-      bookUrl: json['bookUrl'] as String?,
+      bookUrl: lenientString(json['bookUrl']),
       bookCoverUrl: pick('coverUrl', 'bookCoverUrl'),
       bookKind: pick('kind', 'bookKind'),
       bookLastChapter: pick('lastChapter', 'bookLastChapter'),
       bookIntro: pick('intro', 'bookIntro'),
       bookWordCount: pick('wordCount', 'bookWordCount'),
-      updateTime: json['updateTime'] as String?,
-      pageParam: json['pageParam'] as String?,
+      updateTime: lenientString(json['updateTime']),
+      pageParam: lenientString(json['pageParam']),
     );
   }
 

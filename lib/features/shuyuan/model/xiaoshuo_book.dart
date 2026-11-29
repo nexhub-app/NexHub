@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'json_lenient.dart';
 
 class XiaoshuoBook {
   String bookUrl;
@@ -107,44 +108,44 @@ class XiaoshuoBook {
 
   factory XiaoshuoBook.fromJson(Map<String, dynamic> json) {
     final book = XiaoshuoBook(
-      bookUrl: json['bookUrl'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      author: json['author'] as String? ?? '',
-      coverUrl: json['coverUrl'] as String?,
-      intro: json['intro'] as String?,
-      kind: json['kind'] as String?,
-      type: json['type'] as int? ?? 0,
-      tocUrl: json['tocUrl'] as String?,
-      wordCount: json['wordCount'] as String?,
-      lastChapter: json['lastChapter'] as String?,
-      bookInfoHtml: json['bookInfoHtml'] as String?,
-      tocHtml: json['tocHtml'] as String?,
-      isFavorite: json['isFavorite'] as bool? ?? false,
-      bookStatus: json['bookStatus'] as String?,
-      updateTime: json['updateTime'] as String?,
+      bookUrl: lenientString(json['bookUrl']) ?? '',
+      name: lenientString(json['name']) ?? '',
+      author: lenientString(json['author']) ?? '',
+      coverUrl: lenientString(json['coverUrl']),
+      intro: lenientString(json['intro']),
+      kind: lenientString(json['kind']),
+      type: lenientIntOr(json['type']),
+      tocUrl: lenientString(json['tocUrl']),
+      wordCount: lenientString(json['wordCount']),
+      lastChapter: lenientString(json['lastChapter']),
+      bookInfoHtml: lenientString(json['bookInfoHtml']),
+      tocHtml: lenientString(json['tocHtml']),
+      isFavorite: lenientBool(json['isFavorite']),
+      bookStatus: lenientString(json['bookStatus']),
+      updateTime: lenientString(json['updateTime']),
       recommendations: (json['recommendations'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
       downloadUrls: (json['downloadUrls'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
-      reverseToc: json['reverseToc'] as bool? ?? false,
-      origin: json['origin'] as String?,
-      originName: json['originName'] as String?,
-      originOrder: json['originOrder'] as int? ?? 0,
-      variable: json['variable'] as String?,
-      fixedType: json['fixedType'] as int? ?? 0,
-      totalChapterNum: json['totalChapterNum'] as int? ?? 0,
-      latestChapterTitle: json['latestChapterTitle'] as String?,
-      latestChapterTime: json['latestChapterTime'] as int? ?? 0,
-      durChapterIndex: json['durChapterIndex'] as int? ?? 0,
-      durChapterTitle: json['durChapterTitle'] as String? ?? '',
-      durChapterPos: json['durChapterPos'] as int? ?? 0,
-      group: json['group'] as String?,
-      customTag: json['customTag'] as String?,
-      customIntro: json['customIntro'] as String?,
-      customCoverUrl: json['customCoverUrl'] as String?,
-      canUpdate: json['canUpdate'] as bool? ?? true,
+      reverseToc: lenientBool(json['reverseToc']),
+      origin: lenientString(json['origin']),
+      originName: lenientString(json['originName']),
+      originOrder: lenientIntOr(json['originOrder']),
+      variable: lenientString(json['variable']),
+      fixedType: lenientIntOr(json['fixedType']),
+      totalChapterNum: lenientIntOr(json['totalChapterNum']),
+      latestChapterTitle: lenientString(json['latestChapterTitle']),
+      latestChapterTime: lenientIntOr(json['latestChapterTime']),
+      durChapterIndex: lenientIntOr(json['durChapterIndex']),
+      durChapterTitle: lenientString(json['durChapterTitle']) ?? '',
+      durChapterPos: lenientIntOr(json['durChapterPos']),
+      group: lenientString(json['group']),
+      customTag: lenientString(json['customTag']),
+      customIntro: lenientString(json['customIntro']),
+      customCoverUrl: lenientString(json['customCoverUrl']),
+      canUpdate: lenientBool(json['canUpdate'], fallback: true),
     );
     // 只有 `variable` 串的旧存档：回填变量表，目录/正文期的 @get 才命中。
     // 只有 `variableMap` 的早期存档同样接受（variable 缺省时才用）。

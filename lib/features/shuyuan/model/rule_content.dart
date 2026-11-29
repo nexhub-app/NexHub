@@ -1,6 +1,8 @@
 /// 正文规则：书源 `ruleContent` 段，定义章节正文的解析与净化规则。
 library;
 
+import 'json_lenient.dart';
+
 class ContentRule {
   String? content;
   String? subContent;
@@ -30,17 +32,17 @@ class ContentRule {
 
   factory ContentRule.fromJson(Map<String, dynamic> json) {
     return ContentRule(
-      content: json['content'] as String?,
-      subContent: json['subContent'] as String?,
-      title: json['title'] as String?,
-      nextContentUrl: json['nextContentUrl'] as String?,
-      webJs: json['webJs'] as String?,
-      sourceRegex: json['sourceRegex'] as String?,
-      replaceRegex: json['replaceRegex'] as String?,
-      imageStyle: json['imageStyle'] as String?,
-      imageDecode: json['imageDecode'] as String?,
-      payAction: json['payAction'] as String?,
-      callBackJs: json['callBackJs'] as String?,
+      content: lenientString(json['content']),
+      subContent: lenientString(json['subContent']),
+      title: lenientString(json['title']),
+      nextContentUrl: lenientString(json['nextContentUrl']),
+      webJs: lenientString(json['webJs']),
+      sourceRegex: lenientString(json['sourceRegex']),
+      replaceRegex: lenientString(json['replaceRegex']),
+      imageStyle: lenientString(json['imageStyle']),
+      imageDecode: lenientString(json['imageDecode']),
+      payAction: lenientString(json['payAction']),
+      callBackJs: lenientString(json['callBackJs']),
     );
   }
 

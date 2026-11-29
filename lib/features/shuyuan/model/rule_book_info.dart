@@ -1,6 +1,8 @@
 /// 书籍详情规则：书源 `ruleBookInfo` 段，定义书籍信息页的解析规则。
 library;
 
+import 'json_lenient.dart';
+
 class BookInfoRule {
   String? init;
   String? name;
@@ -38,21 +40,21 @@ class BookInfoRule {
 
   factory BookInfoRule.fromJson(Map<String, dynamic> json) {
     return BookInfoRule(
-      init: json['init'] as String?,
-      name: json['name'] as String?,
-      author: json['author'] as String?,
-      intro: json['intro'] as String?,
-      kind: json['kind'] as String?,
-      lastChapter: json['lastChapter'] as String?,
-      updateTime: json['updateTime'] as String?,
-      coverUrl: json['coverUrl'] as String?,
-      tocUrl: json['tocUrl'] as String?,
-      wordCount: json['wordCount'] as String?,
-      canReName: json['canReName'] as String?,
-      downloadUrls: json['downloadUrls'] as String?,
-      bookStatus: json['bookStatus'] as String?,
-      recommendations: json['recommendations'] as String?,
-      relatedBooks: json['relatedBooks'] as String?,
+      init: lenientString(json['init']),
+      name: lenientString(json['name']),
+      author: lenientString(json['author']),
+      intro: lenientString(json['intro']),
+      kind: lenientString(json['kind']),
+      lastChapter: lenientString(json['lastChapter']),
+      updateTime: lenientString(json['updateTime']),
+      coverUrl: lenientString(json['coverUrl']),
+      tocUrl: lenientString(json['tocUrl']),
+      wordCount: lenientString(json['wordCount']),
+      canReName: lenientString(json['canReName']),
+      downloadUrls: lenientString(json['downloadUrls']),
+      bookStatus: lenientString(json['bookStatus']),
+      recommendations: lenientString(json['recommendations']),
+      relatedBooks: lenientString(json['relatedBooks']),
     );
   }
 

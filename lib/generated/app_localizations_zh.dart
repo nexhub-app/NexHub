@@ -10709,4 +10709,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String sourceImportCancelled(String detail) {
     return '导入已取消：$detail';
   }
+
+  @override
+  String get sourceImportActionAdded => '新增';
+
+  @override
+  String get sourceImportActionUpdated => '更新';
+
+  @override
+  String get sourceImportActionSkipped => '已存在（跳过）';
 }

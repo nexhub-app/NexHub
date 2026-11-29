@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'json_lenient.dart';
 
 import 'xiaoshuo_book.dart';
 
@@ -66,23 +67,23 @@ class SearchBook {
 
   factory SearchBook.fromJson(Map<String, dynamic> json) {
     return SearchBook(
-      bookUrl: json['bookUrl'] as String? ?? '',
-      name: json['name'] as String? ?? '',
-      author: json['author'] as String? ?? '',
-      coverUrl: json['coverUrl'] as String?,
-      kind: json['kind'] as String?,
-      lastChapter: json['lastChapter'] as String?,
-      latestChapterTitle: json['latestChapterTitle'] as String? ?? json['lastChapter'] as String?,
-      intro: json['intro'] as String?,
-      tocUrl: json['tocUrl'] as String?,
-      wordCount: json['wordCount'] as String?,
-      bookSourceUrl: json['bookSourceUrl'] as String?,
-      bookSourceName: json['bookSourceName'] as String?,
-      origin: json['origin'] as String? ?? json['bookSourceUrl'] as String?,
+      bookUrl: lenientString(json['bookUrl']) ?? '',
+      name: lenientString(json['name']) ?? '',
+      author: lenientString(json['author']) ?? '',
+      coverUrl: lenientString(json['coverUrl']),
+      kind: lenientString(json['kind']),
+      lastChapter: lenientString(json['lastChapter']),
+      latestChapterTitle: lenientString(json['latestChapterTitle']) ?? lenientString(json['lastChapter']),
+      intro: lenientString(json['intro']),
+      tocUrl: lenientString(json['tocUrl']),
+      wordCount: lenientString(json['wordCount']),
+      bookSourceUrl: lenientString(json['bookSourceUrl']),
+      bookSourceName: lenientString(json['bookSourceName']),
+      origin: lenientString(json['origin']) ?? lenientString(json['bookSourceUrl']),
       originName:
-          json['originName'] as String? ?? json['bookSourceName'] as String?,
-      originOrder: json['originOrder'] as int? ?? 0,
-      type: json['type'] as int? ?? 0,
+          lenientString(json['originName']) ?? lenientString(json['bookSourceName']),
+      originOrder: lenientIntOr(json['originOrder']),
+      type: lenientIntOr(json['type']),
       variableMap: _variableMapFromJson(json),
     );
   }

@@ -11,6 +11,8 @@ import '../../features/shuyuan/shuyuan_adapter.dart';
 import '../../features/shuyuan/shuyuan_source_service.dart';
 import '../../features/shuyuan/analyze/js_engine.dart';
 import '../../features/shuyuan/analyze/source_context.dart';
+import '../../features/shuyuan/analyze/concurrent_rate_limiter.dart';
+import '../../features/shuyuan/shuyuan_explore_info_store.dart';
 
 /// 已加载的源仓库（内存级，持久化到 SharedPreferences）。
 ///
@@ -42,6 +44,9 @@ class SourceParseResult {
     return issues.length > limit ? '$head 等 ${issues.length} 处' : head;
   }
 }
+
+/// 导入动作预判（预览页展示「新增 / 更新 / 跳过」）。
+enum SourceImportAction { added, updated, skipped }
 
 class SourceRepository extends ChangeNotifier {
   final List<PluginConfig> _imported;
@@ -638,20 +643,101 @@ class SourceRepository extends ChangeNotifier {
   /// 用一份完整的新配置替换同名源（源编辑页保存入口）。
   ///
   /// 找不到同名 id 时直接追加（等同导入一个新源）。返回是否命中并替换了已有源。
-  bool replaceSource(PluginConfig newConfig) {
+  ///
+  /// 生命周期对齐基准 `BookSourceEditViewModel.saveSource`：保存旧快照 →
+  /// 刷新 `lastUpdateTime` → 按变化定向失效派生缓存（JS 运行时 / 发现选项状态 /
+  /// 限流窗口）。旧实现只换配置，改了 jsLib 或地址后仍命中原缓存。
+  Future<bool> replaceSource(PluginConfig newConfig) async {
     final idx = _imported.indexWhere((c) => c.id == newConfig.id);
+    PluginConfig? previous = idx >= 0 ? _imported[idx] : null;
+    if (previous == null) {
+      for (final c in _configs) {
+        if (c.id == newConfig.id) {
+          previous = c;
+          break;
+        }
+      }
+    }
+    final stamped = _stampLastUpdate(newConfig);
     if (idx < 0) {
-      _imported.add(newConfig);
+      _imported.add(stamped);
     } else {
-      _imported[idx] = newConfig;
+      _imported[idx] = stamped;
     }
     // 编辑的是内置源 → 屏蔽原内置，使其被编辑后的版本取代（用户导入优先）。
-    if (_configs.any((c) => c.id == newConfig.id)) {
-      _suppressBuiltin(newConfig.id);
+    if (_configs.any((c) => c.id == stamped.id)) {
+      _suppressBuiltin(stamped.id);
     }
+    await _invalidateDerived(previous, stamped);
     _persistImported();
     notifyListeners();
     return true;
+  }
+
+  /// 刷新书源 `lastUpdateTime`（legado 保存时写入 now）。
+  static PluginConfig _stampLastUpdate(PluginConfig config) {
+    final xiaoshuo = config.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return config;
+    final selectors = Map<String, dynamic>.from(config.selectors!);
+    selectors['xiaoshuo'] = <String, dynamic>{
+      ...Map<String, dynamic>.from(xiaoshuo),
+      'lastUpdateTime': DateTime.now().millisecondsSinceEpoch,
+    };
+    return config.copyWith(selectors: selectors);
+  }
+
+  /// 按「旧快照 → 新配置」的差异失效派生缓存。
+  static Future<void> _invalidateDerived(
+    PluginConfig? previous,
+    PluginConfig next,
+  ) async {
+    // JS 运行时按源 id 常驻：jsLib 变了必须重建，否则新库不生效。
+    final oldX = previous?.selectors?['xiaoshuo'];
+    final newX = next.selectors?['xiaoshuo'];
+    final oldMap = oldX is Map ? oldX : const <String, dynamic>{};
+    final newMap = newX is Map ? newX : const <String, dynamic>{};
+    String str(Map<dynamic, dynamic> m, String k) =>
+        '${m[k] ?? ''}'.trim();
+    if (previous == null || str(oldMap, 'jsLib') != str(newMap, 'jsLib')) {
+      JsEngine.resetReplayCachesFor(next.id);
+    }
+    final oldUrl =
+        previous == null ? '' : str(oldMap, 'bookSourceUrl');
+    final newUrl = str(newMap, 'bookSourceUrl');
+    // 换地址：旧地址上的发现选项勾选与限流窗口都不再适用。
+    if (oldUrl.isNotEmpty && oldUrl != newUrl) {
+      await ShuyuanExploreInfoStore.forget(oldUrl);
+      ConcurrentRateLimiter.forget(oldUrl);
+    }
+    if (previous != null &&
+        str(oldMap, 'exploreUrl') != str(newMap, 'exploreUrl') &&
+        newUrl.isNotEmpty) {
+      await ShuyuanExploreInfoStore.forget(newUrl);
+    }
+    if (previous != null &&
+        str(oldMap, 'concurrentRate') != str(newMap, 'concurrentRate') &&
+        newUrl.isNotEmpty) {
+      ConcurrentRateLimiter.forget(newUrl);
+    }
+  }
+
+  /// 预判一次导入会落到哪种动作（legado：New / Update / Existing）。
+  ///
+  /// 预览页据此告诉用户「新装 / 覆盖 / 跳过」，不再只有一句「有效」。
+  SourceImportAction classifyImport(PluginConfig config) {
+    final id = _legadoUrlIndex().resolveId(config);
+    for (final c in _imported) {
+      if (c.id != id) continue;
+      return config.version >= c.version
+          ? SourceImportAction.updated
+          : SourceImportAction.skipped;
+    }
+    for (final c in _configs) {
+      if (c.id != id) continue;
+      if (c.version > config.version) return SourceImportAction.skipped;
+      return SourceImportAction.updated;
+    }
+    return SourceImportAction.added;
   }
 
   /// Export user-imported sources as a JSON-serializable list.

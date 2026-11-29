@@ -22,6 +22,13 @@ class ConcurrentRateLimiter {
 
   /// 写入运行期并发率。`次数/毫秒` 或 `毫秒` 形态且数值有效才生效；
   /// 非法值忽略（对齐 legado `compute` 解析失败保留原记录的语义）。
+  /// 丢弃某个源地址的全部限流状态（源被编辑改地址/并发率时调用）。
+  static void forget(String key) {
+    if (key.isEmpty) return;
+    _windows.remove(key);
+    _overrides.remove(key);
+  }
+
   static void updateConcurrentRate(String key, String rate) {
     final r = rate.trim();
     if (r.isEmpty) return;

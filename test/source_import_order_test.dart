@@ -97,6 +97,80 @@ void main() {
     });
   });
 
+  group('导入动作预判', () {
+    Map<String, dynamic> shuyuan(String name, {int version = 1}) =>
+        <String, dynamic>{
+          'id': 'sy_$name',
+          'name': name,
+          'type': 'mangaSource',
+          'version': version,
+          'site': <String, dynamic>{
+            'domain': 'https://$name.test',
+            'baseUrl': 'https://$name.test',
+          },
+          'parser': <String, dynamic>{'type': 'builtin'},
+          'selectors': <String, dynamic>{
+            'xiaoshuo': <String, dynamic>{
+              'bookSourceUrl': 'https://$name.test',
+              'bookSourceName': name,
+            },
+          },
+        };
+
+    test('未安装 → added', () {
+      final repo = SourceRepository.fromJsonList(const <Map<String, dynamic>>[]);
+      expect(
+        repo.classifyImport(PluginConfig.fromJson(shuyuan('a'))),
+        SourceImportAction.added,
+      );
+    });
+
+    test('已安装同版本 → updated；低版本 → skipped', () {
+      final repo = SourceRepository.fromJsonList(const <Map<String, dynamic>>[]);
+      repo.addSource(PluginConfig.fromJson(shuyuan('a', version: 2)));
+      expect(
+        repo.classifyImport(PluginConfig.fromJson(shuyuan('a', version: 2))),
+        SourceImportAction.updated,
+      );
+      expect(
+        repo.classifyImport(PluginConfig.fromJson(shuyuan('a', version: 1))),
+        SourceImportAction.skipped,
+      );
+    });
+  });
+
+  group('替换保存生命周期', () {
+    test('保存后刷新 lastUpdateTime，并保留启用状态覆盖', () async {
+      final repo = SourceRepository.fromJsonList(const <Map<String, dynamic>>[]);
+      final base = PluginConfig.fromJson(<String, dynamic>{
+        'id': 'sy_edit',
+        'name': 'edit',
+        'type': 'mangaSource',
+        'site': <String, dynamic>{
+          'domain': 'https://edit.test',
+          'baseUrl': 'https://edit.test',
+        },
+        'parser': <String, dynamic>{'type': 'builtin'},
+        'selectors': <String, dynamic>{
+          'xiaoshuo': <String, dynamic>{
+            'bookSourceUrl': 'https://edit.test',
+            'bookSourceName': 'edit',
+            'lastUpdateTime': 1,
+          },
+        },
+      });
+      repo.addSource(base);
+      await repo.setEnabled('sy_edit', false);
+      final edited = base.copyWith(name: 'edit2');
+      await repo.replaceSource(edited);
+      final saved = repo.getById('sy_edit')!;
+      expect(saved.name, 'edit2');
+      final stamp = saved.selectors!['xiaoshuo']['lastUpdateTime'] as int;
+      expect(stamp, greaterThan(1));
+      expect(saved.enabled, isFalse);
+    });
+  });
+
   group('customOrder 解析', () {
     test('读取 shuyuan 源声明的 customOrder', () {
       final config = PluginConfig.fromJson(_cfg('order', selectors: {

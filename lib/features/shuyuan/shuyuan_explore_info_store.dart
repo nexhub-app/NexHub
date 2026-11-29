@@ -16,6 +16,15 @@ class ShuyuanExploreInfoStore {
 
   static Map<String, Map<String, String>>? _cache;
 
+  /// 丢弃某个键（书源地址）的发现选项状态：源被编辑/换地址后旧分类勾选不再适用。
+  static Future<void> forget(String key) async {
+    if (key.isEmpty) return;
+    final all = await _loadAll();
+    if (all.remove(key) == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_storageKey, jsonEncode(all));
+  }
+
   static Future<Map<String, Map<String, String>>> _loadAll() async {
     if (_cache != null) return _cache!;
     final prefs = await SharedPreferences.getInstance();

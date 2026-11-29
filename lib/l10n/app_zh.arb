@@ -6202,5 +6202,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "sourceImportActionAdded": "新增",
+  "sourceImportActionUpdated": "更新",
+  "sourceImportActionSkipped": "已存在（跳过）"
 }

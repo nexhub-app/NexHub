@@ -6242,5 +6242,8 @@
         "type": "String"
       }
     }
-  }
+  },
+  "sourceImportActionAdded": "New",
+  "sourceImportActionUpdated": "Update",
+  "sourceImportActionSkipped": "Exists (skipped)"
 }

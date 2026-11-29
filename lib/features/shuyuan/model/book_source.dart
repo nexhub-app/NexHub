@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'json_lenient.dart';
 
 import 'rule_search.dart';
 import 'rule_toc.dart';
@@ -172,33 +173,33 @@ class XiaoshuoBookSource {
 
   factory XiaoshuoBookSource.fromJson(Map<String, dynamic> json) {
     return XiaoshuoBookSource(
-      bookSourceUrl: json['bookSourceUrl'] as String? ?? '',
-      bookSourceName: json['bookSourceName'] as String? ?? '',
-      bookSourceGroup: json['bookSourceGroup'] as String?,
-      bookSourceType: json['bookSourceType'] as int? ?? 0,
-      bookUrlPattern: json['bookUrlPattern'] as String?,
-      customOrder: json['customOrder'] as int? ?? 0,
-      enabled: json['enabled'] as bool? ?? true,
-      enabledExplore: json['enabledExplore'] as bool? ?? true,
-      jsLib: json['jsLib'] as String?,
-      enabledCookieJar: json['enabledCookieJar'] as bool? ?? true,
-      concurrentRate: json['concurrentRate']?.toString(),
-      header: json['header'] as String?,
-      loginUrl: json['loginUrl'] as String?,
-      loginUi: json['loginUi'] as String?,
-      loginCheckJs: json['loginCheckJs'] as String?,
-      coverDecodeJs: json['coverDecodeJs'] as String?,
-      bookSourceComment: json['bookSourceComment'] as String?,
-      variableComment: json['variableComment'] as String?,
-      lastUpdateTime: json['lastUpdateTime'] as int? ?? 0,
-      respondTime: json['respondTime'] as int? ?? 180000,
-      weight: json['weight'] as int? ?? 0,
-      exploreUrl: json['exploreUrl'] as String?,
-      exploreScreen: json['exploreScreen'] as String?,
-      eventListener: json['eventListener'] as bool? ?? false,
-      customButton: json['customButton'] as bool? ?? false,
+      bookSourceUrl: lenientString(json['bookSourceUrl']) ?? '',
+      bookSourceName: lenientString(json['bookSourceName']) ?? '',
+      bookSourceGroup: lenientString(json['bookSourceGroup']),
+      bookSourceType: lenientIntOr(json['bookSourceType'], 0),
+      bookUrlPattern: lenientString(json['bookUrlPattern']),
+      customOrder: lenientIntOr(json['customOrder'], 0),
+      enabled: lenientBool(json['enabled'], fallback: true),
+      enabledExplore: lenientBool(json['enabledExplore'], fallback: true),
+      jsLib: lenientString(json['jsLib']),
+      enabledCookieJar: lenientBool(json['enabledCookieJar'], fallback: true),
+      concurrentRate: lenientString(json['concurrentRate']),
+      header: lenientString(json['header']),
+      loginUrl: lenientString(json['loginUrl']),
+      loginUi: lenientString(json['loginUi']),
+      loginCheckJs: lenientString(json['loginCheckJs']),
+      coverDecodeJs: lenientString(json['coverDecodeJs']),
+      bookSourceComment: lenientString(json['bookSourceComment']),
+      variableComment: lenientString(json['variableComment']),
+      lastUpdateTime: lenientIntOr(json['lastUpdateTime'], 0),
+      respondTime: lenientIntOr(json['respondTime'], 180000),
+      weight: lenientIntOr(json['weight'], 0),
+      exploreUrl: lenientString(json['exploreUrl']),
+      exploreScreen: lenientString(json['exploreScreen']),
+      eventListener: lenientBool(json['eventListener']),
+      customButton: lenientBool(json['customButton']),
       ruleExplore: _parseExploreRule(json['ruleExplore']),
-      searchUrl: json['searchUrl'] as String?,
+      searchUrl: lenientString(json['searchUrl']),
       ruleSearch: _parseSearchRule(json['ruleSearch']),
       ruleBookInfo: _parseBookInfoRule(json['ruleBookInfo']),
       ruleToc: _parseTocRule(json['ruleToc']),
@@ -208,7 +209,7 @@ class XiaoshuoBookSource {
       parserConfig: json['parser'] is Map<String, dynamic>
           ? Map<String, dynamic>.from(json['parser'] as Map)
           : null,
-      subCategoryDetection: json['subCategoryDetection'] as bool? ?? true,
+      subCategoryDetection: lenientBool(json['subCategoryDetection'], fallback: true),
       filterKeywords: _parseStringList(json['filterKeywords']),
       subCategoryPatterns: _parseStringList(json['subCategoryPatterns']),
     );

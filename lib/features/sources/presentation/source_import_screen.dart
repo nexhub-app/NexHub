@@ -622,6 +622,11 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
               label: Text(_typeLabel(c.type, l10n)),
               visualDensity: VisualDensity.compact,
             ),
+            const SizedBox(height: AppTokens.spaceXs),
+            _actionBadge(
+              context.read<SourceRepository>().classifyImport(c),
+              l10n,
+            ),
             const SizedBox(height: AppTokens.spaceSm),
             Row(
               children: <Widget>[
@@ -675,7 +680,8 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
               },
               title: Text(c.name),
               subtitle: Text(
-                '${c.site.baseUrl}  ·  ${_typeLabel(c.type, l10n)}',
+                '${c.site.baseUrl}  ·  ${_typeLabel(c.type, l10n)}  ·  '
+                '${_actionLabel(context.read<SourceRepository>().classifyImport(c), l10n)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -693,6 +699,41 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 导入动作文案（legado：New / Update / Existing）。
+  String _actionLabel(SourceImportAction action, AppLocalizations l10n) {
+    switch (action) {
+      case SourceImportAction.added:
+        return l10n.sourceImportActionAdded;
+      case SourceImportAction.updated:
+        return l10n.sourceImportActionUpdated;
+      case SourceImportAction.skipped:
+        return l10n.sourceImportActionSkipped;
+    }
+  }
+
+  Widget _actionBadge(SourceImportAction action, AppLocalizations l10n) {
+    final scheme = Theme.of(context).colorScheme;
+    final skipped = action == SourceImportAction.skipped;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceSm,
+        vertical: 2,
+      ),
+      decoration: BoxDecoration(
+        color:
+            skipped ? scheme.surfaceContainerHighest : scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      ),
+      child: Text(
+        _actionLabel(action, l10n),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color:
+                  skipped ? scheme.onSurfaceVariant : scheme.onPrimaryContainer,
+            ),
       ),
     );
   }

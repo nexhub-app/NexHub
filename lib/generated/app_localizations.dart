@@ -20438,6 +20438,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Import cancelled: {detail}'**
   String sourceImportCancelled(String detail);
+
+  /// No description provided for @sourceImportActionAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get sourceImportActionAdded;
+
+  /// No description provided for @sourceImportActionUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get sourceImportActionUpdated;
+
+  /// No description provided for @sourceImportActionSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Exists (skipped)'**
+  String get sourceImportActionSkipped;
 }
 
 class _AppLocalizationsDelegate

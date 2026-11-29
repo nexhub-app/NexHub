@@ -1,6 +1,8 @@
 /// 搜索规则：书源 `ruleSearch` 段，定义搜索结果列表的解析规则。
 library;
 
+import 'json_lenient.dart';
+
 class SearchRule {
   String? bookList;
   String? bookName;
@@ -35,22 +37,22 @@ class SearchRule {
     // wordCount）与内部命名兼容：优先采用 legado 原名，缺失时回退内部名，
     // 保证两类书源都能正确解析。
     String? pick(String legado, String internal) {
-      final v = json[legado] as String?;
+      final v = lenientString(json[legado]);
       if (v != null && v.isNotEmpty) return v;
       return json[internal] as String?;
     }
     return SearchRule(
-      bookList: json['bookList'] as String?,
+      bookList: lenientString(json['bookList']),
       bookName: pick('name', 'bookName'),
       bookAuthor: pick('author', 'bookAuthor'),
-      bookUrl: json['bookUrl'] as String?,
+      bookUrl: lenientString(json['bookUrl']),
       bookCoverUrl: pick('coverUrl', 'bookCoverUrl'),
       bookKind: pick('kind', 'bookKind'),
       bookLastChapter: pick('lastChapter', 'bookLastChapter'),
       bookIntro: pick('intro', 'bookIntro'),
       bookWordCount: pick('wordCount', 'bookWordCount'),
-      updateTime: json['updateTime'] as String?,
-      checkKeyWord: json['checkKeyWord'] as String?,
+      updateTime: lenientString(json['updateTime']),
+      checkKeyWord: lenientString(json['checkKeyWord']),
     );
   }
 

@@ -2,6 +2,7 @@
 library;
 
 import 'dart:convert';
+import 'json_lenient.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -77,25 +78,25 @@ class XiaoshuoBookChapter {
 
   factory XiaoshuoBookChapter.fromJson(Map<String, dynamic> json) {
     final chapter = XiaoshuoBookChapter(
-      bookUrl: json['bookUrl'] as String? ?? '',
-      url: json['url'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      index: json['index'] as int? ?? 0,
-      isVolume: json['isVolume'] as bool? ?? false,
-      isVip: json['isVip'] as bool? ?? false,
-      isPay: json['isPay'] as bool? ?? false,
-      tag: json['tag'] as String?,
-      wordCount: json['wordCount'] as String?,
-      reviewImg: json['reviewImg'] as String?,
-      baseUrl: json['baseUrl'] as String?,
-      variable: json['variable'] as String?,
-      tocLevel: json['tocLevel'] as int? ?? 0,
-      resourceUrl: json['resourceUrl'] as String?,
-      titleMD5: json['titleMD5'] as String?,
-      start: json['start'] as int? ?? 0,
-      end: json['end'] as int? ?? 0,
-      startFragmentId: json['startFragmentId'] as String?,
-      endFragmentId: json['endFragmentId'] as String?,
+      bookUrl: lenientString(json['bookUrl']) ?? '',
+      url: lenientString(json['url']) ?? '',
+      title: lenientString(json['title']) ?? '',
+      index: lenientIntOr(json['index']),
+      isVolume: lenientBool(json['isVolume']),
+      isVip: lenientBool(json['isVip']),
+      isPay: lenientBool(json['isPay']),
+      tag: lenientString(json['tag']),
+      wordCount: lenientString(json['wordCount']),
+      reviewImg: lenientString(json['reviewImg']),
+      baseUrl: lenientString(json['baseUrl']),
+      variable: lenientString(json['variable']),
+      tocLevel: lenientIntOr(json['tocLevel']),
+      resourceUrl: lenientString(json['resourceUrl']),
+      titleMD5: lenientString(json['titleMD5']),
+      start: lenientIntOr(json['start']),
+      end: lenientIntOr(json['end']),
+      startFragmentId: lenientString(json['startFragmentId']),
+      endFragmentId: lenientString(json['endFragmentId']),
     );
     // 只有 `variable` 串的旧数据：回填变量表（目录期 @put 的签名参数）。
     chapter._ensureVariableMap();

@@ -17,6 +17,7 @@ import 'dart:typed_data';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:koni_archive/io.dart';
 import 'package:meta/meta.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/download/download_settings.dart';
@@ -1208,8 +1209,7 @@ class ShuyuanSourceContext {
   Future<void> refreshLoginFromStore() async {
     if (loginDirty) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_loginStoreKey);
+      final raw = await _readLoginStoreRaw();
       if (raw == null || raw.isEmpty) return;
       _loginCache = _decodeLoginStore(raw);
       final entry = _loginCache![sourceId];
@@ -1232,8 +1232,78 @@ class ShuyuanSourceContext {
   // ── 登录信息持久化（per sourceId，legado BaseSource.putLoginInfo/
   // putLoginHeader 的 CacheManager 落盘对等） ──
   // 形如 {sourceId: {info: {k:v}, header: "raw", headerMap: {k:v}}}。
+  /// 旧版明文键（只读用于迁移，不再写入）。
   static const String _loginStoreKey = 'shuyuan_source_login_v1';
+
+  /// 平台安全存储键（Keychain / Keystore / DPAPI 等）。
+  ///
+  /// 基准 `BaseSource` 把 loginInfo/loginHeader 以 AES 密文落库；此处改用
+  /// 系统凭据库，语义一致且不自己管密钥。安全存储不可用时退回旧明文键，
+  /// 保证功能不中断（日志留痕）。
+  static const String _loginSecureKey = 'shuyuan_source_login_secure_v2';
   static Map<String, Map<String, dynamic>>? _loginCache;
+
+  /// 安全存储可用性（null = 未探测）。
+  static bool? _loginSecureAvailable;
+
+  static const FlutterSecureStorage _loginSecure =
+      FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
+
+  /// 读取登录信息载荷（安全存储优先，旧明文键作迁移来源）。
+  static Future<String?> _readLoginStoreRaw() async {
+    if (_loginSecureAvailable != false) {
+      try {
+        final secure = await _loginSecure.read(key: _loginSecureKey);
+        _loginSecureAvailable = true;
+        if (secure != null && secure.isNotEmpty) return secure;
+      } catch (e) {
+        _loginSecureAvailable = false;
+        AppLog.instance
+            .w('[书源状态] 安全存储不可用，登录信息按明文保存（兼容模式）：$e');
+      }
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = prefs.getString(_loginStoreKey);
+      if (legacy == null || legacy.isEmpty) return null;
+      // 迁移：成功写入安全存储后清掉明文，避免同一份凭据留两处。
+      if (_loginSecureAvailable != false) {
+        try {
+          await _loginSecure.write(key: _loginSecureKey, value: legacy);
+          await prefs.remove(_loginStoreKey);
+          _loginSecureAvailable = true;
+          AppLog.instance.i('[书源状态] 登录信息已迁移到安全存储');
+        } on Object catch (e) {
+          _loginSecureAvailable = false;
+          AppLog.instance.w('[书源状态] 登录信息迁移失败（保留明文）：$e');
+        }
+      }
+      return legacy;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 写入登录信息载荷。
+  static Future<void> _writeLoginStoreRaw(String payload) async {
+    if (_loginSecureAvailable != false) {
+      try {
+        await _loginSecure.write(key: _loginSecureKey, value: payload);
+        _loginSecureAvailable = true;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove(_loginStoreKey);
+        } catch (_) {}
+        return;
+      } catch (e) {
+        _loginSecureAvailable = false;
+        AppLog.instance
+            .w('[书源状态] 安全存储写入失败，退回明文保存（兼容模式）：$e');
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_loginStoreKey, payload);
+  }
 
   /// 创建上下文并装载持久化状态（cookie 覆盖层 + 源变量 + 登录信息）。
   ///
@@ -1253,8 +1323,7 @@ class ShuyuanSourceContext {
     } catch (_) {}
     // 登录表单值 / 登录头（legado：重启后仍在）。
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_loginStoreKey);
+      final raw = await _readLoginStoreRaw();
       if (raw != null && raw.isNotEmpty) {
         _loginCache ??= _decodeLoginStore(raw);
         seedLogin(ctx, _loginCache![sourceId]);
@@ -1311,7 +1380,7 @@ class ShuyuanSourceContext {
         }
       }
       if (_loginCache == null) {
-        final raw = prefs.getString(_loginStoreKey);
+        final raw = await _readLoginStoreRaw();
         if (raw != null && raw.isNotEmpty) {
           _loginCache = _decodeLoginStore(raw);
         }
@@ -1340,7 +1409,6 @@ class ShuyuanSourceContext {
     if (loginDirty) {
       loginDirty = false;
       try {
-        final prefs = await SharedPreferences.getInstance();
         _loginCache ??= {};
         if (loginInfo.isEmpty && loginHeader.isEmpty && loginHeaderRaw.isEmpty) {
           // 全部清空（deleteLoginInfo/deleteLoginHeader）：移除记录，
@@ -1353,7 +1421,7 @@ class ShuyuanSourceContext {
             'headerMap': Map<String, String>.from(loginHeader),
           };
         }
-        await prefs.setString(_loginStoreKey, jsonEncode(_loginCache));
+        await _writeLoginStoreRaw(jsonEncode(_loginCache));
       } catch (e) {
         loginDirty = true;
         AppLog.instance.w('[书源状态] 登录信息持久化失败（下轮重试）：$e');
@@ -1421,11 +1489,10 @@ class ShuyuanSourceContext {
       }
     } catch (_) {}
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_loginStoreKey);
+      final raw = await _readLoginStoreRaw();
       if (raw != null && raw.isNotEmpty) {
         _loginCache = _decodeLoginStore(raw)..remove(sourceId);
-        await prefs.setString(_loginStoreKey, jsonEncode(_loginCache));
+        await _writeLoginStoreRaw(jsonEncode(_loginCache));
       }
     } catch (_) {}
   }

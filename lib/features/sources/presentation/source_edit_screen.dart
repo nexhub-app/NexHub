@@ -257,7 +257,7 @@ class _SourceEditScreenState extends State<SourceEditScreen>
         }
         return;
       }
-      context.read<SourceRepository>().replaceSource(config);
+      await context.read<SourceRepository>().replaceSource(config);
       if (mounted) {
         // 必须在 pop() 之前捕获 ScaffoldMessenger，pop 后再用 context 访问会
         // 触发「wrong build scope / _dependents.isEmpty」等崩溃。

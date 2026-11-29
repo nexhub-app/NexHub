@@ -11000,4 +11000,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String sourceImportCancelled(String detail) {
     return 'Import cancelled: $detail';
   }
+
+  @override
+  String get sourceImportActionAdded => 'New';
+
+  @override
+  String get sourceImportActionUpdated => 'Update';
+
+  @override
+  String get sourceImportActionSkipped => 'Exists (skipped)';
 }
