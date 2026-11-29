@@ -21,6 +21,7 @@ import '../../../core/scraper/media_api_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_narrow_content.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/detail_action_utils.dart';
@@ -119,77 +120,130 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
         onAction: widget.onAddSource,
       );
     } else if (q.isEmpty) {
-      // 分组视图（默认）：媒体服务器入口行前置，其后每组一张可折叠圆角卡
-      // （与源管理页同一套分组与折叠持久化），卡间 12px 分隔。
+      // 分组视图（默认）：每组一张可折叠圆角卡（与源管理页同一套分组与
+      // 折叠持久化），卡间 12px 分隔。卡按 sliver 拆段——卡头一个
+      // SliverToBoxAdapter、行一个 SliverList.builder（行懒建，恢复大库
+      // 虚拟化；此前整卡全量构建，上千源展开即冻结）；折叠/零源组只出卡头。
+      final SourceType scope = widget.sourceType.mediaBucket;
       final List<
           ({String key, String name, List<PluginConfig> members})> sections =
-          _onlineSections(l10n, groupStore, filtered);
-      final Widget list = CustomScrollView(
-        slivers: <Widget>[
-          // 搜索框并入同一条滚动流（不吸顶）：SliverToBoxAdapter 的子级
-          // 常驻挂载、不随滚动销毁，输入状态不丢。
+          _onlineSections(l10n, groupStore, filtered, scope: scope);
+      final List<Widget> slivers = <Widget>[
+        // 搜索框并入同一条滚动流（不吸顶）：SliverToBoxAdapter 的子级
+        // 常驻挂载、不随滚动销毁，输入状态不丢。
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: AppSearchField(
+              controller: _searchController,
+              hint: l10n.searchSourceHint,
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              onChanged: (String v) => setState(() => _query = v),
+            ),
+          ),
+        ),
+        // 媒体服务器入口行前置（每台服务器一个；未配置时不占位）。
+        if (tiles.isNotEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(
               AppTokens.spaceMd,
               AppTokens.spaceXs,
               AppTokens.spaceMd,
-              AppTokens.spaceXs,
+              0,
             ),
-            sliver: SliverToBoxAdapter(
-              child: AppSearchField(
-                controller: _searchController,
-                hint: l10n.searchSourceHint,
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                onChanged: (String v) => setState(() => _query = v),
+            sliver: SliverList.builder(
+              itemCount: tiles.length,
+              itemBuilder: (context, i) => Padding(
+                padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+                child: tiles[i],
               ),
             ),
           ),
-          if (tiles.isNotEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
+      ];
+      for (int gi = 0; gi < sections.length; gi++) {
+        final section = sections[gi];
+        final bool collapsed = groupStore.isCollapsed(section.key);
+        final bool hasRows = !collapsed && section.members.isNotEmpty;
+        // 卡头：折叠/零源组=完整圆角卡只含卡头；展开=段顶圆角+发丝分隔线。
+        slivers.add(
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
                 AppTokens.spaceMd,
-                AppTokens.spaceXs,
+                gi == 0 ? AppTokens.spaceXs : 0,
                 AppTokens.spaceMd,
                 0,
               ),
-              sliver: SliverList.builder(
-                itemCount: tiles.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-                  child: tiles[i],
-                ),
+              child: _buildOnlineGroupHeader(
+                l10n,
+                scheme,
+                section,
+                roundedBottom: collapsed || section.members.isEmpty,
+                showDivider: hasRows,
               ),
             ),
-          SliverPadding(
-            // 卡间横向 12px；行首图标可点：移动端避让玻璃底栏。
-            padding: const EdgeInsets.fromLTRB(
-                  AppTokens.spaceMd,
-                  AppTokens.spaceXs,
-                  AppTokens.spaceMd,
-                  0,
-                ) +
-                context.glassBarInset,
-            sliver: SliverList.builder(
-              itemCount: sections.length,
+          ),
+        );
+        if (hasRows) {
+          final List<PluginConfig> members = section.members;
+          slivers.add(
+            SliverList.builder(
+              itemCount: members.length,
               itemBuilder: (context, i) {
-                final bool last = i == sections.length - 1;
+                final bool last = i == members.length - 1;
                 return Padding(
-                  padding: EdgeInsets.only(
-                    bottom: last ? 0 : AppTokens.spaceSm,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppTokens.spaceMd,
                   ),
-                  child: _buildOnlineGroupCard(
-                    context,
-                    l10n,
-                    scheme,
-                    sections[i],
+                  child: Material(
+                    color: AppTheme.cardContainer(scheme),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        bottom: last
+                            ? const Radius.circular(AppTokens.radiusLg)
+                            : Radius.zero,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: <Widget>[
+                        if (i > 0)
+                          const Divider(
+                            height: 1,
+                            thickness: 1,
+                            indent: AppTokens.spaceLg,
+                            endIndent: AppTokens.spaceLg,
+                          ),
+                        _sourceRowContent(
+                            context, members[i], scheme, l10n),
+                      ],
+                    ),
                   ),
                 );
               },
             ),
-          ),
-        ],
+          );
+        }
+        // 卡间 12px 间隔；收尾留白与底栏避让量兜底。
+        if (gi < sections.length - 1) {
+          slivers.add(
+            const SliverToBoxAdapter(child: SizedBox(height: AppTokens.spaceSm)),
+          );
+        }
+      }
+      slivers.add(
+        SliverPadding(
+          padding: const EdgeInsets.only(top: AppTokens.spaceMd) +
+              context.glassBarInset,
+          sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
+        ),
       );
-      body = list;
+      body = AppNarrowContent(child: CustomScrollView(slivers: slivers));
     } else {
       // 搜索进行中：跨组拍平的单卡连体列表（原行为，禁用分组卡头）。
       final Widget list = CustomScrollView(
@@ -277,9 +331,11 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       // 视口圆角裁剪：滚动中屏幕边缘始终圆滑；卡底只由源行分段自绘——
       // 有源的地方铺色、没有的地方不铺（短列表贴合内容高度）。
       // 媒体服务器入口卡独立于源卡之外，不并入连体卡。
-      body = ClipRRect(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        child: list,
+      body = AppNarrowContent(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          child: list,
+        ),
       );
     }
 
@@ -288,14 +344,16 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     return body;
   }
 
-  /// 在线列表分组切段：只显示当前视图有成员的组；未分组段殿后
-  /// （key = [SourceGroupStore.ungroupedId]）。折叠状态与源管理页共用。
+  /// 在线列表分组切段：分组按 [scope] 模块取定义，只显示当前视图有成员
+  /// 的组；未分组段殿后（key = [SourceGroupStore.ungroupedIdFor]）。
+  /// 折叠状态与源管理页共用。
   List<({String key, String name, List<PluginConfig> members})>
       _onlineSections(
     AppLocalizations l10n,
     SourceGroupStore store,
-    List<PluginConfig> filtered,
-  ) {
+    List<PluginConfig> filtered, {
+    required SourceType scope,
+  }) {
     final Map<String, List<PluginConfig>> byGroup =
         <String, List<PluginConfig>>{};
     for (final PluginConfig s in filtered) {
@@ -306,14 +364,15 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     final List<({String key, String name, List<PluginConfig> members})>
         sections =
         <({String key, String name, List<PluginConfig> members})>[];
-    for (final SourceGroup g in store.groups) {
+    for (final SourceGroup g in store.groupsFor(scope)) {
       final List<PluginConfig>? members = byGroup[g.id];
       if (members != null && members.isNotEmpty) {
         sections.add((key: g.id, name: g.name, members: members));
       }
     }
     // 指向已不存在分组的源按未分组兜底（同源管理页 [_groupSections]）。
-    final Set<String> knownGroupIds = store.groups.map((g) => g.id).toSet();
+    final Set<String> knownGroupIds =
+        store.groupsFor(scope).map((g) => g.id).toSet();
     final List<PluginConfig> ungrouped = filtered
         .where((s) {
           final String? gid = store.groupIdOf(s.id);
@@ -322,7 +381,7 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
         .toList(growable: false);
     if (ungrouped.isNotEmpty) {
       sections.add((
-        key: SourceGroupStore.ungroupedId,
+        key: SourceGroupStore.ungroupedIdFor(scope),
         name: l10n.groupUngrouped,
         members: ungrouped,
       ));
@@ -330,14 +389,16 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     return sections;
   }
 
-  /// 分组视图的单张卡：卡头（组名 + 计数 + 折叠箭头，点击折叠并持久化）
-  /// + 卡内源行（发丝分隔线）。在线页无拖拽排序，静态 Material 收口即可。
-  Widget _buildOnlineGroupCard(
-    BuildContext context,
+  /// 分组卡的卡头段：组名 + 计数 + 折叠箭头，点击折叠并持久化。
+  /// [roundedBottom]（折叠/零源组）=完整圆角卡只含卡头；展开=段顶圆角。
+  /// [showDivider] 展开且有行时卡头下的发丝分隔线。
+  Widget _buildOnlineGroupHeader(
     AppLocalizations l10n,
     ColorScheme scheme,
-    ({String key, String name, List<PluginConfig> members}) section,
-  ) {
+    ({String key, String name, List<PluginConfig> members}) section, {
+    required bool roundedBottom,
+    required bool showDivider,
+  }) {
     final SourceGroupStore store = context.read<SourceGroupStore>();
     final bool collapsed = store.isCollapsed(section.key);
     final ThemeData theme = Theme.of(context);
@@ -383,43 +444,29 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
         ),
       ),
     );
-    if (collapsed) {
-      return Material(
-        color: AppTheme.cardContainer(scheme),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: header,
-      );
-    }
     return Material(
       color: AppTheme.cardContainer(scheme),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        borderRadius: roundedBottom
+            ? BorderRadius.circular(AppTokens.radiusLg)
+            : const BorderRadius.vertical(
+                top: Radius.circular(AppTokens.radiusLg),
+              ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: <Widget>[
-          header,
-          const Divider(
-            height: 1,
-            thickness: 1,
-            indent: AppTokens.spaceLg,
-            endIndent: AppTokens.spaceLg,
-          ),
-          for (int i = 0; i < section.members.length; i++) ...<Widget>[
-            if (i > 0)
-              const Divider(
-                height: 1,
-                thickness: 1,
-                indent: AppTokens.spaceLg,
-                endIndent: AppTokens.spaceLg,
-              ),
-            _sourceRowContent(context, section.members[i], scheme, l10n),
-          ],
-        ],
-      ),
+      child: showDivider
+          ? Column(
+              children: <Widget>[
+                header,
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: AppTokens.spaceLg,
+                  endIndent: AppTokens.spaceLg,
+                ),
+              ],
+            )
+          : header,
     );
   }
 
