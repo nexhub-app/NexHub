@@ -252,6 +252,18 @@ List<List<(ShuyuanLoginRow, int)>> shuyuanLoginRowsLayout(
 /// [values] 是调用方持有的可变表：控件用其初始化，改动直接写回。
 /// [onAction] 对应 legado `runRowAction`（text 行输入完成、toggle/select
 /// 值变化、button 点击均触发）。
+/// 登录表单的外部控制面：脚本 `java.upLoginData` / `java.reLoginView` 写回
+/// 界面用（legado 的 ViewModel 直接改 loginData 再让 Compose 重组）。
+class ShuyuanLoginFormController {
+  void Function(Map<String, String> delta)? _apply;
+
+  /// 把增量值写进输入框（不存在对应行的键忽略）。
+  void apply(Map<String, String> delta) {
+    if (delta.isEmpty) return;
+    _apply?.call(delta);
+  }
+}
+
 class ShuyuanLoginForm extends StatefulWidget {
   const ShuyuanLoginForm({
     super.key,
@@ -259,6 +271,7 @@ class ShuyuanLoginForm extends StatefulWidget {
     required this.values,
     this.onAction,
     this.onChanged,
+    this.controller,
   });
 
   final List<ShuyuanLoginRow> rows;
@@ -271,6 +284,9 @@ class ShuyuanLoginForm extends StatefulWidget {
 
   /// 单值变更回调（legado `SourceLoginViewModel`：编辑立即写回 loginInfo）。
   final void Function(ShuyuanLoginRow row, String value)? onChanged;
+
+  /// 脚本回传值的写入口（`upLoginData` / `reLoginView`）。
+  final ShuyuanLoginFormController? controller;
 
   @override
   State<ShuyuanLoginForm> createState() => _ShuyuanLoginFormState();
@@ -294,10 +310,26 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
             TextEditingController(text: widget.values[row.name] ?? '');
       }
     }
+    widget.controller?._apply = _applyDelta;
+  }
+
+  /// 脚本回传的增量值：同步 `values`（提交/脚本读取都走它）与输入框。
+  void _applyDelta(Map<String, String> delta) {
+    if (!mounted) return;
+    setState(() {
+      delta.forEach((k, v) {
+        widget.values[k] = v;
+        final c = _controllers[k];
+        if (c != null && c.text != v) c.text = v;
+      });
+    });
   }
 
   @override
   void dispose() {
+    if (widget.controller?._apply == _applyDelta) {
+      widget.controller?._apply = null;
+    }
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -463,10 +495,14 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
   return ShuyuanSourceContext.run(ctx, () async {
     var deadline = DateTime.now().add(const Duration(seconds: 120));
     String? lastError;
+    // 登录脚本上下文：`java.reLoginView` 在登录里重载表单、在发现页里
+    // 重取分类，靠这个标记分流（页面/沙箱全局同名开关）。
+    ctx.inLoginScript = true;
+    final loginScript = 'globalThis.__syInLoginScript = true;\n$script';
     for (var pass = 0; pass < 10; pass++) {
       ctx.ajaxPending.clear();
       ctx.webviewPending.clear();
-      final outcome = engine.evalChecked(script, bindings: bindings);
+      final outcome = engine.evalChecked(loginScript, bindings: bindings);
       final out = outcome.value;
       lastError = outcome.error;
       if (ctx.ajaxPending.isEmpty &&
@@ -495,6 +531,8 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
       }
     }
     return _loginOutcome(false, lastError);
+  }).whenComplete(() {
+    ctx.inLoginScript = false;
   });
 }
 
@@ -596,6 +634,8 @@ Future<void> _runFormLogin(
   // 行显示名（legado viewName）：字面量直接取下；其余拼 loginJs 求值
   // （绑定 result），空结果回落 name。
   final values = shuyuanLoginRowDefaults(rows, ctx.loginInfo);
+  // 脚本 upLoginData/reLoginView 的写入口（行 action 期间表单仍在屏幕上）。
+  final formController = ShuyuanLoginFormController();
   for (final row in rows) {
     row.title = shuyuanLoginRowTitle(row, (script) {
       try {
@@ -637,6 +677,7 @@ Future<void> _runFormLogin(
               ShuyuanLoginForm(
                 rows: rows,
                 values: values,
+                controller: formController,
                 // 审计 UN31：编辑即写回 ctx.loginInfo 并标 dirty，后续行
                 // action（source.getLoginInfoMap / result）读到的是最新值，
                 // 不再停留在打开表单时的快照。
@@ -653,6 +694,7 @@ Future<void> _runFormLogin(
                   js,
                   row,
                   values,
+                  formController,
                   isLongClick: isLongClick,
                 ),
               ),
@@ -726,6 +768,8 @@ Future<void> _runFormLogin(
       'isLongClick': false,
     },
   );
+  // 提交脚本里的 upLoginData 也要落到 loginInfo（表单已关闭，只走数据面）。
+  _drainLoginFormPushes(ctx);
   await ctx.persistIfNeeded();
 
   if (!context.mounted) return;
@@ -820,7 +864,8 @@ Future<void> _runRowAction(
   PluginConfig source,
   String loginJs,
   ShuyuanLoginRow row,
-  Map<String, String> values, {
+  Map<String, String> values,
+  ShuyuanLoginFormController formController, {
   bool isLongClick = false,
 }) async {
   final action = row.action?.trim();
@@ -850,7 +895,33 @@ Future<void> _runRowAction(
       'isLongClick': isLongClick,
     },
   );
+  // 脚本回写（upLoginData/reLoginView）落到输入框与 loginInfo。
+  _drainLoginFormPushes(ctx, formController: formController);
   await ctx.persistIfNeeded();
+}
+
+/// 把脚本写入的表单增量/重载请求落到界面与 `loginInfo` 上。
+///
+/// 对话框已关闭时 `formController` 的写入口为 null，只更新 loginInfo；
+/// 行 action 期间两个通道都更新（legado 的 ViewModel 是同一份状态）。
+void _drainLoginFormPushes(
+  ShuyuanSourceContext ctx, {
+  ShuyuanLoginFormController? formController,
+}) {
+  if (ctx.loginViewReloadRequested) {
+    ctx.loginViewReloadRequested = false;
+    // 重载 = 按当前 loginInfo 重填（增量已在下面的合并里落库）。
+    formController?.apply(Map<String, String>.from(ctx.loginInfo));
+  }
+  if (ctx.pendingLoginData.isEmpty) return;
+  final merged = <String, String>{};
+  for (final delta in ctx.pendingLoginData) {
+    merged.addAll(delta);
+  }
+  ctx.pendingLoginData.clear();
+  ctx.loginInfo.addAll(merged);
+  ctx.loginDirty = true;
+  formController?.apply(merged);
 }
 
 String _extractJsBody(String s) {

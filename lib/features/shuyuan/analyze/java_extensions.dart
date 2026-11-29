@@ -1582,6 +1582,8 @@ const String sourceContextJsPrelude = r'''
     global.__cacheFiles = global.__cacheFiles || Object.create(null);
     global.__fsBytes = global.__fsBytes || Object.create(null);
     global.__fileOpCache = global.__fileOpCache || Object.create(null);
+    // 本轮登记过的待结算 fileOp 计数（getTxtInFolder 用它判断能否安全删目录）。
+    global.__fileOpPending = global.__fileOpPending | 0;
     // legado `CacheManager` 键：cacheFile 缓存的是「文件路径」，不是正文。
     var syCacheKey = function (u) { return 'cacheFile:' + syMd5Hex16(u); };
     // legado `JsExtensions.cacheFile(url, saveTime)`：命中缓存路径且文件仍在
@@ -1755,6 +1757,7 @@ const String sourceContextJsPrelude = r'''
         return '';
       }
       syOp('fileOp', key, JSON.stringify([b64, cs]));
+      global.__fileOpPending = (global.__fileOpPending | 0) + 1;
       return '';
     };
     global.java.deleteFile = function (path) {
@@ -1780,12 +1783,16 @@ const String sourceContextJsPrelude = r'''
     global.java.unrarFile = function (p) { return syUnarchive(p); };
     global.java.un7zFile = function (p) { return syUnarchive(p); };
     // legado getTxtInFolder：逐文件读文本、换行连接，随后删除整个目录。
+    // 删除必须等**全部子文件解码结算**之后：本轮只要还有待结算的 fileOp，
+    // 就先保留目录，否则原始字节已被删掉、下一轮再也解不出文本（基准是
+    // 同步读，不存在这个窗口）。
     global.java.getTxtInFolder = function (path) {
       var p = String(path == null ? '' : path);
       if (!p) return '';
       var prefix = p.replace(/\/+$/, '') + '/';
       var parts = [];
       var seen = Object.create(null);
+      var pendingBefore = global.__fileOpPending | 0;
       var maps = [global.__cacheFiles, global.__fsBytes];
       for (var mi = 0; mi < maps.length; mi++) {
         var m = maps[mi];
@@ -1803,7 +1810,10 @@ const String sourceContextJsPrelude = r'''
           }
         }
       }
-      global.java.deleteFile(p);
+      // 本轮有新登记的 fileOp → 等结算，目录下一轮再删。
+      if ((global.__fileOpPending | 0) === pendingBefore) {
+        global.java.deleteFile(p);
+      }
       return parts.join('\n');
     };
     // legado getZipStringContent：url 支持绝对 URL（二进制重放）或 hex 串，
@@ -1946,17 +1956,29 @@ const String sourceContextJsPrelude = r'''
       return true;
     };
     // legado SourceLoginJsExtensions（登录/发现页 action 的 java 对象）：
-    // - reLoginView：重载登录视图；发现页场景等价 refreshExplore（reUiView
-    //   → 选项栏整栏重取）。
-    // - upLoginData：登录数据推给界面，沙箱无登录界面，忽略。
+    // - reLoginView：登录脚本里重载登录视图；发现页场景等价 refreshExplore
+    //   （reUiView → 选项栏整栏重取）。沙箱按求值上下文区分。
+    // - upLoginData：登录数据推给界面，宿主把增量写回输入框。
     // - refreshBookInfo/refreshBookToc/refreshContent：书页刷新事件，
     //   沙箱无对应界面，忽略但保持可调用——缺失会让 action 脚本在调用处
     //   抛 TypeError，后续的 refreshExplore 等语句永不执行。
     global.java.reLoginView = function (deltaUp) {
+      if (global.__syInLoginScript) {
+        var payload = '';
+        try { payload = JSON.stringify(deltaUp == null ? null : deltaUp); } catch (e) { payload = ''; }
+        syOp('loginViewReload', payload, '');
+        return true;
+      }
       syOp('refreshKinds', '', '');
       return true;
     };
-    global.java.upLoginData = function (data) { return null; };
+    global.java.upLoginData = function (data) {
+      // 键值对象 / RowUi 数组两种形态都原样交给宿主归一。
+      try {
+        syOp('loginData', JSON.stringify(data == null ? null : data), '');
+      } catch (e) {}
+      return null;
+    };
     global.java.refreshBookInfo = function () { return null; };
     global.java.refreshBookToc = function () { return null; };
     global.java.refreshContent = function () { return null; };
@@ -3517,19 +3539,16 @@ const String javaExtensionsJsPrelude = r'''
     return cipherDecodeInput(str, blockSize || 16);
   }
 
-  /// 密文输入解析（legado SymmetricCryptoAndroid.decrypt：hex 优先，其余
-  /// base64）。hex 判定按块长收紧（整块字节数），避免把恰为 hex 字符集的
-  /// base64 串误判；[blockSize] 为分组字节数（AES=16，DES=8）。
+  /// 密文输入解析（legado `SymmetricCryptoAndroid.decrypt`：`isHex() &&
+  /// length % 2 == 0` 即按 hex，其余 base64）。
+  ///
+  /// 旧实现还要求长度是整块字节数的两倍——非整块的 hex 密文（流模式、
+  /// 截断样本）会被当成 base64 解出乱字节，解密静默失败。
   function cipherDecodeInput(str, blockSize) {
     var s = String(str == null ? '' : str).trim();
-    var hexUnit = blockSize * 2;
-    var isHex = s.length > 0 && s.length % hexUnit === 0 && /^[0-9a-fA-F]+$/.test(s);
+    var isHex = s.length > 0 && s.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(s);
     var bytes = isHex ? hexToBytes(s) : bytesFromB64(s);
-    var norm = bytes.map(function (b) { return b & 0xff; });
-    if (norm.length % blockSize !== 0 && isHex) {
-      norm = bytesFromB64(s).map(function (b) { return b & 0xff; });
-    }
-    return norm;
+    return bytes.map(function (b) { return b & 0xff; });
   }
 
   function aesCall(encrypt, str, key, transformation, ivStr) {
@@ -4111,65 +4130,78 @@ const String javaExtensionsJsPrelude = r'''
     var ivBytes = (iv == null || iv === '') ? null : anyToBytes(iv);
     var tf = aesParseTf(transformation, ivBytes != null);
     if (!tf) return empty;
-    var blockSize = 16;
-    var run;
+    var isDes = algo === 'DES' || algo === 'DESEDE' || algo === 'TRIPLEDES';
+    var triple = isDes && algo !== 'DES';
+    var blockSize = isDes ? 8 : 16;
     var stream = tf.mode === 'CTR' || tf.mode === 'OFB' ||
         tf.mode.indexOf('CFB') === 0;
     var hexUnit = stream ? 1 : blockSize;
-    if (algo === 'DES' || algo === 'DESEDE' || algo === 'TRIPLEDES') {
-      var triple = algo !== 'DES';
-      blockSize = 8;
-      hexUnit = stream ? 1 : blockSize;
-      // legado SymmetricCryptoAndroid.normalizedKey：DES 取前 8 字节，
-      // DESede 取前 24 字节；DESede 另接受 16 字节双密钥形态。
+    var ivNow = ivBytes;
+    if (isDes) {
+      // legado normalizedKey：DES 至少 8 字节、DESede 至少 16（双密钥）/24。
       if (triple ? (keyBytes.length < 16) : (keyBytes.length < 8)) return empty;
-      if (tf.mode !== 'ECB' && tf.mode !== 'GCM' &&
-          (ivBytes == null || ivBytes.length !== 8)) {
-        return empty;
-      }
-      run = function (encrypt, bytes) {
-        return desRun(encrypt, bytes, keyBytes, tf.mode, tf.pad, ivBytes, triple);
-      };
-    } else {
-      if (tf.mode !== 'ECB' && tf.mode !== 'GCM' &&
-          (ivBytes == null || ivBytes.length !== 16)) {
-        return empty;
-      }
-      run = function (encrypt, bytes) {
-        return aesRun(encrypt, bytes, keyBytes, tf.mode, tf.pad, ivBytes);
-      };
     }
-    return {
+    // iv 在调用时校验，而不是构造时：legado 允许 `setIv()` 之后再使用
+    // （`createSymmetricCrypto("AES/CBC/PKCS5Padding", key).setIv(...)`）。
+    function runNow(encrypt, bytes) {
+      if (tf.mode !== 'ECB' && tf.mode !== 'GCM') {
+        if (ivNow == null || ivNow.length !== blockSize) return null;
+      }
+      return isDes
+          ? desRun(encrypt, bytes, keyBytes, tf.mode, tf.pad, ivNow, triple)
+          : aesRun(encrypt, bytes, keyBytes, tf.mode, tf.pad, ivNow);
+    }
+    function asBytes(data) {
+      return (data && typeof data === 'object' && typeof data.length === 'number')
+          ? anyToBytes(data)
+          : cipherDecodeInput(data, hexUnit);
+    }
+    var api = {
+      // legado `SymmetricCryptoAndroid.setIv`：返回自身供链式调用。
+      setIv: function (v) {
+        ivNow = (v == null || v === '') ? null : anyToBytes(v);
+        return api;
+      },
       decrypt: function (data) {
-        var bytes = (data && typeof data === 'object' &&
-            typeof data.length === 'number')
-            ? anyToBytes(data)
-            : cipherDecodeInput(data, hexUnit);
-        var out = run(false, bytes);
+        var out = runNow(false, asBytes(data));
         return out == null ? [] : out;
       },
       decryptStr: function (data) {
-        var bytes = (data && typeof data === 'object' &&
-            typeof data.length === 'number')
-            ? anyToBytes(data)
-            : cipherDecodeInput(data, hexUnit);
-        var out = run(false, bytes);
+        var out = runNow(false, asBytes(data));
         return out == null ? '' : utf8Decode(out);
       },
+      decryptHex: function (data) {
+        // hexStrictBytes 是 JCE 有符号口径，进密码学前转回 0..255。
+        var out = runNow(false,
+            hexStrictBytes(String(data == null ? '' : data))
+                .map(function (b) { return b & 0xff; }));
+        return out == null ? [] : out;
+      },
+      decryptBase64: function (data) {
+        var out = runNow(false,
+            bytesFromB64(String(data == null ? '' : data))
+                .map(function (b) { return b & 0xff; }));
+        return out == null ? [] : out;
+      },
       encrypt: function (str) {
-        var out = run(true, utf8Encode(String(str == null ? '' : str)));
+        var out = runNow(true, utf8Encode(String(str == null ? '' : str)));
         return out == null ? [] : out;
       },
       encryptBase64: function (str) {
-        var out = run(true, utf8Encode(String(str == null ? '' : str)));
+        var out = runNow(true, utf8Encode(String(str == null ? '' : str)));
         return out == null ? ''
             : b64FromBytes(out.map(function (b) { return b & 0xff; }));
       },
       encryptHex: function (str) {
-        var out = run(true, utf8Encode(String(str == null ? '' : str)));
+        var out = runNow(true, utf8Encode(String(str == null ? '' : str)));
         return out == null ? '' : bytesToHex(out);
       },
+      encryptStr: function (str) {
+        var out = runNow(true, utf8Encode(String(str == null ? '' : str)));
+        return out == null ? '' : utf8Decode(out);
+      },
     };
+    return api;
   }
 
   // ── AsymmetricCrypto（legado java.createAsymmetricCrypto） ──

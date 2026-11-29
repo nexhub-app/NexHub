@@ -390,6 +390,9 @@ class ShuyuanSourceContext {
 
   /// 阶段开始：清空重放相关的全部瞬态缓存（页面 / ajax / webview / 待抓取队列）。
   void clearStageCaches() {
+    // 登录界面回传通道随阶段清理（一次登录流程的瞬态状态）。
+    pendingLoginData.clear();
+    loginViewReloadRequested = false;
     pageCache.clear();
     pageCacheFinalUrl.clear();
     pageCacheStatus.clear();
@@ -528,6 +531,17 @@ class ShuyuanSourceContext {
 
   /// 排空时标记：本次 eval 是否有 cookie 写（需持久化）。
   bool cookiesDirty = false;
+
+  /// `java.upLoginData(delta)` / `java.reLoginView(delta)` 的界面回传载荷。
+  ///
+  /// 登录脚本运行中（行 action / 提交）写的表单值先进这里，求值结束后由
+  /// 登录对话框写回输入框；`reLoginView` 置位后对话框按 `loginInfo` 重载。
+  final List<Map<String, String>> pendingLoginData = <Map<String, String>>[];
+  bool loginViewReloadRequested = false;
+
+  /// 当前求值是否发生在登录脚本上下文（区分 `reLoginView` 的两种语义：
+  /// 登录＝重载表单，发现页＝重取分类）。
+  bool inLoginScript = false;
 
   /// 排空时标记：源变量有写（需持久化）。
   bool sourceVarsDirty = false;
@@ -929,6 +943,29 @@ class ShuyuanSourceContext {
           }
         case 'refreshKinds':
           kindRefreshRequested = true;
+        case 'loginData':
+          // `java.upLoginData(delta)`：键值对或 RowUi 形态的数组，统一归一
+          // 成 name→value 供对话框写回输入框。
+          try {
+            final decoded = jsonDecode(a);
+            final delta = <String, String>{};
+            if (decoded is Map) {
+              decoded.forEach((k, v) {
+                if (k != null && v != null) delta[k.toString()] = v.toString();
+              });
+            } else if (decoded is List) {
+              for (final item in decoded) {
+                if (item is Map) {
+                  final name = item['name'] ?? item['viewName'];
+                  final value = item['value'] ?? item['text'];
+                  if (name != null) delta[name.toString()] = value?.toString() ?? '';
+                }
+              }
+            }
+            if (delta.isNotEmpty) pendingLoginData.add(delta);
+          } catch (_) {}
+        case 'loginViewReload':
+          loginViewReloadRequested = true;
         case 'refreshTocUrl':
           bookInfoRefreshRequested = true;
         case 'reGetBook':

@@ -263,7 +263,7 @@ class BookContent {
     // 已绝对化），**不是**原始 HTML。旧实现单页入口直接把原始 HTML 喂给
     // 替换规则，两条入口的替换命中面不同；现在统一走 [finalizeChapter]。
     final Map<String, _ImageUrlOptions> rawImageOptions =
-        _collectRawOptions(body);
+        _collectRawOptions(body, baseUrl, redirectUrl ?? baseUrl);
     var blocks = _formatToBlocks(
       content,
       baseUrl,
@@ -396,13 +396,15 @@ class BookContent {
           : <NovelBlock>[NovelTextBlock(text)];
     }
 
-    final imageByUrl = <String, NovelImageBlock>{};
+    // 同 URL 的多张图（漫画重复页、同图标多次出现）必须按**出现顺序**各自
+    // 保留自己的选项身份，不能用 Map 压成一份。
+    final imageQueues = <String, List<NovelImageBlock>>{};
     final lines = <String>[];
     for (final block in blocks) {
       if (block is NovelTextBlock) {
         lines.add(block.text);
       } else if (block is NovelImageBlock) {
-        imageByUrl.putIfAbsent(block.url, () => block);
+        (imageQueues[block.url] ??= <NovelImageBlock>[]).add(block);
         lines.add('<img src="${block.url}">');
       }
     }
@@ -410,6 +412,16 @@ class BookContent {
     if (hasReplace) {
       text = text.split('\n').map((line) => line.trim()).join('\n');
       text = applyReplaceRules(text, replaceRule, analyzeRule: analyzeRule);
+    }
+
+    // 还原时按 URL 依次取用队列里的下一份（顺序即原文出现顺序）。
+    final imageCursor = <String, int>{};
+    NovelImageBlock nextImage(String url) {
+      final queue = imageQueues[url];
+      if (queue == null || queue.isEmpty) return NovelImageBlock(url);
+      final slot = imageCursor[url] ?? 0;
+      imageCursor[url] = slot + 1;
+      return queue[slot < queue.length ? slot : queue.length - 1];
     }
 
     final out = <NovelBlock>[];
@@ -421,31 +433,33 @@ class BookContent {
         if (hasReplace) out.add(NovelTextBlock('　　$line'));
         continue;
       }
-      final img = _inlineImgTagRegex.firstMatch(trimmed);
-      if (img != null && img.group(0) == trimmed) {
-        final url = img.group(1)!;
-        final origin = imageByUrl[url];
-        // 原块的所有字段都要带回来：URL 尾部选项解析出的 click / inline 一旦
-        // 在这里丢掉，源内嵌的段评图标就退化成普通插图（点了没反应/整页破图）。
-        out.add(origin != null
-            ? NovelImageBlock(
-                url,
-                source: origin.source,
-                style: origin.style,
-                clickScript: origin.clickScript,
-                inline: origin.inline,
-              )
-            : NovelImageBlock(url));
-      } else if (_isAdLine(trimmed)) {
-        // 广告行在整章替换之后过滤：替换规则改写后的行按新文本判定
-        //（对齐 legado 顺序：拼接 → 逐行 trim → 替换 → 清洗 → 缩进）。
+      if (!trimmed.contains('<img')) {
+        if (_isAdLine(trimmed)) {
+          // 广告行在整章替换之后过滤：替换规则改写后的行按新文本判定
+          //（对齐 legado 顺序：拼接 → 逐行 trim → 替换 → 清洗 → 缩进）。
+          continue;
+        }
+        out.add(NovelTextBlock(hasReplace ? '　　$line' : line));
         continue;
-      } else if (hasReplace) {
-        // 替换后的行只做“加缩进”：与 legado `"　　$it"` 逐字一致，不回收
-        // 替换结果自带的缩进（替换前已逐行 trim，不存在源自带缩进）。
-        out.add(NovelTextBlock('　　$line'));
-      } else {
-        out.add(NovelTextBlock(line));
+      }
+      // 行内含图片：按**出现位置**拆成文本/图片段，不再要求 `<img>` 独占
+      // 整行（legado 对字符串后处理的图块恢复不依赖整行形态，行内图标
+      // 夹在文字中时不能退化成字面标签文本）。
+      var cursor = 0;
+      var firstSegment = true;
+      for (final m in _inlineImgTagRegex.allMatches(trimmed)) {
+        final before = trimmed.substring(cursor, m.start);
+        if (before.trim().isNotEmpty) {
+          out.add(NovelTextBlock(
+              hasReplace && firstSegment ? '　　$before' : before));
+          firstSegment = false;
+        }
+        out.add(nextImage(m.group(1)!));
+        cursor = m.end;
+      }
+      final tail = trimmed.substring(cursor);
+      if (tail.trim().isNotEmpty) {
+        out.add(NovelTextBlock(hasReplace && firstSegment ? '　　$tail' : tail));
       }
     }
     if (out.isEmpty) return const <NovelBlock>[];
@@ -496,7 +510,9 @@ class BookContent {
         // 判据走 BookType 位语义（兼容本应用 0..4 编号），组合类型（text|audio）
         // 两边都要执行；只有书对象类型未定（type 0）时才用书源类型兜底。
         if (book.isOnLineTxtBook ||
-            (book.type == 0 && bookSource.bookSourceType == 0)) {
+            (book.type == 0 &&
+                bookSource.bookSourceType == 0 &&
+                !book.isLocalBook)) {
           blocks.addAll(extractAppendedBlocks(
             content: subContent,
             baseUrl: baseUrl,
@@ -732,10 +748,16 @@ class BookContent {
     return NovelImageBlock(abs, clickScript: click, inline: inline);
   }
 
-  /// 原始 HTML 里的插图 URL 选项（按**纯地址**建索引）。
+  /// 原始 HTML 里的插图 URL 选项（按**绝对地址**建索引）。
   ///
   /// 必须在 DOM 往返之前扫：`@html` 规则会把 `src` 里的 JSON 选项拆坏。
-  static Map<String, _ImageUrlOptions> _collectRawOptions(String html) {
+  /// 键要先用与图块同一套 base/redirect 绝对化——原始 body 里的相对
+  /// `src`（`/img/a.png`）与图块的绝对地址不匹配时，选项会整份丢失。
+  static Map<String, _ImageUrlOptions> _collectRawOptions(
+    String html,
+    String baseUrl,
+    String redirectUrl,
+  ) {
     if (html.isEmpty || !html.contains(',{')) {
       return const <String, _ImageUrlOptions>{};
     }
@@ -748,7 +770,9 @@ class BookContent {
       final option =
           AnalyzeUrl.parseJsonLenient(src.substring(optMatch.start + 1));
       if (option == null) continue;
-      final url = AnalyzeRule.unescapeHtml(src.substring(0, optMatch.start));
+      final raw = AnalyzeRule.unescapeHtml(src.substring(0, optMatch.start));
+      if (raw.isEmpty) continue;
+      final url = _toAbsoluteUrl(raw, baseUrl, redirectUrl);
       if (url.isEmpty) continue;
       final c = option['click'];
       final style = (option['style'] ?? '').toString().trim().toLowerCase();

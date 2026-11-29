@@ -393,17 +393,16 @@ class AnalyzeRule {
         if (st.rule.isNotEmpty) {
           if (st.templateMode) {
             result = st.rule;
-          } else if (sourceRule.mode == Mode.js && st.rule.trim().isNotEmpty) {
+          } else if (sourceRule.mode == Mode.js && st.rule.isNotEmpty) {
             final js = _evalJs(st.rule, result, structured: true);
             if (js is List) {
-              result = js
-                  .map((e) => e == null ? '' : e.toString())
-                  .where((s) => s.isNotEmpty)
-                  .toList();
+              // 基准 `as? List<String>`：数组项逐项转字符串但**不过空串**
+              //（空项占位可能与后续按索引对齐的字段相关）。
+              result = js.map((e) => e == null ? '' : e.toString()).toList();
             } else {
               result = js ?? '';
             }
-          } else if (sourceRule.mode == Mode.webJs && st.rule.trim().isNotEmpty) {
+          } else if (sourceRule.mode == Mode.webJs && st.rule.isNotEmpty) {
             final raw = _evalWebJs(st.rule, result);
             result = _parseWebJsStringList(raw) ?? raw;
           } else {
@@ -427,21 +426,18 @@ class AnalyzeRule {
           if (st.rule.isNotEmpty) {
             if (st.templateMode) {
               result = st.rule;
-            } else if (sourceRule.mode == Mode.js && st.rule.trim().isNotEmpty) {
+            } else if (sourceRule.mode == Mode.js && st.rule.isNotEmpty) {
               // legado evalJS 列表语境：JS 直接返回数组时逐个条目作为列表项
               //（nextTocUrl 常见写法 `let list = [...]; list`）。空数组必须
               // 产出空列表——字符串化成 "[]" 会被绝对化成假分页地址并多抓
-              // 一次 404 页面。
+              // 一次 404 页面。数组项不过空串（与基准 `as? List<String>` 同）。
               final js = _evalJs(st.rule, result, structured: true);
               if (js is List) {
-                result = js
-                    .map((e) => e == null ? '' : e.toString())
-                    .where((s) => s.isNotEmpty)
-                    .toList();
+                result = js.map((e) => e == null ? '' : e.toString()).toList();
               } else {
                 result = js ?? '';
               }
-            } else if (sourceRule.mode == Mode.webJs && st.rule.trim().isNotEmpty) {
+            } else if (sourceRule.mode == Mode.webJs && st.rule.isNotEmpty) {
               // legado getStringList：WebJs 结果先按 JSON 字符串数组解析，
               // 解析失败按原串（后续再按换行切分）。
               final raw = _evalWebJs(st.rule, result);
@@ -512,11 +508,13 @@ class AnalyzeRule {
       {bool isUrl = false, bool single = true, bool keepDuplicate = false}) {
     switch (mode) {
       case Mode.js:
-        // legado 空脚本（如 `规则@js:`）等价于不转换，直接透传上游结果。
-        if (rule.trim().isEmpty) return result;
+        // 基准只在 `rule.isBlank() && replaceRegex 非空` 时跳过求值（由调用方
+        // 判定）；纯空白脚本仍会求值并以 undefined 收敛空串。这里只拦真正
+        // 的空串，空白段交给 JS（`' '` 求值即 undefined）。
+        if (rule.isEmpty) return result;
         return _evalJs(rule, result);
       case Mode.webJs:
-        if (rule.trim().isEmpty) return result;
+        if (rule.isEmpty) return result;
         return _evalWebJs(rule, result);
       case Mode.regex:
         return rule;
@@ -573,7 +571,7 @@ class AnalyzeRule {
     switch (sourceRule.mode) {
       case Mode.js:
         // 空脚本体透传（`规则@js:` 等），非空才做结构化求值。
-        if (rule.trim().isEmpty) return result;
+        if (rule.isEmpty) return result;
         // 目录/列表类 JS 规则常返回对象数组（如按卷组装 {name,url,volume}）。
         // 字符串结果无法还原对象，须走结构化求值（JSON 回传）。
         final jsResult = _evalJs(rule, result, structured: true);

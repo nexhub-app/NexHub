@@ -260,9 +260,28 @@ class XiaoshuoBook {
   /// 文件类书源（legado `Book.isWebFile`）。
   bool get isWebFileBook => type == 3 || _hasBit(128);
 
-  /// 在线文本（legado `Book.isOnLineTxt`：text 位且非本地）。
+  /// 本地书来源标记（legado `BookType.localTag`）。
+  static const String kLocalOriginTag = 'loc_book';
+
+  /// WebDAV 本地来源前缀（legado `BookType.webDavTag`）。
+  static const String kWebDavOriginTag = 'webDav::';
+
+  /// 本地书（legado `Book.isLocal`）：type==0 看来源标记，其余看 local 位。
+  bool get isLocalBook {
+    final o = origin ?? '';
+    if (type == 0) {
+      return o == kLocalOriginTag || o.startsWith(kWebDavOriginTag);
+    }
+    return _hasBit(256);
+  }
+
+  /// 在线文本（legado `Book.isOnLineTxt`：text 位且**非本地**）。
+  ///
+  /// type==0 的历史库存在本地书里同样常见，只看 URL scheme 会把
+  /// `loc_book`/`webDav::` 来源的书误判成在线文本走正文抓取。
   bool get isOnLineTxtBook =>
-      type == 0 ? bookUrl.startsWith('http') : _hasBit(8);
+      !isLocalBook &&
+      (type == 0 ? bookUrl.startsWith('http') : _hasBit(8));
 
   /// 有声书（legado `Book.isAudio`）。
   bool get isAudioBook => type == 1 || _hasBit(32);

@@ -99,6 +99,20 @@ class AnalyzeUrl {
   /// 只有这条通道保留 PUT/DELETE/PATCH/OPTIONS 原值。
   bool _arbitraryMethod = false;
 
+  /// 代理串解析缓存（按原串失效）。
+  _ProxySpec? _parsedProxyCache;
+  String? _parsedProxyFrom;
+
+  /// 规范化后的代理（legado `getProxyClient` 的字符串口径）。
+  _ProxySpec? get _parsedProxy {
+    final raw = proxy;
+    if (raw == null || raw.isEmpty) return null;
+    if (_parsedProxyFrom == raw) return _parsedProxyCache;
+    _parsedProxyFrom = raw;
+    _parsedProxyCache = _parseProxy(raw);
+    return _parsedProxyCache;
+  }
+
   /// 本实例最后一次真实抓取写入的阶段缓存键。loginCheck 重取同一地址前
   /// 移除它：legado 的 `java.getStrResponse()` 是真实请求，不能命中首取
   /// 写入的阶段缓存（否则重取原样返回旧墙页）。
@@ -1386,7 +1400,32 @@ class AnalyzeUrl {
               createHttpClient: () {
                 final client = HttpClient()
                   ..connectionTimeout = _dio.options.connectTimeout;
-                client.findProxy = (_) => 'PROXY $proxy';
+                final spec = _parsedProxy;
+                if (spec == null) {
+                  // 解析失败/不支持的协议：显式直连（不要拿原始串塞给
+                  // findProxy，Dart 会把整串当主机名，请求变成必然失败）。
+                  client.findProxy = (_) => 'DIRECT';
+                  AppLog.instance.w('[书源HTTP] proxy 无法解析，已直连：$proxy');
+                } else if (spec.isSocks) {
+                  // dart:io 的 findProxy 只支持 HTTP 代理；SOCKS 需要额外
+                  // 隧道实现，先按直连兜底并显式告知（不静默当成 HTTP）。
+                  client.findProxy = (_) => 'DIRECT';
+                  AppLog.instance
+                      .w('[书源HTTP] SOCKS 代理暂不支持，已直连：$proxy');
+                } else {
+                  client.findProxy = (_) => 'PROXY ${spec.authority}';
+                  if (spec.user.isNotEmpty && spec.pass.isNotEmpty) {
+                    // legado `proxyAuthenticator`（407 时回 Basic 凭证）。
+                    // 用 authenticateProxy 而不是预置请求头：后者会把代理
+                    // 账号随请求发给源站。
+                    client.authenticateProxy =
+                        (host, port, scheme, realm) async {
+                      client.addProxyCredentials(host, port, realm ?? '',
+                          HttpClientBasicCredentials(spec.user, spec.pass));
+                      return true;
+                    };
+                  }
+                }
                 return client;
               },
             ))
@@ -2749,6 +2788,62 @@ class AnalyzeUrl {
 
 /// loginCheckJs 求值结果：状态码 + 可选的改写响应体与响应元数据
 /// （legado 中检查脚本返回的 StrResponse 会替换原响应继续参与解析）。
+/// 代理串（legado `getProxyClient` 的 `(http|socks4|socks5)://host:port` 口径）。
+///
+/// 兼容四种写法：带 scheme、裸 `host:port`、标准 `user:pass@host:port`、
+/// 以及 legado 源里出现的 `host:port@user@pass` 后缀形态。
+class _ProxySpec {
+  const _ProxySpec(this.type, this.host, this.port, this.user, this.pass);
+
+  final String type;
+  final String host;
+  final int port;
+  final String user;
+  final String pass;
+
+  bool get isSocks => type.startsWith('socks');
+
+  String get authority => '$host:$port';
+}
+
+/// 解析代理串；无法识别返回 null（调用方按直连处理并留日志）。
+_ProxySpec? _parseProxy(String raw) {
+  var s = raw.trim();
+  if (s.isEmpty) return null;
+  var type = 'http';
+  final scheme =
+      RegExp(r'^(https?|socks4|socks5)://', caseSensitive: false).firstMatch(s);
+  if (scheme != null) {
+    type = scheme.group(1)!.toLowerCase();
+    s = s.substring(scheme.end);
+  }
+  // 只取 host:port 段（去掉可能的路径/查询）。
+  s = s.split('/').first;
+  var user = '';
+  var pass = '';
+  final at = s.split('@');
+  if (at.length >= 3) {
+    // legado：host:port@user@pass
+    user = at[1];
+    pass = at.sublist(2).join('@');
+    s = at[0];
+  } else if (at.length == 2) {
+    // 标准：user:pass@host:port
+    final cred = at[0];
+    final idx = cred.indexOf(':');
+    if (idx <= 0) return null;
+    user = cred.substring(0, idx);
+    pass = cred.substring(idx + 1);
+    s = at[1];
+  }
+  final colon = s.lastIndexOf(':');
+  if (colon <= 0) return null;
+  final host = s.substring(0, colon).trim();
+  final port = int.tryParse(s.substring(colon + 1).trim());
+  if (host.isEmpty || port == null || port <= 0 || port > 65535) return null;
+  return _ProxySpec(type, host, port, user, pass);
+}
+
 class _LoginCheckOutcome {
   const _LoginCheckOutcome(this.code, this.body, {this.url, this.headers});
 
