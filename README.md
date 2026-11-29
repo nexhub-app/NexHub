@@ -32,7 +32,7 @@
 
 > 当前最新版 **v4.0.0-beta.4（预发布测试版）**。上一稳定版为 **v3.6.0**（小说连排朗读 + 播放器自动横竖屏）。当前 beta 来自尚未合并的书源兼容分支，修复鸿蒙版启动即停住，并继续收敛书源并发与网络语义。项目持续迭代中，欢迎通过 Pull Request / issues 贡献代码和想法。完整更新历史见 [RELEASE_NOTES](./RELEASE_NOTES.md)。
 >
-> 📱 **鸿蒙（HarmonyOS / OpenHarmony）正式支持**：arm64 真机完整可用，另提供 iOS 未签名构建；详情见下方[「平台支持」](#二平台支持)。
+> 📱 **鸿蒙（HarmonyOS / OpenHarmony）正式支持**：arm64 真机完整可用，另提供 iOS 未签名构建；详情见[「平台支持与鸿蒙说明」](./docs/PLATFORM_SUPPORT.md)。
 >
 > 💬 **QQ 开发交流群**：[1132306726](https://qm.qq.com/q/KQ9T6Zh7EG)（点群号即可加群）。
 
@@ -47,6 +47,7 @@ NexHub 是一个基于 [Flutter](https://flutter.dev) 构建的跨平台媒体�
 | 📖 [核心特色详解](docs/features.md) | 源即插件、阅读器 / 播放器、Bangumi 同步、网络配置等特色能力详解 |
 | 🧭 [用户使用指南](docs/user-guide.md) | 获取安装、导入源、日常使用、常见问题 |
 | 🛠️ [开发者指南（含源编写）](docs/developer-guide.md) | 环境准备、项目结构、源编写分级教程（基础 / 中级 / 高级）、字段规范、完整示例 |
+| 📱 [平台支持与鸿蒙说明](docs/PLATFORM_SUPPORT.md) | 各平台支持状态、鸿蒙版可用能力 / 平台差异、安装与签名指南 |
 | 📜 [更新历史](RELEASE_NOTES.md) | 各版本完整更新日志 |
 
 ---
@@ -70,47 +71,9 @@ NexHub 是一个基于 [Flutter](https://flutter.dev) 构建的跨平台媒体�
 
 ## 二、平台支持
 
-### 各平台状态
+NexHub 支持 **Android / iOS / Windows / macOS / Linux / HarmonyOS（OpenHarmony）** 六个平台，安装包统一从 Release 页获取（鸿蒙与 iOS 为未签名构建，由使用者自行签名侧载）。
 
-| 平台 | 状态 | 获取方式 |
-| --- | --- | --- |
-| Android | ✅ 完整支持 | Release 页 APK |
-| Windows | ✅ 完整支持 | Release 页 zip / 安装包 |
-| Linux | ✅ 完整支持 | Release 页 tar.gz / deb / AppImage |
-| macOS | ✅ 完整支持 | Release 页 zip / dmg |
-| iOS | ✅ 支持（未签名 IPA） | Release 页 IPA（自签侧载） |
-| **HarmonyOS / OpenHarmony（arm64 真机）** | ✅ 完整支持 | Release 页未签名 HAP（自行签名侧载） |
-
-### 📱 鸿蒙版说明
-
-NexHub 鸿蒙版（HarmonyOS / OpenHarmony，arm64 真机）已正式支持。与 Android / 桌面端一致，鸿蒙版**同样是完整的「源即插件」客户端**。
-
-**鸿蒙版可用能力**：
-
-- 源解析与阅读全链路（含内嵌 JS 脚本源，QuickJS 原生桥）；
-- 视频播放（libmpv 内核，与 Android 同源，支持倍速 / 音轨 / 字幕 / 防盗链头）与弹幕同屏渲染；
-- 画中画（系统小窗，含控制面板）、系统通知、图片保存进系统相册（系统确认框，免权限）、剪贴板图片粘贴；
-- 小说离线朗读（系统 CoreSpeechKit 引擎，支持语速 / 睡眠定时 / 后台朗读）与自建在线 HTTP TTS；
-- 阅读器音量键翻页（原生按键通道，支持长按连续翻页）；
-- 投屏（原生 mDNS 设备发现）、Material You 莫奈取色（壁纸主色实时跟随）、ECH 加速（引擎随 HAP 打包）；
-- 平板（MatePad 等）原生适配：双栏详情（列表 | 详情同屏，横屏宽 ≥ 1120 生效）、分屏 / 悬浮窗 / 自由窗口；
-- 收藏 / 下载任务 / 历史记录的本地持久化（独立文件存储，应用强杀后不丢）；
-- Bangumi 账号登录与同步（应用内 WebView 完成授权）；
-- 应用内更新（跳转浏览器发布页下载新版 HAP）。
-
-**安装方式**：鸿蒙侧载需在本机完成签名，两条路径任选——① 安装「轻启·安装器」后在其内安装与更新 NexHub（推荐，只需首次用电脑签装安装器，之后无需电脑）；② 从 Release 页下载 `NexHub-ohos-arm64-unsigned.hap`，用桌面签名工具（小白调试助手 / HoKit）或 DevEco Studio 签名后安装。发布物统一不带签名，签名环节交由使用者完成。完整步骤、更新说明与常见问题见 [鸿蒙安装与更新指南](./docs/OHOS_INSTALL_GUIDE.md)。
-
-### 鸿蒙版平台差异（未完成项）
-
-| 功能 | 鸿蒙现状 | 替代方案 / 说明 |
-| --- | --- | --- |
-| 本地文件夹导入 | 目录选择暂不可用 | 改走「导入文件」逐个选择 |
-| 自定义下载目录 / 自定义截图目录 | 支持系统「下载」目录 | 鸿蒙手机不支持任意文件夹选择；可在应用私有目录与系统「下载」（`Download/<bundleName>`，文件管理可见）之间切换 |
-| 插件导出 / 备份导出 | 无目录选择 | 通过系统「另存为」/ 分享保存 |
-| 播客后台通知栏 | 暂不可用 | 应用内播放不受影响 |
-| 模拟器（x64） | 不支持视频播放 / ECH 加速 | 播放内核与 ECH 引擎仅有 arm64 产物；x64 调试构建已带 QuickJS / WebView 原生库 |
-
-> 以上差异随系统能力与上游适配进展持续收敛，修复项会在后续版本发布说明中标注。
+各平台支持状态、鸿蒙版可用能力与平台差异清单、安装与签名步骤，见 **[平台支持与鸿蒙说明](./docs/PLATFORM_SUPPORT.md)**。
 
 ---
 
@@ -187,7 +150,27 @@ NexHub 的生命力来自社区共同维护的「源」。我们欢迎任何人�
 
 ---
 
-## 六、开源协议
+## 六、贡献者与 Star 历史
+
+感谢每一位让 NexHub 变得更好的贡献者（名单由 GitHub 实时生成，欢迎通过 Pull Request / Issue 加入）：
+
+<a href="https://github.com/nexhub-app/NexHub/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=nexhub-app/NexHub" alt="NexHub 贡献者" />
+</a>
+
+### ⭐ Star 历史
+
+<a href="https://star-history.com/#nexhub-app/NexHub&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date" />
+  </picture>
+</a>
+
+---
+
+## 七、开源协议
 
 本项目以 **Apache License 2.0（Apache-2.0）** 协议开源，详见仓库根目录的 [LICENSE](LICENSE) 文件与 [NOTICE](NOTICE) 第三方署名文件。
 

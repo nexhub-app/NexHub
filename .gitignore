@@ -139,6 +139,8 @@ docs/*
 !docs/user-guide.md
 !docs/user-guide.en.md
 !docs/OHOS_INSTALL_GUIDE.md
+!docs/PLATFORM_SUPPORT.md
+!docs/PLATFORM_SUPPORT.en.md
 !docs/developer-guide.md
 !docs/developer-guide.en.md
 !docs/GITHUB_ISSUE_TEMPLATE.md
