@@ -10718,4 +10718,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourceImportActionSkipped => '已存在（跳过）';
+
+  @override
+  String get relatedBooksAuthorFallback => '相关书籍为空时按作者搜索';
+
+  @override
+  String get relatedBooksAuthorFallbackHint =>
+      '详情页没有可用的推荐模块时，用作者名再搜一次，避免「猜你喜欢」整块消失';
 }

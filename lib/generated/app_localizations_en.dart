@@ -11009,4 +11009,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceImportActionSkipped => 'Exists (skipped)';
+
+  @override
+  String get relatedBooksAuthorFallback =>
+      'Search by author when no related books';
+
+  @override
+  String get relatedBooksAuthorFallbackHint =>
+      'When the detail page has no related modules, search by the author once so the recommendation block does not disappear';
 }

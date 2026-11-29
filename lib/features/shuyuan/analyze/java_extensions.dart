@@ -3546,7 +3546,14 @@ const String javaExtensionsJsPrelude = r'''
   /// 截断样本）会被当成 base64 解出乱字节，解密静默失败。
   function cipherDecodeInput(str, blockSize) {
     var s = String(str == null ? '' : str).trim();
-    var isHex = s.length > 0 && s.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(s);
+    if (!s) throw new Error('cipher: 密文输入为空');
+    var isHex = s.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(s);
+    // 基准 `hexToByteArray` / `base64ToByteArray` 遇到非法字符直接抛
+    // IllegalArgumentException；静默返回空数组会让脚本把「解密失败」
+    // 当成「明文为空」，错误被埋到下一层。
+    if (!isHex && !/^[A-Za-z0-9+/=\r\n]+$/.test(s)) {
+      throw new Error('cipher: 密文既不是合法 hex，也不是合法 base64');
+    }
     var bytes = isHex ? hexToBytes(s) : bytesFromB64(s);
     return bytes.map(function (b) { return b & 0xff; });
   }
@@ -4104,6 +4111,12 @@ const String javaExtensionsJsPrelude = r'''
   // transformation 形如 "AES/CBC/PKCS5Padding" / "DES/ECB/PKCS5Padding" /
   // "DESede/CBC/PKCS5Padding"；支持 ECB/CBC/CTR/CFB/OFB（GCM 仅 AES）。
   // key/iv/data 支持字符串或字节数组（legado ByteArray 有符号口径）。
+  /// 解密失败（PKCS5 填充错误 / 密钥或 iv 不匹配）——基准 JCE 抛
+  /// BadPaddingException，脚本用 try/catch 区分「解不出来」与「明文为空」。
+  function cipherFailed() {
+    return new Error('cipher: 解密失败（填充或密钥不匹配）');
+  }
+
   function makeSymmetricCrypto(transformation, key, iv) {
     var empty = {
       decrypt: function (data) { return []; },
@@ -4114,6 +4127,7 @@ const String javaExtensionsJsPrelude = r'''
     };
     var algo = String(transformation == null ? '' : transformation)
         .split('/')[0].toUpperCase();
+    if (!algo) throw new Error('cipher: transformation 为空');
     // legado `SymmetricCryptoAndroid`：key 为 null 时走 KeyGenerator 生成
     // 随机密钥（AES 128 / DES 64 / DESede 192），不是空密钥。
     var keyBytes;
@@ -4164,24 +4178,28 @@ const String javaExtensionsJsPrelude = r'''
       },
       decrypt: function (data) {
         var out = runNow(false, asBytes(data));
-        return out == null ? [] : out;
+        if (out == null) throw cipherFailed();
+        return out;
       },
       decryptStr: function (data) {
         var out = runNow(false, asBytes(data));
-        return out == null ? '' : utf8Decode(out);
+        if (out == null) throw cipherFailed();
+        return utf8Decode(out);
       },
       decryptHex: function (data) {
         // hexStrictBytes 是 JCE 有符号口径，进密码学前转回 0..255。
         var out = runNow(false,
             hexStrictBytes(String(data == null ? '' : data))
                 .map(function (b) { return b & 0xff; }));
-        return out == null ? [] : out;
+        if (out == null) throw cipherFailed();
+        return out;
       },
       decryptBase64: function (data) {
         var out = runNow(false,
             bytesFromB64(String(data == null ? '' : data))
                 .map(function (b) { return b & 0xff; }));
-        return out == null ? [] : out;
+        if (out == null) throw cipherFailed();
+        return out;
       },
       encrypt: function (str) {
         var out = runNow(true, utf8Encode(String(str == null ? '' : str)));

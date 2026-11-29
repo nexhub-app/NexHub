@@ -20456,6 +20456,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exists (skipped)'**
   String get sourceImportActionSkipped;
+
+  /// No description provided for @relatedBooksAuthorFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by author when no related books'**
+  String get relatedBooksAuthorFallback;
+
+  /// No description provided for @relatedBooksAuthorFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'When the detail page has no related modules, search by the author once so the recommendation block does not disappear'**
+  String get relatedBooksAuthorFallbackHint;
 }
 
 class _AppLocalizationsDelegate

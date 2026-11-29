@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import '../../../core/settings/general_settings.dart';
+import '../../../core/utils/app_haptics.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_animations.dart';
 import './widgets/settings_widgets.dart';
@@ -112,6 +114,7 @@ class SettingsContentScreen extends StatelessWidget {
                     ),
                   ),
                 ),
+                const _RelatedAuthorFallbackTile(),
                 SettingsTile(
                   icon: Icons.lan_rounded,
                   title: l10n.networkSettingsTitle,
@@ -127,6 +130,36 @@ class SettingsContentScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 相关书籍为空时按作者兜底搜索（基准 BookInfoViewModel 的作者搜索链）。
+class _RelatedAuthorFallbackTile extends StatelessWidget {
+  const _RelatedAuthorFallbackTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return AnimatedBuilder(
+      animation: GeneralSettingsStore.instance,
+      builder: (_, __) {
+        final s = GeneralSettingsStore.instance.settings;
+        return SettingsTile(
+          key: const ValueKey<String>('content.relatedAuthorFallback'),
+          icon: Icons.auto_awesome_rounded,
+          title: l10n.relatedBooksAuthorFallback,
+          subtitle: l10n.relatedBooksAuthorFallbackHint,
+          trailing: Switch(
+            value: s.relatedBooksAuthorFallback,
+            onChanged: (bool v) {
+              v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+              GeneralSettingsStore.instance
+                  .save(s.copyWith(relatedBooksAuthorFallback: v));
+            },
+          ),
+        );
+      },
     );
   }
 }

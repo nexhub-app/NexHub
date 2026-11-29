@@ -81,6 +81,12 @@ class GeneralSettings {
   /// 「已看」阈值百分比（50–100）。播放/阅读进度达到该比例视为已看。
   final int watchedThresholdPercent;
 
+  /// 相关书籍模块为空时，是否按作者名再搜一次兜底（默认开启）。
+  ///
+  /// 基准 BookInfoViewModel：`relatedBooks` 没配或没命中时按作者搜索，
+  /// 让详情页「猜你喜欢」不至于整块消失。
+  final bool relatedBooksAuthorFallback;
+
   /// 是否记住播放/阅读位置（默认开启）。
   ///
   /// 关闭后，重新打开动漫/漫画/小说不再恢复上次进度，统一从开头开始。
@@ -132,6 +138,7 @@ class GeneralSettings {
     this.launchTab = LaunchTab.browse,
     this.dateFormat = AppDateFormat.defaultFormat,
     this.watchedThresholdPercent = 90,
+    this.relatedBooksAuthorFallback = true,
     this.rememberPosition = true,
     this.ageRestrictionEnabled = true,
     this.hideNotificationContent = false,
@@ -148,6 +155,7 @@ class GeneralSettings {
     LaunchTab? launchTab,
     AppDateFormat? dateFormat,
     int? watchedThresholdPercent,
+    bool? relatedBooksAuthorFallback,
     bool? rememberPosition,
     bool? ageRestrictionEnabled,
     bool? hideNotificationContent,
@@ -164,6 +172,8 @@ class GeneralSettings {
         dateFormat: dateFormat ?? this.dateFormat,
         watchedThresholdPercent:
             watchedThresholdPercent ?? this.watchedThresholdPercent,
+        relatedBooksAuthorFallback:
+            relatedBooksAuthorFallback ?? this.relatedBooksAuthorFallback,
         rememberPosition: rememberPosition ?? this.rememberPosition,
         ageRestrictionEnabled:
             ageRestrictionEnabled ?? this.ageRestrictionEnabled,
@@ -183,6 +193,7 @@ class GeneralSettings {
         'launchTab': launchTab.name,
         'dateFormat': dateFormat.name,
         'watchedThresholdPercent': watchedThresholdPercent,
+        'relatedBooksAuthorFallback': relatedBooksAuthorFallback,
         'rememberPosition': rememberPosition,
         'ageRestrictionEnabled': ageRestrictionEnabled,
         'hideNotificationContent': hideNotificationContent,
@@ -216,6 +227,8 @@ class GeneralSettings {
       watchedThresholdPercent: _clampThreshold(
         (json['watchedThresholdPercent'] as num?)?.toInt() ?? 90,
       ),
+      relatedBooksAuthorFallback:
+          (json['relatedBooksAuthorFallback'] as bool?) ?? true,
       rememberPosition: (json['rememberPosition'] as bool?) ?? true,
       // 缺省 / 脏数据一律回落到「开启年龄限制」这一安全侧。
       ageRestrictionEnabled: (json['ageRestrictionEnabled'] as bool?) ?? true,

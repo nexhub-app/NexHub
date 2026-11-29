@@ -14,6 +14,7 @@
 library;
 
 import 'dart:convert';
+import '../../../core/settings/general_settings.dart';
 import 'dart:typed_data';
 
 import '../../../core/models/category_entry.dart';
@@ -1497,7 +1498,42 @@ class ShuyuanNovelResolver
     final book = _bookInfoCache[id] ??
         _seedForSource(id, bookSource) ??
         XiaoshuoBook(bookUrl: id, name: '');
-    final modules = await RelatedBooks.load(book: book, source: bookSource);
+    var modules = await RelatedBooks.load(book: book, source: bookSource);
+    // 兜底（基准 BookInfoViewModel）：相关模块为空时按作者再搜一次，避免
+    // 「猜你喜欢」整块消失。仅当源声明了 searchUrl、书名带作者、且开关打开。
+    if (modules.isEmpty) {
+      final author = book.author.trim();
+      final canSearch = (bookSource.searchUrl ?? '').trim().isNotEmpty;
+      if (author.isNotEmpty &&
+          canSearch &&
+          GeneralSettingsStore.instance.settings.relatedBooksAuthorFallback) {
+        try {
+          final found = await _webBook.searchBook(
+            source: bookSource,
+            key: author,
+          );
+          final books = <XiaoshuoBook>[
+            for (final sb in found)
+              if (sb.bookUrl.isNotEmpty && sb.bookUrl != book.bookUrl)
+                sb.toBook(),
+          ];
+          if (books.isNotEmpty) {
+            modules = <RelatedBookModule>[
+              RelatedBookModule(
+                key: 'author',
+                title: author,
+                url: '',
+                resolvedUrl: '',
+                books: books,
+              ),
+            ];
+          }
+        } on Object catch (e) {
+          // 兜底失败不影响主流程（详情页只是少一块推荐）。
+          AppLog.instance.d('[书源推荐] 作者兜底搜索失败：$e');
+        }
+      }
+    }
     return <MediaItem>[
       for (final module in modules)
         ..._mapAndSeedBooks(module.books, source),

@@ -6245,5 +6245,7 @@
   },
   "sourceImportActionAdded": "New",
   "sourceImportActionUpdated": "Update",
-  "sourceImportActionSkipped": "Exists (skipped)"
+  "sourceImportActionSkipped": "Exists (skipped)",
+  "relatedBooksAuthorFallback": "Search by author when no related books",
+  "relatedBooksAuthorFallbackHint": "When the detail page has no related modules, search by the author once so the recommendation block does not disappear"
 }
