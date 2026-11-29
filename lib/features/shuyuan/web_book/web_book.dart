@@ -97,8 +97,10 @@ class WebBook {
 
     var body = await analyzeUrl.getStrResponse();
     body = await analyzeUrl.applyLoginCheck(body);
-    if (body.isEmpty) return <SearchBook>[];
-
+    // 对齐 legado `BookList`：body 为 null 时抛错，空串则照常进入规则层
+    // （是否为空结果由规则求值决定，不在入口提前判空——JS/模板规则可以对
+    // 空内容产出结果，提前返回会把这类源判成空列表）。取源层不会返回
+    // null（null 在解码前已按失败处理），这里只需保留空串直通。
     return BookList.analyzeBookList(
       bookSource: source,
       // legado searchBookAwait 以 `res.url`（跟随重定向后的最终地址）作为
@@ -293,8 +295,8 @@ class WebBook {
 
     var body = await analyzeUrl.getStrResponse();
     body = await analyzeUrl.applyLoginCheck(body);
-    if (body.isEmpty) return <XiaoshuoBook>[];
-
+    // 同搜索：空 body 不提前判空，交给列表规则求值（legado
+    // `BookList.analyzeBookList` 只对 null body 抛错）。
     final searchBooks = BookList.analyzeBookList(
       bookSource: source,
       // 同搜索：legado exploreBookAwait 的列表基址是 `res.url`（最终地址）。
@@ -331,7 +333,6 @@ class WebBook {
     var body = await analyzeUrl.getStrResponse();
     body = await analyzeUrl.applyLoginCheck(body);
     final resolvedUrl = analyzeUrl.lastFinalUrl ?? analyzeUrl.url;
-    if (body.isEmpty) return (resolvedUrl, <XiaoshuoBook>[]);
     final searchBooks = BookList.analyzeBookList(
       bookSource: source,
       baseUrl: resolvedUrl,

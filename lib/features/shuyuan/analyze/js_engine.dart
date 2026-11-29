@@ -14,6 +14,7 @@ import '../../../core/js/js_runtime_factory.dart';
 import '../../../core/novel/novel_chinese_converter.dart';
 import '../../../core/utils/app_log.dart';
 import 'asymmetric_crypto_host.dart';
+import 'charset_codec_host.dart';
 import 'java_extensions.dart';
 import 'js_syntax_compat.dart';
 import 'jsoup_dom.dart';
@@ -308,6 +309,10 @@ class JsEngine {
           'globalThis.__browserAwaitCache = Object.create(null);'
           'globalThis.__verificationCodeCache = Object.create(null);'
           'globalThis.__fileOpCache = Object.create(null);'
+          // 字符集编解码缓存按内容寻址，但逐章签名会产生大量一次性键，
+          // 随阶段清理（审计 U41）。
+          'globalThis.__csCache = Object.create(null);'
+          'globalThis.__csPending = [];'
           'globalThis.__asymReset && globalThis.__asymReset();');
     } catch (_) {}
   }
@@ -360,6 +365,48 @@ class JsEngine {
   /// AsymmetricCrypto 重放上限：每轮宿主计算解掉本轮登记的全部待办，
   /// 链式调用（解密结果再当输入）按依赖深度逐轮收敛。
   static const int _asymReplayRounds = 8;
+
+  /// 字符集编解码重放上限（审计 U41）：`strToBytes`/`bytesToStr`/
+  /// `base64Decode` 的 charset 重载由宿主计算，一轮即收敛；留几轮给
+  /// 「编码后再解码」这类链式用法。
+  static const int _charsetReplayRounds = 6;
+
+  /// 取走本轮脚本登记的字符集编解码待办（按调用顺序）。
+  List<Map<String, dynamic>> _takeCharsetOps() {
+    if (_runtime == null) return const [];
+    try {
+      final r = _runtime!.evaluate(
+          'globalThis.__csDrain ? globalThis.__csDrain() : "[]"');
+      if (r.isError) return const [];
+      final decoded = jsonDecode(r.stringResult);
+      if (decoded is! List) return const [];
+      return decoded.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _fillCharsetCache(Map<String, Map<String, String>> values) {
+    if (values.isEmpty) return;
+    try {
+      // __csFill 收到 JSON 文本后逐键写入（值是对象，不是字符串）。
+      runtime.evaluate('globalThis.__csFill && '
+          'globalThis.__csFill(${jsonEncode(jsonEncode(values))});');
+    } catch (_) {}
+  }
+
+  /// 是否还有未结算的字符集 op（只窥探不排空）。
+  bool _hasPendingCharsetOps() {
+    try {
+      final r = runtime
+          .evaluate('globalThis.__csPendingCount ? globalThis.__csPendingCount() : 0');
+      if (r.isError) return false;
+      final v = int.tryParse(r.stringResult.trim());
+      return v != null && v > 0;
+    } catch (_) {
+      return false;
+    }
+  }
 
   /// 重放中间轮丢弃的一次性副作用 op（审计 X10）：最终轮会重新产生，
   /// 与 legado 的恰好一次提交对齐。
@@ -668,7 +715,8 @@ class JsEngine {
     //（toast/log/copyText/open）不能重复提交，最终轮才是 legado 的
     // 「脚本执行时刻」。
     if (needDrain) {
-      _drainJavaBridge(suppressOneShot: _hasPendingAsymOps());
+      _drainJavaBridge(
+          suppressOneShot: _hasPendingAsymOps() || _hasPendingCharsetOps());
     }
     // createAsymmetricCrypto：脚本首轮登记的操作在宿主用 Dart BigInt 计算
     // （毫秒级）并回填 __asymCache，重跑脚本命中缓存得真值；每轮重放前
@@ -686,7 +734,29 @@ class JsEngine {
       _seedDeterministicRandom(jsStr);
       result = _evalTopLevel(jsStr);
       if (needDrain) {
-        _drainJavaBridge(suppressOneShot: _hasPendingAsymOps());
+        _drainJavaBridge(
+            suppressOneShot: _hasPendingAsymOps() || _hasPendingCharsetOps());
+      }
+    }
+    // 字符集编解码（审计 U41）：`java.strToBytes/bytesToStr/base64Decode`
+    // 的 charset 重载在宿主用 ShuyuanCharset 计算（沙箱无 GBK/Big5 编码器），
+    // 回填后重跑脚本命中缓存。上面密码学轮次可能先产出一批签名输入，
+    // 因此放在同一求值内串行收敛。
+    for (var round = 0; round < _charsetReplayRounds; round++) {
+      final ops = _takeCharsetOps();
+      if (ops.isEmpty) break;
+      final fills = <String, Map<String, String>>{};
+      for (final op in ops) {
+        final key = op['k']?.toString() ?? '';
+        if (key.isEmpty) continue;
+        fills[key] = CharsetCodecHost.execute(op);
+      }
+      _fillCharsetCache(fills);
+      _seedDeterministicRandom(jsStr);
+      result = _evalTopLevel(jsStr);
+      if (needDrain) {
+        _drainJavaBridge(
+            suppressOneShot: _hasPendingAsymOps() || _hasPendingCharsetOps());
       }
     }
     return result;

@@ -1275,6 +1275,11 @@ class AnalyzeRule {
 
   /// JS 数值结果整型化：引擎把整数算式结果返回为 `19.0` 形式时去掉
   /// 小数位（URL 分页偏移等场景不能带 `.0`）。
+  ///
+  /// 注意：Legado 的 `%.0f` 分支只对「JS 结果是 Double 且为整数」生效，
+  /// 这里拿到的是已字符串化的结果，无法区分「数值」与「恰好形如数值的
+  /// 字符串」，因此不复刻科学计数法展开（审计 R2 的数值余量按有意差异
+  /// 归档）——按字符串改写会把源返回的 `1e5` 一类 id 正文改坏。
   static String _formatJsNumberText(String s) {
     if (s.length > 2 && RegExp(r'^-?\d+\.0+$').hasMatch(s)) {
       return s.substring(0, s.indexOf('.'));

@@ -73,6 +73,22 @@ const String sourceContextJsPrelude = r'''
     return h === ch || h.endsWith('.' + ch);
   }
 
+  // java.getCookie(tag[, key]) / cookie.getKey(tag, key) 的读取域匹配。
+  //
+  // 对齐 legado CookieStore：`tag` 既可以是完整地址，也可以是裸域名
+  // （`getCookie("example.com")`），两者都先取二级域名再取该域下的 cookie。
+  // 宿主按请求 host 分桶存 cookie，因此「tag 是父域」时必须额外收下其子域
+  // 的 cookie——旧实现只认 `请求域 == cookie域 或 请求域是子域`，用父域取
+  // 不到 `www.` 前缀桶里的登录态。发送/删除 cookie 仍走严格的
+  // syHostMatch（不能反向放宽，否则父域会收走别的子域凭据）。
+  function syCookieReadMatch(cookieHost, tagHost) {
+    if (syHostMatch(cookieHost, tagHost)) return true;
+    var ch = String(cookieHost || '').toLowerCase();
+    var h = String(tagHost || '').toLowerCase();
+    if (!ch || !h) return false;
+    return ch.endsWith('.' + h);
+  }
+
   /// djb2 变体：把可能很长的 html/js 压成短键（webView 的重放缓存键）。
   function syHash(s) {
     var h = 5381;
@@ -101,36 +117,44 @@ const String sourceContextJsPrelude = r'''
   }
 
   var cookie = {
-    // getKey(tag, key)：取 tag（URL/书源 key）下名为 key 的 cookie 值。
+    // getKey(tag, key)：取 tag（地址或裸域名）下名为 key 的 cookie 值。
     getKey: function (url, key) {
       var ctx = syCtx(); var host = syHost(url); var found = '';
       for (var name in ctx.cookies) {
         var meta = ctx.cookies[name];
         if (!meta) continue;
         if (String(name) === String(key) &&
-            syHostMatch(syHost(meta.host), host)) {
+            syCookieReadMatch(syHost(meta.host), host)) {
           found = meta.value || '';
         }
       }
       return found;
     },
+    // getCookie(tag[, key])：legado JsExtensions.getCookie → CookieStore.getCookie
+    // 的 tag 入口语义（tag 是地址或裸域名，按域取该域及其子域的全部 cookie）。
+    // 无 key 时按 cookieToMap 口径去重合并后拼回 `k=v; k2=v2`
+    //（legado 是域级合并，同名键只保留一个）。
     getCookie: function (url, key) {
       var ctx = syCtx(); var host = syHost(url);
-      var parts = [];
+      var map = {};
+      var order = [];
       for (var name in ctx.cookies) {
         var meta = ctx.cookies[name];
         if (!meta) continue;
-        if (syHostMatch(syHost(meta.host), host)) {
-          parts.push(name + '=' + (meta.value || ''));
+        if (syCookieReadMatch(syHost(meta.host), host)) {
+          if (!Object.prototype.hasOwnProperty.call(map, name)) order.push(name);
+          map[name] = meta.value || '';
         }
       }
-      var header = parts.join('; ');
       if (key != null && key !== '') {
-        var esc = String(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        var m = header.match(new RegExp('(?:^|;\\s*)' + esc + '=([^;]*)'));
-        return m ? m[1] : '';
+        var k = String(key);
+        return Object.prototype.hasOwnProperty.call(map, k) ? map[k] : '';
       }
-      return header;
+      var parts = [];
+      for (var i = 0; i < order.length; i++) {
+        parts.push(order[i] + '=' + map[order[i]]);
+      }
+      return parts.join('; ');
     },
     setCookie: function (url, cookieStr) {
       var ctx = syCtx(); var host = syHost(url);
@@ -5234,25 +5258,13 @@ const String javaExtensionsJsPrelude = r'''
   }
   function jsBytes(v) { return juBytes(v).map(signedByte); }
 
-  /// Java `String.getBytes(charset)`：UTF-8 走完整编码；单字节字符集
-  /// （US-ASCII / ISO-8859-1 / windows-1252）按 Java 规则把不可映射字符
-  /// 编码成 `'?'`；其余字符集沙箱没有编码器，保持 UTF-8 口径（与
-  /// StrResponse.charset 的降级一致）。
+  /// Java `String.getBytes(charset)`：UTF-8 在脚本内直接编码；其余字符集
+  /// 交给宿主字符集通道（与 `java.strToBytes` 同一实现，审计 U41）——旧实现
+  /// 把 GBK/Big5 一律当 UTF-8、把 windows-1252 当 Latin-1，两者都会算错签名。
   function jBytesWithCharset(v, charset) {
     var s = String(v == null ? '' : v);
-    var cs = String(charset == null ? '' : charset).trim().toLowerCase()
-        .replace(/[\-_]/g, '');
-    if (cs === '' || cs === 'utf8') return jsBytes(s);
-    if (cs === 'usascii' || cs === 'ascii' || cs === 'iso88591' ||
-        cs === 'latin1' || cs === 'cp1252' || cs === 'windows1252') {
-      var out = [];
-      for (var i = 0; i < s.length; i++) {
-        var c = s.charCodeAt(i);
-        out.push(signedByte(c <= 0xff ? c : 0x3f));
-      }
-      return out;
-    }
-    return jsBytes(s);
+    if (csIsUtf8(charset)) return jsBytes(s);
+    return csStrToBytes(s, charset);
   }
 
   function jmark(cls, name) {
@@ -7933,6 +7945,81 @@ const String javaExtensionsJsPrelude = r'''
     return null;
   };
 
+  // ── 字符集编解码（审计 U41）──
+  //
+  // 沙箱只有 UTF-8 编解码器；`java.strToBytes/bytesToStr/base64Decode` 的
+  // charset 重载在 legado 走真实 Java `Charset`（GBK/Big5 签名场景常用）。
+  // 这里登记 op、宿主用 Dart 侧 ShuyuanCharset 计算后回填 __csCache，重放轮
+  // 命中缓存得真值（协议与 __asym* 同构：同步沙箱 + 整段重跑）。
+  global.__csCache = global.__csCache || Object.create(null);
+  global.__csPending = global.__csPending || [];
+  global.__csDrain = function () {
+    var p = global.__csPending || [];
+    global.__csPending = [];
+    return JSON.stringify(p);
+  };
+  global.__csFill = function (json) {
+    var c = global.__csCache;
+    if (!c) c = global.__csCache = Object.create(null);
+    var m = JSON.parse(json);
+    for (var k in m) c[k] = m[k];
+  };
+  global.__csPendingCount = function () {
+    return (global.__csPending || []).length;
+  };
+
+  // UTF-8 与空标签在脚本内直接算（无需宿主回填）。
+  function csIsUtf8(charset) {
+    var cs = String(charset == null ? '' : charset).trim().toLowerCase()
+        .replace(/_/g, '-');
+    return cs === '' || cs === 'utf-8' || cs === 'utf8' ||
+        cs === 'unicode-1-1-utf-8';
+  }
+  // 缓存键按内容寻址：同文本/同字节 + 同字符集 → 同一键，跨重放轮稳定。
+  function csKeyOf(direction, cs, payload) {
+    return direction + '|' + cs + '|' +
+        global.__syMd5Hex16(payload) + '|' + payload.length;
+  }
+  // 命中返回宿主结果对象；未命中登记 op 并返回 null（本轮给占位值）。
+  function csLookup(direction, cs, payload, opFields) {
+    var key = csKeyOf(direction, cs, payload);
+    var cache = global.__csCache;
+    if (!cache) cache = global.__csCache = Object.create(null);
+    var hit = cache[key];
+    if (hit == null) {
+      var pend = global.__csPending;
+      if (!pend) pend = global.__csPending = [];
+      var op = { k: key, d: direction, c: cs };
+      for (var f in opFields) op[f] = opFields[f];
+      pend.push(op);
+      return null;
+    }
+    if (hit && typeof hit.e === 'string') {
+      // Java `Charset.forName` 未知标签：UnsupportedEncodingException 上抛，
+      // 脚本可 try/catch。旧实现静默按 UTF-8，签名错了也看不出来。
+      throw new Error(hit.e);
+    }
+    return hit;
+  }
+  function csStrToBytes(str, charset) {
+    var s = String(str == null ? '' : str);
+    if (csIsUtf8(charset)) return utf8Encode(s).map(signedByte);
+    var cs = String(charset).trim();
+    var o = csLookup('e', cs, s, { t: s });
+    if (!o) return [];
+    // 宿主回填的是标准 base64（无换行、带填充），走宽容解码即可。
+    return o.v ? bytesFromB64(o.v) : [];
+  }
+  function csBytesToStr(bytes, charset) {
+    var b = juBytes(bytes);
+    if (csIsUtf8(charset)) return utf8Decode(b);
+    var cs = String(charset).trim();
+    var b64 = b64FromBytes(b);
+    var o = csLookup('d', cs, b64, { b: b64 });
+    if (!o) return '';
+    return o.s == null ? '' : String(o.s);
+  }
+
   var java = {
     // 加密/编码
     md5Encode: function (s) { return bytesToHex(md5Bytes(utf8Encode(String(s == null ? '' : s)))); },
@@ -7965,10 +8052,15 @@ const String javaExtensionsJsPrelude = r'''
     base64Encode: function (s, flags) {
       return b64EncodeFlags(utf8Encode(String(s == null ? '' : s)), flags);
     },
-    // base64Decode(str[, charset|flags])：解码宽容（同 Hutool）；charset
-    // 重载保留签名，非 UTF-8 按 UTF-8 处理；flags 不影响解码。
+    // base64Decode(str[, charset|flags])：解码宽容（同 Hutool）。第二参是
+    // 字符串时按该字符集解码字节（legado `base64Decode(str, charset)`）；
+    // 是数字时按 Android Base64 flags 处理（不影响解码结果）。
     base64Decode: function (s, charsetOrFlags) {
-      return utf8Decode(bytesFromB64(s));
+      var bytes = bytesFromB64(s);
+      if (typeof charsetOrFlags === 'string' && charsetOrFlags !== '') {
+        return csBytesToStr(bytes, charsetOrFlags);
+      }
+      return utf8Decode(bytes);
     },
     // 空白输入返回 null（legado base64DecodeToByteArray 口径）。
     base64DecodeToByteArray: function (s, flags) {
@@ -7976,13 +8068,13 @@ const String javaExtensionsJsPrelude = r'''
       return bytesFromB64(s);
     },
     // legado JsExtensions.strToBytes/bytesToStr：默认 UTF-8，字节按 Java
-    // byte[]（有符号）口径。charset 重载保留签名；沙箱无多字符集编解码，
-    // 非 UTF-8 名称按 UTF-8 处理（与 StrResponse.charset / encodeURI 同口径）。
+    // byte[]（有符号）口径；charset 重载按真实字符集编解码（宿主回填，
+    // 见 csStrToBytes/csBytesToStr）。
     strToBytes: function (s, charset) {
-      return utf8Encode(String(s == null ? '' : s)).map(signedByte);
+      return csStrToBytes(s, charset);
     },
     bytesToStr: function (bytes, charset) {
-      return utf8Decode(juBytes(bytes));
+      return csBytesToStr(bytes, charset);
     },
     hexEncodeToString: function (v) { return bytesToHex(anyToBytes(v)); },
     hexDecodeToString: function (s) { return utf8Decode(hexStrictBytes(s)); },
@@ -8442,6 +8534,19 @@ const String javaExtensionsJsPrelude = r'''
   // 让 `java.lang.*` 与 `Packages.java.lang.*` 同源（超集兼容，不改变
   // 既有 `java.md5Encode` 一类方法的解析）。
   java.lang = P_java_lang;
+  // legado `JsExtensions.getCookie(tag)` / `getCookie(tag, key)`：登录脚本
+  // 取 cookie 的官方入口，参数是**地址或裸域名**（CookieStore 取二级域名）。
+  // 旧实现只把同语义方法挂在 `global.cookie` 上，脚本按 legado 写法
+  // `java.getCookie('example.com')` 会直接 TypeError；这里补上入口，域匹配
+  // 与去重口径见 syCookieReadMatch / cookie.getCookie。
+  //
+  // `cookie` 对象定义在上一段预置脚本（sourceContext）里，跨 IIFE 只能经
+  // global 取；未注入时按空串返回，不抛 TypeError。
+  java.getCookie = function (tag, key) {
+    var c = global.cookie;
+    if (!c || typeof c.getCookie !== 'function') return '';
+    return c.getCookie(tag, key);
+  };
   global.java = java;
 })(globalThis);
 ''';
