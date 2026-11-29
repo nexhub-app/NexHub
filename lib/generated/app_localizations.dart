@@ -20432,6 +20432,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Login headers cleared'**
   String get bookSourceLoginHeaderCleared;
+
+  /// No description provided for @sourceImportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Import cancelled: {detail}'**
+  String sourceImportCancelled(String detail);
 }
 
 class _AppLocalizationsDelegate

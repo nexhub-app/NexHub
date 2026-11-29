@@ -6193,5 +6193,14 @@
   "verificationCodeHint": "请输入图片中的验证码",
   "bookSourceLoginHeader": "登录头",
   "bookSourceLoginHeaderEmpty": "该源尚未写入登录头",
-  "bookSourceLoginHeaderCleared": "已清除登录头"
+  "bookSourceLoginHeaderCleared": "已清除登录头",
+  "sourceImportCancelled": "导入已取消：{detail}",
+  "@sourceImportCancelled": {
+    "description": "批量导入存在结构错误或缺少必填项时的提示",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  }
 }

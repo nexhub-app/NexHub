@@ -10995,4 +10995,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get bookSourceLoginHeaderCleared => 'Login headers cleared';
+
+  @override
+  String sourceImportCancelled(String detail) {
+    return 'Import cancelled: $detail';
+  }
 }

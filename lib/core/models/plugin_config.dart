@@ -1406,6 +1406,9 @@ class PluginConfig {
     SourceNetworkConfig? network,
     AnnouncementConfig? announcement,
     WebFavoriteConfig? webFavorite,
+    CdnConfig? cdn,
+    ImageTransformConfig? imageTransform,
+    Map<String, String>? mediaHostRewrite,
     SourceAgeRating? ageRating,
     int? version,
   }) =>
@@ -1436,6 +1439,11 @@ class PluginConfig {
         network: network ?? this.network,
         announcement: announcement ?? this.announcement,
         webFavorite: webFavorite ?? this.webFavorite,
+        // 这三段此前没有透传：启用/隐藏、内置源覆盖、导入恢复都走 copyWith，
+        // 一次开关就会把 CDN/图片变换/媒体域名改写静默清空。
+        cdn: cdn ?? this.cdn,
+        imageTransform: imageTransform ?? this.imageTransform,
+        mediaHostRewrite: mediaHostRewrite ?? this.mediaHostRewrite,
         ageRating: ageRating ?? this.ageRating,
         version: version ?? this.version,
       );

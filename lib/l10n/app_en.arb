@@ -6234,5 +6234,13 @@
   "verificationCodeHint": "Enter the code shown in the image",
   "bookSourceLoginHeader": "Login headers",
   "bookSourceLoginHeaderEmpty": "This source has no login headers",
-  "bookSourceLoginHeaderCleared": "Login headers cleared"
+  "bookSourceLoginHeaderCleared": "Login headers cleared",
+  "sourceImportCancelled": "Import cancelled: {detail}",
+  "@sourceImportCancelled": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  }
 }

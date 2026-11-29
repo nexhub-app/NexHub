@@ -81,7 +81,20 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
       // 统一批量解析：支持单源 / JSON 数组（小说+媒体+漫画混排）/
       // 通用书源格式 / 包装对象 / NDJSON / XML，一次导入多种类型。
       // 后台 isolate 解析：大文件（上千源）主线程解析会冻结 UI。
-      final list = await SourceRepository.parseMixedSourcesAsync(text);
+      // 基准是「整批可见失败」：任一结构错误或必填项缺失（如 URL 为空）
+      // 就取消本次导入并给出原因，不能静默丢项。
+      final l10n = AppLocalizations.of(context);
+      final result = await SourceRepository.parseMixedSourcesDetailedAsync(text);
+      if (result.hasIssues) {
+        if (mounted) {
+          setState(() {
+            _error = l10n.sourceImportCancelled(result.describeIssues());
+            _loading = false;
+          });
+        }
+        return;
+      }
+      final list = result.configs;
       final filtered = list.where((c) => !repo.isAgeBlocked(c)).toList();
       _ageBlockedCount = list.length - filtered.length;
       if (mounted) {

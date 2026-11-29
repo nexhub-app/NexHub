@@ -24,6 +24,25 @@ import '../../features/shuyuan/analyze/source_context.dart';
 /// 二者按 id 合并（用户导入的版本优先，可覆盖同名内置源）。
 ///
 /// 继承 [ChangeNotifier]：启用/禁用/隐藏等状态变更后通知 UI 刷新。
+/// 批量导入解析结果：`configs` 可入库，`issues` 是结构/必填项问题。
+///
+/// 基准是一次性 `GSON.fromJsonArray` + 必填校验：任一结构错误或 URL 为空即
+/// 整批失败。静默丢弃坏项会让用户以为全量导入成功，实际少了源。
+class SourceParseResult {
+  const SourceParseResult(this.configs, this.issues);
+
+  final List<PluginConfig> configs;
+  final List<String> issues;
+
+  bool get hasIssues => issues.isNotEmpty;
+
+  /// 最多取前 [limit] 条问题，避免上千源时报错文案过长。
+  String describeIssues({int limit = 3}) {
+    final head = issues.take(limit).join('；');
+    return issues.length > limit ? '$head 等 ${issues.length} 处' : head;
+  }
+}
+
 class SourceRepository extends ChangeNotifier {
   final List<PluginConfig> _imported;
 
@@ -136,6 +155,66 @@ class SourceRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 可见子集拖动后的顺序合并（legado：只重排可见项在**全表**里的槽位）。
+  ///
+  /// 直接 `setSourceOrder(可见 id)` 会丢掉未显示源的位置：分类 Tab / 模块
+  /// 过滤 / 隐藏源过滤下拖一次，未显示源就被整体推到末尾。这里把新顺序写回
+  /// 它们原本占用的槽位，其余 id 原地不动。
+  Future<void> setVisibleSourceOrder(List<String> visibleIds) async {
+    if (visibleIds.isEmpty) return;
+    final current = all.map((c) => c.id).toList();
+    if (current.isEmpty) {
+      await setSourceOrder(visibleIds);
+      return;
+    }
+    final visible = visibleIds.toSet();
+    final queue = <String>[];
+    for (final id in visibleIds) {
+      if (!queue.contains(id)) queue.add(id);
+    }
+    var qi = 0;
+    final merged = <String>[];
+    for (final id in current) {
+      if (visible.contains(id)) {
+        if (qi < queue.length) merged.add(queue[qi++]);
+      } else {
+        merged.add(id);
+      }
+    }
+    for (; qi < queue.length; qi++) {
+      if (!merged.contains(queue[qi])) merged.add(queue[qi]);
+    }
+    await setSourceOrder(merged);
+  }
+
+  /// 源声明的 `customOrder`（shuyuan 源写在 `selectors['xiaoshuo']` 里）。
+  ///
+  /// legado 的 customOrder 是实体列并直接参与默认排序；NexHub 的顺序是
+  /// 独立 id 列表，导入后从不消费该字段 → 源声明的相对次序整个丢失。
+  static int? declaredCustomOrder(PluginConfig c) {
+    final x = c.selectors?['xiaoshuo'];
+    if (x is! Map) return null;
+    final v = x['customOrder'];
+    final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}'.trim());
+    return (n == null || n <= 0) ? null : n;
+  }
+
+  /// 把尚未进入顺序表的源按 `customOrder` 升序追加进去（不覆盖用户手动排序）。
+  bool _seedOrderFromCustomOrder() {
+    final known = _customOrder.toSet();
+    final pending = <(int, String)>[];
+    for (final c in all) {
+      if (known.contains(c.id)) continue;
+      final order = declaredCustomOrder(c);
+      if (order == null) continue;
+      pending.add((order, c.id));
+    }
+    if (pending.isEmpty) return false;
+    pending.sort((a, b) => a.$1.compareTo(b.$1));
+    _customOrder.addAll(pending.map((e) => e.$2));
+    return true;
+  }
+
   Future<void> _persistOrder() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -207,16 +286,28 @@ class SourceRepository extends ChangeNotifier {
   ///
   /// 无法识别 / 转换 / 校验失败的源被**静默跳过，不整体抛异常**，
   /// 因此"一次导入小说 + 媒体 + 漫画"时个别坏源不会拖垮整批。
-  static List<PluginConfig> parseMixedSources(String raw) {
+  /// 解析结果：成功的源 + 结构/必填项问题（legado 导入是「整批可见失败」，
+  /// 不静默丢弃坏项——静默丢弃会让用户以为导入成功但少了一半源）。
+  static SourceParseResult parseMixedSourcesDetailed(String raw) {
     final text = raw.trim();
-    if (text.isEmpty) return const <PluginConfig>[];
+    if (text.isEmpty) return const SourceParseResult(<PluginConfig>[], <String>[]);
     final service = ShuyuanSourceService();
     try {
-      return _parseMixedWithService(text, service);
+      return _parseMixedWithServiceDetail(text, service);
     } finally {
       service.close();
     }
   }
+
+  /// [parseMixedSourcesDetailed] 的后台 isolate 版（大文件不冻结 UI）。
+  static Future<SourceParseResult> parseMixedSourcesDetailedAsync(String raw) =>
+      compute(_parseMixedDetailedIsolate, raw);
+
+  static SourceParseResult _parseMixedDetailedIsolate(String raw) =>
+      parseMixedSourcesDetailed(raw);
+
+  static List<PluginConfig> parseMixedSources(String raw) =>
+      parseMixedSourcesDetailed(raw).configs;
 
   /// [parseMixedSources] 的后台 isolate 版：大文件/网络书源列表（可达数 MB、
   /// 上千源）的 jsonDecode + 逐源转换在主线程是秒级冻结，挪到后台执行。
@@ -226,35 +317,60 @@ class SourceRepository extends ChangeNotifier {
   static List<PluginConfig> _parseMixedSourcesIsolate(String raw) =>
       parseMixedSources(raw);
 
-  static List<PluginConfig> _parseMixedWithService(
+  static SourceParseResult _parseMixedWithServiceDetail(
     String text,
     ShuyuanSourceService service,
   ) {
     // 单对象（单个 PluginConfig 或单个书源）优先尝试
     final single = _tryParseOneWithService(text, service);
-    if (single != null) return <PluginConfig>[single];
+    if (single != null) {
+      final issues = _requiredIssues(single, '源');
+      return SourceParseResult(
+        issues.isEmpty ? <PluginConfig>[single] : <PluginConfig>[],
+        issues,
+      );
+    }
 
     final out = <PluginConfig>[];
+    final issues = <String>[];
+
+    void accept(dynamic e, String where) {
+      if (e is! Map<String, dynamic>) {
+        issues.add('$where：不是对象');
+        return;
+      }
+      final c = _tryParseMapWithService(e, service);
+      if (c == null) {
+        final name = e['name'] ?? e['bookSourceName'];
+        issues.add('$where：无法解析${name == null ? '' : '（$name）'}');
+        return;
+      }
+      final required = _requiredIssues(c, where);
+      if (required.isNotEmpty) {
+        issues.addAll(required);
+        return;
+      }
+      out.add(c);
+    }
 
     // JSON 数组（小说 + 媒体 + 漫画可混排）
     if (text.startsWith('[')) {
       try {
         final decoded = jsonDecode(text);
         if (decoded is List) {
-          for (final e in decoded) {
-            if (e is Map<String, dynamic>) {
-              final c = _tryParseMapWithService(e, service);
-              if (c != null) out.add(c);
-            }
+          for (var i = 0; i < decoded.length; i++) {
+            accept(decoded[i], '第 ${i + 1} 项');
           }
+        } else {
+          issues.add('顶层不是数组');
         }
-      } on Object {
-        // 解析失败交给后续兜底
+      } on Object catch (e) {
+        issues.add('JSON 解析失败：$e');
       }
     }
 
     // 包装对象：{"bookSources":[...]} / {"data":[...]} 等
-    if (out.isEmpty && text.startsWith('{')) {
+    if (out.isEmpty && issues.isEmpty && text.startsWith('{')) {
       try {
         final decoded = jsonDecode(text);
         if (decoded is Map<String, dynamic>) {
@@ -268,43 +384,76 @@ class SourceRepository extends ChangeNotifier {
           ]) {
             final arr = decoded[key];
             if (arr is List) {
-              for (final e in arr) {
-                if (e is Map<String, dynamic>) {
-                  final c = _tryParseMapWithService(e, service);
-                  if (c != null) out.add(c);
-                }
+              for (var i = 0; i < arr.length; i++) {
+                accept(arr[i], '$key 第 ${i + 1} 项');
               }
             }
           }
+        } else {
+          issues.add('顶层不是对象');
         }
-      } on Object {
-        // ignore
+      } on Object catch (e) {
+        issues.add('JSON 解析失败：$e');
       }
     }
 
-    // XML 书源
-    if (out.isEmpty && text.startsWith('<')) {
+    // XML 书源（legado 批量导入格式）
+    if (out.isEmpty && issues.isEmpty && text.startsWith('<')) {
       final list = service.parseSources(text);
-      for (final s in list) {
+      if (list.isEmpty) {
+        issues.add('XML 书源解析为空');
+      }
+      for (final src in list) {
         try {
-          out.add(ShuyuanAdapter.toPluginConfig(s));
-        } on Object {
-          // skip
+          final c = ShuyuanAdapter.toPluginConfig(src);
+          final required = _requiredIssues(c, c.name);
+          if (required.isNotEmpty) {
+            issues.addAll(required);
+            continue;
+          }
+          out.add(c);
+        } on Object catch (e) {
+          issues.add('${src.bookSourceName}：转换失败（$e）');
         }
       }
     }
 
     // NDJSON / 多对象拼接：按行尝试
-    if (out.isEmpty) {
+    if (out.isEmpty && issues.isEmpty) {
       for (final line in const LineSplitter().convert(text)) {
         final t = line.trim();
         if (t.isEmpty || !t.startsWith('{')) continue;
         final c = _tryParseOneWithService(t, service);
-        if (c != null) out.add(c);
+        if (c == null) {
+          issues.add('行「${t.length > 40 ? '${t.substring(0, 40)}…' : t}」无法解析');
+          continue;
+        }
+        final required = _requiredIssues(c, c.name);
+        if (required.isNotEmpty) {
+          issues.addAll(required);
+          continue;
+        }
+        out.add(c);
       }
     }
 
-    return out;
+    // 整批语义（legado）：只要有一处结构/必填项问题就不要部分成功。
+    return SourceParseResult(
+      issues.isEmpty ? out : <PluginConfig>[],
+      issues,
+    );
+  }
+
+  /// 必填项检查（legado：URL 为空的源整批失败，而不是静默丢弃）。
+  static List<String> _requiredIssues(PluginConfig c, String where) {
+    final issues = <String>[];
+    if (c.site.baseUrl.trim().isEmpty) {
+      issues.add('$where：缺少 baseUrl');
+    }
+    if (c.name.trim().isEmpty) {
+      issues.add('$where：缺少 name');
+    }
+    return issues;
   }
 
   /// 解析单个源文本（单 PluginConfig 或单书源）。失败返回 null。
@@ -639,6 +788,10 @@ class SourceRepository extends ChangeNotifier {
       } catch (_) {
         // 损坏数据忽略
       }
+    }
+    // 首次导入/首次启动：把源声明的 customOrder 纳入初始顺序。
+    if (_seedOrderFromCustomOrder()) {
+      await _persistOrder();
     }
     notifyListeners();
   }

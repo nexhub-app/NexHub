@@ -10704,4 +10704,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get bookSourceLoginHeaderCleared => '已清除登录头';
+
+  @override
+  String sourceImportCancelled(String detail) {
+    return '导入已取消：$detail';
+  }
 }

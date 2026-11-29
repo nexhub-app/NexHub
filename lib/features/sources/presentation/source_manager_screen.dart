@@ -1179,7 +1179,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         final ids = sources.map((s) => s.id).toList();
         final moved = ids.removeAt(oldIndex);
         ids.insert(newIndex, moved);
-        context.read<SourceRepository>().setSourceOrder(ids);
+        // 子集拖动只重排可见项在原全表中的槽位：直接写全量顺序会把
+        // 分类/模块/隐藏过滤掉的源统一推到末尾。
+        context.read<SourceRepository>().setVisibleSourceOrder(ids);
       },
       // itemBuilder 懒建行（大库只构建可见行；小列表行为与逐条 children 一致）。
       itemBuilder: (BuildContext context, int i) {
