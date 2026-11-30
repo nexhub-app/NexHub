@@ -1056,9 +1056,15 @@ class AnalyzeUrl {
       throw Exception('Invalid URL: $url');
     }
     // 元数据随请求走：缓存命中/失败分支不得复用上一条请求的状态。
+    // 除 code/headers/finalUrl 外，message/callTime/bytes 也要清——否则
+    // WebView 分支（不产生真实响应头）会把上一条请求的 reason phrase 与
+    // 耗时带给后续消费者（审计 U29-15）。
     lastStatusCode = null;
     lastResponseHeaders = null;
     lastFinalUrl = null;
+    lastStatusMessage = null;
+    lastCallTimeMs = null;
+    lastResponseBytes = null;
 
     // 阶段级页面缓存：settle 重放会整段重跑，命中则直接返回上一次的响应
     // （含 jsStr/sourceRegex 后处理结果，故 key 里带上这两项）。
@@ -1182,6 +1188,7 @@ class AnalyzeUrl {
         }
         if (renderHtml.isEmpty) renderHtml = null;
       }
+      final webviewWatch = Stopwatch()..start();
       final result = await ShuyuanWebviewFetcher.fetch(
         // WebView 与 HTTP 分支同源取数：GET 用编码后的 query（旧实现编码
         // 直接改写 url，行为等价；raw 非 ASCII 参数在 WebView2/OHOS 上
@@ -1211,6 +1218,13 @@ class AnalyzeUrl {
           activeCtx.syncCookies(e.key, e.value);
         }
       }
+      // WebView 没有可读状态行与响应头：按基准写 200/OK 并回填本次耗时，
+      // 让 `ajaxTestAll` 的 ct 与脚本里的 `res.code()/message()` 不再读到
+      // 上一条请求的残留（审计 U29-15）。
+      lastStatusCode = 200;
+      lastStatusMessage = 'OK';
+      lastResponseHeaders = const <String, List<String>>{};
+      lastCallTimeMs = webviewWatch.elapsedMilliseconds;
       // 采用渲染后的最终 URL（与 HTTP 分支 `lastFinalUrl = response.realUri`
       // 同语义）：settleAjax 元数据重放与「最终 URL」约定都依赖它。只接受
       // 绝对 http(s) + 非空 host；空值、about:、data: 一律忽略。不改 `url`
@@ -1752,6 +1766,13 @@ class AnalyzeUrl {
     final newBody = outcome.body;
     if (newBody != null) {
       lastResponseBytes = Uint8List.fromList(utf8.encode(newBody));
+      // 整体替换语义：检查脚本返回的新响应，其 message/callTime 也要覆盖
+      // 首取值，否则后续 `java.ajaxTestAll` 的 ct 与状态文本仍是旧响应
+      //（审计 U29-17）。
+      final newMsg = outcome.message;
+      if (newMsg != null && newMsg.isNotEmpty) lastStatusMessage = newMsg;
+      final newCt = outcome.callTimeMs;
+      if (newCt != null) lastCallTimeMs = newCt;
       return newBody;
     }
     return body;
@@ -2616,6 +2637,10 @@ class AnalyzeUrl {
             'var __lcBodyOut = null;\n'
             'var __lcUrlOut = null;\n'
             'var __lcHeadersOut = null;\n'
+            // 新响应的 message/callTime 默认沿用本轮输入，脚本返回新的
+            // StrResponse 时一起替换（审计 U29-17）。
+            'var __lcMsgOut = __lcMsg;\n'
+            'var __lcCtOut = __lcCt;\n'
             'var __lcOut;\n'
             'var __lcSrc = ${jsonEncode(js.trim())};\n'
             'try {\n'
@@ -2654,6 +2679,14 @@ class AnalyzeUrl {
             '    } else if (__lcOut.headers && typeof __lcOut.headers === "object") {\n'
             '      __lcH = __lcOut.headers;\n'
             '    }\n'
+            '    if (typeof __lcOut.message === "function") {\n'
+            '      try { __lcMsgOut = String(__lcOut.message()); } catch (e) {}\n'
+            '    } else if (typeof __lcOut.message === "string") {\n'
+            '      __lcMsgOut = __lcOut.message;\n'
+            '    }\n'
+            '    if (typeof __lcOut.callTime === "function") {\n'
+            '      try { __lcCtOut = Number(__lcOut.callTime()); } catch (e) {}\n'
+            '    }\n'
             '    if (__lcH && typeof __lcH === "object") {\n'
             '      var __lcHm = {};\n'
             '      for (var __lcK in __lcH) {\n'
@@ -2670,7 +2703,8 @@ class AnalyzeUrl {
             '} finally {\n'
             '  globalThis.__syLoginEnd();\n'
             '}\n'
-            'JSON.stringify({o: __lcCode, b: __lcBodyOut, u: __lcUrlOut, h: __lcHeadersOut})';
+            'JSON.stringify({o: __lcCode, b: __lcBodyOut, u: __lcUrlOut,'
+            ' h: __lcHeadersOut, m: __lcMsgOut, c: __lcCtOut})';
         final r = engine.eval(wrapped,
             bindings: {'baseUrl': base, 'key': key ?? '', 'page': page});
         final parsed = _parseLoginCheckResult(r, code);
@@ -2693,6 +2727,8 @@ class AnalyzeUrl {
             curBody,
             url: curUrl,
             headers: parsed.headers,
+            message: parsed.message,
+            callTimeMs: parsed.callTimeMs,
           );
         } else {
           outcome = _LoginCheckOutcome(
@@ -2700,6 +2736,8 @@ class AnalyzeUrl {
             outcome.body,
             url: outcome.url,
             headers: outcome.headers,
+            message: parsed.message ?? outcome.message,
+            callTimeMs: parsed.callTimeMs ?? outcome.callTimeMs,
           );
         }
         if (activeCtx == null) break;
@@ -2809,9 +2847,13 @@ class AnalyzeUrl {
     final rawBody = decoded['b'];
     final rawUrl = decoded['u'];
     final rawHeaders = decoded['h'];
+    final rawMsg = decoded['m'];
+    final rawCt = decoded['c'];
     return _LoginCheckOutcome(
       code,
       rawBody is String ? rawBody : null,
+      message: rawMsg is String && rawMsg.isNotEmpty ? rawMsg : null,
+      callTimeMs: rawCt is num ? rawCt.toInt() : null,
       url: rawUrl is String && rawUrl.isNotEmpty ? rawUrl : null,
       headers: rawHeaders is Map
           ? <String, String>{
@@ -2883,7 +2925,8 @@ _ProxySpec? _parseProxy(String raw) {
 }
 
 class _LoginCheckOutcome {
-  const _LoginCheckOutcome(this.code, this.body, {this.url, this.headers});
+  const _LoginCheckOutcome(this.code, this.body,
+      {this.url, this.headers, this.message, this.callTimeMs});
 
   final int code;
   final String? body;
@@ -2893,6 +2936,12 @@ class _LoginCheckOutcome {
 
   /// 新响应的响应头（`res.headers`，单值口径）；null = 沿用首取响应头。
   final Map<String, String>? headers;
+
+  /// 新响应的 reason phrase（`res.message()`）；null = 沿用首取值。
+  final String? message;
+
+  /// 新响应的耗时（`res.callTime()`，毫秒）；null = 沿用首取值。
+  final int? callTimeMs;
 }
 
 /// loginCheckJs 判定未登录（legado 语义：code==500）。上层据此引导用户

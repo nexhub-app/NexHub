@@ -1750,6 +1750,9 @@ class ShuyuanSourceContext {
           // HTTP reason phrase（`StrResponse.message()` 的真实来源，审计
           // U29-13：旧实现只有 2xx 才硬编码 "OK"，非 2xx 回退成状态码文本）。
           'msg': analyzeUrl.lastStatusMessage ?? '',
+          // 本次调用耗时（`StrResponse.callTime()`）：成功路径此前不带，
+          // 导致 `java.ajaxTestAll` 的成功项恒为 0（审计 N29-01）。
+          'ct': analyzeUrl.lastCallTimeMs ?? 0,
         });
       } catch (e) {
         _recordAjaxFailure(ctx, key, url, e,
