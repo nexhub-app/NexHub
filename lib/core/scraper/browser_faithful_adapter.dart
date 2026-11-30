@@ -163,7 +163,9 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
   }
 
   /// 建连：默认按 URI host 走系统 DNS；携带 dnsIp 时（legado 自定义 DNS）
-  /// socket 直连指定 IP，HTTPS 再以原域名做 SNI/证书握手。
+  /// 按声明顺序逐个尝试 IP（首个失败换下一个），HTTPS 用原域名做
+  /// SNI/证书握手。全部失败时抛最后一个错误，不静默回落系统 DNS
+  ///（审计 UN16：旧实现只用首个 IP，多地址声明形同虚设）。
   Future<Socket> _connect(
     Uri uri,
     String host,
@@ -171,8 +173,8 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     Duration connectTimeout,
     String? dnsIp,
   ) async {
-    final ip = _firstIp(dnsIp);
-    if (ip == null) {
+    final ips = _parseIps(dnsIp);
+    if (ips.isEmpty) {
       return uri.scheme == 'https'
           ? SecureSocket.connect(
               host,
@@ -183,28 +185,41 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
             )
           : Socket.connect(host, port, timeout: connectTimeout);
     }
-    final raw = await Socket.connect(ip, port, timeout: connectTimeout);
-    if (uri.scheme != 'https') return raw;
-    return SecureSocket.secure(
-      raw,
-      host: host,
-      onBadCertificate: (_) => true,
-      supportedProtocols: const ['http/1.1'],
-    );
+    Object? lastError;
+    for (final ip in ips) {
+      try {
+        final raw = await Socket.connect(ip, port, timeout: connectTimeout);
+        if (uri.scheme != 'https') return raw;
+        return await SecureSocket.secure(
+          raw,
+          host: host,
+          onBadCertificate: (_) => true,
+          supportedProtocols: const ['http/1.1'],
+        );
+      } on Object catch (e) {
+        // 连接超时/拒绝/TLS 握手失败都换下一个地址；已建立的 socket 由
+        // SecureSocket.secure 失败时自行关闭。
+        lastError = e;
+      }
+    }
+    throw lastError ?? SocketException('dnsIp 全部不可用：${ips.join(",")}');
   }
 
-  /// 从逗号分隔的 dnsIp 串中取第一个可解析 IP（legado `parseIpsFromString`）；
-  /// 全部不可解析时返回 null，回落系统 DNS。
-  static String? _firstIp(String? dnsIp) {
-    if (dnsIp == null || dnsIp.trim().isEmpty) return null;
+  /// 逗号分隔的 dnsIp（legado `parseIpsFromString`）→ 可解析 IP 列表，
+  /// 保序去重；空/全非法时返回空列表（回落系统 DNS）。
+  static List<String> _parseIps(String? dnsIp) {
+    if (dnsIp == null || dnsIp.trim().isEmpty) return const <String>[];
+    final out = <String>[];
     for (final part in dnsIp.split(',')) {
       final text = part.trim();
       if (text.isEmpty) continue;
       final addr = InternetAddress.tryParse(text);
-      if (addr != null) return addr.address;
+      if (addr == null) continue;
+      if (!out.contains(addr.address)) out.add(addr.address);
     }
-    return null;
+    return out;
   }
+
 
   Future<_RawResponse> _perform(
     Uri uri,

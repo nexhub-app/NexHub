@@ -654,7 +654,10 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       if (!mounted) return;
     }
     if (result.copiedTexts.isNotEmpty) {
-      await Clipboard.setData(ClipboardData(text: result.copiedTexts.last));
+      // 按调用顺序提交全部复制（legado 逐次写剪贴板，审计 X18）。
+      for (final text in result.copiedTexts) {
+        await Clipboard.setData(ClipboardData(text: text));
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context).shareCopied)),

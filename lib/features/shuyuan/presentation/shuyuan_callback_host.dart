@@ -39,7 +39,11 @@ Future<void> drainShuyuanCallbackEffects(
   SourceCallbackResult result,
 ) async {
   if (result.copiedTexts.isNotEmpty) {
-    await Clipboard.setData(ClipboardData(text: result.copiedTexts.last));
+    // legado 每次 `java.copyText(...)` 立即写剪贴板：按调用顺序逐个提交，
+    // 而不是只取最后一次（审计 X18）。最终值与最后一次一致。
+    for (final text in result.copiedTexts) {
+      await Clipboard.setData(ClipboardData(text: text));
+    }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(AppLocalizations.of(context).shareCopied)),
