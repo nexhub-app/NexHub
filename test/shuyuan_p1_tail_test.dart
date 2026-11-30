@@ -154,5 +154,11 @@ void main() {
       expect(au.method, 'HEAD');
       expect(au.followRedirects, false);
     });
+
+    test('HEAD 保留 query（与 GET 同口径，只换请求方法）', () {
+      final au = AnalyzeUrl(url: 'http://x.com/s?k=1&p=2,{"method":"HEAD"}');
+      expect(au.method, 'HEAD');
+      expect(au.requestUrl, 'http://x.com/s?k=1&p=2');
+    });
   });
 }

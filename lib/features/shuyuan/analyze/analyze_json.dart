@@ -64,11 +64,16 @@ class AnalyzeByJson {
     final inner = _replaceInnerRules(single);
     if (inner != null && inner.isNotEmpty) return inner;
     final result = _resolvePath(single);
-    if (result == null) return '';
+    // 路径缺失与「显式 JSON null」不是一回事（审计 N29-05）：前者空结果，
+    // 后者按 Java `toString()` 文本化为 "null"。
+    if (identical(result, _pathMissing)) return '';
+    if (result == null) return 'null';
     if (result is List) {
-      return result.map((e) => e.toString()).join('\n');
+      // 元素里的显式 null 同样文本化；`e.toString()` 在 null 上会抛
+      // NoSuchMethodError，统一走字符串插值。
+      return result.map((e) => '$e').join('\n');
     }
-    return result.toString();
+    return '$result';
   }
 
   List<String> getStringList(String rule) {
@@ -104,11 +109,12 @@ class AnalyzeByJson {
     final inner = _replaceInnerRules(single);
     if (inner != null && inner.isNotEmpty) return [inner];
     final result = _resolvePath(single);
-    if (result == null) return [];
+    if (identical(result, _pathMissing)) return [];
+    if (result == null) return ['null'];
     if (result is List) {
-      return result.map((e) => e.toString()).toList();
+      return result.map((e) => '$e').toList();
     }
-    return [result.toString()];
+    return ['$result'];
   }
 
   /// 单花括号占位符（`{$.field}`）替换；无占位符时返回 null。
@@ -143,9 +149,13 @@ class AnalyzeByJson {
       // legado innerRule（RuleAnalyzer.kt:308-337）：内层求值成功（非空）
       // 才替换；失败时占位符按字面量保留，从 `{$.` 标记之后继续找下一个
       // 占位符——不得静默替换成空串（审计 R34）。
-      final text = v is List
-          ? v.map((e) => e.toString()).join('\n')
-          : v?.toString() ?? '';
+      final text = identical(v, _pathMissing)
+          ? ''
+          : v is List
+              ? v.map((e) => '$e').join('\n')
+              : v == null
+                  ? 'null'
+                  : '$v';
       if (text.isEmpty) {
         out.write(rule.substring(open, open + 3));
         i = open + 3;
@@ -229,7 +239,7 @@ class AnalyzeByJson {
       return result;
     }
     final result = _resolvePath(rules.isEmpty ? rule : rules[0]);
-    if (result == null) return [];
+    if (result == null || identical(result, _pathMissing)) return [];
     // legado：单段强制 `read<ArrayList<Any>>`——定路标量/Map 映射失败被
     // catch 后落空列表，**不包装成单项**（审计 R34）。多段合并路径在
     // 上方已按 List 逐段处理。
@@ -239,7 +249,8 @@ class AnalyzeByJson {
 
   dynamic getObject(String rule) {
     if (rule.isEmpty) return null;
-    return _resolvePath(rule);
+    final result = _resolvePath(rule);
+    return identical(result, _pathMissing) ? null : result;
   }
 
   dynamic _resolvePath(String path) {
@@ -497,7 +508,9 @@ class AnalyzeByJson {
       }
       current = next;
     }
-    if (current.isEmpty) return null;
+    // 缺失与显式 null 必须可区分（审计 N29-05）：前者返回哨兵，后者原样
+    // 保留 null，调用方再决定文本化还是空结果。
+    if (current.isEmpty) return _pathMissing;
     if (!hasIndefinite && current.length == 1) return current.first;
     return current;
   }
@@ -634,7 +647,8 @@ class AnalyzeByJson {
     if (p.isEmpty) return item;
     final tokens = _tokenize(p);
     if (tokens == null) return null;
-    return _navigate(item, tokens);
+    final v = _navigate(item, tokens);
+    return identical(v, _pathMissing) ? null : v;
   }
 
   static bool _compare(dynamic left, String op, String rightRaw) {
@@ -750,3 +764,14 @@ class _JsonPathToken {
 
   const _JsonPathToken(this.type, this.name, [this.entries]);
 }
+
+/// 「路径不存在」哨兵：与显式 JSON `null` 区分（审计 N29-05）。
+///
+/// legado 的 `JsonPath.read` 对缺失路径返回 null、对显式 null 返回可
+/// `toString()` 成 "null" 的值；NexHub 旧实现把两者都折成 null，单值规则
+/// 于是拿到空串，无法与「字段存在但为 null」区分。
+class _JsonPathMissing {
+  const _JsonPathMissing();
+}
+
+const Object _pathMissing = _JsonPathMissing();

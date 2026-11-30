@@ -85,13 +85,16 @@ class ConcurrentRateLimiter {
     // 窗口只按源 key 索引：运行期改并发率时替换 limit/interval，但保留
     // 已有窗口的起点与已放行次数（legado ConcurrentRecord 语义），改率
     // 不会凭空多出 limit 次突发。
-    final window = _windows.putIfAbsent(key, () => _RateWindow(now));
+    final window = _windows.putIfAbsent(key, () => _RateWindow(now, interval));
+    // 每个窗口记住自己的 interval：运行期改并发率或不同源共存时，清理
+    // 只能按窗口自身的间隔判定（审计 N29-18）。
+    window.interval = interval;
     final elapsed = now.difference(window.start);
     if (elapsed >= interval) {
       // 已经过了限制时间：重置起点，本次计数 1。
       window.start = now;
       window.count = 1;
-      _pruneWindows(now, interval);
+      _pruneWindows(now);
       return Duration.zero;
     }
     if (window.count < limit) {
@@ -102,16 +105,22 @@ class ConcurrentRateLimiter {
   }
 
   /// 防泄漏：key 数量过多时清理已过期的窗口。
-  static void _pruneWindows(DateTime now, Duration interval) {
+  ///
+  /// 旧实现用**当前请求**的 interval 判定所有 key，短间隔请求会把仍在长
+  /// 间隔内的其它源窗口删掉，下一次长间隔请求立即拿到名额形成突发
+  /// （审计 N29-18）。这里按每个窗口自身的 interval 判定。
+  static void _pruneWindows(DateTime now) {
     if (_windows.length <= 512) return;
-    _windows.removeWhere((_, w) => now.difference(w.start) > interval * 4);
+    _windows.removeWhere(
+        (_, w) => w.interval > Duration.zero && now.difference(w.start) > w.interval * 4);
   }
 }
 
 /// 固定窗口计数：起点时间 + 窗口内放行次数。
 class _RateWindow {
-  _RateWindow(this.start);
+  _RateWindow(this.start, this.interval);
 
   DateTime start;
+  Duration interval;
   int count = 0;
 }

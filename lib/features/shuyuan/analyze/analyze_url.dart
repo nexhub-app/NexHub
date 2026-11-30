@@ -603,7 +603,7 @@ class AnalyzeUrl {
   /// - GET：`urlNoQuery = url`，含 `?` 时切出 query 交给 `encodeParams(…, true)`；
   /// - POST：不切 query，仅按需生成 `encodedForm`（未声明 Content-Type、
   ///   且 body 非 JSON/XML 时）；
-  /// - HEAD：只切 query。
+  /// - HEAD：与 GET 相同（切 query 并编码），仅请求方法不同。
   ///
   /// 与旧实现的差别：`url` / `body` 字段保持原文，请求时由
   /// [_requestUrl] / `encodedForm` 组装。同一实例二次请求不会「已编码再编
@@ -649,12 +649,13 @@ class AnalyzeUrl {
     }
 
     // GET/HEAD：切出 query（path 由源模板给出，保持原样）。
+    //
+    // HEAD 与 GET 走同一套 query 编码：legado `AnalyzeUrl` 的 HEAD 分支用
+    // `get(urlNoQuery, encodedQuery).head()`，query 照常带上，只改请求方法
+    //（审计 N29-03：旧实现 HEAD 直接返回，实际目标丢了 query）。
     final qIdx = url.indexOf('?');
     if (qIdx < 0) return;
     urlNoQuery = url.substring(0, qIdx);
-    // legado HEAD 分支不做 analyzeQuery：请求时 `get(urlNoQuery, null)`
-    // 会用空 encodedQuery 把 query 清掉，实际目标不带 query。
-    if (m == 'HEAD') return;
     final query = url.substring(qIdx + 1);
     if (query.isEmpty) return;
     if (cs == 'escape') {

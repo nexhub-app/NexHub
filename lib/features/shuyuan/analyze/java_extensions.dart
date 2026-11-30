@@ -304,9 +304,10 @@ const String sourceContextJsPrelude = r'''
         var whole = String(k);
         syCtx().sourceVars['__variable'] = whole;
         syOp('sourceVar', '__variable', whole);
-        return whole;
+        // legado BaseSource.putVariable 返回 Unit（审计 R29-26）。
+        return null;
       }
-      if (k == null) return v;
+      if (k == null) return null;
       var key = String(k);
       // legado BaseSource.putVariable(k, null)：删除键，不能写空串占位。
       if (v == null) {
@@ -316,7 +317,8 @@ const String sourceContextJsPrelude = r'''
       }
       syCtx().sourceVars[key] = String(v);
       syOp('sourceVar', key, v);
-      return v;
+      // 与基准一致返回 Unit（审计 R29-26）。
+      return null;
     },
     setVariable: function (v) {
       return source.putVariable(v);
@@ -461,15 +463,16 @@ const String sourceContextJsPrelude = r'''
     getVariable: function (k) { return syCtx().bookVars[String(k)] || ''; },
     putVariable: function (k, v) {
       var key = String(k);
-      // legado BaseBook.putVariable(k, null)：删除键。
+      // legado BaseBook.putVariable：写入/删除都返回 true（Boolean 完成值，
+      // 审计 R29-26）。
       if (v == null) {
         delete syCtx().bookVars[key];
         syOp('bookVarDel', key, '');
-        return null;
+        return true;
       }
       syCtx().bookVars[key] = String(v);
       syOp('bookVar', key, v);
-      return v;
+      return true;
     },
     setVariable: function (v) { return book.putVariable('__variable', v); },
   };
@@ -3191,10 +3194,7 @@ const String javaExtensionsJsPrelude = r'''
       return __decorateElements(out);
     }
     list.size = function () { return list.length; };
-    list.get = function (i) {
-      var idx = i < 0 ? list.length + i : i;
-      return idx >= 0 && idx < list.length ? list[idx] : null;
-    };
+    list.get = function (i) { return list[javaListIndex(i, list.length)]; };
     list.first = function () { return list.length ? list[0] : null; };
     list.last = function () {
       return list.length ? list[list.length - 1] : null;
@@ -3404,10 +3404,7 @@ const String javaExtensionsJsPrelude = r'''
     }
     var methods = {
       size: function () { return list.length; },
-      get: function (i) {
-        var idx = i < 0 ? list.length + i : i;
-        return idx >= 0 && idx < list.length ? list[idx] : null;
-      },
+      get: function (i) { return list[javaListIndex(i, list.length)]; },
       isEmpty: function () { return list.length === 0; },
       toArray: function () { return list.slice(); },
     };
@@ -5091,8 +5088,9 @@ const String javaExtensionsJsPrelude = r'''
     return parts.length ? ruleHash(parts.join('\u0003')) : '0';
   }
 
-  function ruleCall(kind, rule, content, isUrl) {
+  function ruleCall(kind, rule, content, isUrl, unescape) {
     rule = rule == null ? '' : String(rule);
+    var un = unescape === false ? 0 : 1;
     var cArg = ruleContentArg(content);
     var cKey;
     if (cArg === null) {
@@ -5104,8 +5102,9 @@ const String javaExtensionsJsPrelude = r'''
     } else {
       cKey = 'j' + ruleHash(JSON.stringify(cArg.v));
     }
-    var key = kind + '|' + (isUrl ? 1 : 0) + '|' + ruleStateSig() + '|' +
-      cKey + '|' + rule;
+    // unescape 进缓存键：同一规则的转义/不转义结果不同，不能互相命中。
+    var key = kind + '|' + (isUrl ? 1 : 0) + '|' + un + '|' + ruleStateSig() +
+      '|' + cKey + '|' + rule;
     var cache = global.__javaRuleCache;
     if (cache && cache[key] !== undefined) {
       var v = cache[key];
@@ -5125,7 +5124,10 @@ const String javaExtensionsJsPrelude = r'''
       seen[key] = true;
       var pend = global.__javaRulePending;
       if (!pend) pend = global.__javaRulePending = [];
-      pend.push({ op: 'get', k: kind, r: rule, c: cArg, u: isUrl ? 1 : 0, key: key });
+      pend.push({
+        op: 'get', k: kind, r: rule, c: cArg, u: isUrl ? 1 : 0,
+        un: un, key: key,
+      });
     }
     if (kind === 'l') return __javaStringList([]);
     if (kind === 'e') return __javaElements([]);
@@ -5909,8 +5911,22 @@ const String javaExtensionsJsPrelude = r'''
     }
   }
   jmark(JavaList, 'java.util.ArrayList');
+  // java.util.List.get 的索引契约（审计 R29-25）：负索引/越界抛
+  // IndexOutOfBoundsException（Rhino 里可被 try/catch 捕获）。旧实现把负
+  // 索引当「从尾部取」、越界返回 null/undefined，脚本会静默拿到别的元素。
+  function javaListIndex(raw, size) {
+    var i = Number(raw);
+    if (!isFinite(i) || Math.floor(i) !== i || i < 0 || i >= size) {
+      var err = new Error('Index ' + raw + ' out of bounds for length ' + size);
+      err.name = 'java.lang.IndexOutOfBoundsException';
+      throw err;
+    }
+    return i;
+  }
   JavaList.prototype.add = function (v) { this.__a.push(v); return true; };
-  JavaList.prototype.get = function (i) { return this.__a[i]; };
+  JavaList.prototype.get = function (i) {
+    return this.__a[javaListIndex(i, this.__a.length)];
+  };
   JavaList.prototype.size = function () { return this.__a.length; };
   JavaList.prototype.isEmpty = function () { return this.__a.length === 0; };
   JavaList.prototype.toArray = function () { return this.__a.slice(); };
@@ -8513,13 +8529,28 @@ const String javaExtensionsJsPrelude = r'''
         global.__javaVars = {};
       }
       global.__javaVars[key] = s;
-      return v;
+      // legado AnalyzeRule.put 的返回类型是 String（实参的字符串形式），
+      // 不是原始值：脚本用严格比较或拼接时与基准一致（审计 R29-26）。
+      return s;
     },
     // ── 规则求值桥（确定性重放，见 ruleCall 注释）──
+    // legado 重载：getString(rule) / getString(rule, unescape) /
+    // getString(rule, mContent, isUrl)。两参布尔是 **unescape**，不是
+    // isUrl（审计 R29-19：旧实现把 false 当 isUrl=false 却仍反转义，
+    // 把 true 当 isUrl=true 误进 URL 模式）。
     getString: function (rule, mContent, isUrl) {
-      var u = typeof mContent === 'boolean' ? mContent : !!isUrl;
-      var c = typeof mContent === 'boolean' ? null : mContent;
-      return ruleCall('s', rule, c, u);
+      var unescape = true;
+      var u = false;
+      var c = null;
+      if (arguments.length >= 3) {
+        c = mContent;
+        u = !!isUrl;
+      } else if (arguments.length === 2 && typeof mContent === 'boolean') {
+        unescape = mContent;
+      } else if (arguments.length === 2) {
+        c = mContent;
+      }
+      return ruleCall('s', rule, c, u, unescape);
     },
     getStringList: function (rule, mContent, isUrl) {
       var u = typeof mContent === 'boolean' ? mContent : !!isUrl;

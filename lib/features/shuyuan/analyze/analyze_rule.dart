@@ -1037,8 +1037,11 @@ class AnalyzeRule {
       final kind = op['k']?.toString() ?? 's';
       final rule = op['r']?.toString() ?? '';
       final isUrl = op['u'] == 1;
+      // 两参 getString(rule, unescape) 与三参 isUrl 是不同重载（审计 R29-19）。
+      final unescape = op['un'] != 0;
       final mContent = _jsRuleContentToDart(op['c']);
-      fills[key] = _resolveJavaRuleOp(kind, rule, mContent, isUrl);
+      fills[key] = _resolveJavaRuleOp(kind, rule, mContent, isUrl,
+          unescape: unescape);
     }
     if (fills.isNotEmpty) engine.fillRuleCache(fills);
   }
@@ -1060,7 +1063,8 @@ class AnalyzeRule {
   /// 按 kind 求值：s=字符串、l=字符串列表、e=元素列表、g=首个元素。
   /// 结果统一序列化为 JS 缓存值（字符串/JSON 数组），由预置脚本还原类型。
   String _resolveJavaRuleOp(
-      String kind, String rule, dynamic mContent, bool isUrl) {
+      String kind, String rule, dynamic mContent, bool isUrl,
+      {bool unescape = true}) {
     String run(dynamic Function() fn) {
       try {
         final value = fn();
@@ -1097,7 +1101,8 @@ class AnalyzeRule {
       }
     }
     if (kind == 's') {
-      return run(() => getString(rule, isUrl: isUrl, mContent: mContent));
+      return run(() => getString(rule,
+          unescape: unescape, isUrl: isUrl, mContent: mContent));
     }
     if (mContent == null) {
       if (kind == 'l') return run(() => getStringList(rule, isUrl: isUrl));

@@ -844,4 +844,38 @@ void main() {
           'YES');
     });
   });
+
+  group('写入方法返回类型与 List.get 契约', () {
+    test('java.put 返回字符串化实参', () {
+      final e = engine();
+      expect(e.eval("var r = java.put('k1', 12); typeof r + ':' + r"),
+          'string:12');
+      expect(e.eval("java.put('k2', null)"), 'null');
+    });
+
+    test('book.putVariable 写入/删除都返回 true', () {
+      final e = engine();
+      expect(e.eval("String(book.putVariable('bk', 'v'))"), 'true');
+      expect(e.eval("String(book.putVariable('bk', null))"), 'true');
+    });
+
+    test('源变量写入返回 Unit（undefined/null）', () {
+      final e = engine();
+      expect(e.eval("String(source.putVariable('sk', 'sv'))"), 'null');
+      expect(e.eval("String(source.setVariable('whole'))"), 'null');
+    });
+
+    test('List.get 负索引/越界抛 IndexOutOfBoundsException', () {
+      final e = engine();
+      expect(
+          e.eval("try { Packages.java.util.ArrayList(['a','b']).get(-1); "
+              "'no-throw' } catch (err) { err.name }"),
+          'java.lang.IndexOutOfBoundsException');
+      expect(
+          e.eval("try { Packages.java.util.ArrayList(['a','b']).get(5); "
+              "'no-throw' } catch (err) { err.name }"),
+          'java.lang.IndexOutOfBoundsException');
+      expect(e.eval("Packages.java.util.ArrayList(['a','b']).get(1)"), 'b');
+    });
+  });
 }
