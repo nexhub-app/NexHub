@@ -84,6 +84,15 @@ class ShuyuanCharset {
     'unicodefffe': 'utf-16be',
   };
 
+  /// 解析标签：null（未声明）→ UTF-8；显式空串/纯空白 → 非法标签。
+  static String _resolve(String? label) {
+    if (label == null) return 'utf-8';
+    if (label.trim().isEmpty) {
+      throw ShuyuanUnsupportedCharsetException(label, '空标签不是合法字符集名');
+    }
+    return normalize(label)!;
+  }
+
   /// 归一标签（小写、`_`→`-`）；空返回 null。
   static String? normalize(String? label) {
     if (label == null) return null;
@@ -99,9 +108,12 @@ class ShuyuanCharset {
   }
 
   /// 按标签取字节；未知标签抛 [ShuyuanUnsupportedCharsetException]。
+  ///
+  /// 只有**未传标签**（null）才默认 UTF-8；显式空串是非法标签（Java
+  /// `Charset.forName("")` 抛 UnsupportedCharsetException，审计 G29-03）。
   static List<int> encode(String value, String? label) {
-    final cs = normalize(label);
-    if (cs == null || cs == 'utf-8') return utf8.encode(value);
+    final cs = _resolve(label);
+    if (cs == 'utf-8') return utf8.encode(value);
     switch (cs) {
       case 'us-ascii':
         return ascii.encode(value);
@@ -149,8 +161,9 @@ class ShuyuanCharset {
         return const Koi8rCodec().encode(value);
       case 'koi8-u':
         return const Koi8uCodec().encode(value);
+      // Java `Charset.forName("UTF-16")` = 大端 + BOM（审计 G29-02）。
       case 'utf-16':
-        return _utf16Bytes(value, littleEndian: true, withBom: true);
+        return _utf16Bytes(value, littleEndian: false, withBom: true);
       case 'utf-16le':
         return _utf16Bytes(value, littleEndian: true, withBom: false);
       case 'utf-16be':
@@ -209,8 +222,8 @@ class ShuyuanCharset {
   /// 非法输入而非抛错）；GB18030 走 [Gb18030Codec]（四字节区已实现，
   /// 不再是 GBK 子集近似）。
   static String decode(List<int> bytes, String? label) {
-    final cs = normalize(label);
-    if (cs == null || cs == 'utf-8') {
+    final cs = _resolve(label);
+    if (cs == 'utf-8') {
       return utf8.decode(bytes, allowMalformed: true);
     }
     switch (cs) {
@@ -262,30 +275,66 @@ class ShuyuanCharset {
       case 'koi8-u':
         return const Koi8uCodec(allowInvalid: true).decode(bytes);
       case 'utf-16':
+        // 通用别名：BOM 优先，无 BOM 按大端（Java 口径）。
+        return _utf16Decode(bytes, littleEndian: false, detectBom: true);
       case 'utf-16le':
-        return _utf16Decode(bytes, littleEndian: true);
+        return _utf16Decode(bytes, littleEndian: true, detectBom: false);
       case 'utf-16be':
-        return _utf16Decode(bytes, littleEndian: false);
+        return _utf16Decode(bytes, littleEndian: false, detectBom: false);
     }
     throw ShuyuanUnsupportedCharsetException(label ?? cs);
   }
 
-  static String _utf16Decode(List<int> bytes, {required bool littleEndian}) {
+  /// UTF-16 解码：按 Java `new String(bytes, cs)` 的替换语义处理不完整输入。
+  ///
+  /// - [detectBom] 只对通用 `UTF-16` 打开（`UTF-16LE/BE` 不消费 BOM）；
+  /// - 末尾奇数字节、孤立代理、缺失的低代理都替换成 U+FFFD（旧实现直接
+  ///   丢弃奇尾字节并原样输出孤立代理，审计 G29-02）。
+  static String _utf16Decode(
+    List<int> bytes, {
+    required bool littleEndian,
+    required bool detectBom,
+  }) {
+    var le = littleEndian;
     var start = 0;
-    // BOM 优先决定端序（与 Java `new String(bytes, UTF_16)` 一致）。
-    if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
-      littleEndian = false;
-      start = 2;
-    } else if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
-      littleEndian = true;
-      start = 2;
+    if (detectBom && bytes.length >= 2) {
+      if (bytes[0] == 0xFE && bytes[1] == 0xFF) {
+        le = false;
+        start = 2;
+      } else if (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+        le = true;
+        start = 2;
+      }
     }
+    int unitAt(int i) => le
+        ? ((bytes[i + 1] & 0xff) << 8) | (bytes[i] & 0xff)
+        : ((bytes[i] & 0xff) << 8) | (bytes[i + 1] & 0xff);
+
     final out = StringBuffer();
-    for (var i = start; i + 1 < bytes.length; i += 2) {
-      final hi = littleEndian ? bytes[i] : bytes[i + 1];
-      final lo = littleEndian ? bytes[i + 1] : bytes[i];
-      out.writeCharCode(((hi & 0xff) << 8) | (lo & 0xff));
+    var i = start;
+    while (i + 1 < bytes.length) {
+      final unit = unitAt(i);
+      i += 2;
+      if (unit >= 0xD800 && unit <= 0xDBFF) {
+        if (i + 1 < bytes.length) {
+          final next = unitAt(i);
+          if (next >= 0xDC00 && next <= 0xDFFF) {
+            out.writeCharCode(
+                0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00));
+            i += 2;
+            continue;
+          }
+        }
+        out.writeCharCode(0xFFFD);
+        continue;
+      }
+      if (unit >= 0xDC00 && unit <= 0xDFFF) {
+        out.writeCharCode(0xFFFD);
+        continue;
+      }
+      out.writeCharCode(unit);
     }
+    if (i < bytes.length) out.writeCharCode(0xFFFD); // 末尾奇数字节
     return out.toString();
   }
 

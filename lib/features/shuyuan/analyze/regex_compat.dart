@@ -396,6 +396,15 @@ class RegexCompat {
       if (flags.contains('s')) dotAll = true;
       if (flags.contains('m')) multiLine = true;
       pattern = pattern.substring(fm.end);
+      // `(?x)` = COMMENTS：忽略空白与 `#` 行注释（转义空白与字符类内除外）。
+      if (flags.contains('x')) pattern = _stripComments(pattern);
+      // `(?u)` = UNICODE_CHARACTER_CLASS：只有 \w/\d/\s/\b 这类转义受影响。
+      // Dart 的大小写折叠本身按 Unicode 处理，这些转义没出现时该标志无可
+      // 观察差异；一旦出现就无法忠实翻译，显式拒绝而不是静默按 ASCII 匹配
+      //（审计 G29-04）。
+      if (flags.contains('u') && _hasUnicodeClassEscape(pattern)) {
+        throw RegexCompatUnsupportedException(r'(?u) 与 \w/\d/\s/\b 组合');
+      }
     }
 
     pattern = _translateQuote(pattern);
@@ -408,6 +417,198 @@ class RegexCompat {
       dotAll: dotAll,
       multiLine: multiLine,
     );
+  }
+
+  /// Java `Pattern.COMMENTS`（`(?x)`）：忽略空白与 `#…` 行注释。
+  ///
+  /// 字符类内的空白、`\\` 转义的空格、以及 `\Q…\E` 引用段都保留原义
+  ///（审计 G29-04：旧实现只把 `x` 从标志组里剥掉，带注释的模式会按字面
+  /// 空白匹配而失败）。
+  static String _stripComments(String p) {
+    final out = StringBuffer();
+    var inClass = false;
+    var inQuote = false;
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (inQuote) {
+        if (c == r'\' && i + 1 < p.length && p[i + 1] == 'E') {
+          out.write(r'\E');
+          i += 2;
+          inQuote = false;
+          continue;
+        }
+        out.write(c);
+        i++;
+        continue;
+      }
+      if (c == r'\') {
+        if (i + 1 < p.length) {
+          final n = p[i + 1];
+          if (n == 'Q') {
+            inQuote = true;
+            out.write(r'\Q');
+            i += 2;
+            continue;
+          }
+          out.write(c);
+          out.write(n);
+          i += 2;
+          continue;
+        }
+        out.write(c);
+        i++;
+        continue;
+      }
+      if (inClass) {
+        out.write(c);
+        if (c == ']') inClass = false;
+        i++;
+        continue;
+      }
+      if (c == '[') {
+        inClass = true;
+        out.write(c);
+        i++;
+        continue;
+      }
+      if (c == '#') {
+        while (i < p.length && p[i] != '\n') {
+          i++;
+        }
+        continue;
+      }
+      if (c == ' ' ||
+          c == '\t' ||
+          c == '\n' ||
+          c == '\r' ||
+          c == '\f' ||
+          c == '\v') {
+        i++;
+        continue;
+      }
+      out.write(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /// 是否出现受 `(?u)`（UNICODE_CHARACTER_CLASS）影响的字符类转义。
+  static bool _hasUnicodeClassEscape(String p) {
+    var i = 0;
+    while (i + 1 < p.length) {
+      if (p[i] != r'\') {
+        i++;
+        continue;
+      }
+      final n = p[i + 1];
+      if (n == 'Q') {
+        final end = p.indexOf(r'\E', i + 2);
+        if (end < 0) return false;
+        i = end + 2;
+        continue;
+      }
+      if (n == 'w' ||
+          n == 'W' ||
+          n == 'd' ||
+          n == 'D' ||
+          n == 's' ||
+          n == 'S' ||
+          n == 'b' ||
+          n == 'B') {
+        return true;
+      }
+      i += 2;
+    }
+    return false;
+  }
+
+  /// 单元是否可能匹配空串（保守：无法证明非空时按可空处理）。
+  ///
+  /// 占有量词的断言等价式依赖「吃满后单元在边界处不再匹配」；单元本身可空
+  /// 时该断言恒失败，模式会变成永不命中（审计 G29-06）。
+  static bool _isNullable(String unit) => _nullable(unit);
+
+  static bool _nullable(String s) {
+    var i = 0;
+    var branchNullable = true;
+    while (i < s.length) {
+      final c = s[i];
+      if (c == '|') {
+        if (branchNullable) return true;
+        branchNullable = true;
+        i++;
+        continue;
+      }
+      if (c == '^' || c == r'$') {
+        i++;
+        continue;
+      }
+      var atomNullable = false;
+      var next = i + 1;
+      if (c == r'\') {
+        if (i + 1 < s.length) {
+          final n = s[i + 1];
+          atomNullable = n == 'b' ||
+              n == 'B' ||
+              n == 'A' ||
+              n == 'z' ||
+              n == 'Z' ||
+              n == 'G';
+          next = i + 2;
+        }
+      } else if (c == '[') {
+        next = _skipCharClass(s, i);
+      } else if (c == '(') {
+        final close = _matchGroupClose(s, i);
+        if (close < 0) return true;
+        final head = s.substring(i + 1, close);
+        if (head.startsWith('?=') ||
+            head.startsWith('?!') ||
+            head.startsWith('?<=') ||
+            head.startsWith('?<!')) {
+          atomNullable = true;
+        } else if (head.startsWith('?:')) {
+          atomNullable = _nullable(head.substring(2));
+        } else if (head.startsWith('?<')) {
+          final gt = head.indexOf('>');
+          atomNullable = gt >= 0 ? _nullable(head.substring(gt + 1)) : true;
+        } else if (head.startsWith('?')) {
+          return true;
+        } else {
+          atomNullable = _nullable(head);
+        }
+        next = close + 1;
+      }
+      // 量化符：`*`/`?` 或下界为 0 的 `{}` 都可空；`+`/`{n>=1}` 取决于单元。
+      var j = next;
+      var quantNullable = atomNullable;
+      var sawQuant = false;
+      if (j < s.length) {
+        final q = s[j];
+        if (q == '*' || q == '?') {
+          quantNullable = true;
+          j++;
+          sawQuant = true;
+        } else if (q == '+') {
+          quantNullable = atomNullable;
+          j++;
+          sawQuant = true;
+        } else if (q == '{') {
+          final m = _braceQuantifier.firstMatch(s.substring(j));
+          if (m != null) {
+            final lower = int.tryParse(m.group(1) ?? '') ?? 1;
+            quantNullable = atomNullable || lower == 0;
+            j += m.end;
+            sawQuant = true;
+          }
+        }
+        if (sawQuant && j < s.length && (s[j] == '?' || s[j] == '+')) j++;
+      }
+      if (!quantNullable) branchNullable = false;
+      i = j;
+    }
+    return branchNullable;
   }
 
   /// `\Q…\E` → 转义后的字面量（`\E` 缺省时直到串尾都是字面量）。
@@ -637,6 +838,11 @@ class RegexCompat {
   ///
   /// [brace] 非 null 表示 `{n,}` 下界形态（此时 [kind] 忽略）。
   static String _emitPossessive(String unit, String kind, {String? brace}) {
+    // `*+`/`++`/`{n,}+` 的等价式靠「吃满后单元在边界不再匹配」；单元可空时
+    // 该断言恒失败，生成的是永不命中的模式。`?+` 不受影响（首分支即提交）。
+    if (kind != '?' && _isNullable(unit)) {
+      throw RegexCompatUnsupportedException('可空单元的占有量词：$unit$kind');
+    }
     final stripped = _stripCaptures(unit);
     if (brace != null) {
       // `X{n,}+` → `X{n}(?:X)*(?!X)`

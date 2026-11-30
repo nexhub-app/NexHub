@@ -8232,11 +8232,13 @@ const String javaExtensionsJsPrelude = r'''
   };
 
   // UTF-8 与空标签在脚本内直接算（无需宿主回填）。
+  // 只有「未传标签」才默认 UTF-8；显式空串是非法标签，要走宿主抛
+  // UnsupportedEncodingException（审计 G29-03：旧实现把 `''` 与 undefined
+  // 合并，脚本无法用 try/catch 区分错误配置）。
   function csIsUtf8(charset) {
-    var cs = String(charset == null ? '' : charset).trim().toLowerCase()
-        .replace(/_/g, '-');
-    return cs === '' || cs === 'utf-8' || cs === 'utf8' ||
-        cs === 'unicode-1-1-utf-8';
+    if (charset === undefined || charset === null) return true;
+    var cs = String(charset).trim().toLowerCase().replace(/_/g, '-');
+    return cs === 'utf-8' || cs === 'utf8' || cs === 'unicode-1-1-utf-8';
   }
   // 缓存键按内容寻址：同文本/同字节 + 同字符集 → 同一键，跨重放轮稳定。
   function csKeyOf(direction, cs, payload) {
@@ -8320,7 +8322,9 @@ const String javaExtensionsJsPrelude = r'''
     // 是数字时按 Android Base64 flags 处理（不影响解码结果）。
     base64Decode: function (s, charsetOrFlags) {
       var bytes = bytesFromB64(s);
-      if (typeof charsetOrFlags === 'string' && charsetOrFlags !== '') {
+      // 字符串第二参即 charset 重载：显式 '' 也进 charset 路径（Java
+      // Charset.forName("") 抛异常），只有未传/数字 flags 才按 UTF-8。
+      if (typeof charsetOrFlags === 'string') {
         return csBytesToStr(bytes, charsetOrFlags);
       }
       return utf8Decode(bytes);

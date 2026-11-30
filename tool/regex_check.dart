@@ -72,6 +72,21 @@ void main() {
   eq(r'\p{InHiragana}+', r'[\u3040-\u309f]+');
   eq(r'\p{InCJKUnifiedIdeographs}+', r'[\u4e00-\u9fff]+');
 
+  // (?x) COMMENTS：忽略空白与 # 注释，字符类与转义空格保留
+  eq('(?x) a b # 注释\n c', 'abc');
+  eq(r'(?x)[a b]', r'[a b]');
+  eq(r'(?x)a\ b', r'a\ b');
+
+  // (?u) UNICODE_CHARACTER_CLASS：无受影响转义时无差异，出现 \w/\d/\s/\b 显式拒绝
+  eq(r'(?u)abc', 'abc');
+  throwsUnsupported(r'(?u)\w+');
+  throwsUnsupported(r'(?u)a\d');
+
+  // 可空单元的占有量词：无法用断言等價，显式失败（旧的断言式会永不命中）
+  throwsUnsupported(r'(?:a?)*+');
+  throwsUnsupported(r'(?:a|)*+');
+  eq(r'(?:ab)*+', r'(?:ab)*(?!(?:ab))');
+
   // 无法翻译 / 未收录属性：显式失败（不再静默留下 `\p` → 字面 p）
   eq(r'(a)\1', r'(a)\1');
   throwsUnsupported(r'\p{Unknown}');

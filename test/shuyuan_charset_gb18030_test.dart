@@ -1,4 +1,4 @@
-/// 字符集注册表：GB18030 四字节区与 GBK 取字节口径（审计 G29-01）。
+/// 字符集注册表：GB18030 四字节区、GBK 取字节、UTF-16 端序与空标签口径。
 library;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +51,44 @@ void main() {
 
     test('GBK 可映射字符原样取字节', () {
       expect(ShuyuanCharset.encode('中文', 'gbk'), [0xd6, 0xd0, 0xce, 0xc4]);
+    });
+  });
+
+  group('UTF-16 端序与替换语义', () {
+    test('通用 UTF-16 = 大端 + BOM；UTF-16LE/BE 不带 BOM', () {
+      expect(ShuyuanCharset.encode('A', 'utf-16'), [0xFE, 0xFF, 0x00, 0x41]);
+      expect(ShuyuanCharset.encode('A', 'utf-16le'), [0x41, 0x00]);
+      expect(ShuyuanCharset.encode('A', 'utf-16be'), [0x00, 0x41]);
+    });
+
+    test('无 BOM 解码默认大端，BOM 优先', () {
+      expect(ShuyuanCharset.decode([0x00, 0x41], 'utf-16'), 'A');
+      expect(ShuyuanCharset.decode([0xFF, 0xFE, 0x41, 0x00], 'utf-16'), 'A');
+      expect(ShuyuanCharset.decode([0x41, 0x00], 'utf-16le'), 'A');
+    });
+
+    test('奇尾字节 / 孤立代理替换为 U+FFFD', () {
+      expect(ShuyuanCharset.decode([0x00, 0x41, 0x00], 'utf-16'), 'A\uFFFD');
+      expect(ShuyuanCharset.decode([0xD8, 0x00, 0x00, 0x41], 'utf-16be'),
+          '\uFFFDA');
+      expect(ShuyuanCharset.decode([0xDC, 0x00], 'utf-16be'), '\uFFFD');
+      expect(
+        ShuyuanCharset.decode([0xD8, 0x00, 0xDC, 0x00], 'utf-16be'),
+        String.fromCharCode(0x10000),
+      );
+    });
+  });
+
+  group('空标签', () {
+    test('显式空串是非法字符集（Java Charset.forName("") 口径）', () {
+      expect(() => ShuyuanCharset.encode('中', ''),
+          throwsA(isA<ShuyuanUnsupportedCharsetException>()));
+      expect(() => ShuyuanCharset.decode([1, 2], '  '),
+          throwsA(isA<ShuyuanUnsupportedCharsetException>()));
+    });
+
+    test('未传标签（null）才默认 UTF-8', () {
+      expect(ShuyuanCharset.encode('中', null).length, 3);
     });
   });
 }

@@ -114,5 +114,24 @@ void main() {
         r'[\u3040-\u309f]',
       );
     });
+
+    test('(?x) 忽略空白与 # 注释，字符类与转义空格保留', () {
+      expect(RegexCompat.translate('(?x) a b # 注释\n c').pattern, 'abc');
+      expect(RegexCompat.translate(r'(?x)[a b]').pattern, r'[a b]');
+      expect(RegexCompat.translate(r'(?x)a\ b').pattern, r'a\ b');
+    });
+
+    test('(?u) 与受影响的转义组合显式拒绝，无转义时无差异', () {
+      expect(RegexCompat.translate(r'(?u)abc').pattern, 'abc');
+      expect(() => RegexCompat.translate(r'(?u)\w+'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
+    });
+
+    test('可空单元的占有量词显式失败，非空单元仍可翻译', () {
+      expect(() => RegexCompat.translate(r'(?:a?)*+'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
+      expect(
+          RegexCompat.translate(r'(?:ab)*+').pattern, r'(?:ab)*(?!(?:ab))');
+    });
   });
 }
