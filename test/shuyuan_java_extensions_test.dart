@@ -878,4 +878,58 @@ void main() {
       expect(e.eval("Packages.java.util.ArrayList(['a','b']).get(1)"), 'b');
     });
   });
+
+  group('请求构造契约（N29-02）', () {
+    test('Jsoup method / postDataCharset / 默认超时 / 字节限额', () {
+      final e = engine();
+      final out = e.eval(r'''
+        (function () {
+          var seen = null;
+          java.__ajaxReq = function (key, timeout) {
+            seen = {k: key, t: timeout};
+            return '中文正文内容';
+          };
+          function optsOf(k) {
+            var p = k.indexOf('||POST||');
+            if (p >= 0) k = k.substring(0, p);
+            var i = k.indexOf(',{');
+            return i < 0 ? {} : JSON.parse(k.substring(i + 1));
+          }
+          org.jsoup.Jsoup.connect('https://x/a').method('PUT').data('k', 'v').execute();
+          var p1 = optsOf(seen.k);
+          org.jsoup.Jsoup.connect('https://x/a').postDataCharset('GBK')
+              .data('k', '中').execute();
+          var p2 = optsOf(seen.k);
+          var r = org.jsoup.Jsoup.connect('https://x/a').maxBodySize(10).execute();
+          return [p1.method, p1.body, p2.charset, seen.t, String(r.body())].join('|');
+        })()
+      ''');
+      // PUT 不再降级成 GET；charset 进选项；未显式 timeout 用 30s；
+      // maxBodySize 按字节截断（'中文正' = 9 字节）。
+      expect(out, 'PUT|k=v|GBK|30000|中文正');
+    });
+
+    test('okhttp 头名大小写归一 + multipart 二进制通道', () {
+      final e = engine();
+      final out = e.eval(r'''
+        (function () {
+          var B = Packages.okhttp3.Request.Builder;
+          var b = new B();
+          b.url('https://x/a');
+          b.addHeader('X-Token', 'a');
+          b.addHeader('x-token', 'b');
+          b.header('X-TOKEN', 'c');
+          var req = b.build();
+          var RB = Packages.okhttp3.RequestBody;
+          var mp = new (Packages.okhttp3.MultipartBody.Builder)()
+              .addPart(RB.create('v1'), [['X-Part', 'p1']])
+              .addFormDataPart('f', 'a.bin', RB.create([1, 2, 3]))
+              .build();
+          return [req.__headers['X-Token'], req.__headers['x-token'] === undefined,
+                  mp.__bytes != null, mp.toString()].join('|');
+        })()
+      ''');
+      expect(out, 'c|true|true|null');
+    });
+  });
 }

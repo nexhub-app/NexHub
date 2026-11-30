@@ -1419,6 +1419,35 @@ const String sourceContextJsPrelude = r'''
     // 与 jsoup 对齐的选项：timeout 进请求 callTimeout，followRedirects(false)
     // 进 URL 选项，maxBodySize 截断响应体（0=不限），ignoreHttpErrors(false)
     // 时状态码 ≥400 抛 HttpStatusException（jsoup 默认口径）。
+    // 按 UTF-8 **字节数**截断字符串（jsoup maxBodySize 口径）。本预置脚本
+    // 作用域里没有 javaExtensions 的 utf8Encode/utf8Decode，这里按码点宽度
+    // 自行累计，避免跨作用域引用（审计 U29-09）。
+    function syUtf8Cut(s, maxBytes) {
+      var bytes = 0;
+      var out = '';
+      for (var i = 0; i < s.length; i++) {
+        var c = s.charCodeAt(i);
+        var cp = c;
+        var units = 1;
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+          var c2 = s.charCodeAt(i + 1);
+          if (c2 >= 0xdc00 && c2 <= 0xdfff) {
+            cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+            units = 2;
+          }
+        }
+        var need = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        if (bytes + need > maxBytes) break;
+        bytes += need;
+        if (units === 2) {
+          out += s.substr(i, 2);
+          i++;
+        } else {
+          out += s.charAt(i);
+        }
+      }
+      return out;
+    }
     global.org = {
       jsoup: {
         Jsoup: {
@@ -1435,6 +1464,10 @@ const String sourceContextJsPrelude = r'''
             var req = {
               _headers: Object.create(null),
               _data: [],
+              // 未经百分号编码的原始键值对：postDataCharset 指定非 UTF-8 时
+              // 交给宿主按该字符集编码（审计 U29-09）。
+              _dataRaw: [],
+              _charset: '',
               _method: '',
               _url: u,
               _timeout: null,
@@ -1461,7 +1494,12 @@ const String sourceContextJsPrelude = r'''
                 if (!isNaN(v) && v > 0) req._timeout = v;
                 return req;
               },
-              postDataCharset: function () { return req; },
+              // jsoup `postDataCharset(charsetName)`：表单按该字符集编码，
+              // 旧实现接受参数但始终按 UTF-8 发（审计 U29-09）。
+              postDataCharset: function (cs) {
+                req._charset = String(cs == null ? '' : cs).trim();
+                return req;
+              },
               parser: function () { return req; },
               header: function (k, v) { req._headers[String(k)] = String(v); return req; },
               headers: function (m) {
@@ -1482,9 +1520,11 @@ const String sourceContextJsPrelude = r'''
                 if (a && typeof a === 'object') {
                   for (var k in a) {
                     req._data.push(syFormEnc(k) + '=' + syFormEnc(a[k]));
+                    req._dataRaw.push(String(k) + '=' + String(a[k]));
                   }
                 } else {
                   req._data.push(syFormEnc(a) + '=' + syFormEnc(b));
+                  req._dataRaw.push(String(a) + '=' + String(b));
                 }
                 return req;
               },
@@ -1493,18 +1533,42 @@ const String sourceContextJsPrelude = r'''
                 var hasHeaders = false;
                 for (var hk in req._headers) { hasHeaders = true; break; }
                 if (hasHeaders) opts.headers = req._headers;
-                var isPost = req._method === 'POST' || req._data.length > 0;
-                var form = req._data.join('&');
-                if (isPost && !form) opts.method = 'POST';
+                var method = req._method || '';
+                // 未显式 method：有 data 视为 POST（历史兼容），否则 GET。
+                if (!method) method = req._data.length > 0 ? 'POST' : 'GET';
+                var isPost = method === 'POST';
+                // postDataCharset 指定非 UTF-8 时用原始键值对交给宿主编码，
+                // 否则沿用已百分号编码的形态（不二次编码）。
+                var useCharset = req._charset && req._charset.toLowerCase()
+                    .replace(/_/g, '-') !== 'utf-8';
+                var form = useCharset ? req._dataRaw.join('&') : req._data.join('&');
+                if (useCharset) opts.charset = req._charset;
+                if (method !== 'GET') {
+                  // 任意方法都要写进请求选项：旧实现只识别 POST，PUT/PATCH 被
+                  // 静默降级成 GET（审计 U29-09）。GET/HEAD 由 URL 承载数据。
+                  opts.method = method;
+                }
+                if (isPost && form) {
+                  // POST 表单沿用 `url||POST||body` 组合键（settle 拆分后发
+                  // POST）；带 charset 时改走 opts.body，让宿主按该字符集编码。
+                  if (useCharset) opts.body = form;
+                } else if (form && method !== 'GET') {
+                  // 非 POST 方法的表单体：jsoup 同样作为请求体发送。
+                  opts.body = form;
+                }
                 // legado Jsoup 直连只发显式设置的头（不叠加源 header/默认头）。
                 opts._syHeaderMode = 'replace';
                 if (req._follow != null) opts.followRedirects = req._follow;
                 var finalUrl = syWithHeaders(req._url, null, opts);
-                var key = isPost && form
+                var key = isPost && form && !useCharset
                     ? finalUrl + '||POST||' + form
                     : finalUrl;
                 var rec = {};
-                var body = global.java.__ajaxReq(key, req._timeout, 's', rec);
+                // jsoup 默认 timeout 是 3000ms，但 legado 的 get/post 垫片按
+                // 30000ms 发（审计 U29-09：旧实现未显式 timeout 时继承了
+                // settle 的 45 秒兜底）。
+                var callTimeout = req._timeout == null ? 30000 : req._timeout;
+                var body = global.java.__ajaxReq(key, callTimeout, 's', rec);
                 var meta = syMetaOf(rec.key);
                 var code = meta && meta.code != null ? Number(meta.code) : 0;
                 var failed = !!(meta && meta.e);
@@ -1525,9 +1589,10 @@ const String sourceContextJsPrelude = r'''
                   err.url = String(req._url);
                   throw err;
                 }
-                if (req._maxBody > 0 && typeof body === 'string' &&
-                    body.length > req._maxBody) {
-                  body = body.substring(0, req._maxBody);
+                if (req._maxBody > 0 && typeof body === 'string') {
+                  // jsoup `maxBodySize` 限的是**字节数**，旧实现按字符截断
+                  //（中文页可超限 3 倍，审计 U29-09）。
+                  body = syUtf8Cut(body, req._maxBody);
                 }
                 return syResp(rec.key, body);
               },
@@ -6923,21 +6988,42 @@ const String javaExtensionsJsPrelude = r'''
     this.__r.__url = String(u == null ? '' : u);
     return this;
   };
+  // 头名大小写归一：同一个头只保留首个写法，`Content-Type` 与
+  // `content-type` 不再并存（旧实现会让精确键查询找不到实际类型，
+  // 审计 R43/U29-11）。
+  function okHeaderKey(req, name) {
+    var lower = String(name).toLowerCase();
+    if (!req.__headerIndex) req.__headerIndex = Object.create(null);
+    if (req.__headerIndex[lower]) return req.__headerIndex[lower];
+    var key = String(name);
+    req.__headerIndex[lower] = key;
+    return key;
+  }
   OkHttpRequestBuilder.prototype.addHeader = function (k, v) {
-    this.__r.__headers[String(k)] = String(v == null ? '' : v);
+    // okhttp `addHeader` 是追加（同名字段多值），不是覆盖。
+    var req = this.__r;
+    var key = okHeaderKey(req, k);
+    var prev = req.__headers[key];
+    var val = String(v == null ? '' : v);
+    req.__headers[key] = prev == null ? val : prev + ', ' + val;
     return this;
   };
   OkHttpRequestBuilder.prototype.header = function (k, v) {
-    this.__r.__headers[String(k)] = String(v == null ? '' : v);
+    this.__r.__headers[okHeaderKey(this.__r, k)] = String(v == null ? '' : v);
     return this;
   };
   OkHttpRequestBuilder.prototype.removeHeader = function (k) {
-    delete this.__r.__headers[String(k)];
+    var req = this.__r;
+    var key = okHeaderKey(req, k);
+    delete req.__headers[key];
+    if (req.__headerIndex) delete req.__headerIndex[String(k).toLowerCase()];
     return this;
   };
   OkHttpRequestBuilder.prototype.headers = function (m) {
     if (m && typeof m === 'object') {
-      for (var k in m) this.__r.__headers[String(k)] = String(m[k]);
+      for (var k in m) {
+        this.__r.__headers[okHeaderKey(this.__r, k)] = String(m[k]);
+      }
     }
     return this;
   };
@@ -7012,8 +7098,13 @@ const String javaExtensionsJsPrelude = r'''
       hasHeaders = true;
     }
     // OkHttp 会把 RequestBody 的媒体类型写进 Content-Type（FormBody /
-    // MultipartBody 依赖这一点）；显式 header 优先。
-    if (bodyType != null && headers['Content-Type'] == null) {
+    // MultipartBody 依赖这一点）；显式 header 优先（大小写不敏感，审计
+    // R43/U29-11）。
+    var hasContentType = false;
+    for (var ctk in headers) {
+      if (ctk.toLowerCase() === 'content-type') { hasContentType = true; break; }
+    }
+    if (bodyType != null && !hasContentType) {
       headers['Content-Type'] = String(bodyType);
       hasHeaders = true;
     }
@@ -7601,28 +7692,114 @@ const String javaExtensionsJsPrelude = r'''
     return String(s == null ? '' : s)
         .replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   }
+  // okhttp `Headers` 入参归一：数组对 / `names()+values()` 对象 / 普通对象 /
+  // JSON 字符串都接受（旧实现直接忽略 addPart 传入的 headers，审计 R43/U29-12）。
+  function jMpHeaders(h) {
+    var out = [];
+    if (h == null) return out;
+    if (typeof h === 'string') {
+      try {
+        var o = JSON.parse(h);
+        if (o && typeof o === 'object') {
+          for (var sk in o) out.push([String(sk), String(o[sk])]);
+        }
+      } catch (e) {}
+      return out;
+    }
+    if (typeof h.names === 'function' && typeof h.values === 'function') {
+      var names = h.names() || [];
+      for (var i = 0; i < names.length; i++) {
+        var vs = h.values(names[i]) || [];
+        for (var j = 0; j < vs.length; j++) {
+          out.push([String(names[i]), String(vs[j])]);
+        }
+      }
+      return out;
+    }
+    if (typeof h === 'object' && typeof h.length === 'number' && h.length > 0 &&
+        h[0] && h[0].length === 2) {
+      for (var a = 0; a < h.length; a++) {
+        out.push([String(h[a][0]), String(h[a][1])]);
+      }
+      return out;
+    }
+    if (typeof h === 'object') {
+      for (var kk in h) out.push([String(kk), String(h[kk])]);
+    }
+    return out;
+  }
+  // part 载荷保留二进制通道：二进制 RequestBody 走字节（旧实现 String(body)
+  // 变成 "[object Object]"，签名/文件上传全坏），文本走 UTF-8。
   function jMpPart(headers, body) {
-    return { __headers: headers, __body: String(body == null ? '' : body) };
+    var rb = body;
+    var text = null;
+    var bytes = null;
+    if (rb != null && typeof rb === 'object' && rb.__bytes) {
+      bytes = [];
+      for (var i = 0; i < rb.__bytes.length; i++) bytes.push(rb.__bytes[i] & 0xff);
+    } else if (rb != null && typeof rb === 'object' && rb.__text != null) {
+      text = String(rb.__text);
+    } else {
+      text = String(rb == null ? '' : rb);
+    }
+    return { __headers: headers, __text: text, __bytes: bytes };
   }
   function OkHttpMultipartBody(parts, type) {
     var baseType = type ? String(type) : 'multipart/form-data';
     // 边界由 parts 内容派生：同一脚本跨重放轮构建出同一 body（可命中缓存）。
     var sig = baseType;
+    var hasBinary = false;
     for (var i = 0; i < parts.length; i++) {
-      sig += '|' + JSON.stringify(parts[i].__headers) + '|' + parts[i].__body;
+      if (parts[i].__bytes) {
+        hasBinary = true;
+        sig += '|' + JSON.stringify(parts[i].__headers) + '|b' +
+            bytesToHex(md5Bytes(parts[i].__bytes));
+      } else {
+        sig += '|' + JSON.stringify(parts[i].__headers) + '|' + parts[i].__text;
+      }
     }
     this.__boundary =
         '----NexHubBoundary' + bytesToHex(md5Bytes(utf8Encode(sig))).substring(0, 16);
-    this.__text = '';
-    for (var j = 0; j < parts.length; j++) {
-      this.__text += '--' + this.__boundary + '\r\n';
-      var hs = parts[j].__headers;
-      for (var h = 0; h < hs.length; h++) {
-        this.__text += hs[h][0] + ': ' + hs[h][1] + '\r\n';
+    this.__text = null;
+    this.__bytes = null;
+    if (hasBinary) {
+      // 含二进制 part：整段按字节拼，交给 okExecute 的 base64 通道发送。
+      var out = [];
+      function pushText(t) {
+        var enc = utf8Encode(String(t));
+        for (var x = 0; x < enc.length; x++) out.push(enc[x] & 0xff);
       }
-      this.__text += '\r\n' + parts[j].__body + '\r\n';
+      for (var p = 0; p < parts.length; p++) {
+        pushText('--' + this.__boundary + '\r\n');
+        var ph = parts[p].__headers;
+        for (var h2 = 0; h2 < ph.length; h2++) {
+          pushText(ph[h2][0] + ': ' + ph[h2][1] + '\r\n');
+        }
+        pushText('\r\n');
+        if (parts[p].__bytes) {
+          for (var bi = 0; bi < parts[p].__bytes.length; bi++) {
+            out.push(parts[p].__bytes[bi] & 0xff);
+          }
+        } else {
+          pushText(parts[p].__text == null ? '' : parts[p].__text);
+        }
+        pushText('\r\n');
+      }
+      pushText('--' + this.__boundary + '--\r\n');
+      this.__bytes = out;
+    } else {
+      var text = '';
+      for (var j = 0; j < parts.length; j++) {
+        text += '--' + this.__boundary + '\r\n';
+        var hs = parts[j].__headers;
+        for (var h = 0; h < hs.length; h++) {
+          text += hs[h][0] + ': ' + hs[h][1] + '\r\n';
+        }
+        text += '\r\n' + (parts[j].__text == null ? '' : parts[j].__text) + '\r\n';
+      }
+      text += '--' + this.__boundary + '--\r\n';
+      this.__text = text;
     }
-    this.__text += '--' + this.__boundary + '--\r\n';
     this.__type = baseType + '; boundary=' + this.__boundary;
   }
   jmark(OkHttpMultipartBody, 'okhttp3.MultipartBody');
@@ -7652,20 +7829,26 @@ const String javaExtensionsJsPrelude = r'''
       var ct = body && typeof body.contentType === 'function'
           ? body.contentType() : null;
       if (ct != null) headers.push(['Content-Type', String(ct)]);
-      this.__parts.push(jMpPart(headers, body && body.__text != null
-          ? body.__text : body));
+      this.__parts.push(jMpPart(headers, body));
     } else {
       this.__parts.push(jMpPart([['Content-Disposition', cd]], a));
     }
     return this;
   };
   OkHttpMultipartBodyBuilder.prototype.addPart = function (body, headers) {
-    var hs = [];
-    var ct = body && typeof body.contentType === 'function'
-        ? body.contentType() : null;
-    if (ct != null) hs.push(['Content-Type', String(ct)]);
-    this.__parts.push(jMpPart(hs, body && body.__text != null
-        ? body.__text : body));
+    // part 级自定义 header 必须保留（旧实现整个忽略第二个参数）；显式
+    // Content-Type 优先于 RequestBody 自带类型（审计 R43/U29-12）。
+    var hs = jMpHeaders(headers);
+    var hasCt = false;
+    for (var i = 0; i < hs.length; i++) {
+      if (hs[i][0].toLowerCase() === 'content-type') hasCt = true;
+    }
+    if (!hasCt) {
+      var ct = body && typeof body.contentType === 'function'
+          ? body.contentType() : null;
+      if (ct != null) hs.push(['Content-Type', String(ct)]);
+    }
+    this.__parts.push(jMpPart(hs, body));
     return this;
   };
   OkHttpMultipartBodyBuilder.prototype.build = function () {
