@@ -84,13 +84,37 @@ class ShuyuanNovelResolver
   final Map<String, XiaoshuoBook> _bookInfoCache = {};
   static const int _bookInfoCacheLimit = 32;
 
-  void _rememberBookInfo(XiaoshuoBook book) {
+  /// 缓存键 = 来源身份 + 书籍地址。
+  ///
+  /// 审计 N29-08：三个跨阶段缓存的旧键只有 `bookUrl`（章节只有 bookId+url），
+  /// 解析器实例跨源共享——两个源产出同一书籍地址时，后写入的详情/tocUrl/
+  /// 变量会被另一个源的目录/正文复用，换源读到错书。
+  String _cacheKey(String origin, String url) => '${origin.trim()}\u0000$url';
+
+  /// 书籍对象的来源身份：优先 `origin`（legado Book.origin），空则退回书源地址。
+  static String _originOfBook(XiaoshuoBook book) =>
+      (book.origin ?? '').trim();
+
+  void _rememberBookInfo(XiaoshuoBook book, [String? origin]) {
     if (book.bookUrl.isEmpty) return;
-    _bookInfoCache.remove(book.bookUrl);
-    _bookInfoCache[book.bookUrl] = book;
+    final known = _originOfBook(book);
+    final keyOrigin = known.isNotEmpty ? known : (origin ?? '').trim();
+    // 没有来源身份的条目一律不缓存：跨源共享的键只会读到错书。
+    if (keyOrigin.isEmpty) return;
+    // 回填来源（legado Book.origin 就是书源地址），后续阶段与缓存读取同键。
+    if (known.isEmpty) book.origin = keyOrigin;
+    final key = _cacheKey(keyOrigin, book.bookUrl);
+    _bookInfoCache.remove(key);
+    _bookInfoCache[key] = book;
     if (_bookInfoCache.length > _bookInfoCacheLimit) {
       _bookInfoCache.remove(_bookInfoCache.keys.first);
     }
+  }
+
+  /// 按「书籍地址 + 来源身份」取详情缓存；来源为空时不读（宁可重抓）。
+  XiaoshuoBook? _bookInfoFor(String bookUrl, String origin) {
+    if (bookUrl.isEmpty || origin.trim().isEmpty) return null;
+    return _bookInfoCache[_cacheKey(origin, bookUrl)];
   }
 
   /// 搜索/发现阶段解析出的书条目，按 bookUrl 暂存，作为详情阶段的解析
@@ -103,29 +127,23 @@ class ShuyuanNovelResolver
 
   void _rememberSearchSeed(XiaoshuoBook book) {
     if (book.bookUrl.isEmpty) return;
-    _searchSeedCache.remove(book.bookUrl);
-    _searchSeedCache[book.bookUrl] = book;
+    final key = _cacheKey(_originOfBook(book), book.bookUrl);
+    _searchSeedCache.remove(key);
+    _searchSeedCache[key] = book;
     if (_searchSeedCache.length > _searchSeedCacheLimit) {
       _searchSeedCache.remove(_searchSeedCache.keys.first);
     }
   }
 
-  XiaoshuoBook? _seedFor(String bookUrl) => _searchSeedCache[bookUrl];
-
-  /// 按来源校验后的种子（审计 LI07）。
-  ///
-  /// 种子缓存只按 `bookUrl` 索引，而解析器实例跨源共享：两个源产出相同
-  /// 书籍地址时，后写入的种子会被另一个源的详情/目录规则复用。legado 由
-  /// 持久 SearchBook 的 `origin` 选源，这里至少在取种子时校验来源一致；
-  /// 不一致宁可放弃免抓取，也不拿错书的搜索期字段去解析详情。
-  XiaoshuoBook? _seedForSource(String bookUrl, XiaoshuoBookSource source) {
-    final seed = _seedFor(bookUrl);
-    if (seed == null) return null;
-    final origin = (seed.origin ?? '').trim();
-    final expected = source.bookSourceUrl.trim();
-    if (origin.isEmpty || expected.isEmpty) return seed;
-    return origin == expected ? seed : null;
+  /// 按「书籍地址 + 来源身份」取搜索种子；来源为空时不读。
+  XiaoshuoBook? _seedFor(String bookUrl, String origin) {
+    if (bookUrl.isEmpty || origin.trim().isEmpty) return null;
+    return _searchSeedCache[_cacheKey(origin, bookUrl)];
   }
+
+  /// 按书源对象取种子（调用点统一入口）。
+  XiaoshuoBook? _seedForSource(String bookUrl, XiaoshuoBookSource source) =>
+      _seedFor(bookUrl, source.bookSourceUrl);
 
   /// 目录阶段解析出的章节对象（含 index / 目录期 @put 的 variableMap），
   /// 供随后的正文请求复用——legado 的 BookChapter 实体跨阶段携带这些字段，
@@ -134,13 +152,15 @@ class ShuyuanNovelResolver
   final Map<String, XiaoshuoBookChapter> _chapterCache = {};
   static const int _chapterCacheLimit = 4096;
 
-  String _chapterKey(String bookId, String url) => '$bookId\u0000$url';
+  String _chapterKey(String origin, String bookId, String url) =>
+      _cacheKey(origin, '$bookId\u0000$url');
 
-  void _rememberChapters(String bookId, Iterable<XiaoshuoBookChapter> chapters) {
-    if (bookId.isEmpty) return;
+  void _rememberChapters(
+      String bookId, Iterable<XiaoshuoBookChapter> chapters, String origin) {
+    if (bookId.isEmpty || origin.trim().isEmpty) return;
     for (final chapter in chapters) {
       if (chapter.url.isEmpty) continue;
-      final key = _chapterKey(bookId, chapter.url);
+      final key = _chapterKey(origin, bookId, chapter.url);
       _chapterCache.remove(key);
       _chapterCache[key] = chapter;
       if (_chapterCache.length > _chapterCacheLimit) {
@@ -149,13 +169,15 @@ class ShuyuanNovelResolver
     }
   }
 
-  XiaoshuoBookChapter? _chapterFor(String bookId, String url) {
-    if (bookId.isEmpty || url.isEmpty) return null;
-    return _chapterCache[_chapterKey(bookId, url)];
+  XiaoshuoBookChapter? _chapterFor(String bookId, String url, String origin) {
+    if (bookId.isEmpty || url.isEmpty || origin.trim().isEmpty) return null;
+    return _chapterCache[_chapterKey(origin, bookId, url)];
   }
 
-  Iterable<XiaoshuoBookChapter> _cachedChaptersFor(String bookId) {
-    final prefix = '$bookId\u0000';
+  Iterable<XiaoshuoBookChapter> _cachedChaptersFor(
+      String bookId, String origin) {
+    if (origin.trim().isEmpty) return const <XiaoshuoBookChapter>[];
+    final prefix = _cacheKey(origin, '$bookId\u0000');
     return _chapterCache.entries
         .where((e) => e.key.startsWith(prefix))
         .map((e) => e.value);
@@ -184,11 +206,12 @@ class ShuyuanNovelResolver
     String provided,
     String bookId,
     XiaoshuoBookChapter? current,
+    String origin,
   ) {
     if (provided.isNotEmpty) return provided;
     final index = current?.index;
     if (bookId.isEmpty || index == null) return '';
-    return nextChapterUrlFallback(_cachedChaptersFor(bookId), index);
+    return nextChapterUrlFallback(_cachedChaptersFor(bookId, origin), index);
   }
 
   XiaoshuoBook _seedFromSearchBook(SearchBook sb) {
@@ -547,7 +570,7 @@ class ShuyuanNovelResolver
           // 详情页：用 [BookInfo] 解析渲染后 HTML（与 [WebBook.getBookInfo] 同口径）。
           // 复用搜索/发现阶段的种子书，详情规则为空时保留列表阶段字段。
           final id = vars['id'] ?? vars['detailUrl'] ?? '';
-          final book = _seedFor(id) ?? XiaoshuoBook(bookUrl: id, name: '');
+          final book = _seedFor(id, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: id, name: '');
           BookInfo.analyzeBookInfo(
             bookSource: bookSource,
             book: book,
@@ -565,8 +588,8 @@ class ShuyuanNovelResolver
           // 单页 formatJs，卷章占位与「最新章节预览」重复项会混进目录）。
           // 分页跟随/preUpdateJs 属网络获取阶段，回灌（已取得渲染体）不适用。
           final id = vars['id'] ?? vars['detailUrl'] ?? '';
-          final book = _seedFor(id) ??
-              _bookInfoCache[id] ??
+          final book = _seedFor(id, bookSource.bookSourceUrl) ??
+              _bookInfoFor(id, bookSource.bookSourceUrl) ??
               XiaoshuoBook(bookUrl: id, name: '');
           final pageChapters = BookChapterList.analyzeChapterList(
             bookSource: bookSource,
@@ -581,7 +604,7 @@ class ShuyuanNovelResolver
           final chapters = _webBook.mergeChapterList(
               bookSource, book, pageChapters,
               listReversed: listReversed);
-          _rememberChapters(id, chapters);
+          _rememberChapters(id, chapters, bookSource.bookSourceUrl);
           // 卷章占位过滤与直连同一层（volume 条目不进 Episodes，全卷目录
           // 返回空列表，与直连语义一致）。
           final visible = chapters.where((c) => !c.isVolume).toList();
@@ -605,9 +628,9 @@ class ShuyuanNovelResolver
           final imageBookId = vars['id'] ?? '';
           final imageBook = (imageBookId.isEmpty
                   ? null
-                  : (_bookInfoCache[imageBookId] ?? _seedFor(imageBookId))) ??
+                  : (_bookInfoFor(imageBookId, bookSource.bookSourceUrl) ?? _seedFor(imageBookId, bookSource.bookSourceUrl))) ??
               XiaoshuoBook(bookUrl: '', name: '');
-          final imageChapter = _chapterFor(imageBookId, imageChapterUrl) ??
+          final imageChapter = _chapterFor(imageBookId, imageChapterUrl, bookSource.bookSourceUrl) ??
               XiaoshuoBookChapter(
                 bookUrl: imageBook.bookUrl,
                 url: imageChapterUrl,
@@ -631,10 +654,10 @@ class ShuyuanNovelResolver
           final contentBookId = vars['id'] ?? '';
           final cachedBook = contentBookId.isEmpty
               ? null
-              : (_bookInfoCache[contentBookId] ?? _seedFor(contentBookId));
+              : (_bookInfoFor(contentBookId, bookSource.bookSourceUrl) ?? _seedFor(contentBookId, bookSource.bookSourceUrl));
           final book = cachedBook ?? XiaoshuoBook(bookUrl: '', name: '');
           ShuyuanImageDecoder.rememberActiveBook(source.id, book);
-          final chapter = _chapterFor(contentBookId, chapterUrl) ??
+          final chapter = _chapterFor(contentBookId, chapterUrl, bookSource.bookSourceUrl) ??
               XiaoshuoBookChapter(
                 bookUrl: book.bookUrl,
                 url: chapterUrl,
@@ -646,6 +669,7 @@ class ShuyuanNovelResolver
             vars['nextChapterUrl'] ?? '',
             contentBookId,
             chapter,
+            bookSource.bookSourceUrl,
           );
           final isMediaSource = bookSource.bookSourceType == 1 ||
               bookSource.bookSourceType == 4;
@@ -693,10 +717,10 @@ class ShuyuanNovelResolver
           final videoBookId = vars['id'] ?? '';
           final videoBook = (videoBookId.isEmpty
                   ? null
-                  : (_bookInfoCache[videoBookId] ?? _seedFor(videoBookId))) ??
+                  : (_bookInfoFor(videoBookId, bookSource.bookSourceUrl) ?? _seedFor(videoBookId, bookSource.bookSourceUrl))) ??
               XiaoshuoBook(bookUrl: '', name: '');
           final videoChapter =
-              _chapterFor(videoBookId, videoChapterUrl) ??
+              _chapterFor(videoBookId, videoChapterUrl, bookSource.bookSourceUrl) ??
                   XiaoshuoBookChapter(
                     bookUrl: videoBook.bookUrl,
                     url: videoChapterUrl,
@@ -706,6 +730,7 @@ class ShuyuanNovelResolver
             vars['nextChapterUrl'] ?? '',
             videoBookId,
             videoChapter,
+            bookSource.bookSourceUrl,
           );
           final videoBlocks = BookContent.analyzeContent(
             bookSource: bookSource,
@@ -761,7 +786,7 @@ class ShuyuanNovelResolver
           final webFileId = vars['id'] ?? vars['detailUrl'] ?? '';
           if (webFileId.isEmpty) return const <WebFileItem>[];
           final webFileBook =
-              _seedFor(webFileId) ?? XiaoshuoBook(bookUrl: webFileId, name: '');
+              _seedFor(webFileId, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: webFileId, name: '');
           BookInfo.analyzeBookInfo(
             bookSource: bookSource,
             book: webFileBook,
@@ -769,7 +794,7 @@ class ShuyuanNovelResolver
             redirectUrl: webFileId,
             body: html,
           );
-          _rememberBookInfo(webFileBook);
+          _rememberBookInfo(webFileBook, bookSource.bookSourceUrl);
           return _webFilesFromBook(source, bookSource, webFileBook);
         default:
           return resolve(source, apiName, vars: vars);
@@ -1471,7 +1496,7 @@ class ShuyuanNovelResolver
       bookUrl: id,
       seedBook: _seedForSource(id, bookSource),
     );
-    _rememberBookInfo(book);
+    _rememberBookInfo(book, bookSource.bookSourceUrl);
     return _xiaoshuoBookToMediaItem(book, source);
   }
 
@@ -1487,7 +1512,7 @@ class ShuyuanNovelResolver
     if (id.isEmpty) {
       throw ArgumentError('related requires vars["id"]');
     }
-    final book = _bookInfoCache[id] ??
+    final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
         _seedForSource(id, bookSource) ??
         XiaoshuoBook(bookUrl: id, name: '');
     var modules = await RelatedBooks.load(book: book, source: bookSource);
@@ -1548,7 +1573,7 @@ class ShuyuanNovelResolver
     // ruleBookInfo.tocUrl（目录是独立接口，如宜搜/百度）时先解析一次详情，
     // 否则目录请求会落到详情页 URL，章节恒为空。tocUrl 为空/详情失败时退回
     // 仅 bookUrl（getChapterList 内部按 bookUrl 解析目录，历史行为）。
-    var book = _bookInfoCache[id];
+    var book = _bookInfoFor(id, bookSource.bookSourceUrl);
     if (book == null &&
         (bookSource.ruleBookInfo?.tocUrl ?? '').trim().isNotEmpty) {
       try {
@@ -1557,7 +1582,7 @@ class ShuyuanNovelResolver
           bookUrl: id,
           seedBook: _seedForSource(id, bookSource),
         );
-        _rememberBookInfo(book);
+        _rememberBookInfo(book, bookSource.bookSourceUrl);
       } on Object {
         book = null;
       }
@@ -1581,7 +1606,7 @@ class ShuyuanNovelResolver
       },
     );
     // 正文阶段按章节 URL 复用目录对象（index / variableMap 跨阶段贯通）。
-    _rememberChapters(id, chapters);
+    _rememberChapters(id, chapters, bookSource.bookSourceUrl);
     if (_webBook.lastTocTruncated) {
       // 截断不是「读完了」：显式留痕，避免用户以为后面没有章节。
       AppLog.instance
@@ -1627,11 +1652,12 @@ class ShuyuanNovelResolver
         '';
     if (chapterUrl.isEmpty) return <String>[];
     final bookId = vars['id'] ?? '';
-    final cachedChapter = _chapterFor(bookId, chapterUrl);
+    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     final nextChapterUrl = _resolveNextChapterUrl(
       vars['nextChapterUrl'] ?? '',
       bookId,
       cachedChapter,
+      bookSource.bookSourceUrl,
     );
     final host = Uri.tryParse(chapterUrl)?.host ?? '';
     final watch = Stopwatch()..start();
@@ -1643,7 +1669,7 @@ class ShuyuanNovelResolver
         chapterUrl: chapterUrl,
         originalBook: bookId.isEmpty
             ? null
-            : (_bookInfoCache[bookId] ?? _seedFor(bookId)),
+            : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl)),
         bookChapter: cachedChapter,
         nextChapterUrl: nextChapterUrl.isEmpty ? null : nextChapterUrl,
       );
@@ -1771,8 +1797,8 @@ class ShuyuanNovelResolver
     final bookId = vars['id'] ?? '';
     final cachedBook = bookId.isEmpty
         ? null
-        : (_bookInfoCache[bookId] ?? _seedFor(bookId));
-    final cachedChapter = _chapterFor(bookId, chapterUrl);
+        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl));
+    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     // 记下本章书目：展示期图片解码（ruleContent.imageDecode）的 `book`
     // 绑定取这份快照（旧实现恒 null，脚本按 book.* 分支的解密全部走错）。
     ShuyuanImageDecoder.rememberActiveBook(source.id, cachedBook);
@@ -1780,6 +1806,7 @@ class ShuyuanNovelResolver
       vars['nextChapterUrl'] ?? '',
       bookId,
       cachedChapter,
+      bookSource.bookSourceUrl,
     );
     final result = await _webBook.getContent(
       source: bookSource,
@@ -1870,9 +1897,9 @@ class ShuyuanNovelResolver
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
     final book =
-        (bookId.isEmpty ? null : (_bookInfoCache[bookId] ?? _seedFor(bookId))) ??
+        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
             XiaoshuoBook(bookUrl: bookId, name: '');
-    final chapter = _chapterFor(bookId, chapterUrl) ??
+    final chapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl) ??
         (chapterUrl.isEmpty
             ? null
             : XiaoshuoBookChapter(
@@ -1901,13 +1928,13 @@ class ShuyuanNovelResolver
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
     final book =
-        (bookId.isEmpty ? null : (_bookInfoCache[bookId] ?? _seedFor(bookId))) ??
+        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
             XiaoshuoBook(bookUrl: bookId, name: '');
     return BookReview.fetchQuotes(
       bookSource: bookSource,
       target: _reviewFromVars(vars),
       book: book,
-      chapter: _chapterFor(bookId, chapterUrl),
+      chapter: _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl),
       baseUrl: chapterUrl.isEmpty ? book.tocUrl ?? book.bookUrl : chapterUrl,
     );
   }
@@ -1921,9 +1948,9 @@ class ShuyuanNovelResolver
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
     final book =
-        (bookId.isEmpty ? null : (_bookInfoCache[bookId] ?? _seedFor(bookId))) ??
+        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
             XiaoshuoBook(bookUrl: bookId, name: '');
-    final chapter = _chapterFor(bookId, chapterUrl);
+    final chapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     final baseUrl = chapterUrl.isEmpty ? book.tocUrl ?? book.bookUrl : chapterUrl;
     final text = vars['text'] ?? '';
     final paragraph = int.tryParse(vars['paragraph'] ?? '');
@@ -2030,8 +2057,8 @@ class ShuyuanNovelResolver
     final bookUrl = vars['bookUrl'] ?? vars['id'] ?? '';
     // 复用详情/搜索阶段暂存的书对象：payAction 里 `java.get`/`book.*`
     // 读到的变量与 API 型源的签名参数一致（legado 持有同一 Book 对象）。
-    final book = _bookInfoCache[bookUrl] ??
-        _seedFor(bookUrl) ??
+    final book = _bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
+        _seedFor(bookUrl, bookSource.bookSourceUrl) ??
         XiaoshuoBook(bookUrl: bookUrl, name: vars['bookName'] ?? '');
     final chapter = XiaoshuoBookChapter(
       bookUrl: bookUrl,
@@ -2083,8 +2110,8 @@ class ShuyuanNovelResolver
     ctx?.copiedTexts.clear();
 
     final bookUrl = vars['bookUrl'] ?? vars['id'] ?? '';
-    final book = _bookInfoCache[bookUrl] ??
-        _seedFor(bookUrl) ??
+    final book = _bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
+        _seedFor(bookUrl, bookSource.bookSourceUrl) ??
         XiaoshuoBook(bookUrl: bookUrl, name: '');
     if (book.name.isEmpty) book.name = vars['bookName'] ?? '';
     if (book.author.isEmpty) book.author = vars['author'] ?? '';
@@ -2232,14 +2259,15 @@ class ShuyuanNovelResolver
     // 详情/目录阶段的值（直连正文与渲染回灌同口径）。
     final cachedBook = bookId.isEmpty
         ? null
-        : (_bookInfoCache[bookId] ?? _seedFor(bookId));
-    final cachedChapter = _chapterFor(bookId, chapterUrl);
+        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl));
+    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     final chapterTitle = vars['chapterTitle'] ?? '';
     // 正文分页停止保护对所有内容类型一致：调用方未传时按缓存目录取下一章。
     final nextChapterUrl = _resolveNextChapterUrl(
       vars['nextChapterUrl'] ?? '',
       bookId,
       cachedChapter,
+      bookSource.bookSourceUrl,
     );
     final result = await _webBook.getContent(
       source: bookSource,
@@ -2336,14 +2364,14 @@ class ShuyuanNovelResolver
     if (id.isEmpty) {
       throw ArgumentError('webFiles requires vars["id"]');
     }
-    XiaoshuoBook? book = _bookInfoCache[id];
+    XiaoshuoBook? book = _bookInfoFor(id, bookSource.bookSourceUrl);
     if (book == null || (book.downloadUrls?.isEmpty ?? true)) {
       book = await _webBook.getBookInfo(
         source: bookSource,
         bookUrl: id,
-        seedBook: _seedFor(id),
+        seedBook: _seedFor(id, bookSource.bookSourceUrl),
       );
-      _rememberBookInfo(book);
+      _rememberBookInfo(book, bookSource.bookSourceUrl);
     }
     return _webFilesFromBook(source, bookSource, book);
   }

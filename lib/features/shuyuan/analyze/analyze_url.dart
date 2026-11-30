@@ -142,9 +142,16 @@ class AnalyzeUrl {
   int? lastCallTimeMs;
   String? lastFinalUrl;
 
-  /// legado `StrResponse.isRedirect`：响应最终地址与请求地址不同即视为重定向。
-  /// 整页详情回退的书籍地址按它分支（重定向取最终地址，否则取规则 URL）。
-  bool get isRedirect => lastFinalUrl != null && lastFinalUrl != url;
+  /// 是否发生 **HTTP 层** 重定向（30x）。
+  ///
+  /// 与「loginCheck 替换响应 URL」分开：后者同样改写 [lastFinalUrl]，但网络
+  /// 事实没有重定向，按 URL 变化反推会把业务响应替换误判成重定向，整页详情
+  /// 的 bookUrl 随之被改成墙页地址（审计 L9/L29-11）。
+  bool _httpRedirected = false;
+
+  /// legado `StrResponse.isRedirect`：整页详情回退的书籍地址按它分支
+  /// （重定向取最终地址，否则取规则 URL）。
+  bool get isRedirect => _httpRedirected;
 
   /// URL 阶段（模板/`<js>`/`{{}}` 求值）写入的变量快照。
   ///
@@ -1065,6 +1072,7 @@ class AnalyzeUrl {
     lastStatusMessage = null;
     lastCallTimeMs = null;
     lastResponseBytes = null;
+    _httpRedirected = false;
 
     // 阶段级页面缓存：settle 重放会整段重跑，命中则直接返回上一次的响应
     // （含 jsStr/sourceRegex 后处理结果，故 key 里带上这两项）。
@@ -1576,6 +1584,9 @@ class AnalyzeUrl {
       lastCallTimeMs = requestWatch.elapsedMilliseconds;
       lastResponseHeaders = response.headers.map;
       lastFinalUrl = response.realUri.toString();
+      // 网络层的重定向事实只在 HTTP 分支记录（Dio `isRedirect` 由适配器的
+      // 30x 计数得出）；WebView 渲染与 loginCheck 替换不参与。
+      _httpRedirected = response.isRedirect;
       _storeResponseCookies(activeCtx, url, response.headers.map);
       final contentType = _extractHeaderValue(
         response.headers['content-type'],

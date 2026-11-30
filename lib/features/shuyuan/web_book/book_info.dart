@@ -181,8 +181,14 @@ class BookInfo {
       if (book.tocUrl == null || book.tocUrl!.isEmpty) {
         book.tocUrl = baseUrl;
       }
+      // tocHtml 的所有权跟着 tocUrl 走：只有「目录地址 = 详情页自身」时
+      // 详情响应体才是目录页；tocUrl 指向独立接口时必须清掉上一轮缓存的
+      // 详情体，否则 refreshTocUrl 换了地址后目录仍解析旧 HTML
+      //（审计 L29-01/N29-09）。
       if (book.tocUrl == baseUrl) {
         book.tocHtml = body;
+      } else {
+        book.tocHtml = null;
       }
     }
 

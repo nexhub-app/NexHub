@@ -464,6 +464,10 @@ class BookList {
       baseUrl: baseUrl,
       redirectUrl: baseUrl,
       body: body,
+      // legado `BookInfo(..., canReName = false)`：整页回退时详情规则不能
+      // 改写书名/作者（列表/脚本已定），旧实现用默认 true 会覆盖脚本结果
+      //（审计 L26/N29-09）。
+      canReName: false,
     );
     // legado BookList.getInfoItem：filter 在详情解析后、书名非空判断前调用。
     if (filter != null && !filter(book.name, book.author, book.kind)) {
@@ -490,7 +494,12 @@ class BookList {
       wordCount: book.wordCount,
       bookSourceUrl: bookSource.bookSourceUrl,
       bookSourceName: bookSource.bookSourceName,
-      type: bookSource.bookTypeMask,
+      // legado `Book.toSearchBook()`：原样带走详情脚本改过的 type/origin 与
+      // 来源顺序，而不是重新按源配置覆盖（审计 L26/N29-09）。
+      type: book.type,
+      origin: book.origin,
+      originName: book.originName,
+      originOrder: book.originOrder,
       variableMap: Map<String, String>.from(book.variableMap),
     );
   }
