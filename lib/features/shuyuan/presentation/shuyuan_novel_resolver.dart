@@ -885,18 +885,17 @@ class ShuyuanNovelResolver
     bool refresh = false,
   }) async {
     final key = source.id;
-    if (refresh) {
-      final inflight = _exploreKindsInflight[key];
-      if (inflight != null) {
-        try {
-          await inflight;
-        } catch (_) {}
-      }
-      return _resolveExploreKindsImpl(source, refresh: true);
-    }
     final running = _exploreKindsInflight[key];
-    if (running != null) return running;
-    final future = _resolveExploreKindsImpl(source, refresh: false);
+    if (!refresh && running != null) return running;
+    // 普通构建与 refresh 构建共用同一串行身份：refresh 也要登记自己，否则
+    // 多个 refresh（或 refresh 与普通调用）会并发跑脚本并竞争写 kinds 缓存
+    //（审计 N29-12）。登记发生在等待旧请求**之前**，靠身份检查避免旧 future
+    // 清掉新条目。
+    final future = _resolveAfterInflight(
+      source,
+      refresh: refresh,
+      previous: refresh ? running : null,
+    );
     _exploreKindsInflight[key] = future;
     try {
       return await future;
@@ -905,6 +904,21 @@ class ShuyuanNovelResolver
         _exploreKindsInflight.remove(key);
       }
     }
+  }
+
+  /// 先等上一轮在飞请求结束（refresh 语义：先收敛旧请求再强制重抓），
+  /// 再执行本轮的 kinds 构建。
+  Future<ExploreKindsResult> _resolveAfterInflight(
+    PluginConfig source, {
+    required bool refresh,
+    required Future<ExploreKindsResult>? previous,
+  }) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {}
+    }
+    return _resolveExploreKindsImpl(source, refresh: refresh);
   }
 
   Future<ExploreKindsResult> _resolveExploreKindsImpl(
@@ -1076,34 +1090,8 @@ class ShuyuanNovelResolver
   /// infoMap 的 Java Map 兼容面（legado 的 infoMap 是 InfoMap/MutableMap）：
   /// viewName/action 脚本会调 get/put/remove/containsKey/save。方法以
   /// 非枚举属性挂载，`JSON.stringify(infoMap)` 仍只输出数据键。
-  static const String _infoMapCompatJs = '  '
-      'if (infoMap && typeof infoMap === "object") {\n'
-      '    var __def = function (n, f) {\n'
-      '      try { Object.defineProperty(infoMap, n, {value: f,\n'
-      '        enumerable: false, configurable: true, writable: true});'
-      ' } catch (e) {}\n'
-      '    };\n'
-      '    if (typeof infoMap.get !== "function") __def("get", function (k) {\n'
-      '      var v = infoMap[String(k)]; return v == null ? null : v; });\n'
-      '    if (typeof infoMap.put !== "function") __def("put", function (k, v) {\n'
-      '      var key = String(k); var prev = infoMap[key];\n'
-      '      infoMap[key] = v == null ? "" : String(v);\n'
-      '      return prev == null ? null : prev; });\n'
-      '    if (typeof infoMap.set !== "function") __def("set", function (k, v) {\n'
-      '      return infoMap.put(k, v); });\n'
-      '    if (typeof infoMap.remove !== "function")'
-      ' __def("remove", function (k) {\n'
-      '      var key = String(k); var prev = infoMap[key]; delete infoMap[key];\n'
-      '      return prev == null ? null : prev; });\n'
-      '    if (typeof infoMap.containsKey !== "function")'
-      ' __def("containsKey", function (k) {\n'
-      '      return Object.prototype.hasOwnProperty.call(infoMap, String(k));'
-      ' });\n'
-      '    if (typeof infoMap.save !== "function")'
-      ' __def("save", function () { return null; });\n'
-      '    if (typeof infoMap.saveNow !== "function")'
-      ' __def("saveNow", function () { return null; });\n'
-      '  }\n';
+  /// 与发现页 `exploreUrl` 求值共用同一套 InfoMap 兼容面。
+  static const String _infoMapCompatJs = infoMapCompatJs;
 
   /// viewName：`'字面量'`（长度 3–19）直接取内容，其余按 JS 求值
   /// （legado ExploreKindUiUseCase.ResolveDisplayName → BaseSource.evalJS，

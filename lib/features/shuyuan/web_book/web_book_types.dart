@@ -64,37 +64,139 @@ class UrlEntry {
 ///
 /// 模板由源自行声明（如 `https://host/book/category/list/{list}/tags/{tags}`）：
 /// - `{参数名}` 用 [vars] 里的同名值替换；
-/// - 某个占位符取值为空（未选/选「全部」）时，**整个路径段**一并省略，
-///   站点即视为不限定该维度；
+/// - 某个占位符取值为空（未选/选「全部」）时只省略**该占位符及其边界**：
+///   路径段整段只有占位符（如 `/tags/{tags}`）时整段去掉，段内还有固定文本
+///   （如 `list-{tag}`）时保留固定部分；query 只去掉该参数对，同段其它固定
+///   参数（`&sort=new`）照常保留；
 /// - 无占位符的段落原样保留（协议里的 `//` 由空段自然还原）。
 ///
 /// 引擎不假设任何站点路径结构，站点差异全部下沉到源的 `filters.urlTemplate`。
+/// 旧实现「任一段有占位符为空就整段丢弃」，会把段内的固定排序/分页/令牌参数
+/// 一并丢掉（审计 N29-19）。
 String applyFilterTemplate(String template, Map<String, String> vars) {
   final t = template.trim();
   if (t.isEmpty) return '';
-  final segments = t.split('/');
+  final hashIdx = t.indexOf('#');
+  final fragment = hashIdx >= 0 ? t.substring(hashIdx) : '';
+  final main = hashIdx >= 0 ? t.substring(0, hashIdx) : t;
+  final qIdx = main.indexOf('?');
+  final pathPart = qIdx >= 0 ? main.substring(0, qIdx) : main;
+  final queryPart = qIdx >= 0 ? main.substring(qIdx + 1) : '';
+
+  final path = _expandFilterPath(pathPart, vars);
+  final query = _expandFilterQuery(queryPart, vars);
+  final buf = StringBuffer(path);
+  if (query.isNotEmpty) {
+    buf
+      ..write('?')
+      ..write(query);
+  }
+  buf.write(fragment);
+  return buf.toString();
+}
+
+final RegExp _filterPlaceholder = RegExp(r'\{(\w+)\}');
+
+/// 路径段展开：空占位符连同相邻的 `-_.` 分隔符一起去掉，段空了才丢整段。
+String _expandFilterPath(String path, Map<String, String> vars) {
   final out = <String>[];
-  final placeholder = RegExp(r'\{(\w+)\}');
-  for (final seg in segments) {
-    final matches = placeholder.allMatches(seg).toList();
-    if (matches.isEmpty) {
+  for (final seg in path.split('/')) {
+    if (!seg.contains('{')) {
       out.add(seg);
       continue;
     }
-    var filled = seg;
-    var skip = false;
-    for (final m in matches) {
-      final value = vars[m.group(1)!] ?? '';
-      if (value.isEmpty) {
-        skip = true;
-        break;
-      }
-      filled = filled.replaceAll(m.group(0)!, value);
-    }
-    if (!skip) out.add(filled);
+    // 先处理带相邻分隔符的形态（`list-{tag}` / `{tag}.html`）。
+    var filled = seg.replaceAllMapped(
+        RegExp(r'([-_ .]?)\{(\w+)\}([-_ .]?)'), (m) {
+      final value = vars[m.group(2)!] ?? '';
+      if (value.isEmpty) return '';
+      return '${m.group(1)}$value${m.group(3)}';
+    });
+    filled = filled.replaceAllMapped(_filterPlaceholder, (m) {
+      return vars[m.group(1)!] ?? '';
+    });
+    if (filled.isEmpty) continue;
+    out.add(filled);
   }
   return out.join('/');
 }
+
+/// query 展开：只去掉取值为空的那个参数对，固定参数与非空参数照常保留。
+String _expandFilterQuery(String query, Map<String, String> vars) {
+  if (query.isEmpty) return '';
+  final out = <String>[];
+  for (final pair in query.split('&')) {
+    if (pair.isEmpty) continue;
+    if (!pair.contains('{')) {
+      out.add(pair);
+      continue;
+    }
+    var keep = true;
+    final filled = pair.replaceAllMapped(_filterPlaceholder, (m) {
+      final value = vars[m.group(1)!] ?? '';
+      if (value.isEmpty) keep = false;
+      return value;
+    });
+    if (keep) out.add(filled);
+  }
+  return out.join('&');
+}
+
+/// 发现页 `infoMap` 的 Java `MutableMap` 兼容面（legado `InfoMap`）。
+///
+/// 脚本会调 `get/put/remove/containsKey/save`，也会用 `isEmpty/size/clear/
+/// putAll/keySet/values/containsValue`。纯对象只有下标访问，缺方法会
+/// TypeError 中断整个发现页脚本（分类全空）。方法以非枚举属性挂上，
+/// `JSON.stringify(infoMap)` 仍只输出数据键（审计 L29-06）。
+const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\n'
+    '    var __def = function (n, f) {\n'
+    '      try { Object.defineProperty(infoMap, n, {value: f,'
+    ' enumerable: false, configurable: true, writable: true}); } catch (e) {}\n'
+    '    };\n'
+    '    if (typeof infoMap.get !== "function") __def("get", function (k) {'
+    ' var v = infoMap[String(k)]; return v == null ? null : v; });\n'
+    '    if (typeof infoMap.put !== "function") __def("put", function (k, v) {'
+    ' var key = String(k); var prev = infoMap[key];'
+    ' infoMap[key] = v == null ? "" : String(v);'
+    ' return prev == null ? null : prev; });\n'
+    '    if (typeof infoMap.set !== "function") __def("set", function (k, v) {'
+    ' if (k && typeof k === "object") {'
+    ' var ks = Object.keys(infoMap);'
+    ' for (var i = 0; i < ks.length; i++) { delete infoMap[ks[i]]; }'
+    ' for (var kk in k) { infoMap[kk] = k[kk] == null ? "" : String(k[kk]); }'
+    ' return null; }'
+    ' return infoMap.put(k, v); });\n'
+    '    if (typeof infoMap.remove !== "function") __def("remove", function (k) {'
+    ' var key = String(k); var prev = infoMap[key]; delete infoMap[key];'
+    ' return prev == null ? null : prev; });\n'
+    '    if (typeof infoMap.containsKey !== "function")'
+    ' __def("containsKey", function (k) {'
+    ' return Object.prototype.hasOwnProperty.call(infoMap, String(k)); });\n'
+    '    if (typeof infoMap.containsValue !== "function")'
+    ' __def("containsValue", function (v) {'
+    ' var t = String(v == null ? "" : v);'
+    ' for (var k in infoMap) { if (String(infoMap[k]) === t) return true; }'
+    ' return false; });\n'
+    '    if (typeof infoMap.isEmpty !== "function") __def("isEmpty", function () {'
+    ' return Object.keys(infoMap).length === 0; });\n'
+    '    if (typeof infoMap.size !== "function") __def("size", function () {'
+    ' return Object.keys(infoMap).length; });\n'
+    '    if (typeof infoMap.clear !== "function") __def("clear", function () {'
+    ' var ks = Object.keys(infoMap);'
+    ' for (var i = 0; i < ks.length; i++) { delete infoMap[ks[i]]; } });\n'
+    '    if (typeof infoMap.putAll !== "function") __def("putAll", function (m) {'
+    ' if (m && typeof m === "object") {'
+    ' for (var k in m) { infoMap[k] = m[k] == null ? "" : String(m[k]); } } });\n'
+    '    if (typeof infoMap.keySet !== "function") __def("keySet", function () {'
+    ' return Object.keys(infoMap); });\n'
+    '    if (typeof infoMap.values !== "function") __def("values", function () {'
+    ' var out = []; for (var k in infoMap) { out.push(infoMap[k]); }'
+    ' return out; });\n'
+    '    if (typeof infoMap.save !== "function")'
+    ' __def("save", function () { return null; });\n'
+    '    if (typeof infoMap.saveNow !== "function")'
+    ' __def("saveNow", function () { return null; });\n'
+    '  }\n';
 
 /// 执行 exploreUrl 的 JS 片段，返回脚本原始结果（JSON 数组原样保留）。
 ///
@@ -117,11 +219,8 @@ String applyFilterTemplate(String template, Map<String, String> vars) {
   final ctx = ShuyuanSourceContext.current;
   final jsEngine = JsEngine.forSource(ctx?.sourceId);
   try {
-    // legado 的 infoMap 是 InfoMap（MutableMap）：脚本会调 get/put/remove/
-    // containsKey/save。纯对象只有下标访问，`infoMap.save()` 之类的调用会
-    // TypeError 中断整个发现页脚本（分类全空）。方法以非枚举属性挂上，
-    // JSON.stringify(infoMap) 仍只输出数据键；脚本结束再快照回传宿主，
-    // 让 save/put/下标写入像 legado 一样持久化。
+    // infoMap 的 Java MutableMap 方法由 [infoMapCompatJs] 统一挂载；脚本
+    // 结束后快照回传宿主，让 save/put/下标写入像 legado 一样持久化。
     final wrapped = '(function () {\n'
         // legado 的发现页 eval 不绑定 result（BaseSource.evalJS 独立作用域）；
         // NexHub 的规则绑定是全局 var，会把上一次 URL/规则求值的 result
@@ -129,30 +228,7 @@ String applyFilterTemplate(String template, Map<String, String> vars) {
         // 依赖 `hexDecode(result)` 抛错进入 catch 初始化的脚本才不会走偏。
         '  var result;\n'
         '  globalThis.__shuyuanInfoOut = "";\n'
-        '  if (typeof infoMap !== "undefined" && infoMap) {\n'
-        '    var __def = function (n, f) {\n'
-        '      try { Object.defineProperty(infoMap, n, {value: f,'
-        ' enumerable: false, configurable: true, writable: true}); } catch (e) {}\n'
-        '    };\n'
-        '    if (typeof infoMap.get !== "function") __def("get", function (k) {'
-        ' var v = infoMap[String(k)]; return v == null ? null : v; });\n'
-        '    if (typeof infoMap.put !== "function") __def("put", function (k, v) {'
-        ' var key = String(k); var prev = infoMap[key];'
-        ' infoMap[key] = v == null ? "" : String(v);'
-        ' return prev == null ? null : prev; });\n'
-        '    if (typeof infoMap.set !== "function") __def("set", function (k, v) {'
-        ' return infoMap.put(k, v); });\n'
-        '    if (typeof infoMap.remove !== "function") __def("remove", function (k) {'
-        ' var key = String(k); var prev = infoMap[key]; delete infoMap[key];'
-        ' return prev == null ? null : prev; });\n'
-        '    if (typeof infoMap.containsKey !== "function")'
-        ' __def("containsKey", function (k) {'
-        ' return Object.prototype.hasOwnProperty.call(infoMap, String(k)); });\n'
-        '    if (typeof infoMap.save !== "function")'
-        ' __def("save", function () { return null; });\n'
-        '    if (typeof infoMap.saveNow !== "function")'
-        ' __def("saveNow", function () { return null; });\n'
-        '  }\n'
+        '$infoMapCompatJs'
         '  var __v = eval(${jsonEncode(_applyRhinoSyntaxCompat(jsCode))});\n'
         '  if (__v === undefined || __v === null) {\n'
         '    __v = (typeof result !== "undefined") ? result : "";\n'

@@ -654,17 +654,19 @@ class WebBook {
     // 的安全阈值（超长书目录实测 70+ 页），命中时显式告警而不是静默截断。
     const maxTocPages = 2000;
     var tocPageLimitHit = false;
+    // 首页不计入分页预算；串行与并发分支共享同一计数与上限（审计 N29-10：
+    // 旧实现只在串行分支检查，多链接并发可以无限扩展且无法表达截断）。
+    var tocPagesFetched = 0;
     if (firstNextUrls.length == 1) {
       final visited = <String>{tocBaseUrl};
       var nextUrl = firstNextUrls.first;
-      var pageCount = 0;
       while (nextUrl.isNotEmpty && !visited.contains(nextUrl)) {
-        if (pageCount >= maxTocPages) {
+        if (tocPagesFetched >= maxTocPages) {
           tocPageLimitHit = true;
           break;
         }
         visited.add(nextUrl);
-        pageCount++;
+        tocPagesFetched++;
 
         // legado BookChapterList：串行分页的任一页请求失败直接抛出（
         // `getStrResponseAwait` 不捕获），目录整体失败而不是静默返回前缀页。
@@ -694,17 +696,20 @@ class WebBook {
         appendBatch(pageChapters);
         nextUrl = pageNextUrls.isNotEmpty ? pageNextUrls.first : '';
       }
-      if (tocPageLimitHit) {
-        lastTocTruncated = true;
-        AppLog.instance.w('[书源目录] 分页达到安全上限 $maxTocPages 页，已停止：'
-            '${source.bookSourceName} / ${source.bookSourceUrl}');
-      }
     } else if (firstNextUrls.length > 1) {
       final visited = <String>{tocBaseUrl};
       final urls = <String>[];
       for (final u in firstNextUrls) {
         if (visited.add(u)) urls.add(u);
       }
+      // 并发分支同样受总页数约束：超出剩余预算的链接直接丢弃并记录截断，
+      // 不让「首页给 N 条 nextTocUrl」绕过上限。
+      final remaining = maxTocPages - tocPagesFetched;
+      if (urls.length > remaining) {
+        urls.removeRange(remaining < 0 ? 0 : remaining, urls.length);
+        tocPageLimitHit = true;
+      }
+      tocPagesFetched += urls.length;
       final pageResults = await mapOrderedPool<List<XiaoshuoBookChapter>>(
         urls,
         await _downloadThreadCount(),
@@ -735,6 +740,12 @@ class WebBook {
       for (final pages in pageResults) {
         if (pages != null) appendBatch(pages);
       }
+    }
+
+    if (tocPageLimitHit) {
+      lastTocTruncated = true;
+      AppLog.instance.w('[书源目录] 分页达到安全上限 $maxTocPages 页，已停止：'
+          '${source.bookSourceName} / ${source.bookSourceUrl}');
     }
 
     if (allChapters.isNotEmpty) {
