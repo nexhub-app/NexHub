@@ -37,6 +37,13 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
   /// Host 头仍用原域名）；原生源不带此键，行为不变。
   static const String dnsIpExtraKey = 'syDnsIp';
 
+  /// 请求级整次调用时限（毫秒，legado `callTimeout` 语义）。不带时按
+  /// 连接 + 写入 + 读取三段上限之和兜底，**不用读取间隔代替总时限**。
+  static const String callTimeoutExtraKey = 'syCallTimeoutMs';
+
+  /// 写入阶段默认上限（与 legado okhttp `writeTimeout` 一致）。
+  static const Duration _defaultWriteTimeout = Duration(seconds: 15);
+
   final HttpClientAdapter _fallback;
 
   /// 状态码属于「需要跟随的重定向」。
@@ -85,9 +92,16 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     });
 
     final connectTimeout = options.connectTimeout ?? const Duration(seconds: 15);
+    final writeTimeout = options.sendTimeout ?? _defaultWriteTimeout;
     final receiveTimeout = options.receiveTimeout ?? const Duration(seconds: 30);
     final maxRedirects = options.followRedirects ? options.maxRedirects : 0;
-    final dnsIp = options.extra?[dnsIpExtraKey] as String?;
+    final dnsIp = options.extra[dnsIpExtraKey] as String?;
+    // 整次调用 deadline：显式 callTimeout 优先，否则取三段上限之和（读到
+    // 不完整响应后继续等下一块也受它约束，避免慢速滴流永久挂住）。
+    final callTimeoutMs = options.extra[callTimeoutExtraKey];
+    final totalTimeout = callTimeoutMs is int && callTimeoutMs > 0
+        ? Duration(milliseconds: callTimeoutMs)
+        : connectTimeout + writeTimeout + receiveTimeout;
 
     try {
       var currentUri = uri;
@@ -103,8 +117,11 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
           headers,
           curBody,
           connectTimeout,
+          writeTimeout,
           receiveTimeout,
+          totalTimeout,
           dnsIp,
+          cancelFuture,
         );
 
         final isRedirect = _redirectCodes.contains(resp.status);
@@ -135,8 +152,12 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
           statusMessage: resp.reason,
         )..redirects = redirectRecords;
       }
+    } on TimeoutException {
+      // 写入/总时限超时：请求可能已到达服务端，回落重发会重复 POST/签名，
+      // 直接按超时上报（legado 同样是 timeout 异常，不重放）。
+      rethrow;
     } on Object {
-      // 任何异常（TLS/解析/超时等）回落到内置适配器，保证不比现状更差。
+      // 其他异常（TLS/解析等）回落到内置适配器，保证不比现状更差。
       return _fallback.fetch(options, requestStream, cancelFuture);
     }
   }
@@ -191,16 +212,37 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     Map<String, String> headers,
     List<int>? body,
     Duration connectTimeout,
+    Duration writeTimeout,
     Duration receiveTimeout,
+    Duration totalTimeout,
     String? dnsIp,
+    Future<void>? cancelFuture,
   ) async {
     final host = uri.host;
     final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
     final Socket socket = await _connect(uri, host, port, connectTimeout, dnsIp);
 
+    var timedOut = false;
+    Timer? watchdog;
+    if (totalTimeout > Duration.zero) {
+      // 总时限用一个看门狗计时器兜底：读循环按「数据间隔」超时，服务端慢速
+      // 滴流时每个间隔都不超时，请求仍可能永挂。
+      watchdog = Timer(totalTimeout, () {
+        timedOut = true;
+        socket.destroy();
+      });
+    }
+    // 取消句柄：调用方取消时立刻断开 socket（旧实现只能等自然结束）。
+    if (cancelFuture != null) {
+      unawaited(cancelFuture.then((_) {
+        socket.destroy();
+      }, onError: (Object _) {}));
+    }
+
     try {
       socket.add(_buildRequest(uri, method, headers, body));
-      await socket.flush();
+      // 写入阶段独立超时：阻塞的 flush 不受读取超时约束。
+      await socket.flush().timeout(writeTimeout);
 
       final all = <int>[];
       // 逐块读取直到服务端关闭连接（我们发送 Connection: close）。
@@ -209,8 +251,23 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
           .timeout(receiveTimeout, onTimeout: (sink) => sink.close())
           .forEach(all.addAll);
 
+      if (timedOut) {
+        throw TimeoutException(
+          '书源请求超过总时限 ${totalTimeout.inMilliseconds}ms',
+          totalTimeout,
+        );
+      }
       return _parseResponse(Uint8List.fromList(all));
+    } on Object {
+      if (timedOut) {
+        throw TimeoutException(
+          '书源请求超过总时限 ${totalTimeout.inMilliseconds}ms',
+          totalTimeout,
+        );
+      }
+      rethrow;
     } finally {
+      watchdog?.cancel();
       socket.destroy();
     }
   }

@@ -103,8 +103,25 @@ const String sourceContextJsPrelude = r'''
   // 通道注意：ops 必须走 __javaVars（var 绑定种子通道，宿主排空已验证
   // 可靠）；__shuyuanOps 直挂 globalThis 的方案在排空求值里读不到
   // （排空视野无裸 global 别名、且 global.X 赋值属性不可见——实测）。 ──
+  // 求值截止（审计 R29-12）：由 JsEngine 每轮写入 Unix 毫秒（0 = 不限）。
+  // 原生桥有 JS_SetInterruptHandler（指令边界中止）；flutter_js 没有该句柄，
+  // 只能靠这里的宿主调用点检查兜底。
+  globalThis.__syEvalDeadline = 0;
+  globalThis.__syCheckDeadline = function () {
+    var d = globalThis.__syEvalDeadline;
+    if (!d) return;
+    if (Date.now() > d) {
+      var err = new Error('ScriptInterrupted: 书源脚本超过求值时限');
+      err.name = 'ScriptInterruptedError';
+      throw err;
+    }
+  };
   var __syopN = 0;
   function syOp(op, a, b, c) {
+    // 求值截止检查（审计 R29-12）：flutter_js 没有 JS_SetInterruptHandler，
+    // 宿主调用点是唯一的协作中断点——脚本里每次网络/文件/加密/交互调用都会
+    // 走到这里，超时立即抛 ScriptInterrupted，而不是继续堆副作用。
+    if (globalThis.__syCheckDeadline) globalThis.__syCheckDeadline();
     var v = global.__javaVars;
     if (!v || typeof v !== 'object') {
       v = {};
@@ -1031,8 +1048,14 @@ const String sourceContextJsPrelude = r'''
   // 的超集（body()/code()/headers()/header()/cookies()/url()/raw()…）。
   function syResp(key, bodyText) {
     var meta = syMetaOf(key);
+    var isFailure = !!(meta && meta.e);
     var code = meta && meta.code != null ? Number(meta.code)
       : (bodyText ? 200 : 0);
+    // legado `JsExtensions.connect` 的 catch 分支返回 `StrResponse(url, e)`：
+    // headers 为空 → `code()` 恒 200、`message()` 恒 "OK"，正文是异常栈文本。
+    // 旧实现保留宿主诊断码 0，脚本按 code()==200 判断连接状态时与基准分叉
+    //（审计 U29-13）。
+    if (isFailure) code = 200;
     var finalUrl = meta && meta.url ? String(meta.url) : '';
     var headers = (meta && meta.headers) || {};
     // legado StrResponse：`callTime` 既是公开字段也是同名方法。用一个可调用值
@@ -1053,10 +1076,19 @@ const String sourceContextJsPrelude = r'''
         }
         return syB64ToBytes(b64);
       },
+      // 原始多值响应头（`headers().values(n)` 用；syHeadersMap 会折叠成首值）。
+      __rawHeaders: headers,
+      __key: key,
       code: function () { return code; },
       statusCode: function () { return code; },
       callTime: callTimeValue,
-      message: function () { return code >= 200 && code < 300 ? 'OK' : String(code); },
+      message: function () {
+        // okhttp `Response.message()`：优先真实 reason phrase（宿主 settle
+        // 回传），缺失时按 2xx/状态码兜底；连接失败的合成响应恒 "OK"。
+        var msg = meta && meta.msg ? String(meta.msg) : '';
+        if (msg) return msg;
+        return code >= 200 && code < 300 ? 'OK' : String(code);
+      },
       statusMessage: function () { return code >= 200 && code < 300 ? 'OK' : ''; },
       headers: function () { return syHeadersMap(headers); },
       header: function (name) { return syHeaderGet(headers, name); },
@@ -1078,15 +1110,97 @@ const String sourceContextJsPrelude = r'''
       contentType: function () { return syHeaderGet(headers, 'content-type'); },
       raw: function () {
         return {
-          request: function () {
-            return { url: function () { return finalUrl; } };
-          },
+          // okhttp `Response.request()`：真实方法、请求头与请求体（旧实现只有
+          // URL 且 method 恒空，脚本按 `request().method()` 分支会走错路）。
+          request: function () { return syRequestView(key); },
           code: function () { return code; },
+          message: function () { return resp.message(); },
           headers: function () { return syHeadersMap(headers); },
         };
       },
     };
     return resp;
+  }
+  // okhttp `Request` 只读视图：从请求键（`url,{opts}` / `url||POST||body`）
+  // 还原方法、请求头与请求体，供 `Response.request()` 与 `raw().request()` 用。
+  function syRequestView(key) {
+    var raw = String(key == null ? '' : key);
+    var dup = raw.indexOf('||DUP||');
+    if (dup >= 0) raw = raw.substring(0, dup);
+    var body = null;
+    var post = raw.indexOf('||POST||');
+    if (post >= 0) {
+      body = raw.substring(post + 8);
+      raw = raw.substring(0, post);
+    }
+    var headers = {};
+    var optIdx = raw.indexOf(',{');
+    if (optIdx >= 0) {
+      var opts = null;
+      try { opts = JSON.parse(raw.substring(optIdx + 1)); } catch (e) { opts = null; }
+      if (opts && typeof opts === 'object') {
+        var h = opts.headers;
+        if (typeof h === 'string') h = syParseHeaders(h);
+        if (h && typeof h === 'object') {
+          for (var k in h) headers[k] = String(h[k]);
+        }
+        if (opts.body != null) body = String(opts.body);
+        else if (opts._syBodyB64 != null) body = '[base64]';
+      }
+      raw = raw.substring(0, optIdx);
+    }
+    var method = syMethodOf(key);
+    return {
+      url: function () { return raw; },
+      method: function () { return method; },
+      headers: function () { return syHeadersMap(headers); },
+      header: function (name) { return syHeaderGet(headers, name); },
+      body: function () {
+        if (body == null) return null;
+        return {
+          string: function () { return body; },
+          contentLength: function () { return body.length; },
+          contentType: function () {
+            return syMediaType(syHeaderGet(headers, 'content-type'));
+          },
+          toString: function () { return body; },
+        };
+      },
+      toString: function () {
+        return method + ' ' + raw;
+      },
+    };
+  }
+  // okhttp `MediaType` 的最小可用面：type()/subtype()/charset() + toString()。
+  function syMediaType(text) {
+    if (text == null || text === '') return null;
+    var raw = String(text);
+    var semi = raw.indexOf(';');
+    var type = (semi >= 0 ? raw.substring(0, semi) : raw).trim();
+    var slash = type.indexOf('/');
+    var cs = /charset\s*=\s*"?([^";]+)"?/i.exec(raw);
+    return {
+      type: function () { return slash > 0 ? type.substring(0, slash).trim() : type; },
+      subtype: function () { return slash > 0 ? type.substring(slash + 1).trim() : ''; },
+      charset: function () { return cs ? cs[1] : null; },
+      toString: function () { return raw; },
+    };
+  }
+  // 多值响应头取值（`headers().values(n)`）；单值头返回单元素数组。
+  function syHeaderValues(headers, name) {
+    if (!headers) return [];
+    var lower = String(name == null ? '' : name).toLowerCase();
+    for (var k in headers) {
+      if (String(k).toLowerCase() !== lower) continue;
+      var v = headers[k];
+      if (v && typeof v === 'object' && v.length != null) {
+        var out = [];
+        for (var i = 0; i < v.length; i++) out.push(String(v[i]));
+        return out;
+      }
+      return [String(v)];
+    }
+    return [];
   }
   // 交互式重放的响应对象：与 syResp 同形，供 startBrowserAwait 返回。
   function syAwaitResp(body, code, finalUrl, headers) {
@@ -2426,17 +2540,141 @@ const String javaExtensionsJsPrelude = r'''
 
   // legado 语义：SimpleTimeZone(sh, "UTC") + Date(time)——`sh` 是**毫秒**
   // 原始偏移（SimpleTimeZone 构造参数单位），按 UTC 分量输出 format。
+  //
+  // 审计 R29-27：旧实现只替换 yyyy/MM/dd/HH/mm/ss 六个 token，`SSS`/`E`/`a`/
+  // `z` 等原样残留在结果里（规则以为拿到了毫秒或星期，实际是字面 "SSS"）。
+  // 这里按 JDK SimpleDateFormat 的字段宽度规则实现常用 token，单引号段按
+  // 字面量处理（`''` 表示一个单引号）；实现不了的字段显式抛
+  // IllegalArgumentException，不再把模式原样吐给调用方。
+  var SDF_DAY_NAMES = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  var SDF_MONTH_NAMES = ['一月', '二月', '三月', '四月', '五月', '六月',
+    '七月', '八月', '九月', '十月', '十一月', '十二月'];
+
+  function sdfNumber(v, width) {
+    var s = String(Math.abs(v));
+    while (s.length < width) s = '0' + s;
+    return s;
+  }
+
+  // SimpleTimeZone 原始偏移（毫秒）→ `+0800` / `+08:00`。
+  function sdfOffsetText(offset, colonSep) {
+    var total = Math.round(offset / 60000);
+    var sign = total < 0 ? '-' : '+';
+    var abs = Math.abs(total);
+    return sign + sdfNumber(Math.floor(abs / 60), 2) +
+        (colonSep ? ':' : '') + sdfNumber(abs % 60, 2);
+  }
+
+  function sdfField(ch, n, d, offset, pattern) {
+    switch (ch) {
+      case 'G':
+        return '公元';
+      case 'y':
+        return n === 2
+            ? sdfNumber(d.getUTCFullYear() % 100, 2)
+            : sdfNumber(d.getUTCFullYear(), n);
+      case 'M':
+      case 'L':
+        if (n >= 4) return SDF_MONTH_NAMES[d.getUTCMonth()];
+        if (n === 3) return (d.getUTCMonth() + 1) + '月';
+        return sdfNumber(d.getUTCMonth() + 1, n);
+      case 'd':
+        return sdfNumber(d.getUTCDate(), n);
+      case 'D': {
+        var start = Date.UTC(d.getUTCFullYear(), 0, 1);
+        var today = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+        return sdfNumber(Math.floor((today - start) / 86400000) + 1, n);
+      }
+      case 'E':
+        return n >= 4
+            ? SDF_DAY_NAMES[d.getUTCDay()]
+            : '周' + '日一二三四五六'.charAt(d.getUTCDay());
+      case 'u': {
+        var wd = d.getUTCDay();
+        return sdfNumber(wd === 0 ? 7 : wd, n);
+      }
+      case 'a':
+        return d.getUTCHours() < 12 ? '上午' : '下午';
+      case 'H':
+        return sdfNumber(d.getUTCHours(), n);
+      case 'k':
+        return sdfNumber(d.getUTCHours() === 0 ? 24 : d.getUTCHours(), n);
+      case 'K':
+        return sdfNumber(d.getUTCHours() % 12, n);
+      case 'h': {
+        var h12 = d.getUTCHours() % 12;
+        return sdfNumber(h12 === 0 ? 12 : h12, n);
+      }
+      case 'm':
+        return sdfNumber(d.getUTCMinutes(), n);
+      case 's':
+        return sdfNumber(d.getUTCSeconds(), n);
+      case 'S': {
+        var text = sdfNumber(d.getUTCMilliseconds(), 3);
+        if (n <= 3) return text.substring(0, n);
+        while (text.length < n) text += '0';
+        return text;
+      }
+      case 'z':
+        return n >= 4 ? '协调世界时' : 'UTC';
+      case 'Z':
+        return sdfOffsetText(offset, false);
+      case 'X':
+        if (offset === 0) return 'Z';
+        if (n === 1) return sdfOffsetText(offset, false).substring(0, 3);
+        return sdfOffsetText(offset, n >= 3);
+    }
+    throw new Error('java.lang.IllegalArgumentException: Illegal pattern character '
+        + ch + ' in "' + pattern + '"');
+  }
+
   function timeFormatUTC(t, format, sh) {
-    var d = new Date(Number(t) + (Number(sh) || 0));
+    var ms = Number(t);
+    if (isNaN(ms)) return '';
+    var offset = Number(sh) || 0;
+    var d = new Date(ms + offset);
     if (isNaN(d.getTime())) return '';
-    var f = String(format || 'yyyy-MM-dd HH:mm:ss');
-    return f
-        .replace(/yyyy/g, d.getUTCFullYear())
-        .replace(/MM/g, pad2(d.getUTCMonth() + 1))
-        .replace(/dd/g, pad2(d.getUTCDate()))
-        .replace(/HH/g, pad2(d.getUTCHours()))
-        .replace(/mm/g, pad2(d.getUTCMinutes()))
-        .replace(/ss/g, pad2(d.getUTCSeconds()));
+    var f = String(format === undefined || format === null
+        ? 'yyyy-MM-dd HH:mm:ss' : format);
+    var out = '';
+    var i = 0;
+    while (i < f.length) {
+      var c = f.charAt(i);
+      if (c === "'") {
+        var j = i + 1, lit = '', closed = false;
+        while (j < f.length) {
+          if (f.charAt(j) === "'") {
+            if (j + 1 < f.length && f.charAt(j + 1) === "'") {
+              lit += "'";
+              j += 2;
+              continue;
+            }
+            closed = true;
+            j++;
+            break;
+          }
+          lit += f.charAt(j);
+          j++;
+        }
+        if (!closed) {
+          throw new Error('java.lang.IllegalArgumentException: Unterminated quote in "'
+              + f + '"');
+        }
+        out += lit;
+        i = j;
+        continue;
+      }
+      if (!/[A-Za-z]/.test(c)) {
+        out += c;
+        i++;
+        continue;
+      }
+      var k = i;
+      while (k < f.length && f.charAt(k) === c) k++;
+      out += sdfField(c, k - i, d, offset, f);
+      i = k;
+    }
+    return out;
   }
 
   // ── URL 编码（Java URLEncoder 口径：空格→'+'，.-*_ 保留） ──
@@ -6800,6 +7038,7 @@ const String javaExtensionsJsPrelude = r'''
   };
   OkHttpResponse.prototype.headers = function () {
     var m = this.__r.headers();
+    var raw = this.__r.__rawHeaders || {};
     var names = [];
     for (var k in m) names.push(k);
     return {
@@ -6807,16 +7046,15 @@ const String javaExtensionsJsPrelude = r'''
       get: function (n) {
         return m.get ? m.get(n) : (m[n] == null ? null : m[n]);
       },
-      values: function (n) {
-        var v = m.get ? m.get(n) : m[n];
-        return v == null ? [] : [v];
-      },
+      // 同名字段（set-cookie 等）必须全量返回，旧实现只给首值。
+      values: function (n) { return syHeaderValues(raw, n); },
       toString: function () { return String(m); },
     };
   };
+  // `Response.request()`：okhttp 语义是**原始请求**（不是重定向后的最终
+  // 地址），方法/请求头/请求体都来自请求键。
   OkHttpResponse.prototype.request = function () {
-    var u = this.__r.url ? this.__r.url() : this.__key;
-    return { url: function () { return u; }, method: function () { return ''; } };
+    return syRequestView(this.__key);
   };
   OkHttpResponse.prototype.body = function () {
     var r = this.__r;
@@ -6825,8 +7063,17 @@ const String javaExtensionsJsPrelude = r'''
       bytes: function () {
         return r.bodyAsBytes ? r.bodyAsBytes() : jsBytes(r.body());
       },
-      contentLength: function () { return juBytes(r.body()).length; },
-      contentType: function () { return null; },
+      contentLength: function () {
+        var text = String(r.header('content-length'));
+        if (text !== '') {
+          var len = Number(text);
+          if (!isNaN(len) && len >= 0) return len;
+        }
+        return juBytes(r.body()).length;
+      },
+      contentType: function () {
+        return syMediaType(r.header('content-type'));
+      },
       close: function () { return null; },
       toString: function () { return String(r.body()); },
     };

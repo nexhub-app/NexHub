@@ -88,7 +88,31 @@ void main() {
     test('中途标志 / 反向引用保持原样（求值期报错走既有 catch）', () {
       expect(RegexCompat.translate('abc(?i)def').pattern, 'abc(?i)def');
       expect(RegexCompat.translate(r'(a)\1').pattern, r'(a)\1');
-      expect(RegexCompat.translate(r'\p{Unknown}').pattern, r'\p{Unknown}');
+    });
+
+    test(r'未收录的 \p 属性显式失败（不落成字面 p）', () {
+      expect(
+        () => RegexCompat.translate(r'\p{Unknown}'),
+        throwsA(isA<RegexCompatUnsupportedException>()),
+      );
+      expect(
+        () => RegexCompat.translate(r'\P{Han}'),
+        throwsA(isA<RegexCompatUnsupportedException>()),
+      );
+    });
+
+    test(r'Han 覆盖扩展区与补充平面，量词作用在整类上', () {
+      final r = RegexCompat.translate(r'\p{IsHan}+');
+      final re = RegExp(r.pattern);
+      expect(re.firstMatch('中文')?.group(0), '中文');
+      expect(re.hasMatch('\u3400'), isTrue); // 扩展 A
+      expect(re.hasMatch('\u{20000}'), isTrue); // 扩展 B
+      expect(re.hasMatch('a'), isFalse);
+      // `\p{In…}` 只查块：InHiragana 是整块（含未分配码点）。
+      expect(
+        RegexCompat.translate(r'\p{InHiragana}').pattern,
+        r'[\u3040-\u309f]',
+      );
     });
   });
 }

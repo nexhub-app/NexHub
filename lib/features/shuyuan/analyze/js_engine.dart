@@ -574,8 +574,61 @@ class JsEngine {
     }
   }
 
+  /// 单次脚本求值的硬上限（无阶段截止时的兜底）。
+  ///
+  /// 审计 R29-12：legado Rhino 在 `coroutineContext[Job]` 存在时每 1e4 条指令
+  /// `ensureActive`，NexHub 旧实现没有任何中断点——一条 `while(true)` 规则
+  /// 会把主 isolate 永久挂死。这里给每次求值一个上限（取阶段截止与
+  /// [evalBudget] 的较早者），由原生中断句柄或宿主调用点检查执行。
+  static Duration evalBudget = const Duration(seconds: 30);
+
   /// 注入上下文/绑定后执行脚本并排空 java 桥（[eval]/[evalStructured] 共用）。
+  ///
+  /// 外层负责登记/撤销求值截止：无论求值成功、抛错还是被中断，都要把原生
+  /// 中断句柄与 JS 侧截止清掉，否则后续求值会被残留截止直接打断。
   NexJsEvalResult _evaluatePrepared(
+      String jsStr, Map<String, dynamic>? bindings) {
+    final deadline = _resolveEvalDeadline();
+    runtime.setEvaluationDeadline(deadline);
+    _pushEvalDeadline(deadline);
+    try {
+      final result = _evaluatePreparedInner(jsStr, bindings);
+      if (result.isError && _isInterrupted(result.stringResult)) {
+        AppLog.instance.w('[书源JS] 求值被截止时间中止（上限 '
+            '${evalBudget.inMilliseconds}ms，阶段截止 '
+            '${ShuyuanSourceContext.current?.phaseDeadline?.toIso8601String() ?? '无'}）'
+            ' 片段=${_brief(jsStr)}');
+      }
+      return result;
+    } finally {
+      runtime.setEvaluationDeadline(null);
+      _pushEvalDeadline(null);
+    }
+  }
+
+  /// 本次求值的截止时间：阶段截止（resolver 登记）与 [evalBudget] 取较早者。
+  DateTime? _resolveEvalDeadline() {
+    final budget = DateTime.now().add(evalBudget);
+    final phase = ShuyuanSourceContext.current?.phaseDeadline;
+    if (phase != null && phase.isBefore(budget)) return phase;
+    return budget;
+  }
+
+  void _pushEvalDeadline(DateTime? deadline) {
+    final ms = deadline?.millisecondsSinceEpoch ?? 0;
+    try {
+      runtime.evaluate('globalThis.__syEvalDeadline = $ms;');
+    } catch (_) {
+      // 注入失败保持不限：脚本照常执行（旧行为），只是没有协作中断点。
+    }
+  }
+
+  static bool _isInterrupted(String message) {
+    final text = message.toLowerCase();
+    return text.contains('interrupted') || text.contains('scriptinterrupted');
+  }
+
+  NexJsEvalResult _evaluatePreparedInner(
       String jsStr, Map<String, dynamic>? bindings) {
     // 注入对象上下文种子（cookie/source/book/cache）：活动作用域存在时
     // 每轮 eval 注入快照，写回经排空协议（__shuyuanCtx.c）落回宿主。

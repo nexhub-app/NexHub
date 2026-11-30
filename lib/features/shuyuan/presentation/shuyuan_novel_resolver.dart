@@ -314,6 +314,7 @@ class ShuyuanNovelResolver
         // 事件回调（callback）允许 startBrowser 真开浏览器；其余阶段不弹。
         final isCallback = apiName == 'callback';
         var deadline = DateTime.now().add(_replayBudget);
+        ctx.phaseDeadline = deadline;
         // 面包屑日志（信息级常驻）：定位「一直加载」时，最后一条日志即卡点
         // ——停在派发前说明 JS/正则同步执行卡死；停在 settle 说明网络等待。
         AppLog.instance.i('[书源重放] 开始 api=$apiName '
@@ -818,6 +819,7 @@ class ShuyuanNovelResolver
       ctx.clearStageCaches();
       JsEngine.resetReplayCachesFor(source.id);
       var deadline = DateTime.now().add(_exploreCategoryBudget);
+      ctx.phaseDeadline = deadline;
       ctx.deferredToasts.clear();
       ctx.deferFeedback = true;
       try {
@@ -941,6 +943,7 @@ class ShuyuanNovelResolver
         }
         JsEngine.resetReplayCachesFor(source.id);
         var deadline = DateTime.now().add(_exploreCategoryBudget);
+      ctx.phaseDeadline = deadline;
         ({ExploreKindsResult result, List<ExploreKind> kinds})? built;
         try {
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
@@ -1197,6 +1200,7 @@ class ShuyuanNovelResolver
         ctx.clearStageCaches();
         engine.resetReplayCaches();
         var deadline = DateTime.now().add(_exploreCategoryBudget);
+      ctx.phaseDeadline = deadline;
         try {
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
             ctx.ajaxPending.clear();

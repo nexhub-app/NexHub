@@ -33,6 +33,14 @@ abstract interface class NexJsRuntime {
   /// 同步执行 [code]。
   NexJsEvalResult evaluate(String code);
 
+  /// 登记求值截止时间（null = 不限）。
+  ///
+  /// 有原生中断句柄的实现（鸿蒙 QuickJS 桥）会在脚本执行到指令边界时中止，
+  /// 等价 legado Rhino 的 `ensureActive`；flutter_js 没有暴露
+  /// `JS_SetInterruptHandler`，只能由 JS 侧宿主调用检查点兜底，此调用为
+  /// 空实现（审计 R29-12）。
+  void setEvaluationDeadline(DateTime? deadline);
+
   /// 异步语义执行。桌面/安卓为 flutter_js 的 evaluateAsync（内部 await Promise）；
   /// 鸿蒙为同步执行 + 原生微任务泵（结果为字符串形态，Promise 场景由调用方轮询）。
   Future<NexJsEvalResult> evaluateAsync(String code);

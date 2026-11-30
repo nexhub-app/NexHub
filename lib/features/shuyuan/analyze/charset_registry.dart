@@ -106,9 +106,9 @@ class ShuyuanCharset {
       case 'us-ascii':
         return ascii.encode(value);
       case 'gbk':
-        return gbk.encode(value);
+        return _gbkBytes(value);
       case 'gb18030':
-        return _gb18030Bytes(value);
+        return Gb18030Codec.encode(value);
       case 'big5':
         return const Big5Codec().encode(value);
       case 'iso-8859-1':
@@ -161,17 +161,44 @@ class ShuyuanCharset {
     throw ShuyuanUnsupportedCharsetException(label ?? cs);
   }
 
-  /// GB18030：GBK 子集直接用 fast_gbk；超出 GBK 的字符（四字节区）显式
-  /// 报错——没有映射表时硬编码四字节序列会发出错误字节，比报错更难排查。
-  static List<int> _gb18030Bytes(String value) {
-    try {
-      return gbk.encode(value);
-    } on Object {
-      throw ShuyuanUnsupportedCharsetException(
-        'gb18030',
-        '字符超出 GBK 子集，四字节区未实现',
-      );
+  /// GBK 编码（逐字校验 round-trip）。
+  ///
+  /// fast_gbk 对超出 GBK 的字符**不抛错**而是静默写一个近似的双字节
+  /// （实测 U+9FA6/U+3400 都得到 `0xA7F6`）——Java `String.getBytes("GBK")`
+  /// 对不可映射字符写 `'?'`。这里按 Java 口径逐字校验，避免把错字发到
+  /// 服务端（签名、搜索词、表单字段都走这条路径）。
+  static List<int> _gbkBytes(String value) {
+    final out = <int>[];
+    for (final rune in value.runes) {
+      final bytes = _gbkRune(rune);
+      if (bytes != null) {
+        out.addAll(bytes);
+      } else {
+        out.add(0x3F);
+      }
     }
+    return out;
+  }
+
+  /// 单个码点的 GBK 字节；不可映射返回 null（`0x3F` 由调用方补）。
+  static List<int>? _gbkRune(int rune) {
+    if (rune < 0x80) return <int>[rune];
+    if (rune > 0xFFFF) return null;
+    final ch = String.fromCharCode(rune);
+    List<int> bytes;
+    try {
+      bytes = gbk.encode(ch);
+    } on Object {
+      return null;
+    }
+    // fast_gbk 的静默替换：解回来不是同一个字就是没映射。
+    if (bytes.isEmpty || bytes.length > 2) return null;
+    try {
+      if (gbk.decode(bytes) != ch) return null;
+    } on Object {
+      return null;
+    }
+    return bytes;
   }
 
   /// 按标签解码字节；未知标签抛 [ShuyuanUnsupportedCharsetException]
@@ -179,7 +206,8 @@ class ShuyuanCharset {
   /// 乱码——与请求编码（U13）共用同一注册表后，声明即生效）。
   ///
   /// 解码对非法字节序列容错（Java `new String(bytes, cs)` 以 U+FFFD 替换
-  /// 非法输入而非抛错）；GB18030 仍按 GBK 子集近似（与 encode 同一口径）。
+  /// 非法输入而非抛错）；GB18030 走 [Gb18030Codec]（四字节区已实现，
+  /// 不再是 GBK 子集近似）。
   static String decode(List<int> bytes, String? label) {
     final cs = normalize(label);
     if (cs == null || cs == 'utf-8') {
@@ -190,8 +218,9 @@ class ShuyuanCharset {
         // ASCII 解码：>0x7F 按 U+FFFD 替换（Java US_ASCII 解码器口径）。
         return ascii.decode(bytes, allowInvalid: true);
       case 'gbk':
-      case 'gb18030':
         return gbk.decode(bytes);
+      case 'gb18030':
+        return Gb18030Codec.decode(bytes);
       case 'big5':
         return const Big5Codec(allowInvalid: true).decode(bytes);
       case 'iso-8859-1':
@@ -282,5 +311,241 @@ class ShuyuanCharset {
       }
     }
     return out;
+  }
+}
+
+/// GB18030 编解码（含四字节区）。
+///
+/// 为什么需要（审计 G29-01）：`fast_gbk` 只覆盖 GBK 子集，GB18030 的四字节区
+/// 承载 CJK 扩展 A/B…、生僻字与全部补充平面字符。旧实现对超集字符直接抛
+/// 「四字节区未实现」，签名、文件名、正文遇到生僻字即失败；对 GBK 不可映射
+/// 字符还会静默写近似字节。
+///
+/// 映射口径（GB18030-2005）：
+/// - 两字节区与 GBK 完全一致，直接复用 `fast_gbk`；
+/// - 四字节 BMP 区是指针 0..39419 到码点的分段线性映射（206 段，见
+///   [_bmpRuns]），段内码点与指针同步递增；
+/// - 四字节补充平面从指针 189000 线性映射到 U+10000..U+10FFFF；
+/// - 解码对非法序列按 Java `new String(bytes, "GB18030")` 的 U+FFFD 替换。
+class Gb18030Codec {
+  Gb18030Codec._();
+
+  /// 四字节 BMP 区的指针上界（0..39419 有效）。
+  static const int _bmpPtrLimit = 39420;
+
+  /// 补充平面起始指针（对应 U+10000）。
+  static const int _supplementaryPtrBase = 189000;
+
+  static const int _supplementaryCpBase = 0x10000;
+  static const int _maxCodePoint = 0x10FFFF;
+
+  /// 四字节 BMP 映射：`[指针起, 指针止, 码点起]` 三元组，段内线性。
+  static const List<int> _bmpRuns = <int>[
+    0, 35, 128, 36, 37, 165, 38, 44, 169, 45, 49, 178, 50, 80, 184, 81, 88, 216,
+    89, 94, 226, 95, 95, 235, 96, 99, 238, 100, 102, 244, 103, 103, 248, 104, 104, 251,
+    105, 108, 253, 109, 125, 258, 126, 132, 276, 133, 147, 284, 148, 171, 300, 172, 174, 325,
+    175, 178, 329, 179, 207, 334, 208, 305, 364, 306, 306, 463, 307, 307, 465, 308, 308, 467,
+    309, 309, 469, 310, 310, 471, 311, 311, 473, 312, 312, 475, 313, 340, 477, 341, 427, 506,
+    428, 442, 594, 443, 543, 610, 544, 544, 712, 545, 557, 716, 558, 740, 730, 741, 741, 930,
+    742, 748, 938, 749, 749, 962, 750, 804, 970, 805, 818, 1026, 819, 819, 1104, 820, 7921, 1106,
+    7922, 7923, 8209, 7924, 7924, 8215, 7925, 7926, 8218, 7927, 7933, 8222, 7934, 7942, 8231, 7943, 7943, 8241,
+    7944, 7944, 8244, 7945, 7949, 8246, 7950, 8061, 8252, 8062, 8147, 8365, 8148, 8148, 8452, 8149, 8151, 8454,
+    8152, 8163, 8458, 8164, 8173, 8471, 8174, 8235, 8482, 8236, 8239, 8556, 8240, 8261, 8570, 8262, 8263, 8596,
+    8264, 8373, 8602, 8374, 8379, 8713, 8380, 8380, 8720, 8381, 8383, 8722, 8384, 8387, 8726, 8388, 8389, 8731,
+    8390, 8391, 8737, 8392, 8392, 8740, 8393, 8393, 8742, 8394, 8395, 8748, 8396, 8400, 8751, 8401, 8405, 8760,
+    8406, 8415, 8766, 8416, 8418, 8777, 8419, 8423, 8781, 8424, 8436, 8787, 8437, 8438, 8802, 8439, 8444, 8808,
+    8445, 8481, 8816, 8482, 8484, 8854, 8485, 8495, 8858, 8496, 8520, 8870, 8521, 8602, 8896, 8603, 8935, 8979,
+    8936, 8945, 9322, 8946, 9045, 9372, 9046, 9049, 9548, 9050, 9062, 9588, 9063, 9065, 9616, 9066, 9075, 9622,
+    9076, 9091, 9634, 9092, 9099, 9652, 9100, 9107, 9662, 9108, 9110, 9672, 9111, 9112, 9676, 9113, 9130, 9680,
+    9131, 9161, 9702, 9162, 9163, 9735, 9164, 9217, 9738, 9218, 9218, 9793, 9219, 11328, 9795, 11329, 11330, 11906,
+    11331, 11333, 11909, 11334, 11335, 11913, 11336, 11345, 11917, 11346, 11360, 11928, 11361, 11362, 11944, 11363, 11365, 11947,
+    11366, 11369, 11951, 11370, 11371, 11956, 11372, 11374, 11960, 11375, 11388, 11964, 11389, 11681, 11979, 11682, 11685, 12284,
+    11686, 11686, 12292, 11687, 11691, 12312, 11692, 11693, 12319, 11694, 11713, 12330, 11714, 11715, 12351, 11716, 11722, 12436,
+    11723, 11724, 12447, 11725, 11729, 12535, 11730, 11735, 12543, 11736, 11981, 12586, 11982, 11988, 12842, 11989, 12101, 12850,
+    12102, 12335, 12964, 12336, 12347, 13200, 12348, 12349, 13215, 12350, 12383, 13218, 12384, 12392, 13253, 12393, 12394, 13263,
+    12395, 12396, 13267, 12397, 12509, 13270, 12510, 12552, 13384, 12553, 12850, 13428, 12851, 12961, 13727, 12962, 12972, 13839,
+    12973, 13737, 13851, 13738, 13822, 14617, 13823, 13918, 14703, 13919, 13932, 14801, 13933, 14079, 14816, 14080, 14297, 14964,
+    14298, 14584, 15183, 14585, 14697, 15471, 14698, 15582, 15585, 15583, 15846, 16471, 15847, 16317, 16736, 16318, 16433, 17208,
+    16434, 16437, 17325, 16438, 16480, 17330, 16481, 16728, 17374, 16729, 17101, 17623, 17102, 17121, 17997, 17122, 17314, 18018,
+    17315, 17319, 18212, 17320, 17401, 18218, 17402, 17417, 18301, 17418, 17858, 18318, 17859, 17908, 18760, 17909, 17910, 18811,
+    17911, 17914, 18814, 17915, 17915, 18820, 17916, 17935, 18823, 17936, 17938, 18844, 17939, 17960, 18848, 17961, 18663, 18872,
+    18664, 18702, 19576, 18703, 18813, 19620, 18814, 18961, 19738, 18962, 19042, 19887, 19043, 33468, 40870, 33469, 33469, 59244,
+    33470, 33470, 59336, 33471, 33483, 59367, 33484, 33484, 59413, 33485, 33489, 59417, 33490, 33496, 59423, 33497, 33500, 59431,
+    33501, 33504, 59437, 33505, 33512, 59443, 33513, 33519, 59452, 33520, 33535, 59460, 33536, 33549, 59478, 33550, 37844, 59493,
+    37845, 37920, 63789, 37921, 37947, 63866, 37948, 38028, 63894, 38029, 38037, 63976, 38038, 38063, 63986, 38064, 38064, 64016,
+    38065, 38065, 64018, 38066, 38068, 64021, 38069, 38074, 64025, 38075, 38075, 64034, 38076, 38077, 64037, 38078, 39107, 64042,
+    39108, 39108, 65074, 39109, 39112, 65093, 39113, 39113, 65107, 39114, 39114, 65112, 39115, 39115, 65127, 39116, 39264, 65132,
+    39265, 39393, 65375, 39394, 39419, 65510,
+  ];
+
+  /// 按码点排序的反查表（同三元组口径），供编码二分查找。
+  static final List<int> _byCodePoint = _buildCodePointIndex();
+
+  static List<int> _buildCodePointIndex() {
+    final triples = <List<int>>[];
+    for (var i = 0; i + 2 < _bmpRuns.length; i += 3) {
+      final start = _bmpRuns[i];
+      final end = _bmpRuns[i + 1];
+      final cp = _bmpRuns[i + 2];
+      triples.add(<int>[cp, cp + (end - start), start]);
+    }
+    triples.sort((a, b) => a[0].compareTo(b[0]));
+    return <int>[for (final t in triples) ...t];
+  }
+
+  /// 编码：不可映射码点写 `'?'`（Java `String.getBytes` 的 REPLACE 口径）。
+  static List<int> encode(String value) {
+    final out = <int>[];
+    for (final rune in value.runes) {
+      final gbkBytes = ShuyuanCharset._gbkRune(rune);
+      if (gbkBytes != null) {
+        out.addAll(gbkBytes);
+        continue;
+      }
+      final four = _fourByteOf(rune);
+      if (four != null) {
+        out.addAll(four);
+        continue;
+      }
+      out.add(0x3F);
+    }
+    return out;
+  }
+
+  /// 解码：两字节区复用 GBK，四字节区按映射表还原；非法序列 → U+FFFD。
+  static String decode(List<int> bytes) {
+    if (!_hasFourByteSequence(bytes)) {
+      return gbk.decode(bytes, allowMalformed: true);
+    }
+    final out = StringBuffer();
+    final pending = <int>[];
+    void flush() {
+      if (pending.isEmpty) return;
+      out.write(gbk.decode(pending, allowMalformed: true));
+      pending.clear();
+    }
+
+    var i = 0;
+    while (i < bytes.length) {
+      final b1 = bytes[i];
+      if (b1 < 0x80) {
+        pending.add(b1);
+        i++;
+        continue;
+      }
+      if (b1 == 0x80 || b1 == 0xFF) {
+        flush();
+        out.writeCharCode(0xFFFD);
+        i++;
+        continue;
+      }
+      final b2 = i + 1 < bytes.length ? bytes[i + 1] : -1;
+      if (b2 >= 0x30 && b2 <= 0x39) {
+        final b3 = i + 2 < bytes.length ? bytes[i + 2] : -1;
+        final b4 = i + 3 < bytes.length ? bytes[i + 3] : -1;
+        if (b3 >= 0x81 && b3 <= 0xFE && b4 >= 0x30 && b4 <= 0x39) {
+          flush();
+          final ptr = (b1 - 0x81) * 12600 +
+              (b2 - 0x30) * 1260 +
+              (b3 - 0x81) * 10 +
+              (b4 - 0x30);
+          out.writeCharCode(_codePointOfPtr(ptr) ?? 0xFFFD);
+          i += 4;
+          continue;
+        }
+        flush();
+        out.writeCharCode(0xFFFD);
+        i++;
+        continue;
+      }
+      if (b2 >= 0x40 && b2 <= 0xFE && b2 != 0x7F) {
+        pending
+          ..add(b1)
+          ..add(b2);
+        i += 2;
+        continue;
+      }
+      flush();
+      out.writeCharCode(0xFFFD);
+      i++;
+    }
+    flush();
+    return out.toString();
+  }
+
+  static bool _hasFourByteSequence(List<int> bytes) {
+    for (var i = 0; i + 1 < bytes.length; i++) {
+      if (bytes[i] >= 0x81 &&
+          bytes[i] <= 0xFE &&
+          bytes[i + 1] >= 0x30 &&
+          bytes[i + 1] <= 0x39) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static int? _codePointOfPtr(int ptr) {
+    if (ptr >= _supplementaryPtrBase) {
+      final cp = _supplementaryCpBase + (ptr - _supplementaryPtrBase);
+      return cp <= _maxCodePoint ? cp : null;
+    }
+    if (ptr >= _bmpPtrLimit) return null;
+    const t = _bmpRuns;
+    var lo = 0;
+    var hi = t.length ~/ 3 - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final start = t[mid * 3];
+      final end = t[mid * 3 + 1];
+      if (ptr < start) {
+        hi = mid - 1;
+      } else if (ptr > end) {
+        lo = mid + 1;
+      } else {
+        return t[mid * 3 + 2] + (ptr - start);
+      }
+    }
+    return null;
+  }
+
+  static List<int>? _fourByteOf(int codePoint) {
+    int? ptr;
+    if (codePoint >= _supplementaryCpBase && codePoint <= _maxCodePoint) {
+      ptr = codePoint - _supplementaryCpBase + _supplementaryPtrBase;
+    } else {
+      ptr = _ptrOfCodePoint(codePoint);
+    }
+    if (ptr == null) return null;
+    return _bytesOfPtr(ptr);
+  }
+
+  static int? _ptrOfCodePoint(int cp) {
+    final t = _byCodePoint;
+    var lo = 0;
+    var hi = t.length ~/ 3 - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final start = t[mid * 3];
+      final end = t[mid * 3 + 1];
+      if (cp < start) {
+        hi = mid - 1;
+      } else if (cp > end) {
+        lo = mid + 1;
+      } else {
+        return t[mid * 3 + 2] + (cp - start);
+      }
+    }
+    return null;
+  }
+
+  static List<int> _bytesOfPtr(int ptr) {
+    final b4 = ptr % 10 + 0x30;
+    var rest = ptr ~/ 10;
+    final b3 = rest % 126 + 0x81;
+    rest ~/= 126;
+    final b2 = rest % 10 + 0x30;
+    final b1 = rest ~/ 10 + 0x81;
+    return <int>[b1, b2, b3, b4];
   }
 }

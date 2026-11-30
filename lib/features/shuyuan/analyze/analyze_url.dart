@@ -1693,11 +1693,22 @@ class AnalyzeUrl {
     return body;
   }
 
+  /// loginCheck 重放安全阀（legado `WebBook.loginCheck` 的独立超时口径）。
+  ///
+  /// 审计 U29-18：旧值硬编码 60 秒、与 resolver 的阶段预算（120 秒）互不
+  /// 相干，且耗尽时静默退出——仍有新请求在收敛的链会被无声截断。这里做成
+  /// 显式可配置项：调用方传入阶段截止时间时取更早者（共享同一截止语义），
+  /// 触发截断时写日志，避免把「超预算」误当成「检查完成」。
+  static Duration loginCheckBudget = const Duration(seconds: 60);
+
   /// 入口级 loginCheck（legado WebBook 五个 await 入口的 `check` 语义）：
   /// 书源声明 loginCheckJs 时，对**首响应**求值一次并返回可能被改写的响应体。
   /// 仅在 WebBook 入口调用——分页、目录翻页、loginCheck 内部重取都不再触发，
   /// 且脚本看到的 `url()`/`headers()` 是本次响应的最终地址与真实响应头。
-  Future<String> applyLoginCheck(String body) async {
+  ///
+  /// [deadline] 是调用方（resolver 阶段）的剩余预算；与
+  /// [loginCheckBudget] 取更早者，让检查不会越过所在阶段的总时限。
+  Future<String> applyLoginCheck(String body, {DateTime? deadline}) async {
     final checkJs = source?.loginCheckJs;
     if (checkJs == null || checkJs.trim().isEmpty) return body;
     // 首取刚写入的阶段缓存先撤掉：检查脚本里的 getStrResponse() 必须走
@@ -1715,6 +1726,10 @@ class AnalyzeUrl {
       responseHeaders: lastResponseHeaders,
       responseMessage: lastStatusMessage,
       callTimeMs: lastCallTimeMs,
+      // 调用方未显式传截止时间时，复用当前阶段的截止（resolver 登记在
+      // ctx 上），让检查与阶段预算共享同一时限。
+      externalDeadline:
+          deadline ?? ShuyuanSourceContext.current?.phaseDeadline,
     );
     if (outcome.code == 500) {
       throw ShuyuanLoginRequiredException(
@@ -2486,6 +2501,7 @@ class AnalyzeUrl {
     Map<String, List<String>>? responseHeaders,
     String? responseMessage,
     int? callTimeMs,
+    DateTime? externalDeadline,
   }) async {
     // 复用 per-source 引擎：loginCheckJs 每次请求都会求值，不能每次新建
     // QuickJS 运行时。上下文种子由 JsEngine.eval 统一注入。
@@ -2496,7 +2512,14 @@ class AnalyzeUrl {
         : (baseUrl?.isNotEmpty ?? false)
             ? baseUrl!
             : url;
-    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    // 安全阀：显式预算与调用方阶段截止取更早者（审计 U29-18：不再独立于
+    // 阶段预算，也不静默截断）。
+    final budgetDeadline = DateTime.now().add(loginCheckBudget);
+    final deadline = externalDeadline != null &&
+            externalDeadline.isBefore(budgetDeadline)
+        ? externalDeadline
+        : budgetDeadline;
+    var budgetHit = false;
 
     // 当前响应状态：每轮推进（legado 每次 evalJS 拿到的都是最新 res）。
     var code = statusCode;
@@ -2703,7 +2726,10 @@ class AnalyzeUrl {
               activeCtx.ajaxSkipRateLimit.remove(k);
             }
             reinitUrl();
-            if (!DateTime.now().isBefore(deadline)) break;
+            if (!DateTime.now().isBefore(deadline)) {
+              budgetHit = true;
+              break;
+            }
             continue;
           }
         }
@@ -2713,7 +2739,12 @@ class AnalyzeUrl {
         };
         final hasNewRequests = after.difference(before).isNotEmpty;
         if (!hasNewRequests) break;
-        if (!DateTime.now().isBefore(deadline)) break;
+        if (!DateTime.now().isBefore(deadline)) {
+          // 还有待结算请求但预算已耗尽：记录原因，不把「截断」当成
+          // 「检查收敛」（旧实现这里静默 break）。
+          budgetHit = true;
+          break;
+        }
         final fetched = await ShuyuanSourceContext.settleAjax(
           activeCtx,
           source!,
@@ -2721,6 +2752,12 @@ class AnalyzeUrl {
         );
         if (fetched == 0) break;
       }
+    if (budgetHit) {
+      AppLog.instance.w('[书源登录检查] 预算耗尽提前结束重放：'
+          '预算=${loginCheckBudget.inMilliseconds}ms '
+          '外部截止=${externalDeadline?.toIso8601String() ?? '无'} '
+          '检查仍可能有未结算请求（源=${source?.bookSourceName ?? url}）');
+    }
     return outcome;
   }
 

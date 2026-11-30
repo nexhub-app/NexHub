@@ -125,6 +125,12 @@ class ShuyuanSourceContext {
   /// book 变量（XiaoshuoBook.variableMap 的镜像，按当前书回写）。
   final Map<String, String> bookVars = {};
 
+  /// 当前解析阶段的截止时间（由 resolver 在每阶段开头登记）。
+  ///
+  /// 用途：loginCheck 的安全阀与规则 JS 的求值中断都要和「所在阶段还剩多少
+  /// 预算」共享同一截止语义，而不是各自拍一个独立超时（审计 U29-18/R29-12）。
+  DateTime? phaseDeadline;
+
   /// 本轮 `book.putVariable(k, null)` / `book.variable = {...}` 删除的键
   /// （宿主回写时按此集合真删，不能只按现存键补写）。
   final Set<String> bookVarsDeleted = <String>{};
@@ -1741,6 +1747,9 @@ class ShuyuanSourceContext {
           'code': analyzeUrl.lastStatusCode ?? 200,
           'url': analyzeUrl.lastFinalUrl ?? analyzeUrl.url,
           'headers': analyzeUrl.lastResponseHeaders ?? const <String, List<String>>{},
+          // HTTP reason phrase（`StrResponse.message()` 的真实来源，审计
+          // U29-13：旧实现只有 2xx 才硬编码 "OK"，非 2xx 回退成状态码文本）。
+          'msg': analyzeUrl.lastStatusMessage ?? '',
         });
       } catch (e) {
         _recordAjaxFailure(ctx, key, url, e,

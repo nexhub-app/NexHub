@@ -63,9 +63,11 @@ class CharsetCodecHost {
   /// 字符集里都不可映射）；BMP 内不可映射字符仍由各 codec 的替换符兜底。
   static List<int> _encodeLenient(String value, String label) {
     final normalized = ShuyuanCharset.normalize(label) ?? 'utf-8';
-    final text = normalized.startsWith('utf-16')
-        ? value
-        : value.replaceAll(_nonBmp, '?');
+    // UTF-16 保留全部码点；GB18030 的四字节区本身覆盖补充平面（审计
+    // G29-01 已实现），只有其余字符集才需要先把非 BMP 字符换成 '?'。
+    final keepsAstral = normalized.startsWith('utf-16') ||
+        normalized == 'gb18030';
+    final text = keepsAstral ? value : value.replaceAll(_nonBmp, '?');
     try {
       return ShuyuanCharset.encode(text, label);
     } on ShuyuanUnsupportedCharsetException {
@@ -98,7 +100,11 @@ class CharsetCodecHost {
       rethrow;
     } on Object {
       final normalized = ShuyuanCharset.normalize(label);
-      if (normalized == 'gbk' || normalized == 'gb18030') {
+      if (normalized == 'gb18030') {
+        // 四字节区 + U+FFFD 替换，本身不抛错。
+        return Gb18030Codec.decode(bytes);
+      }
+      if (normalized == 'gbk') {
         return gbk.decode(bytes, allowMalformed: true);
       }
       return utf8.decode(bytes, allowMalformed: true);

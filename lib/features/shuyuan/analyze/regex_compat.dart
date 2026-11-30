@@ -5,14 +5,15 @@
 /// - `\Q...\E` 字面量段；
 /// - 占有量词 `X++ / X*+ / X?+ / X{m,n}+`；
 /// - 原子分组 `(?>…)`；
-/// - `\p{In…}` / `\p{Is…}` 块名（Dart 完全没有 `\p`）；
+/// - `\p{In…}` / `\p{Is…}` 属性（Dart 没有 `\p`；按块/脚本区间翻译，未知
+///   属性显式失败——非 Unicode 模式下 `\p` 会退化成字面 `p`）；
 /// - 反向引用 `\1`：Dart 不支持，**无法翻译**——保持原样，求值时抛错并由
 ///   调用方的 catch 走空结果（与旧行为一致，不因翻译引入新错误）。
 ///
-/// 策略：能忠实翻译的翻译（语义与 Java 完全一致），翻不了的保持原样——
-/// 由 RegExp 编译期报错、调用方 catch 兜底，**不再静默降级语义**
-/// （审计 R23：占有/原子此前降级为贪婪/非捕获，匹配结果会在回溯路径上
-/// 偏离 Java）。
+/// 策略：能忠实翻译的翻译（语义与 Java 完全一致）；翻不了的保持原样，由
+/// RegExp 编译期报错、调用方 catch 兜底；属性类这种「留着也不会报错」的
+/// 形态一律抛 [RegexCompatUnsupportedException]，**不静默降级语义**
+/// （审计 R23 / G29-05）。
 ///
 /// 忠实翻译的构造（全部**不新增捕获组**，`$N`/命名组号不变）：
 /// - `X*+` → `(?:X)*(?!X)`：贪心吃完后断言「X 在此不匹配」，使量化段
@@ -27,6 +28,17 @@
 /// - `(?>X)` 且 X 内无任何量词与顶层分支 → `(?:X)`（单一解析路径，原子性
 ///   不产生可观察差异）。
 library;
+
+/// 无法忠实翻译、且 Dart 侧不会自然报错的正则构造（显式失败，不静默近似）。
+class RegexCompatUnsupportedException implements Exception {
+  RegexCompatUnsupportedException(this.token);
+
+  /// 原始写法（如 `\p{IsAlphabetic}`）。
+  final String token;
+
+  @override
+  String toString() => '不支持的正则构造：$token（Java 专有，Dart 无等价实现）';
+}
 
 /// 翻译结果：pattern 已就地改写，标志位转成 RegExp 构造参数。
 class RegexCompatResult {
@@ -56,25 +68,321 @@ class RegexCompat {
   /// 量化符 `{n}` / `{n,}` / `{n,m}`（贪婪形态）。
   static final RegExp _braceQuantifier = RegExp(r'^\{(\d+)(,(\d*)?)?\}');
 
-  /// 常见 Unicode 块（Java `\p{In…}` / `\p{Is…}` 写法）→ 码点区间。
-  static const Map<String, String> _blocks = <String, String>{
-    'InCJKUnifiedIdeographs': r'\u4e00-\u9fff',
-    'IsCJKUnifiedIdeographs': r'\u4e00-\u9fff',
-    'Han': r'\u4e00-\u9fff',
-    'InCJKCompatibilityIdeographs': r'\uf900-\ufaff',
-    'IsCJKCompatibilityIdeographs': r'\uf900-\ufaff',
-    'InHiragana': r'\u3040-\u309f',
-    'IsHiragana': r'\u3040-\u309f',
-    'InKatakana': r'\u30a0-\u30ff',
-    'IsKatakana': r'\u30a0-\u30ff',
-    'InHalfwidthandFullwidthForms': r'\uff00-\uffef',
-    'InHalfwidthAndFullwidthForms': r'\uff00-\uffef',
-    'InCJKSymbolsandPunctuation': r'\u3000-\u303f',
-    'InGeneralPunctuation': r'\u2000-\u206f',
+  /// Unicode 块（Java `\p{In…}` 写法）→ 码点闭区间对。
+  ///
+  /// 键统一小写并去掉 `-`/`_`（查询侧同样归一）。原先只收 6 个块、把
+  /// `Han` 缩窄成 `\u4e00-\u9fff`、未知属性原样留下——`\p` 在 Dart 的非
+  /// Unicode 模式下是「字面 p」，于是规则静默匹配 `p{...}` 文本（审计
+  /// G29-05）。现在未知属性显式抛错，常用块/脚本按完整区间翻译。
+  static const Map<String, List<int>> _blocks = <String, List<int>>{
+    'basiclatin': <int>[0x0000, 0x007F],
+    'latin1supplement': <int>[0x0080, 0x00FF],
+    'latinextendeda': <int>[0x0100, 0x017F],
+    'latinextendedb': <int>[0x0180, 0x024F],
+    'ipaextensions': <int>[0x0250, 0x02AF],
+    'spacingmodifierletters': <int>[0x02B0, 0x02FF],
+    'combiningdiacriticalmarks': <int>[0x0300, 0x036F],
+    'greek': <int>[0x0370, 0x03FF],
+    'greekandcoptic': <int>[0x0370, 0x03FF],
+    'cyrillic': <int>[0x0400, 0x04FF],
+    'cyrillicsupplement': <int>[0x0500, 0x052F],
+    'armenian': <int>[0x0530, 0x058F],
+    'hebrew': <int>[0x0590, 0x05FF],
+    'arabic': <int>[0x0600, 0x06FF],
+    'syriac': <int>[0x0700, 0x074F],
+    'arabicsupplement': <int>[0x0750, 0x077F],
+    'thaana': <int>[0x0780, 0x07BF],
+    'nko': <int>[0x07C0, 0x07FF],
+    'devanagari': <int>[0x0900, 0x097F],
+    'bengali': <int>[0x0980, 0x09FF],
+    'gurmukhi': <int>[0x0A00, 0x0A7F],
+    'gujarati': <int>[0x0A80, 0x0AFF],
+    'oriya': <int>[0x0B00, 0x0B7F],
+    'tamil': <int>[0x0B80, 0x0BFF],
+    'telugu': <int>[0x0C00, 0x0C7F],
+    'kannada': <int>[0x0C80, 0x0CFF],
+    'malayalam': <int>[0x0D00, 0x0D7F],
+    'thai': <int>[0x0E00, 0x0E7F],
+    'lao': <int>[0x0E80, 0x0EFF],
+    'tibetan': <int>[0x0F00, 0x0FFF],
+    'myanmar': <int>[0x1000, 0x109F],
+    'georgian': <int>[0x10A0, 0x10FF],
+    'hanguljamo': <int>[0x1100, 0x11FF],
+    'ethiopic': <int>[0x1200, 0x137F],
+    'cherokee': <int>[0x13A0, 0x13FF],
+    'unifiedcanadianaboriginalsyllabics': <int>[0x1400, 0x167F],
+    'ogham': <int>[0x1680, 0x169F],
+    'runic': <int>[0x16A0, 0x16FF],
+    'tagalog': <int>[0x1700, 0x171F],
+    'khmer': <int>[0x1780, 0x17FF],
+    'mongolian': <int>[0x1800, 0x18AF],
+    'limbu': <int>[0x1900, 0x194F],
+    'taile': <int>[0x1950, 0x197F],
+    'newtailue': <int>[0x1980, 0x19DF],
+    'generalpunctuation': <int>[0x2000, 0x206F],
+    'superscriptsandsubscripts': <int>[0x2070, 0x209F],
+    'currencysymbols': <int>[0x20A0, 0x20CF],
+    'combiningdiacriticalmarksforsymbols': <int>[0x20D0, 0x20FF],
+    'letterlikesymbols': <int>[0x2100, 0x214F],
+    'numberforms': <int>[0x2150, 0x218F],
+    'arrows': <int>[0x2190, 0x21FF],
+    'mathematicaloperators': <int>[0x2200, 0x22FF],
+    'miscellaneoustechnical': <int>[0x2300, 0x23FF],
+    'controlpictures': <int>[0x2400, 0x243F],
+    'opticalcharacterrecognition': <int>[0x2440, 0x245F],
+    'enclosedalphanumerics': <int>[0x2460, 0x24FF],
+    'boxdrawing': <int>[0x2500, 0x257F],
+    'blockelements': <int>[0x2580, 0x259F],
+    'geometricshapes': <int>[0x25A0, 0x25FF],
+    'miscellaneoussymbols': <int>[0x2600, 0x26FF],
+    'dingbats': <int>[0x2700, 0x27BF],
+    'miscellaneousmathematicalsymbolsa': <int>[0x27C0, 0x27EF],
+    'supplementalarrowsa': <int>[0x27F0, 0x27FF],
+    'braillepatterns': <int>[0x2800, 0x28FF],
+    'supplementalarrowsb': <int>[0x2900, 0x297F],
+    'miscellaneousmathematicalsymbolsb': <int>[0x2980, 0x29FF],
+    'supplementalmathematicaloperators': <int>[0x2A00, 0x2AFF],
+    'miscellaneoussymbolsandarrows': <int>[0x2B00, 0x2BFF],
+    'cjkradicalssupplement': <int>[0x2E80, 0x2EFF],
+    'kangxiradicals': <int>[0x2F00, 0x2FDF],
+    'ideographicdescriptioncharacters': <int>[0x2FF0, 0x2FFF],
+    'cjksymbolsandpunctuation': <int>[0x3000, 0x303F],
+    'hiragana': <int>[0x3040, 0x309F],
+    'katakana': <int>[0x30A0, 0x30FF],
+    'bopomofo': <int>[0x3100, 0x312F],
+    'hangulcompatibilityjamo': <int>[0x3130, 0x318F],
+    'kanbun': <int>[0x3190, 0x319F],
+    'bopomofoextended': <int>[0x31A0, 0x31BF],
+    'cjkstrokes': <int>[0x31C0, 0x31EF],
+    'katakanaphoneticextensions': <int>[0x31F0, 0x31FF],
+    'enclosedcjklettersandmonths': <int>[0x3200, 0x32FF],
+    'cjkcompatibility': <int>[0x3300, 0x33FF],
+    'cjkunifiedideographsextensiona': <int>[0x3400, 0x4DBF],
+    'cjkunifiedideographs': <int>[0x4E00, 0x9FFF],
+    'yisyllables': <int>[0xA000, 0xA48F],
+    'yiradicals': <int>[0xA490, 0xA4CF],
+    'lisu': <int>[0xA4D0, 0xA4FF],
+    'vai': <int>[0xA500, 0xA63F],
+    'cyrillicextendedb': <int>[0xA640, 0xA69F],
+    'bamum': <int>[0xA6A0, 0xA6FF],
+    'modifiertonelletters': <int>[0xA700, 0xA71F],
+    'latinextendedd': <int>[0xA720, 0xA7FF],
+    'sylotinagri': <int>[0xA800, 0xA82F],
+    'commonindicnumberforms': <int>[0xA830, 0xA83F],
+    'phagspa': <int>[0xA840, 0xA87F],
+    'saurashtra': <int>[0xA880, 0xA8DF],
+    'devanagariextended': <int>[0xA8E0, 0xA8FF],
+    'kayahli': <int>[0xA900, 0xA92F],
+    'rejang': <int>[0xA930, 0xA95F],
+    'hangulsyllables': <int>[0xAC00, 0xD7AF],
+    'highsurrogates': <int>[0xD800, 0xDB7F],
+    'highprivateusesurrogates': <int>[0xDB80, 0xDBFF],
+    'lowsurrogates': <int>[0xDC00, 0xDFFF],
+    'privateusearea': <int>[0xE000, 0xF8FF],
+    'cjkcompatibilityideographs': <int>[0xF900, 0xFAFF],
+    'alphabeticpresentationforms': <int>[0xFB00, 0xFB4F],
+    'arabicpresentationformsa': <int>[0xFB50, 0xFDFF],
+    'variationselectors': <int>[0xFE00, 0xFE0F],
+    'verticalforms': <int>[0xFE10, 0xFE1F],
+    'combininghalfmarks': <int>[0xFE20, 0xFE2F],
+    'cjkcompatibilityforms': <int>[0xFE30, 0xFE4F],
+    'smallformvariants': <int>[0xFE50, 0xFE6F],
+    'arabicpresentationformsb': <int>[0xFE70, 0xFEFF],
+    'halfwidthandfullwidthforms': <int>[0xFF00, 0xFFEF],
+    'specials': <int>[0xFFF0, 0xFFFF],
+    'cjkunifiedideographsextensionb': <int>[0x20000, 0x2A6DF],
+    'cjkunifiedideographsextensionc': <int>[0x2A700, 0x2B73F],
+    'cjkunifiedideographsextensiond': <int>[0x2B740, 0x2B81F],
+    'cjkunifiedideographsextensione': <int>[0x2B820, 0x2CEAF],
+    'cjkunifiedideographsextensionf': <int>[0x2CEB0, 0x2EBEF],
+    'cjkcompatibilityideographssupplement': <int>[0x2F800, 0x2FA1F],
+    'cjkunifiedideographsextensiong': <int>[0x30000, 0x3134F],
+    'cjkunifiedideographsextensionh': <int>[0x31350, 0x323AF],
+    'tags': <int>[0xE0000, 0xE007F],
+    'variationselectorssupplement': <int>[0xE0100, 0xE01EF],
   };
 
-  /// 翻译 [source]。永不返回 null、永不抛错；无法忠实翻译的构造原样保留，
-  /// 由 RegExp 编译期报错并走调用方兜底。
+  /// Unicode 脚本（Java `\p{Is…}` 写法）→ 码点闭区间对。
+  ///
+  /// 只收能给出准确区间的脚本；其余脚本名一律显式不支持（宁可报错，
+  /// 也不按块近似——近似会静默改变匹配集合）。
+  static const Map<String, List<int>> _scripts = <String, List<int>>{
+    // Han：基本区 + 扩展 A/B/C/D/E/F/G/H + 兼容区 + 部首 + 〇〆等。
+    'han': <int>[
+      0x2E80, 0x2EFF, 0x2F00, 0x2FDF, 0x3005, 0x3005, 0x3007, 0x3007,
+      0x3021, 0x3029, 0x3038, 0x303B, 0x3400, 0x4DBF, 0x4E00, 0x9FFF,
+      0xF900, 0xFAFF, 0x20000, 0x2A6DF, 0x2A700, 0x2B73F, 0x2B740, 0x2B81F,
+      0x2B820, 0x2CEAF, 0x2CEB0, 0x2EBEF, 0x2F800, 0x2FA1F,
+      0x30000, 0x3134F, 0x31350, 0x323AF,
+    ],
+    'hiragana': <int>[
+      0x3041, 0x3096, 0x309D, 0x309F, 0x1B001, 0x1B11F, 0x1B150, 0x1B152,
+    ],
+    'katakana': <int>[
+      0x30A1, 0x30FA, 0x30FD, 0x30FF, 0x31F0, 0x31FF, 0x32D0, 0x32FE,
+      0x3300, 0x3357, 0xFF66, 0xFF6F, 0xFF71, 0xFF9D, 0x1B000, 0x1B000,
+      0x1B164, 0x1B167,
+    ],
+    'hangul': <int>[
+      0x1100, 0x11FF, 0x302E, 0x302F, 0x3131, 0x318E, 0x3200, 0x321E,
+      0x3260, 0x327E, 0xA960, 0xA97C, 0xAC00, 0xD7A3, 0xD7B0, 0xD7C6,
+      0xD7CB, 0xD7FB, 0xFFA0, 0xFFBE, 0xFFC2, 0xFFC7, 0xFFCA, 0xFFCF,
+      0xFFD2, 0xFFD7, 0xFFDA, 0xFFDC,
+    ],
+    'bopomofo': <int>[0x3105, 0x312D, 0x31A0, 0x31BA],
+    'latin': <int>[
+      0x0041, 0x005A, 0x0061, 0x007A, 0x00AA, 0x00AA, 0x00BA, 0x00BA,
+      0x00C0, 0x00D6, 0x00D8, 0x00F6, 0x00F8, 0x02B8, 0x02E0, 0x02E4,
+      0x1D00, 0x1D25, 0x1D2C, 0x1D5C, 0x1D62, 0x1D65, 0x1D6B, 0x1D77,
+      0x1D79, 0x1DBE, 0x1E00, 0x1EFF, 0x2071, 0x2071, 0x207F, 0x207F,
+      0x2090, 0x209C, 0x212A, 0x212B, 0x2132, 0x2132, 0x214E, 0x214E,
+      0x2160, 0x2188, 0x2C60, 0x2C7F, 0xA722, 0xA787, 0xA78B, 0xA78E,
+      0xA790, 0xA7AD, 0xA7B0, 0xA7B1, 0xA7F7, 0xA7FF, 0xFB00, 0xFB06,
+      0xFF21, 0xFF3A, 0xFF41, 0xFF5A,
+    ],
+    'greek': <int>[
+      0x0370, 0x0373, 0x0375, 0x0377, 0x037A, 0x037D, 0x037F, 0x037F,
+      0x0384, 0x0384, 0x0386, 0x0386, 0x0388, 0x038A, 0x038C, 0x038C,
+      0x038E, 0x03A1, 0x03A3, 0x03E1, 0x03F0, 0x03FF, 0x1D26, 0x1D2A,
+      0x1D5D, 0x1D61, 0x1D66, 0x1D6A, 0x1DBF, 0x1DBF, 0x1F00, 0x1F15,
+      0x1F18, 0x1F1D, 0x1F20, 0x1F45, 0x1F48, 0x1F4D, 0x1F50, 0x1F57,
+      0x1F59, 0x1F59, 0x1F5B, 0x1F5B, 0x1F5D, 0x1F5D, 0x1F5F, 0x1F7D,
+      0x1F80, 0x1FB4, 0x1FB6, 0x1FC4, 0x1FC6, 0x1FD3, 0x1FD6, 0x1FDB,
+      0x1FDD, 0x1FEF, 0x1FF2, 0x1FF4, 0x1FF6, 0x1FFE,
+    ],
+    'cyrillic': <int>[
+      0x0400, 0x052F, 0x1C80, 0x1C88, 0x2DE0, 0x2DFF, 0xA640, 0xA69F,
+    ],
+  };
+
+  /// 翻译 `\p{…}`（`\P{…}` 显式不支持：否定形态在 Dart 里无法用区间类
+  /// 等价表达，静默近似会改变匹配集合）。
+  static String _translateProperties(String p) {
+    if (!p.contains(r'\p') && !p.contains(r'\P')) return p;
+    final buf = StringBuffer();
+    var inClass = false;
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        if (i + 2 < p.length && (p[i + 1] == 'p' || p[i + 1] == 'P') &&
+            p[i + 2] == '{') {
+          final close = p.indexOf('}', i + 3);
+          if (close < 0) {
+            buf.write(p.substring(i));
+            break;
+          }
+          final raw = p.substring(i, close + 1);
+          final name = p.substring(i + 3, close);
+          if (p[i + 1] == 'P') throw RegexCompatUnsupportedException(raw);
+          final ranges = _propertyRanges(name);
+          if (ranges == null) throw RegexCompatUnsupportedException(raw);
+          buf.write(_propertyPattern(ranges, inClass: inClass, token: raw));
+          i = close + 1;
+          continue;
+        }
+        final end = i + 2 <= p.length ? i + 2 : p.length;
+        buf.write(p.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c == '[') {
+        inClass = true;
+      } else if (c == ']') {
+        inClass = false;
+      }
+      buf.write(c);
+      i++;
+    }
+    return buf.toString();
+  }
+
+  /// 属性名 → 区间表。
+  ///
+  /// Java 口径：`\p{In…}` 只查**块**，`\p{Is…}` 只查**脚本**（同名块与脚本
+  /// 区间不同，如 `InHiragana` 是 3040–309F 整块，`IsHiragana` 排除未分配
+  /// 码点）；无前缀写法是 NexHub 兼容面，脚本优先。
+  static List<int>? _propertyRanges(String name) {
+    final key = name.toLowerCase().replaceAll('-', '').replaceAll('_', '');
+    if (key.startsWith('in')) return _blocks[key.substring(2)];
+    if (key.startsWith('is')) return _scripts[key.substring(2)];
+    return _scripts[key] ?? _blocks[key];
+  }
+
+  /// 区间表 → 可嵌入模式的片段（含补充平面时用代理对分段）。
+  static String _propertyPattern(
+    List<int> ranges, {
+    required bool inClass,
+    required String token,
+  }) {
+    final astral = _astralParts(ranges);
+    final bmp = _bmpClassBody(ranges);
+    if (inClass) {
+      // 字符类里只能放 BMP 成员：补充平面要写成代理对，无法与 `[...]` 共存。
+      if (astral.isNotEmpty) throw RegexCompatUnsupportedException(token);
+      return bmp;
+    }
+    if (astral.isEmpty) return '[$bmp]';
+    final parts = <String>[
+      if (bmp.isNotEmpty) '[$bmp]',
+      ...astral,
+    ];
+    return parts.length == 1 ? parts.first : '(?:${parts.join('|')})';
+  }
+
+  static String _bmpClassBody(List<int> ranges) {
+    final b = StringBuffer();
+    for (var i = 0; i + 1 < ranges.length; i += 2) {
+      final lo = ranges[i];
+      if (lo > 0xFFFF) continue;
+      final hi = ranges[i + 1] > 0xFFFF ? 0xFFFF : ranges[i + 1];
+      b.write(_escapeCodePoint(lo));
+      if (hi > lo) {
+        b.write('-');
+        b.write(_escapeCodePoint(hi));
+      }
+    }
+    return b.toString();
+  }
+
+  /// 补充平面区间 → 代理对分段（同 trail 范围的连续 lead 合并成一段）。
+  static List<String> _astralParts(List<int> ranges) {
+    final parts = <String>[];
+    for (var i = 0; i + 1 < ranges.length; i += 2) {
+      final lo = ranges[i] < 0x10000 ? 0x10000 : ranges[i];
+      final hi = ranges[i + 1];
+      if (hi < 0x10000 || lo > hi) continue;
+      final firstLead = 0xD800 + ((lo - 0x10000) >> 10);
+      final lastLead = 0xD800 + ((hi - 0x10000) >> 10);
+      var groupLead = firstLead;
+      var groupTrailLo = 0xDC00 + ((lo - 0x10000) & 0x3FF);
+      var groupTrailHi =
+          firstLead == lastLead ? 0xDC00 + ((hi - 0x10000) & 0x3FF) : 0xDFFF;
+      for (var lead = firstLead + 1; lead <= lastLead; lead++) {
+        const trailLo = 0xDC00;
+        final trailHi =
+            lead == lastLead ? 0xDC00 + ((hi - 0x10000) & 0x3FF) : 0xDFFF;
+        if (trailLo == groupTrailLo && trailHi == groupTrailHi) continue;
+        parts.add('[${_escapeCodePoint(groupLead)}-${_escapeCodePoint(lead - 1)}]'
+            '[${_escapeCodePoint(groupTrailLo)}-${_escapeCodePoint(groupTrailHi)}]');
+        groupLead = lead;
+        groupTrailLo = trailLo;
+        groupTrailHi = trailHi;
+      }
+      parts.add('[${_escapeCodePoint(groupLead)}-${_escapeCodePoint(lastLead)}]'
+          '[${_escapeCodePoint(groupTrailLo)}-${_escapeCodePoint(groupTrailHi)}]');
+    }
+    return parts;
+  }
+
+  static String _escapeCodePoint(int cp) {
+    final hex = cp.toRadixString(16).padLeft(4, '0');
+    return '\\u$hex';
+  }
+
+  /// 翻译 [source]。永不返回 null；翻不了的构造抛
+  /// [RegexCompatUnsupportedException] 或在 RegExp 编译期报错（调用方
+  /// 既有 catch 兜底），**不再静默降级语义**。
   static RegexCompatResult translate(String source) {
     var pattern = source;
     var caseSensitive = true;
@@ -92,11 +400,7 @@ class RegexCompat {
 
     pattern = _translateQuote(pattern);
     pattern = _translatePossessiveAndAtomic(pattern);
-    pattern = pattern.replaceAllMapped(
-        RegExp(r'\\p\{(In|Is)?([^}]+)\}', caseSensitive: false), (m) {
-      final name = m.group(2)!;
-      return _blocks[name] ?? _blocks['In$name'] ?? m.group(0)!;
-    });
+    pattern = _translateProperties(pattern);
 
     return RegexCompatResult(
       pattern,

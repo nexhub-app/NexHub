@@ -31,6 +31,18 @@ void main() {
     }
   }
 
+  void throwsUnsupported(String input) {
+    total++;
+    var threw = false;
+    try {
+      RegexCompat.translate(input);
+    } on RegexCompatUnsupportedException {
+      threw = true;
+    }
+    if (!threw) failed++;
+    print('${threw ? "OK  " : "FAIL"} 显式不支持 $input');
+  }
+
   // 内联标志（仅开头）
   eq(r'(?i)笔奇部', '笔奇部', cs: false);
   eq(r'(?s)a.*b', 'a.*b', da: true);
@@ -44,25 +56,27 @@ void main() {
   eq(r'\Q1.5\E-\Q2\E', r'1\.5-2'); // - 在类外不是特殊字符，不转义
   eq(r'x\Q[\E', r'x\[');
 
-  // 占有量词 → 贪婪
-  eq(r'[0-9]++', '[0-9]+');
-  eq(r'\}++', r'\}+');
-  eq(r'a*+', 'a*');
-  eq(r'(a)?+', '(a)?');
-  eq(r'a{2,3}++', 'a{2,3}+');
+  // 占有量词 → 断言等价式（不回溯）
+  eq(r'[0-9]++', r'[0-9]+(?![0-9])');
+  eq(r'\}++', r'\}+(?!\})');
+  eq(r'a*+', 'a*(?!a)');
+  eq(r'(a)?+', '(?:(a)|(?!(?:a)))');
+  eq(r'a{2,3}++', 'a{2,3}++'); // 有上界无法忠实表达：原样保留
   eq(r'a+b', 'a+b'); // 普通 + 不受影响
 
   // 原子分组
   eq(r'(?>ab)c', '(?:ab)c');
 
-  // \p{In…} / \p{Is…} / \p{Han}
+  // \p{In…} / \p{Is…}：单个块 → 单字符类，量词作用在整类上
   eq(r'[\p{InCJKUnifiedIdeographs}]', r'[\u4e00-\u9fff]');
-  eq(r'\p{IsCJKUnifiedIdeographs}+', r'\u4e00-\u9fff+');
-  eq(r'(?i)\p{Han}', r'\u4e00-\u9fff', cs: false);
-  eq(r'\p{Unknown}', r'\p{Unknown}'); // 未收录保持原样
+  eq(r'\p{InHiragana}+', r'[\u3040-\u309f]+');
+  eq(r'\p{InCJKUnifiedIdeographs}+', r'[\u4e00-\u9fff]+');
 
-  // 无法翻译的保持原样（求值期报错，与旧行为一致）
+  // 无法翻译 / 未收录属性：显式失败（不再静默留下 `\p` → 字面 p）
   eq(r'(a)\1', r'(a)\1');
+  throwsUnsupported(r'\p{Unknown}');
+  throwsUnsupported(r'\p{IsAlphabetic}');
+  throwsUnsupported(r'\P{Han}');
 
   // 功能验证：翻译后真的能编译并匹配（every：样例全部应命中）
   final cases = <String, List<String>>{
@@ -84,6 +98,25 @@ void main() {
     if (!pass) failed++;
     print('${pass ? "OK  " : "FAIL"} 编译+匹配 ${e.key}');
   }
+
+  // Han 覆盖：基本区、扩展 A、扩展 B（补充平面）、兼容区都命中，拉丁不命中。
+  total++;
+  final han = RegexCompat.translate(r'\p{IsHan}');
+  final hanRe = RegExp(han.pattern);
+  final hanSamples = <String>[
+    '中', '\u9fff', '\u3400', '\u{20000}', '\u{2A700}', '\uF900',
+  ];
+  final hanPass = hanSamples.every(hanRe.hasMatch) && !hanRe.hasMatch('a');
+  if (!hanPass) failed++;
+  print('${hanPass ? "OK  " : "FAIL"} Han 覆盖（含扩展区/补充平面）');
+
+  // 量词必须作用在整个属性类上：`\p{Han}+` 吃满两个汉字而不是只匹配末字。
+  total++;
+  final m = RegExp(RegexCompat.translate(r'\p{IsHan}+').pattern)
+      .firstMatch('中文');
+  final quantPass = m?.group(0) == '中文';
+  if (!quantPass) failed++;
+  print('${quantPass ? "OK  " : "FAIL"} 属性类量词作用域');
 
   print(failed == 0 ? 'ALL PASS ($total)' : 'FAILED $failed/$total');
   if (failed > 0) exitCode = 1;
