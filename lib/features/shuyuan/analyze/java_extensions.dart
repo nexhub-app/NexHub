@@ -799,6 +799,9 @@ const String sourceContextJsPrelude = r'''
 
   global.cookie = cookie;
   global.source = source;
+  // 书代理常驻：`book` 本身按本轮上下文发布——无书时必须是 null
+  //（legado `bindings["book"] = book`，审计 R29-14），引擎从这里的代理取值。
+  global.__syBookProxy = book;
   global.book = book;
   global.cache = cache;
   // java 预置脚本（另一 IIFE）读取书源名的通道（toast 前缀/java.getTag）。

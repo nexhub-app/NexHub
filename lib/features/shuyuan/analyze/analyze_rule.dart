@@ -698,6 +698,10 @@ class AnalyzeRule {
         // 会跨书/跨章存活；若沿用上一轮的 __javaVars，`java.get` 会读到
         // 别的书的变量。
         '__javaVars': seedJavaVars,
+        // 本轮是否有书上下文：无书时 JS `book` 必须是 null（legado
+        // `bindings["book"] = book`，审计 R29-14），由引擎在注入绑定后按
+        // 该标记发布 `globalThis.book`。
+        '__syBookPresent': target != null,
         if (extraBindings != null) ...extraBindings,
       };
       // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。

@@ -131,7 +131,7 @@ class BookList {
         if (_fullMatch(pattern, baseUrl)) {
           final detail = _detailPageAsSearchBook(
               bookSource, body, baseUrl, filter,
-              detailBookUrl: detailBookUrl);
+              detailBookUrl: detailBookUrl, ruleData: ruleData);
           if (detail == null) return const <SearchBook>[];
           // legado BookList：整页即书 → 响应体存入 infoHtml，
           // 详情阶段免抓取复用。
@@ -150,7 +150,7 @@ class BookList {
       if ((bookSource.bookUrlPattern ?? '').isEmpty) {
         final detail = _detailPageAsSearchBook(
             bookSource, body, baseUrl, filter,
-            detailBookUrl: detailBookUrl);
+            detailBookUrl: detailBookUrl, ruleData: ruleData);
         if (detail == null) return const <SearchBook>[];
         detail.infoHtml = body;
         detail.tocHtml = body;
@@ -183,6 +183,7 @@ class BookList {
         ruleIntro,
         ruleWordCount,
         filter,
+        ruleData,
       );
       if (book != null && book.name.isNotEmpty) {
         // legado BookList：列表基址就是这本书的地址时，整页响应即详情
@@ -230,12 +231,23 @@ class BookList {
     List<dynamic> ruleIntro,
     List<dynamic> ruleWordCount,
     BookListFilter? filter,
+    Map<String, String>? ruleData,
   ) {
     // legado getSearchItem：先 setRuleData(searchBook) 再逐字段求值，规则里
     // 的 `{{$.field}}`/`{{book.field}}` 读到的是**当前条目**已解析字段
     //（旧实现只在求 bookUrl 时绑定，书名/简介阶段的模板读不到）。
+    // 条目书在求值前就带上 URL 阶段变量与来源元数据（legado
+    // `SearchBook(variable = ruleData.getVariable())` + origin/originName/
+    // originOrder/type），否则 `book.getVariable()`、`book.origin` 在字段
+    // 规则里拿到空值（审计 L29-02）。
     final itemBook = XiaoshuoBook(bookUrl: '', name: '')
-      ..type = bookSource.bookTypeMask;
+      ..type = bookSource.bookTypeMask
+      ..origin = bookSource.bookSourceUrl
+      ..originName = bookSource.bookSourceName
+      ..originOrder = bookSource.customOrder;
+    if (ruleData != null && ruleData.isNotEmpty) {
+      itemBook.variableMap.addAll(ruleData);
+    }
     final prevBook = analyzeRule.book;
     analyzeRule.book = itemBook;
     try {
@@ -341,8 +353,12 @@ class BookList {
 
       // 变量贯通：把本条 @put/java.put 写入的变量按书暂存，详情/目录/正文
       // 阶段注入 variableMap 后 @get/java.get 可读（legado 书对象随书携带
-      // variableMap；本应用阶段间只传 bookUrl）。
-      final vars = analyzeRule.variables;
+      // variableMap；本应用阶段间只传 bookUrl）。URL 阶段变量随书带走
+      // （legado `SearchBook(variable = ruleData...)`），后续阶段无需重算。
+      final vars = <String, String>{
+        ...?ruleData,
+        ...analyzeRule.variables,
+      };
       final ctx = ShuyuanSourceContext.current;
       if (ctx != null && bookUrl.isNotEmpty && vars.isNotEmpty) {
         ctx.bookItemVars[bookUrl] = Map<String, String>.from(vars);
@@ -444,6 +460,7 @@ class BookList {
     String baseUrl,
     BookListFilter? filter, {
     String? detailBookUrl,
+    Map<String, String>? ruleData,
   }) {
     final targetUrl =
         (detailBookUrl != null && detailBookUrl.isNotEmpty)
@@ -451,11 +468,16 @@ class BookList {
             : baseUrl;
     // legado `BookList.getInfoItem`：条目在详情规则求值前就带上来源与类型，
     // 否则详情脚本读 `book.origin` / `book.type`（媒体位）拿到的是空/0。
+    // URL 阶段变量同样在求值前进书（`Book(variable = ruleData.getVariable())`，
+    // 审计 L29-02）：整页回退分支此前完全不接收该快照。
     final book = XiaoshuoBook(bookUrl: targetUrl, name: '')
       ..type = bookSource.bookTypeMask
       ..origin = bookSource.bookSourceUrl
       ..originName = bookSource.bookSourceName
       ..originOrder = bookSource.customOrder;
+    if (ruleData != null && ruleData.isNotEmpty) {
+      book.variableMap.addAll(ruleData);
+    }
     BookInfo.analyzeBookInfo(
       bookSource: bookSource,
       book: book,

@@ -54,6 +54,18 @@ class RawJs {
   const RawJs(this.expr);
 }
 
+/// jsLib 执行结果（决定本轮主脚本是否执行）。
+enum _JsLibState {
+  /// 全部库执行成功，可以继续主脚本。
+  applied,
+
+  /// 库脚本还在下载/待抓取，本轮阻断主脚本，settle 后重放。
+  pending,
+
+  /// 某个库执行失败，本轮阻断主脚本（基准在库阶段抛错）。
+  failed,
+}
+
 class JsEngine {
   NexJsRuntime? _runtime;
   /// 是否已注入全局预置脚本（繁简转换 t2s()/s2t() + java.* 第一梯队）。
@@ -83,6 +95,35 @@ class JsEngine {
 
   /// 已预执行的 jsLib 内容（同引擎同内容去重）。
   String? _jsLibApplied;
+
+  /// jsLib 执行未成功（下载未就绪或首库失败）时置位：上一次尝试可能已把
+  /// 前几个库的全局写进运行时，下次尝试前必须先重建干净作用域，否则重试
+  /// 会在旧定义上叠加（审计 R29-15/R29-16）。
+  bool _jsLibDirty = false;
+
+  /// 已经为哪份 jsLib 内容做过一次「干净作用域重试」。
+  ///
+  /// 库脚本执行失败时第一次重试前会重建运行时（丢掉部分全局）；同一份内容
+  /// 再次失败就不再重建——否则一个永久失败的库会让每次求值都重灌预置脚本。
+  String? _jsLibCleanRetryFor;
+
+  /// 上一轮求值注入的绑定键。`var k = …` 落在全局，跨轮不会自动消失；
+  /// legado 每次求值都用独立 bindings 作用域，缺失的键在读到时是未定义
+  ///（审计 R29-13）。这里按差集把上一轮多出来的键置回 undefined。
+  Set<String> _lastBindingKeys = const <String>{};
+
+  /// 预置脚本/引擎自管的全局名：不参与跨轮绑定清理。
+  static const Set<String> _reservedGlobals = <String>{
+    'java',
+    'source',
+    'cookie',
+    'cache',
+    'book',
+    '__syBookProxy',
+  };
+
+  /// 当前求值的截止时间（重建运行时的场景需要重新登记原生中断）。
+  DateTime? _activeEvalDeadline;
 
   /// 已推送进 JS 全局的重放缓存键（增量同步用，避免整表重灌）。
   final Set<String> _syncedAjaxKeys = <String>{};
@@ -292,13 +333,7 @@ class JsEngine {
   /// 清空 JS 侧重放缓存（ajax + webview + 交互）。每个解析阶段开始时调用，
   /// 配合宿主 `ctx.clearStageCaches()`，防止缓存跨阶段无限增长。
   void resetReplayCaches() {
-    _syncedAjaxKeys.clear();
-    _syncedAjaxBytesKeys.clear();
-    _syncedAjaxMetaKeys.clear();
-    _syncedWebviewKeys.clear();
-    _syncedBrowserAwaitKeys.clear();
-    _syncedVerificationKeys.clear();
-    _syncedFileOpKeys.clear();
+    _clearSyncedCaches();
     if (_runtime == null) return;
     try {
       _runtime!.evaluate(
@@ -314,6 +349,80 @@ class JsEngine {
           'globalThis.__csCache = Object.create(null);'
           'globalThis.__csPending = [];'
           'globalThis.__asymReset && globalThis.__asymReset();');
+    } catch (_) {}
+  }
+
+  void _clearSyncedCaches() {
+    _syncedAjaxKeys.clear();
+    _syncedAjaxBytesKeys.clear();
+    _syncedAjaxMetaKeys.clear();
+    _syncedWebviewKeys.clear();
+    _syncedBrowserAwaitKeys.clear();
+    _syncedVerificationKeys.clear();
+    _syncedFileOpKeys.clear();
+  }
+
+  /// 丢弃当前运行时并按需重建（预置脚本下次访问 [runtime] 时重新注入）。
+  ///
+  /// 用于 jsLib 刷新/重试：legado `SharedJsScope.remove` 与「库失败不缓存
+  /// scope」都要求旧库声明的函数/变量整体消失，只重置应用标记会让新库已
+  /// 删除或改名的入口继续被旧定义满足（审计 R29-16）。
+  ///
+  /// 重建后 JS 侧的重放缓存随运行时一起消失，因此同步清掉增量推送的
+  /// 已同步标记，下一轮会把宿主缓存全量重推一遍。
+  void _rebuildRuntime() {
+    _runtime?.dispose();
+    _runtime = null;
+    _preludeInjected = false;
+    _jsLibApplied = null;
+    _jsLibDirty = false;
+    _lastBindingKeys = const <String>{};
+    _clearSyncedCaches();
+    final deadline = _activeEvalDeadline;
+    if (deadline != null) {
+      try {
+        runtime.setEvaluationDeadline(deadline);
+      } catch (_) {}
+    }
+  }
+
+  /// 按本轮上下文发布 JS 全局 `book`。
+  ///
+  /// legado `AnalyzeRule.evalJS` 把 `book` 直接绑成实体（可为 null），因此
+  /// 无书阶段的 `if (book)` / `book == null` 与有书阶段是两条分支；旧实现
+  /// 常驻真值代理，脚本永远走「有书」一侧（审计 R29-14）。本轮绑定里没有
+  /// `__syBookPresent`（引擎直调、非规则求值）时同样按无书处理。
+  void _publishBook() {
+    try {
+      runtime.evaluate('globalThis.book = '
+          '(typeof __syBookPresent !== "undefined" && __syBookPresent && '
+          'globalThis.__syBookProxy) ? globalThis.__syBookProxy : null;');
+    } catch (_) {}
+  }
+
+  /// 把上一轮注入、本轮不再提供的绑定键置回 undefined。
+  ///
+  /// `var result/src/chapter/…` 在 QuickJS 全局是永久属性，legado 则是每次
+  /// 求值新建 bindings 作用域：本轮没绑定的键读到 undefined。旧实现只覆盖
+  /// 本轮传入的键，脚本读到的是上一条规则的残值（审计 R29-13）。
+  void _resetStaleBindings(Set<String> current) {
+    final previous = _lastBindingKeys;
+    _lastBindingKeys = current;
+    if (previous.isEmpty) return;
+    final stale = <String>[
+      for (final k in previous)
+        if (!current.contains(k) && !_reservedGlobals.contains(k)) k,
+    ];
+    if (stale.isEmpty) return;
+    final sb = StringBuffer();
+    for (final k in stale) {
+      // var 声明的全局属性不可删除，置 undefined 才能让 `typeof k` 回到
+      // 未定义语义；configurable 的（本文件内的辅助键）直接删掉。
+      sb.write('try{ delete globalThis.$k; }catch(e){}');
+      sb.write('try{ globalThis.$k = undefined; }catch(e){}');
+    }
+    try {
+      runtime.evaluate(sb.toString());
     } catch (_) {}
   }
 
@@ -589,6 +698,7 @@ class JsEngine {
   NexJsEvalResult _evaluatePrepared(
       String jsStr, Map<String, dynamic>? bindings) {
     final deadline = _resolveEvalDeadline();
+    _activeEvalDeadline = deadline;
     runtime.setEvaluationDeadline(deadline);
     _pushEvalDeadline(deadline);
     try {
@@ -601,6 +711,7 @@ class JsEngine {
       }
       return result;
     } finally {
+      _activeEvalDeadline = null;
       runtime.setEvaluationDeadline(null);
       _pushEvalDeadline(null);
     }
@@ -630,10 +741,10 @@ class JsEngine {
 
   NexJsEvalResult _evaluatePreparedInner(
       String jsStr, Map<String, dynamic>? bindings) {
-    // 注入对象上下文种子（cookie/source/book/cache）：活动作用域存在时
-    // 每轮 eval 注入快照，写回经排空协议（__shuyuanCtx.c）落回宿主。
     final activeCtx = ShuyuanSourceContext.current;
-    if (activeCtx != null) {
+    // 上下文种子 + 重放缓存增量推送（运行时重建后需要再执行一遍）。
+    void injectSeed() {
+      if (activeCtx == null) return;
       runtime.evaluate(
           'var __shuyuanCtx = ${_toJsValue(activeCtx.toSeed())};');
       // ajax / webview 重放缓存增量推送（不进 ctx 种子，避免每轮整表序列化）。
@@ -644,87 +755,59 @@ class JsEngine {
       _pushBrowserAwaitDeltas(activeCtx.browserAwaitCache);
       _pushVerificationDeltas(activeCtx.verificationCodeCache);
       _pushFileOpDeltas(activeCtx.fileOpResults);
-      // source.refreshJSLib()：清除已应用标记，本轮重新执行 jsLib
-      //（legado SharedJsScope.remove → 下次 evalJS 重建作用域）。
-      if (activeCtx.jsLibRefreshRequested) {
-        activeCtx.jsLibRefreshRequested = false;
-        _jsLibApplied = null;
+    }
+
+    // source.refreshJSLib()：legado `SharedJsScope.remove(jsLib)` 会丢弃旧库
+    // 作用域。只重置应用标记会让新库里删除/改名的入口继续命中旧定义，因此
+    // 这里直接重建运行时（预置脚本 + 库全局一起换新），并重新注入种子与
+    // 求值截止（审计 R29-16）。
+    if (activeCtx != null && activeCtx.jsLibRefreshRequested) {
+      activeCtx.jsLibRefreshRequested = false;
+      _rebuildRuntime();
+      // legado `SharedJsScope.remove` 同时删掉下载缓存（`aCache.remove`）：
+      // 刷新后的库必须重新下载，否则旧脚本文本会继续被复用（审计 R29-16）。
+      for (final u in _jsLibUrls(activeCtx.jsLib) ?? const <String>[]) {
+        activeCtx.ajaxCache.remove(u);
+        activeCtx.ajaxBytesCache.remove(u);
+        activeCtx.ajaxMetaCache.remove(u);
       }
+      _pushEvalDeadline(_activeEvalDeadline);
+    }
+    injectSeed();
+    if (activeCtx != null) {
       // jsLib 预执行（按源，同引擎同内容只执行一次）：书源自定义函数/
       // 变量对所有后续脚本可见（legado SharedJsScope 等效）。
-      // jsLib 为 JSON 对象时（`{"name":"https://.../lib.js"}`）按 legado
-      // SharedJsScope：逐个下载绝对 URL 的脚本后依序执行；下载走确定性
-      // 重放（本轮登记 ajaxPending 返回占位，settle 抓取后下轮真正执行）。
       if (activeCtx.jsLib.isNotEmpty && _jsLibApplied != activeCtx.jsLib) {
-        if (activeCtx.jsLib.trimLeft().startsWith('{')) {
-          final urls = _jsLibUrls(activeCtx.jsLib);
-          if (urls != null) {
-            // 空白下载结果视为失败（legado SharedJsScope 下载失败直接抛错、
-            // 不缓存 scope）：只有全部脚本正文非空并执行成功才标记已应用，
-            // 否则保留未应用状态，下个阶段/下次展开重新登记下载重试。
-            var allReady = true;
-            for (final u in urls) {
-              final code = activeCtx.ajaxCache[u];
-              if (code == null) {
-                allReady = false;
-                if (!activeCtx.ajaxPending.contains(u)) {
-                  activeCtx.ajaxPending.add(u);
-                }
-              } else if (code.isEmpty ||
-                  code.startsWith(
-                      ShuyuanSourceContext.ajaxFailurePrefix)) {
-                // 失败缓存的 ajax 结果（legado stackTraceStr 文本）同样不是脚本。
-                allReady = false;
-              }
-            }
-            if (allReady) {
-              // legado `SharedJsScope`：任一脚本执行失败都不缓存 scope（下次
-              // 重新下载/执行）。旧实现在这里无条件标记已应用，失败脚本
-              // 永久不再重试。
-              var allOk = true;
-              for (final u in urls) {
-                final code = activeCtx.ajaxCache[u] ?? '';
-                final r = _evalLibSource(code);
-                if (r.isError) {
-                  allOk = false;
-                  AppLog.instance.w('[书源JS] jsLib 下载脚本执行失败 $u: ${r.stringResult}');
-                }
-              }
-              if (allOk) {
-                _jsLibApplied = activeCtx.jsLib;
-              } else {
-                // 清掉标记，下一轮重新执行（成功的部分会重复执行一次，
-                // 与基准「失败不缓存 scope、整体重建」一致）。
-                _jsLibApplied = null;
-              }
-            }
-          } else {
-            final r = _evalLibSource(activeCtx.jsLib);
-            if (r.isError) {
-              _jsLibApplied = null;
-              AppLog.instance.w('[书源JS] jsLib 执行失败: ${r.stringResult}');
-            } else {
-              _jsLibApplied = activeCtx.jsLib;
-            }
-          }
-        } else {
-          final r = _evalLibSource(activeCtx.jsLib);
-          if (r.isError) {
-            _jsLibApplied = null;
-            AppLog.instance.w('[书源JS] jsLib 执行失败: ${r.stringResult}');
-          } else {
-            _jsLibApplied = activeCtx.jsLib;
-          }
+        // 上次尝试是失败/未就绪：先换干净作用域，避免已执行的前几个库
+        // 与本次重试叠加（审计 R29-15）。
+        if (_jsLibDirty) {
+          _rebuildRuntime();
+          _pushEvalDeadline(_activeEvalDeadline);
+          injectSeed();
+        }
+        final state = _applyJsLib(activeCtx);
+        if (state != _JsLibState.applied) {
+          // legado 在 jsLib 阶段抛错：后续库与主脚本都不执行，整段求值
+          // 失败（审计 R29-15）。待下载的请求已登记进 ajaxPending，上层
+          // settle 后会重放本轮，届时库可用再执行主脚本。
+          return const NexJsEvalResult('jsLib 未就绪或执行失败', isError: true);
         }
       }
     }
     if (bindings != null) {
+      // 本轮不再提供的绑定键先置回未定义（legado 每次求值都是新 bindings
+      // 作用域，审计 R29-13）。
+      _resetStaleBindings(bindings.keys.toSet());
       for (final entry in bindings.entries) {
         // `java` 由 java_extensions 预置对象提供（全局函数桥），
         // 宿主传入的字符串占位绑定一律跳过，避免覆盖。
         if (entry.key == 'java') continue;
         runtime.evaluate('var ${entry.key} = ${_toJsValue(entry.value)};');
       }
+      // legado bindings["book"] = book：无书上下文时 `book` 就是 null，
+      // `if (book)` / `book == null` 必须能区分（审计 R29-14）。预置脚本把
+      // 书代理挂在 __syBookProxy，这里按本轮标记发布可见值。
+      if (!bindings.containsKey('book')) _publishBook();
       // legado 绑定的是 BookChapter 实体，脚本可调 chapter.getVariable /
       // putVariable / getAbsoluteURL / getFileName。绑定的字段快照对象由
       // 预置脚本补齐同名方法（每次绑定是新对象，需重新安装）。
@@ -734,6 +817,9 @@ class JsEngine {
               'globalThis.__syInstallChapterHelpers();');
         } catch (_) {}
       }
+    } else {
+      _resetStaleBindings(const <String>{});
+      _publishBook();
     }
     // 经直接 eval 求值：每次调用获得独立词法环境，顶层 `let/const/class`
     // 不再残留在全局。引擎按源池化，目录类规则（每章一条，企鹅浏览的
@@ -885,6 +971,79 @@ class JsEngine {
     if (identical(adapted, code)) return r;
     AppLog.instance.w('[书源JS] jsLib 含 Rhino 专有语法，按兼容写法重试');
     return runtime.evaluate(adapted);
+  }
+
+  /// 执行书源 jsLib（单段源码或 JSON 对象里的多个绝对 URL）。
+  ///
+  /// 对齐 legado `SharedJsScope`（审计 R29-15）：
+  /// - 首个库失败即停止，后续库不再执行，本轮主脚本也不执行；
+  /// - 下载未就绪时登记待抓取并同样阻断本轮（基准里下载失败直接抛错）；
+  /// - 只要没跑完，就置脏标记让下次尝试前重建干净作用域，避免部分全局叠加。
+  _JsLibState _applyJsLib(ShuyuanSourceContext ctx) {
+    final lib = ctx.jsLib;
+    // legado 的库在顶层作用域执行，没有 `book` 绑定：脚本读 `book` 得到
+    // null 而不是上一个阶段的旧书代理（审计 R29-14）。
+    try {
+      runtime.evaluate('globalThis.book = null;');
+    } catch (_) {}
+    if (lib.trimLeft().startsWith('{')) {
+      final urls = _jsLibUrls(lib);
+      if (urls != null) {
+        var missing = false;
+        for (final u in urls) {
+          if (ctx.ajaxCache.containsKey(u)) continue;
+          missing = true;
+          if (!ctx.ajaxPending.contains(u)) ctx.ajaxPending.add(u);
+        }
+        if (missing) {
+          // 还没开始执行，作用域是干净的；下载完成后本轮再执行。
+          _jsLibApplied = null;
+          _jsLibDirty = false;
+          return _JsLibState.pending;
+        }
+        for (var i = 0; i < urls.length; i++) {
+          final u = urls[i];
+          final code = ctx.ajaxCache[u] ?? '';
+          final usable = code.isNotEmpty &&
+              !code.startsWith(ShuyuanSourceContext.ajaxFailurePrefix);
+          if (!usable) {
+            _jsLibApplied = null;
+            // 前面已有库执行过 → 它们的全局必须随重试丢弃（R29-15）；首个
+            // 库就失败时没有可叠加的旧全局，不必重建运行时。重建只做一次，
+            // 同一份内容再失败不再重灌预置脚本。
+            _jsLibDirty = i > 0 || _jsLibCleanRetryFor != lib;
+            if (_jsLibDirty) _jsLibCleanRetryFor = lib;
+            AppLog.instance.w('[书源JS] jsLib 下载结果不可用，本轮不执行脚本: $u');
+            return _JsLibState.failed;
+          }
+          final r = _evalLibSource(code);
+          if (r.isError) {
+            _jsLibApplied = null;
+            _jsLibDirty = i > 0 || _jsLibCleanRetryFor != lib;
+            if (_jsLibDirty) _jsLibCleanRetryFor = lib;
+            AppLog.instance
+                .w('[书源JS] jsLib 下载脚本执行失败 $u: ${r.stringResult}');
+            return _JsLibState.failed;
+          }
+        }
+        _jsLibApplied = lib;
+        _jsLibDirty = false;
+        _jsLibCleanRetryFor = null;
+        return _JsLibState.applied;
+      }
+    }
+    final r = _evalLibSource(lib);
+    if (r.isError) {
+      _jsLibApplied = null;
+      _jsLibDirty = _jsLibCleanRetryFor != lib;
+      if (_jsLibDirty) _jsLibCleanRetryFor = lib;
+      AppLog.instance.w('[书源JS] jsLib 执行失败: ${r.stringResult}');
+      return _JsLibState.failed;
+    }
+    _jsLibApplied = lib;
+    _jsLibDirty = false;
+    _jsLibCleanRetryFor = null;
+    return _JsLibState.applied;
   }
 
   /// eval 成功后统一排空 java.* 桥的三类宿主交互：
@@ -1100,12 +1259,9 @@ class JsEngine {
     // 运行时重建后需重新注入预置脚本。
     _preludeInjected = false;
     _jsLibApplied = null;
-    _syncedAjaxKeys.clear();
-    _syncedAjaxBytesKeys.clear();
-    _syncedAjaxMetaKeys.clear();
-    _syncedWebviewKeys.clear();
-    _syncedBrowserAwaitKeys.clear();
-    _syncedVerificationKeys.clear();
-    _syncedFileOpKeys.clear();
+    _jsLibDirty = false;
+    _lastBindingKeys = const <String>{};
+    _activeEvalDeadline = null;
+    _clearSyncedCaches();
   }
 }

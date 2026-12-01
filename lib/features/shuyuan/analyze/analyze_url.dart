@@ -2717,7 +2717,15 @@ class AnalyzeUrl {
             'JSON.stringify({o: __lcCode, b: __lcBodyOut, u: __lcUrlOut,'
             ' h: __lcHeadersOut, m: __lcMsgOut, c: __lcCtOut})';
         final r = engine.eval(wrapped,
-            bindings: {'baseUrl': base, 'key': key ?? '', 'page': page});
+            bindings: {
+              'baseUrl': base,
+              'key': key ?? '',
+              'page': page,
+              // legado 的 AnalyzeUrl.evalJS 同样绑定 `book`
+              //（`bindings["book"] = ruleData as? Book`）：有书上下文时保持
+              // 可见，无书时由引擎发布 null（审计 N29-07）。
+              '__syBookPresent': ruleData != null,
+            });
         final parsed = _parseLoginCheckResult(r, code);
         code = parsed.code;
         // 重取的响应元数据只在正文可用时一起采用：占位符正文还没被 settle
