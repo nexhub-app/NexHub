@@ -993,8 +993,12 @@ class AnalyzeUrl {
     headerMap.forEach((k, v) => _putHeader(out, k, v));
     final cookieJar = activeCtx?.cookieJarEnabled ?? true;
     if (activeCtx != null && cookieJar) {
-      final reqHost = Uri.tryParse(url)?.host ?? '';
-      final overlay = activeCtx.cookiesForHost(reqHost);
+      final uri = Uri.tryParse(url);
+      final overlay = activeCtx.cookiesForHost(
+        uri?.host ?? '',
+        path: uri?.path ?? '/',
+        secure: uri?.scheme.toLowerCase() == 'https',
+      );
       if (overlay.isNotEmpty) {
         final overlayStr =
             overlay.entries.map((e) => '${e.key}=${e.value}').join('; ');
@@ -1139,7 +1143,12 @@ class AnalyzeUrl {
         headers.forEach((k, v) => _putHeader(webHeaders, k, v));
       }
       if (activeCtx != null && activeCtx.cookieJarEnabled && host.isNotEmpty) {
-        final overlay = activeCtx.cookiesForHost(host);
+        final reqUri = Uri.tryParse(url);
+        final overlay = activeCtx.cookiesForHost(
+          host,
+          path: reqUri?.path ?? '/',
+          secure: reqUri?.scheme.toLowerCase() == 'https',
+        );
         if (overlay.isNotEmpty) {
           _putHeader(
               webHeaders,
@@ -1872,7 +1881,12 @@ class AnalyzeUrl {
     ShuyuanSourceContext? ctx,
   ) {
     if (ctx == null) return;
-    final overlay = ctx.cookiesForHost(Uri.tryParse(url)?.host ?? '');
+    final uri = Uri.tryParse(url);
+    final overlay = ctx.cookiesForHost(
+      uri?.host ?? '',
+      path: uri?.path ?? '/',
+      secure: uri?.scheme.toLowerCase() == 'https',
+    );
     if (overlay.isEmpty) return;
     final overlayStr =
         overlay.entries.map((e) => '${e.key}=${e.value}').join('; ');
@@ -1899,7 +1913,10 @@ class AnalyzeUrl {
     if (rootUrl == null) return false;
     if (!ctx.cookiePrimedRoots.add(rootUrl)) return false;
     final host = Uri.tryParse(failingUrl)?.host.toLowerCase() ?? '';
-    final before = ctx.cookiesForHost(host);
+    final uri = Uri.tryParse(failingUrl);
+    final reqPath = uri?.path ?? '/';
+    final reqSecure = uri?.scheme.toLowerCase() == 'https';
+    final before = ctx.cookiesForHost(host, path: reqPath, secure: reqSecure);
     try {
       final resp = await dio.get<List<int>>(
         rootUrl,
@@ -1922,7 +1939,7 @@ class AnalyzeUrl {
     } catch (_) {
       return false;
     }
-    final after = ctx.cookiesForHost(host);
+    final after = ctx.cookiesForHost(host, path: reqPath, secure: reqSecure);
     if (after.isEmpty) return false;
     final changed = after.length != before.length ||
         after.entries.any((e) => before[e.key] != e.value);

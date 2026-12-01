@@ -210,13 +210,18 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
       continue;
     }
     final headers = <String, String>{};
-    final hostName = Uri.tryParse(imageUrl)?.host.toLowerCase() ?? '';
+    final imgUri = Uri.tryParse(imageUrl);
+    final hostName = imgUri?.host.toLowerCase() ?? '';
     if (hostName.isNotEmpty) {
       try {
         headers['User-Agent'] =
             HttpFetcher.instance.userAgentForUrl(imageUrl);
       } catch (_) {}
-      final overlay = ctx.cookiesForHost(hostName);
+      final overlay = ctx.cookiesForHost(
+        hostName,
+        path: imgUri?.path ?? '/',
+        secure: imgUri?.scheme.toLowerCase() == 'https',
+      );
       if (overlay.isNotEmpty) {
         headers['Cookie'] =
             overlay.entries.map((e) => '${e.key}=${e.value}').join('; ');

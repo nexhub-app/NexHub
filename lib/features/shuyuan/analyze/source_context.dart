@@ -794,10 +794,19 @@ class ShuyuanSourceContext {
         case 'setCookie':
           final i = b.indexOf('=');
           if (i <= 0) break;
-          cookies[b.substring(0, i).trim()] = {
-            'value': b.substring(i + 1),
-            'host': _hostOf(a),
-          };
+          final ckName = b.substring(0, i).trim();
+          final ckHost = _hostOf(a);
+          final existing = cookies[ckName];
+          if (existing != null && existing['host'] == ckHost) {
+            // 脚本只给 name=value：沿用已记录属性（Path/Secure/过期），
+            // 否则一次 setCookie 会把受限条目降级成全站/持久条目。
+            existing['value'] = b.substring(i + 1);
+          } else {
+            cookies[ckName] = {
+              'value': b.substring(i + 1),
+              'host': ckHost,
+            };
+          }
           cookiesDirty = true;
         case 'removeCookie':
           final host = _hostOf(a);
@@ -1099,16 +1108,50 @@ class ShuyuanSourceContext {
 
   /// 取 host 匹配的 cookie 覆盖层（后缀匹配：cookie host 或请求 host 任一
   /// 为对方后缀即命中，兼容登录域与站点域不同的情况）。
-  Map<String, String> cookiesForHost(String host) {
+  ///
+  /// 发送前按 Cookie 属性过滤（审计 RJ112）：
+  /// - `path`：RFC 6265 path-match，缺省 `/`（旧条目按全站生效，不改变行为）；
+  /// - `secure`：只对 https 请求回放；
+  /// - `expires`/`max-age`：到期的条目直接丢弃并置脏，不再发送。
+  Map<String, String> cookiesForHost(String host,
+      {String path = '/', bool secure = false}) {
     final h = host.toLowerCase().trim();
     if (h.isEmpty || cookies.isEmpty) return const {};
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final expired = <String>[];
     final out = <String, String>{};
     cookies.forEach((name, meta) {
-      if (hostMatches(meta['host'] ?? '', h)) {
-        out[name] = meta['value'] ?? '';
+      if (!hostMatches(meta['host'] ?? '', h)) return;
+      final cookiePath = meta['path'] ?? '';
+      if (cookiePath.isNotEmpty && !pathMatches(cookiePath, path)) return;
+      if (meta['secure'] == '1' && !secure) return;
+      final exp = int.tryParse(meta['expires'] ?? '') ?? 0;
+      if (exp > 0 && exp <= now) {
+        expired.add(name);
+        return;
       }
+      out[name] = meta['value'] ?? '';
     });
+    if (expired.isNotEmpty) {
+      for (final name in expired) {
+        cookies.remove(name);
+      }
+      cookiesDirty = true;
+    }
     return out;
+  }
+
+  /// RFC 6265 `path-match`：请求路径等于 cookie path，或 cookie path 是请求
+  /// 路径的前缀且边界落在 `/` 上（`/a` 不能匹配 `/abc`）。
+  @visibleForTesting
+  static bool pathMatches(String cookiePath, String requestPath) {
+    final cp = cookiePath.isEmpty ? '/' : cookiePath;
+    var rp = requestPath.trim();
+    if (rp.isEmpty) rp = '/';
+    if (rp == cp) return true;
+    if (!rp.startsWith(cp)) return false;
+    if (cp.endsWith('/')) return true;
+    return rp.length > cp.length && rp.codeUnitAt(cp.length) == 0x2F;
   }
 
   /// 响应 Set-Cookie 写入覆盖层（legado `CookieManager.saveResponse` 对等：
@@ -1118,11 +1161,16 @@ class ShuyuanSourceContext {
   /// 全部丢失，后续 API/列表请求不带 cookie → 服务端按未授权返回空数据，
   /// 表现为「发现页和分类页都解析不到内容」。
   ///
-  /// Domain 属性优先（去前导点）；缺省落在请求 host。Max-Age<=0 依浏览器
-  /// 语义删除同名 cookie。Path 不参与键控（与 legado 一致：只要域匹配就回放）。
+  /// Domain 属性优先（去前导点）；缺省落在请求 host。Max-Age<=0 / 过期时间
+  /// 已过依浏览器语义删除同名 cookie。Path/Secure/过期时间随条目保存，发送
+  /// 时参与匹配（审计 RJ112）。
+  ///
+  /// 没有 Max-Age / Expires 的是**会话 cookie**（标记 `s=1`）：只在本次运行
+  /// 内回放，落盘时跳过，避免把会话凭据写进本地持久层跨重启继续发送。
   void applyResponseCookies(String requestUrl, List<String>? setCookies) {
     if (setCookies == null || setCookies.isEmpty) return;
     final reqHost = _hostOf(requestUrl);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     var changed = false;
     for (final raw in setCookies) {
       final header = raw.trim();
@@ -1136,8 +1184,14 @@ class ShuyuanSourceContext {
       if (name.isEmpty) continue;
 
       var host = reqHost;
+      // 缺省 Path 取 `/`：浏览器按请求目录推导，但基准（legado）只按域回放，
+      // 这里保留「未声明 Path = 全站生效」，避免把源依赖的会话 cookie 在
+      // 子路径上静默丢掉（显式声明的 Path 仍参与匹配）。
+      var path = '/';
+      var secure = false;
       var maxAge = 0;
       var hasMaxAge = false;
+      var expiresMs = 0;
       for (var i = 1; i < segments.length; i++) {
         final seg = segments[i];
         final sep = seg.indexOf('=');
@@ -1146,29 +1200,130 @@ class ShuyuanSourceContext {
         final val = sep >= 0 ? seg.substring(sep + 1).trim() : '';
         if (key == 'domain' && val.isNotEmpty) {
           host = val.toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+        } else if (key == 'path' && val.isNotEmpty) {
+          path = val.startsWith('/') ? val : '/$val';
+        } else if (key == 'secure') {
+          secure = true;
         } else if (key == 'max-age') {
           final parsed = int.tryParse(val);
           if (parsed != null) {
             maxAge = parsed;
             hasMaxAge = true;
           }
+        } else if (key == 'expires') {
+          final parsed = _parseHttpDate(val);
+          if (parsed != null) expiresMs = parsed;
         }
       }
 
-      if (hasMaxAge && maxAge <= 0) {
+      if (hasMaxAge) {
+        if (maxAge <= 0) {
+          if (cookies.remove(name) != null) changed = true;
+          continue;
+        }
+        expiresMs = nowMs + maxAge * 1000;
+      } else if (expiresMs > 0 && expiresMs <= nowMs) {
+        // Expires 已过 = 删除（浏览器口径）。
         if (cookies.remove(name) != null) changed = true;
         continue;
       }
+
+      final next = <String, String>{
+        'value': value,
+        'host': host,
+        'path': path,
+      };
+      if (secure) next['secure'] = '1';
+      if (expiresMs > 0) {
+        next['expires'] = '$expiresMs';
+      } else {
+        next['s'] = '1';
+      }
       final prev = cookies[name];
-      if (prev == null || prev['value'] != value || prev['host'] != host) {
-        cookies[name] = {'value': value, 'host': host};
+      if (prev == null || !_sameCookieMeta(prev, next)) {
+        cookies[name] = next;
         changed = true;
       }
     }
-    if (changed) cookiesDirty = true;
+    if (changed) {
+      cookiesDirty = true;
+      _trimCookies();
+    }
+  }
+
+  static bool _sameCookieMeta(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final e in b.entries) {
+      if (a[e.key] != e.value) return false;
+    }
+    return true;
+  }
+
+  static int? _parseHttpDate(String value) {
+    // RFC 1123 主格式：`Wed, 21 Oct 2015 07:28:00 GMT`（其余两种历史格式
+    // 只在极老站点出现，解析失败按会话 cookie 处理）。
+    final m = RegExp(r'(\d{1,2})[ -]([A-Za-z]{3})[ -](\d{2,4})[ T]'
+            r'(\d{1,2}):(\d{2}):(\d{2})')
+        .firstMatch(value);
+    if (m == null) return null;
+    final day = int.tryParse(m.group(1) ?? '');
+    final month = _months[m.group(2)?.toLowerCase() ?? ''];
+    var year = int.tryParse(m.group(3) ?? '');
+    final hour = int.tryParse(m.group(4) ?? '');
+    final minute = int.tryParse(m.group(5) ?? '');
+    final second = int.tryParse(m.group(6) ?? '');
+    if (day == null ||
+        month == null ||
+        year == null ||
+        hour == null ||
+        minute == null ||
+        second == null) {
+      return null;
+    }
+    if (year < 100) year += 2000;
+    return DateTime.utc(year, month, day, hour, minute, second)
+        .millisecondsSinceEpoch;
+  }
+
+  static const Map<String, int> _months = <String, int>{
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+
+  /// 单源 cookie 条数上限：超出时先清过期，再按插入顺序丢最早条目
+  /// （legado 侧是请求头超 4096 字节时随机删，这里给确定性的上界）。
+  static const int _maxCookiesPerSource = 512;
+
+  void _trimCookies() {
+    if (cookies.length <= _maxCookiesPerSource) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    cookies.removeWhere((_, meta) {
+      final exp = int.tryParse(meta['expires'] ?? '') ?? 0;
+      return exp > 0 && exp <= now;
+    });
+    if (cookies.length <= _maxCookiesPerSource) return;
+    final overflow = cookies.length - _maxCookiesPerSource;
+    final victims = cookies.keys.take(overflow).toList();
+    for (final name in victims) {
+      cookies.remove(name);
+    }
   }
 
   /// 交互浏览器 / WebView 捕获的 Cookie 回灌（只写 per-source 覆盖层）。
+  ///
+  /// 浏览器侧只给出 `name=value`，没有属性信息：已存在的同名条目沿用原有
+  /// Path/Secure/Expires（不能把带属性的持久条目退化成会话条目），新条目
+  /// 按全站持久 cookie 记录（用户手动登录的结果要跨重启保留）。
   void syncCookies(String host, String header) {
     final h = host.toLowerCase().trim();
     if (h.isEmpty || header.trim().isEmpty) return;
@@ -1180,12 +1335,20 @@ class ShuyuanSourceContext {
       final value = part.substring(eq + 1).trim();
       if (name.isEmpty) continue;
       final prev = cookies[name];
-      if (prev == null || prev['value'] != value || prev['host'] != h) {
+      if (prev == null) {
         cookies[name] = <String, String>{'value': value, 'host': h};
         changed = true;
+        continue;
       }
+      if (prev['value'] == value && prev['host'] == h) continue;
+      prev['value'] = value;
+      prev['host'] = h;
+      changed = true;
     }
-    if (changed) cookiesDirty = true;
+    if (changed) {
+      cookiesDirty = true;
+      _trimCookies();
+    }
   }
 
   /// 登录窗/交互浏览器可能由另一个 ctx 实例写入并落盘；解析前刷新一次。
@@ -1439,9 +1602,21 @@ class ShuyuanSourceContext {
       try {
         final prefs = await SharedPreferences.getInstance();
         _cookieCache ??= {};
+        // 会话 cookie（`s=1`）只在内存里回放，落盘跳过——否则会话凭据会
+        // 跨重启继续发送（审计 RJ112）。属性随条目一起保存，重启后
+        // Path/Secure/Expires 仍然生效。
         _cookieCache![sourceId] = {
           for (final e in cookies.entries)
-            e.key: {'value': e.value['value'] ?? '', 'host': e.value['host'] ?? ''}
+            if (e.value['s'] != '1')
+              e.key: <String, String>{
+                'value': e.value['value'] ?? '',
+                'host': e.value['host'] ?? '',
+                if ((e.value['path'] ?? '').isNotEmpty)
+                  'path': e.value['path']!,
+                if (e.value['secure'] == '1') 'secure': '1',
+                if ((e.value['expires'] ?? '').isNotEmpty)
+                  'expires': e.value['expires']!,
+              }
         };
         await prefs.setString(_cookieStoreKey, jsonEncode(_cookieCache));
       } catch (e) {
@@ -1514,10 +1689,18 @@ class ShuyuanSourceContext {
           final m = <String, Map<String, String>>{};
           entries.forEach((name, meta) {
             if (meta is Map) {
-              m[name.toString()] = {
+              final item = <String, String>{
                 'value': meta['value']?.toString() ?? '',
                 'host': meta['host']?.toString() ?? '',
               };
+              // 属性随条目恢复：丢了 path/secure 会把受限 cookie 放大成
+              // 全站 cookie，丢了 expires 会把会过期的条目变永久。
+              final path = meta['path']?.toString() ?? '';
+              if (path.isNotEmpty) item['path'] = path;
+              if (meta['secure']?.toString() == '1') item['secure'] = '1';
+              final expires = meta['expires']?.toString() ?? '';
+              if (expires.isNotEmpty) item['expires'] = expires;
+              m[name.toString()] = item;
             }
           });
           out[src.toString()] = m;
