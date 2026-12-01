@@ -6717,6 +6717,27 @@ const String javaExtensionsJsPrelude = r'''
   var JavaKeyFactory = jmark(function JavaKeyFactory() {},
       'java.security.KeyFactory');
   JavaKeyFactory.getInstance = function (algo) {
+    var alg = String(algo == null ? '' : algo).toUpperCase();
+    if (alg === 'EC' || alg === 'ECDSA') {
+      // EC 密钥只存 DER hex，解析/校验在宿主做（重放轮结算）；首轮 pending
+      // 时先给出带 __ecPending 的对象，真正的 error 在下一轮抛出。
+      return {
+        generatePublic: function (spec) {
+          var hex = bytesToHex(juBytes(spec.__b));
+          var r = syEcRun('chk', '', hex, '', '', 1);
+          if (r === null) return { __ecPub: hex, __ecPending: true };
+          if (r !== '01') throw new Error('InvalidKeySpecException: EC public key');
+          return { __ecPub: hex };
+        },
+        generatePrivate: function (spec) {
+          var hex = bytesToHex(juBytes(spec.__b));
+          var r = syEcRun('chk', '', hex, '', '', 0);
+          if (r === null) return { __ecPriv: hex, __ecPending: true };
+          if (r !== '01') throw new Error('InvalidKeySpecException: EC private key');
+          return { __ecPriv: hex };
+        },
+      };
+    }
     return {
       generatePublic: function (spec) {
         var key = rsaParsePublicKey(juBytes(spec.__b));
@@ -6808,20 +6829,65 @@ const String javaExtensionsJsPrelude = r'''
     return true;
   }
 
+  // ── ECDSA（宿主 pointycastle；与 RSA 共用 __asymCache 重放协议）──
+  // 返回 hex 字符串（签名为 DER）、'01'/'00'（校验），未结算返回 null 由调用
+  // 方给占位值，下一轮命中缓存得真值（审计 RJ111）。
+  function syEcRun(kind, algo, keyHex, dataHex, sigHex, usePub) {
+    var k = kind + '|' + algo + '|' + (usePub ? 1 : 0) + '|' + keyHex + '|'
+        + dataHex + '|' + (sigHex || '');
+    var cacheKey = 'ec|' + kind + '|' + ruleHash(k);
+    var cache = global.__asymCache;
+    if (!cache) cache = global.__asymCache = Object.create(null);
+    if (cache[cacheKey] !== undefined) {
+      var hit = cache[cacheKey];
+      if (hit.e) throw new Error(hit.e);
+      return hit.v;
+    }
+    var seen = global.__asymSeen;
+    if (!seen) seen = global.__asymSeen = Object.create(null);
+    if (!seen[cacheKey]) {
+      seen[cacheKey] = true;
+      var pend = global.__asymPending;
+      if (!pend) pend = global.__asymPending = [];
+      pend.push({
+        k: cacheKey, kind: kind, a: algo, key: keyHex,
+        data: dataHex, sig: sigHex || '', u: usePub ? '1' : '0',
+      });
+    }
+    return null;
+  }
+
   var JavaSignature = jmark(function JavaSignature() {},
       'java.security.Signature');
   JavaSignature.getInstance = function (algo) {
     var name = String(algo == null ? '' : algo).toUpperCase()
         .replace(/-/g, '');
+    var isEc = name.indexOf('WITHECDSA') >= 0;
     var sig = {
       __parts: [],
       initSign: function (key) {
+        if (isEc) {
+          if (!key || !key.__ecPriv) {
+            throw new Error('Signature: EC private key required');
+          }
+          sig.__key = key;
+          sig.__parts = [];
+          return null;
+        }
         if (!key || !key.__rsaPriv) throw new Error('Signature: private key required');
         sig.__key = key;
         sig.__parts = [];
         return null;
       },
       initVerify: function (key) {
+        if (isEc) {
+          if (!key || !key.__ecPub) {
+            throw new Error('Signature: EC public key required');
+          }
+          sig.__key = key;
+          sig.__parts = [];
+          return null;
+        }
         var pub = key && key.__rsaPub;
         if (!pub && key && key.__rsaPriv) {
           pub = { n: key.__rsaPriv.n, e: key.__rsaPriv.e };
@@ -6838,6 +6904,15 @@ const String javaExtensionsJsPrelude = r'''
         return null;
       },
       sign: function () {
+        if (isEc) {
+          if (!sig.__key || !sig.__key.__ecPriv) {
+            throw new Error('Signature: EC private key required');
+          }
+          var der = syEcRun('sig', name, sig.__key.__ecPriv,
+              bytesToHex(sig.__parts), '', 0);
+          sig.__parts = [];
+          return der == null ? [] : hexToBytes(der).map(signedByte);
+        }
         var info = rsaDigestInfos[name];
         if (info == null) {
           throw new Error('Signature: unsupported algorithm ' + algo);
@@ -6845,6 +6920,15 @@ const String javaExtensionsJsPrelude = r'''
         return rsaSignPkcs1(sig.__key.__rsaPriv, sig.__parts, info);
       },
       verify: function (sigBytes) {
+        if (isEc) {
+          if (!sig.__key || !sig.__key.__ecPub) {
+            throw new Error('Signature: EC public key required');
+          }
+          var ok = syEcRun('ver', name, sig.__key.__ecPub,
+              bytesToHex(sig.__parts), bytesToHex(juBytes(sigBytes)), 1);
+          sig.__parts = [];
+          return ok === '01';
+        }
         var info = rsaDigestInfos[name];
         if (info == null) {
           throw new Error('Signature: unsupported algorithm ' + algo);
@@ -6852,28 +6936,32 @@ const String javaExtensionsJsPrelude = r'''
         if (!sig.__key || !sig.__key.n || !sig.__key.e) {
           throw new Error('Signature: public key required');
         }
-        var ok = rsaVerifyPkcs1(sig.__key, sig.__parts, juBytes(sigBytes), info);
+        var ok2 = rsaVerifyPkcs1(sig.__key, sig.__parts, juBytes(sigBytes), info);
         sig.__parts = [];
-        return ok;
+        return ok2;
       },
     };
     return sig;
   };
 
-  // legado `Sign`（help/crypto/Sign.kt）：KeyFactory/Signature 的 RSA 族子集。
-  // keyAlgorithm 推导与 Sign.kt 一致：algorithm 截 '/' 前、小写后找最后一个
-  // 'with' 取后缀，ECDSA 归 EC。EC/DSA 族签名运算未实现，调用时抛
-  // NoSuchAlgorithmException（构造与链式 setter 前段保持可用）。
+  // legado `Sign`（help/crypto/Sign.kt）：KeyFactory/Signature 的 RSA 与
+  // ECDSA 族。keyAlgorithm 推导与 Sign.kt 一致：algorithm 截 '/' 前、小写后
+  // 找最后一个 'with' 取后缀，ECDSA 归 EC。EC 的密钥解析/签名/验签在宿主
+  // （沙箱无椭圆曲线运算），走 __asymCache 重放（审计 RJ111）。
   function makeSign(algorithm) {
     var name = String(algorithm == null ? '' : algorithm);
     var base = name.split('/')[0];
     var sep = base.toLowerCase().lastIndexOf('with');
     var keyName = sep >= 0 ? base.substring(sep + 4) : base;
     var keyAlg = keyName.toLowerCase() === 'ecdsa' ? 'EC' : keyName;
-    var info = keyAlg.toUpperCase() === 'RSA'
-        ? rsaDigestInfos[name.toUpperCase().replace(/-/g, '')] : null;
+    var algoName = name.toUpperCase().replace(/-/g, '');
+    var isRsa = keyAlg.toUpperCase() === 'RSA';
+    var isEc = keyAlg.toUpperCase() === 'EC';
+    var info = isRsa ? rsaDigestInfos[algoName] : null;
     var privateKey = null;
     var publicKey = null;
+    var ecPriv = null;
+    var ecPub = null;
     function unsupported() {
       throw new Error('NoSuchAlgorithmException: '
           + 'Cannot find any provider supporting ' + name);
@@ -6883,18 +6971,35 @@ const String javaExtensionsJsPrelude = r'''
     }
     var obj = {
       setPrivateKey: function (key) {
+        if (isEc) {
+          ecPriv = bytesToHex(toBytes(key));
+          return obj;
+        }
         if (info == null) unsupported();
         privateKey = rsaParsePrivateKey(toBytes(key));
         if (!privateKey) throw new Error('InvalidKeySpecException: RSA private key');
         return obj;
       },
       setPublicKey: function (key) {
+        if (isEc) {
+          ecPub = bytesToHex(toBytes(key));
+          return obj;
+        }
         if (info == null) unsupported();
         publicKey = rsaParsePublicKey(toBytes(key));
         if (!publicKey) throw new Error('InvalidKeySpecException: RSA public key');
         return obj;
       },
       sign: function (data) {
+        if (isEc) {
+          if (!ecPriv) {
+            throw new Error('IllegalArgumentException: '
+                + 'Private key is required for signing');
+          }
+          var der = syEcRun('sig', algoName, ecPriv,
+              bytesToHex(toBytes(data)), '', 0);
+          return der == null ? [] : hexToBytes(der).map(signedByte);
+        }
         if (info == null) unsupported();
         if (!privateKey) {
           throw new Error('IllegalArgumentException: '
@@ -6903,9 +7008,27 @@ const String javaExtensionsJsPrelude = r'''
         return rsaSignPkcs1(privateKey, toBytes(data), info);
       },
       signHex: function (data) {
+        if (isEc) {
+          if (!ecPriv) {
+            throw new Error('IllegalArgumentException: '
+                + 'Private key is required for signing');
+          }
+          var derHex = syEcRun('sig', algoName, ecPriv,
+              bytesToHex(toBytes(data)), '', 0);
+          return derHex == null ? '' : derHex;
+        }
         return bytesToHex(obj.sign(data));
       },
       verify: function (data, signature) {
+        if (isEc) {
+          if (!ecPub) {
+            throw new Error('IllegalArgumentException: '
+                + 'Public key is required for verification');
+          }
+          var ok = syEcRun('ver', algoName, ecPub, bytesToHex(toBytes(data)),
+              bytesToHex(toBytes(signature)), 1);
+          return ok === '01';
+        }
         if (info == null) unsupported();
         if (!publicKey) {
           throw new Error('IllegalArgumentException: '

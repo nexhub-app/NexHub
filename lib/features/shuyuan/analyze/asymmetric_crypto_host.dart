@@ -29,6 +29,8 @@ import 'package:pointycastle/key_generators/api.dart';
 import 'package:pointycastle/key_generators/rsa_key_generator.dart';
 import 'package:pointycastle/random/fortuna_random.dart';
 
+import 'ec_signature_host.dart';
+
 class AsymmetricCryptoHost {
   static final Random _random = Random.secure();
 
@@ -42,6 +44,12 @@ class AsymmetricCryptoHost {
   /// 返回 `{'v': 输出 hex}` 或 `{'e': 异常文本}`；脚本重放时按 `e` 抛出，
   /// 供 try/catch 感知与 JCE 同名的异常语义。
   static Map<String, String> execute(Map<String, dynamic> op) {
+    // ECDSA 签名/验签/密钥校验由独立的 EC 宿主算（pointycastle ECDSA），
+    // 与 RSA 共用同一份 __asymCache/待办重放协议（审计 RJ111）。
+    final kind = op['kind']?.toString() ?? '';
+    if (kind == 'sig' || kind == 'ver' || kind == 'chk') {
+      return EcSignatureHost.execute(op);
+    }
     try {
       return {'v': _hex(_execute(op))};
     } on _AsymError catch (e) {

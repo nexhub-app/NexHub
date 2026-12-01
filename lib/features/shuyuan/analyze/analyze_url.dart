@@ -1026,17 +1026,28 @@ class AnalyzeUrl {
     final savedSkipRateLimit = skipRateLimit;
     final savedSkipPageCache = skipPageCache;
     final savedBodyJs = bodyJs;
+    final savedPrefetch = _webviewPrefetch;
     useWebView = false;
     skipRateLimit = true;
     skipPageCache = true;
     bodyJs = null;
+    // 预取只是把 POST 的原始响应交给随后的 WebView 渲染（legado
+    // `executeStrRequest` 的 POST 分支）：不做 412 会话建立这类额外请求——
+    // 那会在渲染前多发一次站点根请求，并对 POST 再放一次（可能重复提交），
+    // 与「渲染前只发一次」的基准不符（审计 UN24）。
+    _webviewPrefetch = true;
     return getStrResponse(headers: headers).whenComplete(() {
       useWebView = savedWebView;
       skipRateLimit = savedSkipRateLimit;
       skipPageCache = savedSkipPageCache;
       bodyJs = savedBodyJs;
+      _webviewPrefetch = savedPrefetch;
     });
   }
+
+  /// 是否处于「WebView POST 预取」阶段（见 [_postPrefetchForWebView]）。
+  /// 预取只负责拿到原始响应，额外的会话建立/重试不得插在渲染之前。
+  bool _webviewPrefetch = false;
 
   Future<String> getStrResponse({
     String? jsStr,
@@ -1546,6 +1557,7 @@ class AnalyzeUrl {
           // 再原请求重试一次。站点根按上下文去重；取不到 Cookie 不重试。
           if (e.response?.statusCode == 412 &&
               !cookiePrimed &&
+              !_webviewPrefetch &&
               (source?.enabledCookieJar ?? false) &&
               await _primeSessionCookies(dio, url, requestHeaders, activeCtx)) {
             cookiePrimed = true;
