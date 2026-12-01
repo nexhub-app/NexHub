@@ -8,10 +8,11 @@
 /// - `src`：图片地址；
 /// - `book`：书目对象（图片缓存层无书目上下文，legado 封面分支同样传 null）。
 ///
-/// 返回值按 legado「脚本结果即 ByteArray」还原：JS 数组完成值的字符串
-/// 形态（`[1, 2, 255]` 或裸逗号串）逐项 `& 0xFF` 后转字节；非数字数组
-/// （如返回字符串/对象）视为解码失败（legado 的 `as ByteArray` 同样会
-/// 失败），返回 null，由图片加载层按失败处理并进入重试/逐出路径。
+/// 返回值按 legado「脚本结果即 ByteArray」还原：走**结构化**求值通道
+///（[JsEngine.evalStructuredChecked]），只接受真正的数组完成值，逐项校验
+/// 是 [-128, 255] 的整数后转字节。返回字符串（含 `1,2,255` 这类数字串）、
+/// 对象、越界值一律算解码失败（legado 的 `as ByteArray` 同样会失败），
+/// 返回 null，由图片加载层按失败处理并进入重试/逐出路径（审计 F29-03）。
 library;
 
 import 'dart:typed_data';
@@ -115,13 +116,18 @@ class ShuyuanImageDecoder {
       final ctx = ShuyuanSourceContext(config.id)..bindSource(source);
       ShuyuanSourceContext.seedPersistedAuth(ctx);
       final out = ShuyuanSourceContext.run(ctx, () {
-        return engine.eval(rule, bindings: <String, dynamic>{
+        return engine.evalStructuredChecked(rule, bindings: <String, dynamic>{
           'result': <int>[for (final b in bytes) b],
           'src': url,
           'book': null,
         });
       });
-      final decoded = parseByteResult(out);
+      if (out.failed) {
+        AppLog.instance.w('[书源封面] coverDecodeJs 执行异常: '
+            '源=${source.bookSourceName} url=$url → ${out.error}');
+        return null;
+      }
+      final decoded = bytesFromStructured(out.value);
       if (decoded == null) {
         AppLog.instance.w('[书源封面] coverDecodeJs 未返回字节数组: '
             '源=${source.bookSourceName} url=$url');
@@ -152,14 +158,19 @@ class ShuyuanImageDecoder {
       final ctx = ShuyuanSourceContext(config.id)..bindSource(source);
       ShuyuanSourceContext.seedPersistedAuth(ctx);
       final out = ShuyuanSourceContext.run(ctx, () {
-        return engine.eval(rule, bindings: <String, dynamic>{
+        return engine.evalStructuredChecked(rule, bindings: <String, dynamic>{
           'result': <int>[for (final b in bytes) b],
           'src': url,
           // legado 正文插图路径把当前 Book 传给脚本（封面分支恒 null）。
           'book': _bookBinding(config),
         });
       });
-      final decoded = parseByteResult(out);
+      if (out.failed) {
+        AppLog.instance.w('[书源图片] imageDecode 执行异常: '
+            '源=${source.bookSourceName} url=$url → ${out.error}');
+        return null;
+      }
+      final decoded = bytesFromStructured(out.value);
       if (decoded == null) {
         AppLog.instance.w('[书源图片] imageDecode 未返回字节数组: '
             '源=${source.bookSourceName} url=$url');
@@ -172,22 +183,26 @@ class ShuyuanImageDecoder {
     }
   }
 
-  /// 解析 JS 完成值为字节数组。运行期数组完成值的字符串形态随 JS 运行时
-  /// 而异：QuickJS/JS 引擎多为 `[1, 2, 255]`，部分环境为裸逗号串
-  /// `1,2,255`——两种都接受。任何非整数项都视为失败（对应 legado
-  /// `as ByteArray` 失败）；负值按 `& 0xFF` 归一（脚本位运算产物）。
-  static Uint8List? parseByteResult(String result) {
-    var s = result.trim();
-    if (s.isEmpty) return null;
-    if (s.startsWith('[') && s.endsWith(']')) {
-      s = s.substring(1, s.length - 1).trim();
-      if (s.isEmpty) return Uint8List(0);
-    }
-    final parts = s.split(',');
-    final out = Uint8List(parts.length);
-    for (var i = 0; i < parts.length; i++) {
-      final v = int.tryParse(parts[i].trim());
-      if (v == null) return null;
+  /// 结构化完成值 → 图片字节（legado `ImageUtils.decode` 的 `as ByteArray`）。
+  ///
+  /// 只接受真正的数组：脚本返回字符串（含 `1,2,255` 这类数字串）、对象或
+  /// null 都算解码失败。逐项校验落在 Java byte 的取值范围 [-128, 255]
+  /// （ByteArray 有符号，负值按 `& 0xFF` 还原；越界或小数一律失败），不再
+  /// 把任意数字文本当字节数组（审计 F29-03）。
+  static Uint8List? bytesFromStructured(Object? value) {
+    if (value is! List) return null;
+    final out = Uint8List(value.length);
+    for (var i = 0; i < value.length; i++) {
+      final item = value[i];
+      int v;
+      if (item is int) {
+        v = item;
+      } else if (item is double && item == item.truncateToDouble()) {
+        v = item.toInt();
+      } else {
+        return null;
+      }
+      if (v < -128 || v > 255) return null;
       out[i] = v & 0xFF;
     }
     return out;

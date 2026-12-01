@@ -54,6 +54,19 @@ class RawJs {
   const RawJs(this.expr);
 }
 
+/// 一次结构化求值的结果（[failed] 区分「脚本抛错」与「返回空值」）。
+class JsStructuredOutcome {
+  const JsStructuredOutcome(this.value, {this.failed = false, this.error});
+
+  /// 结构化完成值：JSON 可表达的 Map/List/num/String，或 null。
+  final dynamic value;
+
+  /// 脚本是否抛错（错误文本见 [error]）。
+  final bool failed;
+
+  final String? error;
+}
+
 /// jsLib 执行结果（决定本轮主脚本是否执行）。
 enum _JsLibState {
   /// 全部库执行成功，可以继续主脚本。
@@ -594,6 +607,18 @@ class JsEngine {
   /// `eval`——旧实现的 fallback 会把变量写、网络请求、随机序列等副作用全部
   /// 重放一遍（legado 是单次 eval）。
   dynamic evalStructured(String jsStr, {Map<String, dynamic>? bindings}) {
+    final out = evalStructuredChecked(jsStr, bindings: bindings);
+    return out.failed ? '' : out.value;
+  }
+
+  /// 结构化求值 + 失败可见性（图片解密等「必须拿到真值否则算失败」的场景）。
+  ///
+  /// [evalStructured] 把异常归一成空串，调用方无法区分「脚本抛错」与「脚本
+  /// 返回空串」；需要明确失败语义时用这个入口（审计 F29-03）。
+  JsStructuredOutcome evalStructuredChecked(
+    String jsStr, {
+    Map<String, dynamic>? bindings,
+  }) {
     try {
       final src = _escapeJs(jsStr);
       // 注意：不能在闭包里 eval——脚本里的 `var` 必须留在全局，后续规则
@@ -611,19 +636,24 @@ class JsEngine {
       if (result.isError) {
         AppLog.instance.w(
             '[书源JS] 结构化求值失败: ${_brief(jsStr)} → ${result.stringResult}');
-        return '';
+        return JsStructuredOutcome(null,
+            failed: true, error: result.stringResult);
       }
       final s = result.stringResult;
-      if (s.isEmpty || s == 'null' || s == 'undefined') return null;
+      if (s.isEmpty || s == 'null' || s == 'undefined') {
+        return const JsStructuredOutcome(null);
+      }
       final decoded = jsonDecode(s);
       if (decoded is Map) {
-        if (decoded['k'] == 's') return decoded['v']?.toString() ?? '';
-        return decoded['v'];
+        if (decoded['k'] == 's') {
+          return JsStructuredOutcome(decoded['v']?.toString() ?? '');
+        }
+        return JsStructuredOutcome(decoded['v']);
       }
-      return decoded;
+      return JsStructuredOutcome(decoded);
     } catch (e) {
       AppLog.instance.w('[书源JS] 结构化求值异常: ${_brief(jsStr)} → $e');
-      return null;
+      return JsStructuredOutcome(null, failed: true, error: '$e');
     }
   }
 

@@ -1,6 +1,6 @@
 /// E5 书源封面解码（coverDecodeJs）回归：
 /// - 规则在源 JS 引擎中求值，绑定 result（字节数组）/src/book；
-/// - 返回数组按 `& 0xFF` 还原字节；非数组/异常按解码失败返回 null；
+/// - 结构化通道只接受真数组，字符串完成值/越界值/异常按解码失败返回 null；
 /// - 未声明规则时原样返回，非书源源不参与；
 /// - core 钩子注册后可直接调用（图片缓存层入口）。
 library;
@@ -36,30 +36,35 @@ void main() {
     ShuyuanImageDecodeHooks.coverResolver = null;
   });
 
-  test('运行时数组完成值两种形态都可解析（解码协议前提）', () {
-    final out = JsEngine().eval('var x = [1, 2, 255]; x');
-    expect(ShuyuanImageDecoder.parseByteResult(out),
+  test('结构化通道：真数组才是字节，数字串保持字符串', () {
+    final engine = JsEngine();
+    final arr = engine.evalStructuredChecked('[1, 2, 255]');
+    expect(arr.failed, isFalse);
+    expect(ShuyuanImageDecoder.bytesFromStructured(arr.value),
         Uint8List.fromList(<int>[1, 2, 255]));
-    expect(ShuyuanImageDecoder.parseByteResult('1,2,255'),
-        Uint8List.fromList(<int>[1, 2, 255]));
-    expect(ShuyuanImageDecoder.parseByteResult('[0, 255]'),
-        Uint8List.fromList(<int>[0, 255]));
+    final str = engine.evalStructuredChecked("'1,2,255'");
+    expect(str.value, isA<String>());
+    expect(ShuyuanImageDecoder.bytesFromStructured(str.value), isNull);
+    final boom = engine.evalStructuredChecked('null.x');
+    expect(boom.failed, isTrue);
+    expect(boom.error, isNotNull);
   });
 
-  group('parseByteResult', () {
-    test('负值按 & 0xFF 归一', () {
-      expect(ShuyuanImageDecoder.parseByteResult('0,255,-1,-128'),
+  group('bytesFromStructured', () {
+    test('负值按 & 0xFF 还原（Java byte 有符号）', () {
+      expect(ShuyuanImageDecoder.bytesFromStructured(<int>[0, 255, -1, -128]),
           Uint8List.fromList(<int>[0, 255, 255, 128]));
-      expect(ShuyuanImageDecoder.parseByteResult('[-1]'),
-          Uint8List.fromList(<int>[255]));
+      expect(ShuyuanImageDecoder.bytesFromStructured(<int>[]), Uint8List(0));
     });
 
-    test('空数组 → 空字节；空串/非数字项按失败处理', () {
-      expect(ShuyuanImageDecoder.parseByteResult('[]'), Uint8List(0));
-      expect(ShuyuanImageDecoder.parseByteResult(''), isNull);
-      expect(ShuyuanImageDecoder.parseByteResult('1,abc'), isNull);
-      expect(ShuyuanImageDecoder.parseByteResult('[1, abc]'), isNull);
-      expect(ShuyuanImageDecoder.parseByteResult('[object Object]'), isNull);
+    test('字符串/越界/小数/非数字项按失败处理', () {
+      expect(ShuyuanImageDecoder.bytesFromStructured('1,2,255'), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(''), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(null), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(<int>[256]), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(<int>[-129]), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(<double>[1.5]), isNull);
+      expect(ShuyuanImageDecoder.bytesFromStructured(<dynamic>[1, 'x']), isNull);
     });
   });
 
@@ -116,6 +121,22 @@ void main() {
 
     test('返回非数组按解码失败（null）', () {
       final config = _config(coverDecodeJs: '"not-bytes"');
+      final bytes = Uint8List.fromList(<int>[1]);
+      expect(
+          ShuyuanImageDecoder.decodeCover(config, 'https://x/c.jpg', bytes),
+          isNull);
+    });
+
+    test('返回数字字符串不再当字节数组（legado as ByteArray 失败）', () {
+      final config = _config(coverDecodeJs: "'1,2,3'");
+      final bytes = Uint8List.fromList(<int>[1]);
+      expect(
+          ShuyuanImageDecoder.decodeCover(config, 'https://x/c.jpg', bytes),
+          isNull);
+    });
+
+    test('数组里越界值按解码失败（null）', () {
+      final config = _config(coverDecodeJs: '[0, 300]');
       final bytes = Uint8List.fromList(<int>[1]);
       expect(
           ShuyuanImageDecoder.decodeCover(config, 'https://x/c.jpg', bytes),
