@@ -2141,8 +2141,22 @@ const String sourceContextJsPrelude = r'''
       syOp('browserAwait', key, JSON.stringify([u, t, String(refetch), h]));
       return syAwaitResp('', 0, '', {});
     };
+    // legado `JsExtensions.openUrl`：长度闸门 + scheme 分派。基准对超长地址
+    // 抛 IllegalArgumentException，其余地址交给「打开链接」确认流程；同步
+    // 沙箱没有确认 UI，只把 http(s) 交给内置浏览器，其它 scheme
+    //（intent:/magnet:/legado:/yuedu: 等）不再静默送进浏览器——返回 false
+    // 让脚本能自行分支（审计 RJ107）。
     global.java.openUrl = function (url, mimeType) {
-      global.java.startBrowser(url, '');
+      var u = String(url == null ? '' : url);
+      if (u.length >= 64 * 1024) {
+        throw new Error('IllegalArgumentException: openUrl parameter url too long');
+      }
+      if (!/^https?:\/\//i.test(u)) {
+        if (global.java.log) global.java.log('openUrl 忽略非 http(s) 地址');
+        return false;
+      }
+      // 第二参是标题不是 mimeType：沙箱没有 mime 路由，忽略它。
+      global.java.startBrowser(u, '', '');
       return true;
     };
     // legado SourceLoginJsExtensions.open(name, url, title, origin)：

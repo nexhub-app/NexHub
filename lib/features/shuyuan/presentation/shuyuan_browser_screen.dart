@@ -156,6 +156,23 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                   initialSettings: InAppWebViewSettings(
                     javaScriptEnabled: true,
                     userAgent: _userAgent,
+                    // 可见浏览器与无头取数同口径（legado 登录 WebView 设置）：
+                    // 登录页/前端路由把令牌放 localStorage 或第三方 iframe，
+                    // 缺 DOM storage 与第三方 Cookie 会表现为「页面能开、
+                    // 登录后仍拿不到 Cookie」（审计 UN26）。
+                    domStorageEnabled: true,
+                    databaseEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                    useWideViewPort: true,
+                    loadWithOverviewMode: true,
+                    supportZoom: true,
+                    builtInZoomControls: true,
+                    // legado `displayZoomControls = false`：支持手势缩放但不显示
+                    // 那对 +/− 悬浮按钮。
+                    displayZoomControls: false,
+                    allowContentAccess: true,
+                    allowFileAccess: true,
                   ),
                   onWebViewCreated: (controller) {
                     _controller = controller;

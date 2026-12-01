@@ -612,6 +612,12 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
                     useShouldOverrideUrlLoading: true,
                     useShouldInterceptRequest: true,
                     useOnLoadResource: true,
+                    // 反爬挑战页常把令牌写进 localStorage，并用第三方 iframe
+                    // 下发 Cookie：缺这两项会「过了人机验证但拿不到凭据」
+                    //（审计 UN26，与无头取数同口径）。
+                    domStorageEnabled: true,
+                    databaseEnabled: true,
+                    thirdPartyCookiesEnabled: true,
                     // 过验证的 UA 必须与后续 HttpFetcher 重试的 UA 完全一致，
                     // 否则反爬把 Cookie 绑定到 UA+IP，UA 漂移→Cookie 失效→验证死循环。
                     userAgent: HttpFetcher.instance
@@ -752,6 +758,9 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
                       useShouldInterceptRequest: true,
                       // 插件默认 false：不开这个开关 onLoadResource 永远不回调。
                       useOnLoadResource: true,
+                      domStorageEnabled: true,
+                      databaseEnabled: true,
+                      thirdPartyCookiesEnabled: true,
                       // 过验证的 UA 必须与后续 HttpFetcher 重试的 UA 完全一致，
                       // 否则反爬把 Cookie 绑定到 UA+IP，UA 漂移→Cookie 失效→验证死循环。
                       userAgent: HttpFetcher.instance
