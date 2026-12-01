@@ -1845,6 +1845,9 @@ class ShuyuanNovelResolver
       bookChapter: cachedChapter,
       nextChapterUrl: nextChapterUrl.isEmpty ? null : nextChapterUrl,
       chapterTitle: chapterTitle.isEmpty ? null : chapterTitle,
+      // 目录对象缺失时的兜底身份：阅读进度位即当前章序号（legado 的
+      // BookChapter.index），让正文规则的 `chapter.index` 有稳定取值。
+      chapterIndex: int.tryParse(vars['durChapterIndex'] ?? ''),
     );
     if (result.error != null && result.blocks.isEmpty) {
       throw SourceResolveException(

@@ -806,6 +806,7 @@ class WebBook {
     XiaoshuoBookChapter? bookChapter,
     String? nextChapterUrl,
     String? chapterTitle,
+    int? chapterIndex,
   }) async {
     final contentRule = source.getContentRule();
     final book = originalBook ?? XiaoshuoBook(bookUrl: '', name: '');
@@ -819,6 +820,10 @@ class WebBook {
             bookUrl: book.bookUrl,
             url: chapterUrl,
             title: chapterTitle ?? '',
+            // 目录缓存未命中（进程重启后的本地目录、深链直达）时，调用方按
+            // 阅读进度位传入 index：正文规则里的 `chapter.index` 不再恒为 0，
+            // 与 legado 的 BookChapter.index 一致（审计 T29-06）。
+            index: chapterIndex ?? 0,
           );
 
     // 对照 legado WebBook.getContentAwait：正文规则为空时直接以章节链接

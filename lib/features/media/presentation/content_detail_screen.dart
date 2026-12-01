@@ -325,6 +325,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   void _load() {
+    // 重新加载（重试/换源）时清掉上一轮排队中的批次，避免旧书的章节以
+    // 迟到批次的形式混进新列表。
+    _discardPendingChapterBatch();
     final SourceRepository repo = context.read<SourceRepository>();
     final MediaApiService service = context.read<MediaApiService>();
     final String? sid = widget.item.sourceId;
@@ -408,6 +411,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
       _episodesFuture.then((List<Episode> list) {
         if (!mounted) return;
+        // 终稿无条件最后写入：先取消排队中的批次，避免 300ms 窗口里的旧批次
+        // 在终稿之后合并（标题/顺序回退）。
+        _discardPendingChapterBatch();
         setState(() {
           _chapters = list;
           _chaptersLoading = false;
@@ -421,6 +427,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         }
       }).catchError((Object error) {
         if (!mounted) return;
+        _discardPendingChapterBatch();
         setState(() => _chaptersLoading = false);
         if (error is WebViewHtmlRequest) {
           setState(() => _htmlCaptureRequest = error);
@@ -546,24 +553,47 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   /// 超长目录（如 1416 章 / 71 页）每页都会触发 onProgress，逐次 setState
   /// 会导致明显掉帧。这里把批次合并到 300ms 窗口内最多触发一次重建。
   void _throttledChapterBatch(List<Episode> batch) {
+    // 最终目录已落地（或已失败）后的迟到批次一律丢弃：book 级 index/顺序
+    // 只在合并层终编，批次用的是抓取序，晚到会把终稿覆盖回旧序
+    //（审计 T29-06）。
+    if (!_chaptersLoading) return;
     _pendingChapterBatch = <Episode>[..._pendingChapterBatch, ...batch];
     if (_chapterThrottleTimer != null) return;
     _chapterThrottleTimer = Timer(const Duration(milliseconds: 300), () {
       _chapterThrottleTimer = null;
       if (!mounted || _pendingChapterBatch.isEmpty) return;
+      if (!_chaptersLoading) {
+        // 定时器排队期间最终目录回来了：批次作废，不能覆盖终稿。
+        _pendingChapterBatch = const <Episode>[];
+        return;
+      }
       final List<Episode> incoming = _pendingChapterBatch;
       _pendingChapterBatch = const <Episode>[];
       setState(() {
+        // 批次身份用**章节地址**（稳定）而不是 `Episode.id`：小说 Episode.id
+        // 是抓取序 index，合并层的倒序/去重/重编号会改它，按 id 合并会把
+        // 标题/地址错位（审计 T29-06）。地址为空时退回 id。
         final Map<String, Episode> map = <String, Episode>{
-          for (final Episode e in _chapters) e.id: e,
+          for (final Episode e in _chapters) _episodeKey(e): e,
         };
         for (final Episode e in incoming) {
-          map[e.id] = e;
+          map[_episodeKey(e)] = e;
         }
         _chapters = map.values.toList();
       });
       _publishToc();
     });
+  }
+
+  /// 渐进批次合并键：优先章节地址（跨批次稳定），缺地址时退回 id。
+  static String _episodeKey(Episode e) =>
+      e.url.isNotEmpty ? 'u:${e.url}' : 'i:${e.id}';
+
+  /// 丢弃未落地的渐进批次并取消节流定时器（最终目录写入前调用）。
+  void _discardPendingChapterBatch() {
+    _chapterThrottleTimer?.cancel();
+    _chapterThrottleTimer = null;
+    _pendingChapterBatch = const <Episode>[];
   }
 
   void _retryAfterVerification() {
