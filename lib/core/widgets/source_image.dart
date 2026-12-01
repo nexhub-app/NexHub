@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
@@ -331,9 +333,18 @@ class _RetryableNetworkImageState extends State<_RetryableNetworkImage> {
   int? _evictedRetryKey;
 
   /// 本次下载实际使用的缓存键（与 [CachedNetworkImage.cacheKey] 保持一致）。
-  String get _activeCacheKey => _everFailed
-      ? '$_effectiveUrl#v${widget.cookieVersion}'
-      : _effectiveUrl;
+  ///
+  /// 声明正文插图解码的源追加「书/章身份」后缀：同一 URL 在不同书需要不同
+  /// 解密结果时不能共用一份磁盘明文（审计 F29-04）。封面按源拆分缓存目录、
+  /// 且解码脚本的 `book` 恒为 null，不参与隔离。
+  String get _activeCacheKey {
+    final base = _everFailed
+        ? '$_effectiveUrl#v${widget.cookieVersion}'
+        : _effectiveUrl;
+    if (widget.isCover) return base;
+    final identity = imageIdentitySuffix(widget.source);
+    return identity == null ? base : '$base@$identity';
+  }
 
   /// 加载失败时逐出该 URL 的磁盘缓存，确保「重试」真的重新联网下载。
   ///
@@ -716,6 +727,20 @@ class _SafOrLocalImageState extends State<_SafOrLocalImage> {
   }
 }
 
+/// 图片缓存键的「书/章身份」后缀（审计 F29-04）。
+///
+/// 仅当源声明了正文插图解码（`ruleContent.imageDecode`）且当前有书/章身份
+/// 时返回；其余情况返回 null，缓存键保持原样——普通源不受影响，也不会让
+/// 既有缓存整体失效。哈希只为缩短键长，进程间稳定（SHA-1 前 12 位）。
+String? imageIdentitySuffix(PluginConfig? source) {
+  if (source == null) return null;
+  final applies = ShuyuanImageDecodeHooks.contentApplies?.call(source) ?? false;
+  if (!applies) return null;
+  final identity = ShuyuanImageDecodeHooks.identityFor?.call(source);
+  if (identity == null || identity.isEmpty) return null;
+  return sha1.convert(utf8.encode(identity)).toString().substring(0, 12);
+}
+
 /// 解析源图片原始字节（漫画动态效果引擎的渲染输入）。
 ///
 /// 与 [SourceImage] 完全同链路：
@@ -748,9 +773,12 @@ Future<Uint8List?> resolveSourceImageBytes({
       // 旧实现在这里手工 getBytes 后 putFile：绕过了 sourceDecode，声明
       // imageDecode 的源会把密文写进与静态图共用的缓存目录，之后静态页
       // 命中并跳过解密，动态效果与静态图一起坏掉（审计 F29-05）。
+      final identity = imageIdentitySuffix(source);
       final file =
           await NexImageCacheManager.forSource(source).getSingleFile(
         url,
+        // 与静态图同键：声明 imageDecode 的源按书/章隔离，其余保持 URL 键。
+        key: identity == null ? null : '$url@$identity',
         headers: headers,
       );
       return await file.readAsBytes();

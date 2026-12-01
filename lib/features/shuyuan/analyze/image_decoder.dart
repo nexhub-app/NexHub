@@ -31,6 +31,7 @@ class ShuyuanImageDecoder {
     ShuyuanImageDecodeHooks.coverResolver = decodeCover;
     ShuyuanImageDecodeHooks.contentResolver = decodeContent;
     ShuyuanImageDecodeHooks.contentApplies = contentApplies;
+    ShuyuanImageDecodeHooks.identityFor = identityFor;
   }
 
   /// 源是否声明 `ruleContent.imageDecode`（core 层缓冲/流式门控）。
@@ -53,13 +54,39 @@ class ShuyuanImageDecoder {
   /// （旧实现恒为 null，这类分支必然走错）。
   static final Map<String, XiaoshuoBook> _activeBooks = {};
 
-  /// 记录某源当前解析的书目（正文解析入口调用）。
-  static void rememberActiveBook(String configId, XiaoshuoBook? book) {
-    if (book == null) return;
+  /// 与 [_activeBooks] 配套的当前章节地址（图片缓存键的身份之一）。
+  static final Map<String, String> _activeChapterUrls = {};
+
+  /// 记录某源当前解析的书目与章节（正文/漫画取图入口调用）。
+  ///
+  /// [book] 为 null 时清空该源的记录：宁可没有身份（按 URL 共享缓存，行为
+  /// 等同旧版），也不能让上一本书的身份继续生效。章节地址缺省时沿用上一次
+  ///（同一章的连续图片请求不会各清一次）。
+  static void rememberActiveBook(String configId, XiaoshuoBook? book,
+      {String? chapterUrl}) {
+    if (book == null) {
+      _activeBooks.remove(configId);
+      _activeChapterUrls.remove(configId);
+      return;
+    }
     _activeBooks[configId] = book;
+    if (chapterUrl != null && chapterUrl.isNotEmpty) {
+      _activeChapterUrls[configId] = chapterUrl;
+    }
     if (_activeBooks.length > 16) {
       _activeBooks.remove(_activeBooks.keys.first);
     }
+  }
+
+  /// 当前解码身份：`bookUrl\u0000chapterUrl`；没有书记录时返回 null。
+  ///
+  /// 只给 core 图片层做缓存键隔离用，不做安全边界判断（真正的 `book` 绑定
+  /// 仍由 [_bookBinding] 取同一份快照）。
+  static String? identityFor(PluginConfig config) {
+    final book = _activeBooks[config.id];
+    if (book == null || book.bookUrl.isEmpty) return null;
+    final chapter = _activeChapterUrls[config.id] ?? '';
+    return '${book.bookUrl}\u0000$chapter';
   }
 
   /// `book` 绑定值：字段镜像对齐 legado Book 实体常用面；无记录返回 null。

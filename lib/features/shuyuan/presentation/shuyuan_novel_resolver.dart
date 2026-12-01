@@ -657,7 +657,8 @@ class ShuyuanNovelResolver
               ? null
               : (_bookInfoFor(contentBookId, bookSource.bookSourceUrl) ?? _seedFor(contentBookId, bookSource.bookSourceUrl));
           final book = cachedBook ?? XiaoshuoBook(bookUrl: '', name: '');
-          ShuyuanImageDecoder.rememberActiveBook(source.id, book);
+          ShuyuanImageDecoder.rememberActiveBook(source.id, book,
+              chapterUrl: chapterUrl);
           final chapter = _chapterFor(contentBookId, chapterUrl, bookSource.bookSourceUrl) ??
               XiaoshuoBookChapter(
                 bookUrl: book.bookUrl,
@@ -1690,7 +1691,8 @@ class ShuyuanNovelResolver
       // 也要登记，否则展示期 `imageDecode` 读到的是上一次读小说的书
       //（审计 F29-04）。
       if (comicBook != null) {
-        ShuyuanImageDecoder.rememberActiveBook(source.id, comicBook);
+        ShuyuanImageDecoder.rememberActiveBook(source.id, comicBook,
+            chapterUrl: chapterUrl);
       }
       final result = await _webBook.getContent(
         source: bookSource,
@@ -1825,9 +1827,11 @@ class ShuyuanNovelResolver
         ? null
         : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl));
     final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
-    // 记下本章书目：展示期图片解码（ruleContent.imageDecode）的 `book`
-    // 绑定取这份快照（旧实现恒 null，脚本按 book.* 分支的解密全部走错）。
-    ShuyuanImageDecoder.rememberActiveBook(source.id, cachedBook);
+    // 记下本章书目与章节：展示期图片解码（ruleContent.imageDecode）的
+    // `book` 绑定取这份快照，图片缓存键也按它隔离（审计 F29-04）。没有书目
+    // 时传 null 清空身份，避免上一本书继续生效。
+    ShuyuanImageDecoder.rememberActiveBook(source.id, cachedBook,
+        chapterUrl: chapterUrl);
     final nextChapterUrl = _resolveNextChapterUrl(
       vars['nextChapterUrl'] ?? '',
       bookId,

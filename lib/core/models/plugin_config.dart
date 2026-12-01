@@ -1838,6 +1838,11 @@ class ShuyuanImageDecodeHooks {
   /// 源是否声明正文插图解码规则：core 图片层据此决定「缓冲全量字节后解码」
   /// 还是保持流式下载（未声明的源零额外开销）。
   static bool Function(PluginConfig source)? contentApplies;
+
+  /// 图片解码的「当前书/章身份」（形如 `bookUrl\u0000chapterUrl`，null/空表示
+  /// 与书无关）。非空且源声明了正文插图解码时，图片缓存键会带上身份哈希：
+  /// 同一 URL 在不同书需要不同解密结果时不再互相复用（审计 F29-04）。
+  static String? Function(PluginConfig source)? identityFor;
 }
 
 /// 源配置解析异常（校验/路由缺失）。
