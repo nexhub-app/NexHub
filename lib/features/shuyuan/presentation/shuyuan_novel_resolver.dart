@@ -54,6 +54,7 @@ import '../analyze/analyze_rule.dart';
 import '../analyze/analyze_url.dart';
 import '../analyze/image_decoder.dart';
 import '../analyze/source_context.dart';
+import '../analyze/string_utils.dart';
 import '../analyze/web_file_naming.dart';
 import '../shuyuan_adapter.dart';
 import '../shuyuan_explore_info_store.dart';
@@ -1516,28 +1517,45 @@ class ShuyuanNovelResolver
         _seedForSource(id, bookSource) ??
         XiaoshuoBook(bookUrl: id, name: '');
     var modules = await RelatedBooks.load(book: book, source: bookSource);
-    // 兜底（基准 BookInfoViewModel）：相关模块为空时按作者再搜一次，避免
-    // 「猜你喜欢」整块消失。仅当源声明了 searchUrl、书名带作者、且开关打开。
+    // 兜底（基准 BookInfoViewModel.loadAuthorOtherWorks 的「作者其它作品」）：
+    // 模块结果为空时按作者再搜一次，避免「猜你喜欢」整块消失。
+    //
+    // 触发条件保持 NexHub 现状（模块为空即兜底），不改成基准的「relatedBooks
+    // 未配置才兜底」：NexHub 的 related 路由只在源声明了 relatedBooks 时注册
+    //（见 ShuyuanAdapter），按基准收窄会让这条兜底永远不可达。触发条件的取舍
+    // 待产品确认，本批只对齐结果过滤。
     if (modules.isEmpty) {
-      final author = book.author.trim();
+      // 归一化作者（去「作者：」前缀 / 「著」后缀，基准 normalizeAuthorName）。
+      final author = StringUtils.formatBookAuthor(book.author).trim();
       final canSearch = (bookSource.searchUrl ?? '').trim().isNotEmpty;
       if (author.isNotEmpty &&
           canSearch &&
           GeneralSettingsStore.instance.settings.relatedBooksAuthorFallback) {
         try {
+          final currentName = book.name.trim();
+          // 按归一化作者精确过滤（搜索页常混入同名不同作者，或作者串带前缀）。
           final found = await _webBook.searchBook(
             source: bookSource,
             key: author,
+            filter: (name, itemAuthor, kind) =>
+                StringUtils.formatBookAuthor(itemAuthor).trim() == author,
           );
-          final books = <XiaoshuoBook>[
-            for (final sb in found)
-              if (sb.bookUrl.isNotEmpty && sb.bookUrl != book.bookUrl)
-                sb.toBook(),
-          ];
+          final books = <XiaoshuoBook>[];
+          final seen = <String>{};
+          for (final sb in found) {
+            if (sb.bookUrl.isEmpty || sb.bookUrl == book.bookUrl) continue;
+            // 同名（多半是当前这本的另一个来源）也排除。
+            if (sb.name.trim() == currentName) continue;
+            final key = sb.bookUrl.isNotEmpty
+                ? sb.bookUrl
+                : '${sb.name}-${sb.author}-${sb.origin ?? ''}';
+            if (!seen.add(key)) continue;
+            books.add(sb.toBook());
+          }
           if (books.isNotEmpty) {
             modules = <RelatedBookModule>[
               RelatedBookModule(
-                key: 'author',
+                key: 'authorOtherWorks',
                 title: author,
                 url: '',
                 resolvedUrl: '',

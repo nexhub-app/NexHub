@@ -103,10 +103,13 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
         ? Duration(milliseconds: callTimeoutMs)
         : connectTimeout + writeTimeout + receiveTimeout;
 
+    // 当前请求体：重定向改为 GET 时会被清空，回落分支要跟着它走
+    //（否则 302 后再回落会带着已被丢弃的 POST 体）。
+    List<int>? curBody = body;
+
     try {
       var currentUri = uri;
       var method = options.method.toUpperCase();
-      var curBody = body;
       var redirectCount = 0;
       final redirectRecords = <RedirectRecord>[];
 
@@ -158,7 +161,9 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
       rethrow;
     } on Object {
       // 其他异常（TLS/解析等）回落到内置适配器，保证不比现状更差。
-      return _fallback.fetch(options, requestStream, cancelFuture);
+      // 请求体在上面已被收进内存：必须用缓冲区重放，不能把吃空的流再传
+      // 下去（旧实现回落时 POST 体是空的，服务端收到 0 字节，审计 U31）。
+      return _fallback.fetch(options, _replayRequestStream(curBody), cancelFuture);
     }
   }
 
@@ -220,6 +225,12 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     return out;
   }
 
+
+  /// 回落内置适配器时重放请求体：入参流已被收集成字节，原流不可复用。
+  static Stream<Uint8List>? _replayRequestStream(List<int>? body) {
+    if (body == null) return null;
+    return Stream<Uint8List>.value(Uint8List.fromList(body));
+  }
 
   Future<_RawResponse> _perform(
     Uri uri,
