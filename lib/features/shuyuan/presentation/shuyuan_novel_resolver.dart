@@ -1664,12 +1664,20 @@ class ShuyuanNovelResolver
     AppLog.instance.i('[漫画取图] 开始 源=${bookSource.bookSourceName} '
         '主机=$host');
     try {
+      final comicBook = bookId.isEmpty
+          ? null
+          : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+              _seedFor(bookId, bookSource.bookSourceUrl));
+      // 图片解码脚本的 `book` 绑定取「该源最近一次解析的书」：漫画取图入口
+      // 也要登记，否则展示期 `imageDecode` 读到的是上一次读小说的书
+      //（审计 F29-04）。
+      if (comicBook != null) {
+        ShuyuanImageDecoder.rememberActiveBook(source.id, comicBook);
+      }
       final result = await _webBook.getContent(
         source: bookSource,
         chapterUrl: chapterUrl,
-        originalBook: bookId.isEmpty
-            ? null
-            : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl)),
+        originalBook: comicBook,
         bookChapter: cachedChapter,
         nextChapterUrl: nextChapterUrl.isEmpty ? null : nextChapterUrl,
       );

@@ -9,7 +9,6 @@ import 'package:nexhub/generated/app_localizations.dart';
 
 import '../models/plugin_config.dart';
 import '../network/dio_image_file_service.dart';
-import '../network/network_config_service.dart';
 import '../theme/app_tokens.dart';
 import '../scraper/http_fetcher.dart';
 import '../local/local_content_manager.dart' show isDocUri;
@@ -742,45 +741,15 @@ Future<Uint8List?> resolveSourceImageBytes({
         source: source,
         refererOverride: refererOverride,
       );
-      // 1) 磁盘缓存命中即用（不触网）
-      try {
-        final cached =
-            await NexImageCacheManager.forSource(source).getFileFromCache(url);
-        final cachedFile = cached?.file;
-        if (cachedFile != null) return await cachedFile.readAsBytes();
-      } catch (_) {}
-      // 2) 源级网络档案拉字节：与页面请求同路（ECH/mitm/代理/DNS 与源声明一致）。
-      //    封面此前走全局档案直连，源级 ECH/代理源会出现「页面 200、封面 403」
-      //    的割裂（CDN 按 TLS 指纹/通道拒直连）。
-      final net = source != null
-          ? NetworkConfigService.instance.effectiveFor(source)
-          : NetworkConfigService.instance.globalProfile;
-      try {
-        final bytes = await HttpFetcher.instance.getBytes(
-          url,
-          headers: headers,
-          net: net,
-        );
-        if (bytes.isNotEmpty) {
-          // 3) 回填磁盘缓存（下轮 getFileFromCache / getSingleFile 命中）
-          final lower = url.toLowerCase();
-          final ext = lower.contains('.png')
-              ? 'png'
-              : lower.contains('.webp')
-                  ? 'webp'
-                  : lower.contains('.gif')
-                      ? 'gif'
-                      : 'jpg';
-          unawaited(NexImageCacheManager.forSource(source).putFile(
-            url,
-            Uint8List.fromList(bytes),
-            fileExtension: ext,
-          ));
-          return Uint8List.fromList(bytes);
-        }
-      } catch (_) {}
-      // 4) 兜底：缓存管理器原路径（其 FileService 按全局档案发请求）
-      final file = await NexImageCacheManager.forSource(source).getSingleFile(
+      // 统一走图片缓存管理器的 FileService：命中磁盘缓存直接读；未命中时
+      // 它负责「源级网络档案 + 首包探测 + 源声明的字节解码（coverDecodeJs /
+      // ruleContent.imageDecode）+ 只写解码后的明文 + 取消看门狗」。
+      //
+      // 旧实现在这里手工 getBytes 后 putFile：绕过了 sourceDecode，声明
+      // imageDecode 的源会把密文写进与静态图共用的缓存目录，之后静态页
+      // 命中并跳过解密，动态效果与静态图一起坏掉（审计 F29-05）。
+      final file =
+          await NexImageCacheManager.forSource(source).getSingleFile(
         url,
         headers: headers,
       );
