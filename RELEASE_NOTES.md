@@ -1,10 +1,10 @@
-# NexHub v4.0.0-beta.4
+# NexHub v4.0.0-beta.5
 
 > 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— 源即插件 · 共创社区。
 
 这是 NexHub 的四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）。NexHub **不内置任何内容源**，所有内容都来自你自行导入的「源」。
 
-> ⚠️ **这是 4.0.0 的第四个公开测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.3 共 6 个提交——鸿蒙版启动即停住的修复（构建准备脚本的依赖判断）、限流放行与发现页分类的并发语义、正文分页与批量请求的收敛、规则与归档兼容再收一轮。**基础功能完整、可安全升级**。
+> ⚠️ **这是 4.0.0 的第五个公开测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.4 共 29 个提交——源分组与排序、导入导出与搜索失败可见；登录凭据入安全存储、源配置保存不再丢字段；书源引擎在字符集 / 正则 / 请求构造 / 响应元数据 / 缓存归属 / 求值绑定上继续对齐；直播流畅度优化与赞助、Star 温和提醒。**基础功能完整、可安全升级**。
 >
 > - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；书源新增字段按宽松语义解析，旧源 JSON 无需修改；沿用同一签名密钥可直接覆盖安装。
 > - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个预发布 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
@@ -36,6 +36,24 @@
 **签名密钥**：自 v0.3.0 起使用同一固定签名密钥（经 CI Secret 注入，不入库），可直接覆盖安装；更早的随机签名旧包需先卸载一次再装。v0.2.12 曾引入固定签名，v0.3.1 起改为 CI 注入（密钥本体一致）。
 
 ## 📝 更新日志（倒序 · 最新在前）
+
+### 📝 更新日志（v4.0.0-beta.4 → v4.0.0-beta.5）
+
+> 🧪 **预发布测试版**。29 个提交，仍是 `feature/legado-booksource-compat` 分支；源管理 + 书源引擎对齐 + 直播体验。无破坏性数据变更。
+
+- **源分组**：`SourceGroupStore`（source_groups_v1）按源 id 打分组标签；管理页 / 在线列表按组渲染圆角卡，折叠状态持久化；搜索时拍平；组内长按拖拽落点合并回全表槽位；单组 >100 行截断并提供「显示全部」；`UnifiedSourceTile` 新增「移动到分组」与分组面板 / 命名 / 分配对话框。
+- **排序与导入**：可见子集排序只重排原全表槽位；`customOrder` 加载时并入初始顺序；`parseMixedSourcesDetailed` 返回 configs + issues，结构错 / 缺 baseUrl / 缺 name 整批取消；导入预览标注新增 / 更新 / 跳过，更新保留启用 / 隐藏覆盖。
+- **源导出与搜索可见性**：共享 `source_export_sheet`（全部 / 仅启用 / 选择源，选择面板带搜索与过滤后全选）；`_fetchSourcePage` 非验证错误 rethrow 交 `_runSourceSearch` 留痕；失败详情弹层列 id / 名称 / 最多 300 字原因（SelectableText 可复制），空态加「查看详情」。
+- **配置保真**：`PluginConfig.copyWith` 保留 `cdn` / `imageTransform` / `mediaHostRewrite`；`setVisibleSourceOrder` 按可见 id 重排；`SourceRepository.replaceSource` 走保存快照 → `lastUpdateTime` → 按 jsLib / 地址 / 并发率差异失效运行时、发现选项与限流。
+- **凭据与宽松解析**：登录信息 / 头改存 FlutterSecureStorage（旧明文迁移并删除，异常退回明文 + 日志）；新增 `json_lenient.dart`，书 / 章 / SearchBook / 书源 / 四类规则统一宽松转换；对称加密按 JCE 口径抛错，构造期短密钥仍按原行为。
+- **字符集与正则**：`Gb18030Codec`（206 段压缩表）支持四字节区与补充平面；UTF-16 通用别名 BE+BOM、无 BOM 默认 BE，非法字节 U+FFFD；正则属性表 ~110 项（Han 扩展 A–H），`(?x)` 注释剥离、`(?u)` 条件抛错、可空占有量词抛错；`java.timeFormatUTC` 按 JDK 实现。
+- **请求构造**：Jsoup `method(M)` 任意方法写 `opts.method`，非 POST 的 `data()` 走 body；`postDataCharset` 交宿主按字符集编码；`maxBodySize` 按 UTF-8 字节；未显式 timeout 统一 30s；okhttp 头容器大小写归一、multipart 保留 part 头与二进制（`_syBodyB64`）。
+- **响应元数据**：成功 ajax 写 `lastCallTimeMs`；WebView 分支写 200/OK/空头/耗时；`loginCheck` 可替换 message / callTime；WebView 设 `domStorageEnabled/databaseEnabled/mixedContentMode=ALWAYS_ALLOW`、非嗅探 `blockNetworkImage`。
+- **缓存与状态归属**：详情 / 搜索 / 章节缓存键带 `origin`（`origin\0url` 等），无来源身份不读写；`tocUrl != baseUrl` 时清 `tocHtml`；`isRedirect` 改独立事实位；限流窗口按自身 interval prune；发现 kinds 按源单飞 + 身份检查。
+- **求值绑定**：无书上下文发布 `book = null`（`__syBookPresent`）；列表项 / 整页回退在求值前播种 origin 与 URL 变量；`_resetStaleBindings` 清残留；jsLib 失败不缓存 applied、重试前重建运行时；`refreshJSLib` 清远程库缓存。
+- **其它书源项**：`java.getCookie(tag[,key])` 补齐；`getString` 重载 / `List.get` 越界 / JSONPath 缺失哨兵 / HEAD query 编码 / 限流窗口等契约对齐；字符集主机桥 `__cs*`；`copyText` 多次按序提交；`dnsIp` 多地址逐个尝试。
+- **直播与界面**：直播「流畅优先」配方 + HLS 兼容 + 边缘追回重开 + 看门狗分级；关于页赞助卡与保存；赞助说明并入滑动首页第 0 页，桌面拖动切换与箭头导航；Star 温和提醒（前台满 1 小时、最多 3 次、可永久静默、仅主页空闲 8 秒后），判定快照写 `[Star提醒]` 日志。
+- **测试**：新增 GB18030 / 正则 / 宽松标量 / 源导入排序 / 配置往返 / JSONPath null / 目录去重等测试；`dart analyze lib` 0 error。
 
 ### 📝 更新日志（v4.0.0-beta.3 → v4.0.0-beta.4）
 

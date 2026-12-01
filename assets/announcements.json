@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.5-announce",
+    "date": "2026-12-01",
+    "title": "NexHub 4.0.0-beta.5 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.5 (pre-release beta)",
+    "body": "4.0 第五个测试版：源可以分组折叠、拖拽与移动，导入/导出与搜索失败反馈更清楚；登录凭据改存系统安全存储，源配置保存不再丢字段；书源引擎继续对齐字符集、正则、请求构造与缓存归属；直播播放更流畅（流畅优先+边缘追回），关于页新增赞助与温和的 Star 提醒。现有源与阅读数据不受影响。",
+    "bodyEn": "The fifth 4.0 beta: sources can be grouped, collapsed and moved; import/export and search failures are more visible; login credentials moved to secure storage and source saves no longer drop fields; the engine keeps aligning charsets, regex, request construction and cache ownership; live playback is smoother (smoothness-first profile plus edge catch-up), and the About page gains a support page and a gentle Star reminder. Existing sources and reading data are unaffected.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.4-announce",
     "date": "2026-11-28",
     "title": "NexHub 4.0.0-beta.4 预发布测试版",

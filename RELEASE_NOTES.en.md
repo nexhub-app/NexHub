@@ -1,10 +1,10 @@
-# NexHub v4.0.0-beta.4
+# NexHub v4.0.0-beta.5
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the fourth public beta of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 6 commits relative to v4.0.0-beta.3 — a fix for the HarmonyOS build that stalled at launch (the dependency check in the build preparation script), concurrency semantics for rate-limit release and explore-page categories, tighter content paging and batch requests, and another compatibility pass over rules and archives. **Core features are complete and upgrading is safe.**
+> ⚠️ **This is the fifth public beta of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 29 commits relative to v4.0.0-beta.4 — source groups and ordering, clearer import/export and search failures; login credentials in secure storage and no dropped config fields on save; further engine alignment across charsets, regex, request construction, response metadata, cache ownership and evaluation bindings; smoother live playback, a support page and a gentle Star reminder. **Core features are complete and upgrading is safe.**
 >
 > - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; new book source fields are parsed with lenient semantics, so old source JSON needs no modification; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
@@ -36,6 +36,24 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 **Signing key**: Since v0.3.0 a single fixed signing key has been used (injected via CI Secret, not stored in the repo), so you can reinstall over the top; older random-signed packages must be uninstalled once first. v0.2.12 introduced a fixed signature, and v0.3.1 switched to CI injection (the key itself is identical).
 
 ## 📝 Changelog (reverse order · newest first)
+
+### 📝 Changelog (v4.0.0-beta.4 → v4.0.0-beta.5)
+
+> 🧪 **Pre-release beta.** 29 commits, still from the `feature/legado-booksource-compat` branch; source management, engine alignment and live-playback polish. No breaking data changes.
+
+- **Source groups**: `SourceGroupStore` (source_groups_v1) tags sources by id; management and online lists render rounded cards per group with persisted collapse state; searching flattens the list; long-press reorder inside a group merges back into the full source order; groups with >100 rows are truncated behind "show all"; tiles gain a "Move to group" action plus manager / naming / assignment dialogs.
+- **Ordering and imports**: visible-subset ordering only reorders slots in the full table; declared `customOrder` merges into the initial order; `parseMixedSourcesDetailed` returns configs + issues and cancels the whole batch on structural errors / missing baseUrl / name; the preview labels new / updated / skipped and updates keep enabled / hidden overrides.
+- **Export and search visibility**: shared `source_export_sheet` (all / enabled only / selected sources, with search and filtered select-all); non-verification errors from `_fetchSourcePage` are rethrown so `_runSourceSearch` can record them; a tappable detail sheet lists id / name / up to 300 characters of reason (selectable text), with a "view details" action in the empty state.
+- **Config fidelity**: `PluginConfig.copyWith` preserves `cdn` / `imageTransform` / `mediaHostRewrite`; `setVisibleSourceOrder` reorders by visible id; `SourceRepository.replaceSource` snapshots, stamps `lastUpdateTime` and invalidates JS runtimes, discovery state and rate windows based on what changed.
+- **Credentials and lenient parsing**: login info and headers move to FlutterSecureStorage (old plaintext migrated and deleted, plaintext fallback with a log on failure); new `json_lenient.dart` applies Gson-like conversions across books / chapters / SearchBook / sources / rule models; symmetric crypto throws JCE-style errors while short construction-time keys keep existing behaviour.
+- **Charsets and regex**: `Gb18030Codec` (206-segment table) covers four-byte and supplementary planes; UTF-16 generic aliases use BE + BOM, default BE without BOM, invalid bytes become U+FFFD; ~110 regex block / script property entries (Han ext A–H), `(?x)` comment stripping, conditional `(?u)` errors and nullable possessive quantifier errors; `java.timeFormatUTC` follows JDK formatting.
+- **Request construction**: Jsoup `method(M)` writes any method to `opts.method`, non-POST `data()` goes to the body; `postDataCharset` asks the host to encode forms; `maxBodySize` counts UTF-8 bytes; no explicit timeout becomes 30s; okhttp header names are normalised and multipart keeps part headers and binary bodies via `_syBodyB64`.
+- **Response metadata**: successful ajax writes `lastCallTimeMs`; the WebView branch writes 200/OK/empty headers/timing; `loginCheck` can replace message / timing; WebView enables DOM storage, database and mixed content, and blocks images outside scraping.
+- **Cache and state ownership**: detail / search / chapter cache keys carry `origin`, and entries without an origin are neither read nor written; `tocUrl != baseUrl` clears `tocHtml`; `isRedirect` is a distinct fact bit; rate windows prune by their own interval; discovery kinds use a per-source single-flight guard with identity checks.
+- **Evaluation bindings**: `book = null` is published without a book context (`__syBookPresent`); list items and whole-page fallbacks seed origin and URL variables before evaluation; `_resetStaleBindings` clears leftovers; failed `jsLib` is not cached as applied and retries rebuild the runtime; `refreshJSLib` clears remote library caches.
+- **Other source items**: `java.getCookie(tag[,key])` added; `getString` overloads, `List.get` bounds, JSONPath missing sentinel, HEAD query encoding and rate-window contracts aligned; charset host bridge `__cs*`; multiple `copyText` calls run in order; `dnsIp` tries addresses one by one.
+- **Live and UI**: live playback gains a smoothness-first profile, HLS compatibility, edge catch-up with reopen and tiered watchdogs; a support page with donation cards and save-to-album; support copy moved to page 0 of the swipeable home area with desktop dragging and arrows; a gentle Star reminder (one hour of foreground use, at most three prompts, silence option, only on an idle home page after ~8s) with decision snapshots in `[Star提醒]` logs.
+- **Tests**: new tests for GB18030, regex, lenient scalars, source import ordering, config round-trip, JSONPath null and TOC dedupe; `dart analyze lib` reports 0 errors.
 
 ### 📝 Changelog (v4.0.0-beta.3 → v4.0.0-beta.4)
 

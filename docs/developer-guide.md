@@ -1300,6 +1300,9 @@ function __processVideo(json, context){ return json.url; }
 - **变量与缓存**：源 / 书 / 章节三级 `putVariable(key, null)` 即删除、整段替换先删后加；大变量按阈值分流；`cacheBytes` 提供二进制缓存（`getByteArray` 有符号字节，持久化 meta 带 `b` 字段）。
 - **请求与编码**：支持 PUT / DELETE / PATCH 与二进制请求体；Java charset 别名表覆盖 GBK / GB18030 / Big5 等，未知字符集明确抛错；缓存键纳入 body / charset / webJs / proxy；限流为固定窗口。
 - **jsoup 与 WebView**：`Elements` / `Element` 集合与遍历面、`abs:` 按文档基址解析、兄弟集合不含自身；WebView 支持 POST 预取后再渲染回灌，`loginCheck` 可整体替换响应（含 url / headers）。
+- **字符集与正则**：GB18030 四字节区与补充平面编码；UTF-16 按 BOM / 大端解析、非法序列替换 U+FFFD；正则属性表覆盖扩展汉字区，`(?x)` 注释、`(?u)` 与可空占有量词按 Java 语义处理；未知字符集明确抛错。
+- **请求与响应**：Jsoup 连接链保留任意方法与请求字符集，请求体按 UTF-8 字节限额截断；头名归一、multipart 保真；响应元数据含状态码 / 消息 / 耗时 / 内容类型；`loginCheck` 可整体替换响应；WebView 支持 DOM storage 与混合内容设置。
+- **缓存与绑定**：详情 / 搜索 / 章节缓存按来源隔离；`book` 在无书上下文时为 null；列表与整页回退在求值前播种来源 / URL 变量；`jsLib` 失败不缓存成功状态；登录凭据改存平台安全存储（旧明文自动迁移）。
 - **局限**：少量 Java API 未覆盖（约 2.6% 调用 / 3% 源），未支持形态一律降级；`unrar` / `un7z` 仍只解析 zip；WebView 相关路径需真机验证。
 
 ## 4.6 测试
