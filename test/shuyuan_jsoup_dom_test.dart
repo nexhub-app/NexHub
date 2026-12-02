@@ -152,4 +152,46 @@ JSON.stringify(out);
       expect(kinds[1].url, '/c/2');
     });
   });
+
+  group('选择器逐段位置伪类 / :has 相对写法 / HTML4 实体', () {
+    const html = '''
+<html><body>
+<section><h3>h</h3><div class="x"><span>s1</span></div>
+<div class="x"><span>s2</span></div></section>
+<section><div class="x"><span>s3</span></div></section>
+<div id="n"><p><span>deep</span></p></div>
+<p class="ent">&euro;&Alpha;&nbsp;&apos;</p>
+</body></html>
+''';
+
+    test(':has(> sel) 只认直接子元素，+ / ~ 认相邻与后续兄弟', () {
+      final e = JsEngine();
+      final d = 'var doc = org.jsoup.Jsoup.parse(${jsonEncode(html)});\n';
+      expect(e.eval("${d}doc.select('div:has(> span)').size()"), '3');
+      expect(e.eval("${d}doc.select('div:has(span)').size()"), '4');
+      expect(
+          e.eval("${d}doc.select('section:has(+ section)').size()"), '1');
+      expect(e.eval("${d}doc.select('h3:has(+ div)').size()"), '1');
+    });
+
+    test(':eq/:gt/:lt 在非末段也生效（同级 0 起索引）', () {
+      final e = JsEngine();
+      final d = 'var doc = org.jsoup.Jsoup.parse(${jsonEncode(html)});\n';
+      expect(e.eval("${d}doc.select('div.x:eq(0)').text()"), 's3');
+      expect(e.eval("${d}doc.select('div.x:eq(1)').text()"), 's1');
+      expect(e.eval("${d}doc.select('div.x:eq(0) span').text()"), 's3');
+      expect(e.eval("${d}doc.select('div.x:gt(0) span').size()"), '2');
+      expect(e.eval("${d}doc.select('div.x:lt(1) span').size()"), '1');
+      expect(e.eval("${d}doc.select('div.x:first').text()"), 's3');
+    });
+
+    test('命名实体按 HTML4 全集还原（区分大小写）', () {
+      final e = JsEngine();
+      final d = 'var doc = org.jsoup.Jsoup.parse(${jsonEncode(html)});\n';
+      // text() 把 &nbsp; 折成空格；大小写不同的 &Alpha;/&alpha; 是两个实体。
+      expect(e.eval("${d}doc.select('p.ent').text()"), "€Α '");
+      expect(
+          e.eval("${d}doc.select('p.ent').text().indexOf('&euro;')"), '-1');
+    });
+  });
 }

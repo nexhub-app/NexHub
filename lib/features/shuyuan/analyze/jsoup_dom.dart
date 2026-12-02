@@ -14,7 +14,29 @@
 /// 不重复定义 connect。
 library;
 
-const String jsoupDomJsPrelude = r'''
+import 'html4_entities.dart';
+
+/// 命名实体表在加载期由 [html4NamedEntities] 注入（252 项 HTML4 全集），
+/// 与 Dart 侧 `AnalyzeRule.unescapeHtml` 共用同一份数据，避免双份维护。
+final String jsoupDomJsPrelude = _jsoupDomBody
+    .replaceFirst(r'$__HTML4_ENT__$', _html4EntitiesJsLiteral());
+
+String _html4EntitiesJsLiteral() {
+  final buf = StringBuffer('{');
+  var first = true;
+  html4NamedEntities.forEach((name, code) {
+    if (!first) buf.write(',');
+    first = false;
+    buf.write(name);
+    buf.write(':');
+    buf.write(code);
+  });
+  // HTML4 表不含 `apos`（HTML5 才有），保留为脚本常见写法。
+  buf.write(',apos:39}');
+  return buf.toString();
+}
+
+final String _jsoupDomBody = r'''
 (function (global) {
   "use strict";
 
@@ -39,10 +61,8 @@ const String jsoupDomJsPrelude = r'''
     tfoot: {tbody:1}, select: {option:1}
   };
 
-  var ENT = {amp:"&", lt:"<", gt:">", quot:"\"", apos:"'", nbsp:"\u00a0",
-    copy:"\u00a9", reg:"\u00ae", hellip:"\u2026", mdash:"\u2014",
-    ndash:"\u2013", middot:"\u00b7", ldquo:"\u201c", rdquo:"\u201d",
-    lsquo:"\u2018", rsquo:"\u2019"};
+  // HTML4 命名实体码点表（252 项全集，注入见 _html4EntitiesJsLiteral）。
+  var ENT = $__HTML4_ENT__$;
 
   function unescapeHtml(s) {
     return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
@@ -52,8 +72,11 @@ const String jsoupDomJsPrelude = r'''
             ? parseInt(e.substring(2), 16) : parseInt(e.substring(1), 10);
           try { return String.fromCodePoint(code); } catch (_) { return m; }
         }
-        var v = ENT[e.toLowerCase()];
-        return v != null ? v : m;
+        // HTML4 表区分大小写（`&Alpha;` 与 `&alpha;` 是不同实体），
+        // 先按原样查，未命中再按小写兜底（兼容 `&NBSP;` 之类写法）。
+        var v = ENT[e];
+        if (v == null) v = ENT[e.toLowerCase()];
+        return v != null ? String.fromCodePoint(v) : m;
       });
   }
 
@@ -149,6 +172,64 @@ const String jsoupDomJsPrelude = r'''
       if (p.__children[i].__kind === "el") return p.__children[i];
     }
     return null;
+  }
+
+  function childEls(el) {
+    var out = [];
+    for (var i = 0; i < el.__children.length; i++) {
+      if (el.__children[i].__kind === "el") out.push(el.__children[i]);
+    }
+    return out;
+  }
+
+  // jsoup `IndexEquals/IndexLessThan/IndexGreaterThan` 语义：位置伪类按
+  // 「元素在同级元素中的 0 起索引」判定，而不是对结果集切片（27.6.4）。
+  function siblingPos(el) {
+    var p = parentEl(el);
+    if (!p) return null;
+    var idx = -1;
+    var count = 0;
+    for (var i = 0; i < p.__children.length; i++) {
+      var c = p.__children[i];
+      if (c.__kind !== "el") continue;
+      if (c === el) idx = count;
+      count++;
+    }
+    return idx < 0 ? null : {idx: idx, count: count};
+  }
+
+  function matchesSel(el, sel) {
+    return select(docOf(el), sel).indexOf(el) >= 0;
+  }
+
+  // `:has(sel)`：支持 jsoup 的相对写法 `> sel` / `+ sel` / `~ sel`。
+  // 旧实现把参数整体交给 select，首段组合符被 parseGroup 归零，
+  // `:has(> span)` 退化成「任意后代含 span」。
+  function hasMatch(el, raw) {
+    var inner = String(raw == null ? "" : raw).trim();
+    var lead = inner.charAt(0);
+    if (lead !== ">" && lead !== "+" && lead !== "~") {
+      return select(el, inner).length > 0;
+    }
+    inner = inner.substring(1).trim();
+    if (lead === ">") {
+      var kids = childEls(el);
+      if (!inner) return kids.length > 0;
+      for (var i = 0; i < kids.length; i++) {
+        if (matchesSel(kids[i], inner)) return true;
+      }
+      return false;
+    }
+    if (lead === "+") {
+      var ns = nextEl(el);
+      return !!ns && (!inner || matchesSel(ns, inner));
+    }
+    var sib = nextEl(el);
+    while (sib) {
+      if (!inner || matchesSel(sib, inner)) return true;
+      sib = nextEl(sib);
+    }
+    return false;
   }
 
   function hasVisibleText(root) {
@@ -551,8 +632,9 @@ const String jsoupDomJsPrelude = r'''
           arg = s.substring(i + 1, pend);
           i = pend + 1;
         }
-        if (name === "eq" || name === "lt" || name === "gt" ||
-            name === "first" || name === "last") {
+        // `:eq/:lt/:gt` 是 jsoup 的同级索引判定，随复合选择器逐段生效；
+        // 只有 `:first/:last` 仍按结果集切片（NexHub 超集，保留现状）。
+        if (name === "first" || name === "last") {
           c.coll.push({name: name, arg: arg});
         } else {
           c.pseudos.push({name: name, arg: arg});
@@ -704,7 +786,16 @@ const String jsoupDomJsPrelude = r'''
     if (name === "contains") {
       return textOf(el).toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
     }
-    if (name === "has") return select(el, arg).length > 0;
+    if (name === "eq" || name === "lt" || name === "gt") {
+      var pos = siblingPos(el);
+      var n = parseInt(arg, 10);
+      if (!pos || isNaN(n)) return false;
+      var idx = n < 0 ? pos.count + n : n;
+      if (name === "eq") return pos.idx === idx;
+      if (name === "lt") return pos.idx < idx;
+      return pos.idx > idx;
+    }
+    if (name === "has") return hasMatch(el, arg);
     if (name === "not") {
       var all = select(docOf(el), arg);
       return all.indexOf(el) < 0;
@@ -773,19 +864,8 @@ const String jsoupDomJsPrelude = r'''
     var out = list;
     for (var i = 0; i < coll.length; i++) {
       var p = coll[i];
-      var n = parseInt(p.arg, 10);
       if (p.name === "first") out = out.slice(0, 1);
       else if (p.name === "last") out = out.slice(Math.max(0, out.length - 1));
-      else if (p.name === "eq") {
-        var idx = n < 0 ? out.length + n : n;
-        out = idx >= 0 && idx < out.length ? [out[idx]] : [];
-      } else if (p.name === "lt") {
-        var m = n < 0 ? out.length + n : n;
-        out = out.slice(0, Math.max(0, m));
-      } else if (p.name === "gt") {
-        var g = n < 0 ? out.length + n : n;
-        out = out.slice(Math.max(0, g + 1));
-      }
     }
     return out;
   }

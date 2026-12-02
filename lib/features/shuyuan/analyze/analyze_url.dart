@@ -2402,29 +2402,83 @@ class AnalyzeUrl {
     return count;
   }
 
+  /// meta 声明扫描窗口：charset 声明总在 `<head>` 开头，但部分站点先插入
+  /// 大段脚本/样式，4KB 窗口会漏判，这里放宽到 64KB（逐字节扫描成本极低）。
+  static const int _charsetScanLimit = 64 * 1024;
+
+  /// `<meta …>` 标签内的 `charset=xxx`（含 `content="text/html; charset=gbk"`
+  /// 形态）；属性名大小写不敏感。
+  static final RegExp _metaCharsetPattern = RegExp(
+    r'''charset\s*=\s*["']?\s*([a-zA-Z0-9_:.\-]+)''',
+    caseSensitive: false,
+  );
+
+  static final RegExp _tagNamePattern =
+      RegExp(r'^/?\s*([a-zA-Z][a-zA-Z0-9]*)');
+
+  /// 标签结尾 `>`（跳过引号内的 `>`，如 `<meta property="a>b">`）。
+  static int _findTagEnd(String s, int from) {
+    var quote = 0;
+    for (var i = from; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (quote != 0) {
+        if (c == quote) quote = 0;
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        quote = c;
+        continue;
+      }
+      if (c == 0x3E) return i;
+    }
+    return -1;
+  }
+
   /// 从 HTML 头部探测 `<meta charset>` / `http-equiv="Content-Type"` 声明的字符集。
   ///
-  /// 只扫描前 4KB（charset 声明总在 <head> 开头），按 ASCII 子集读取原始字节
-  /// 避免在未解码前引入额外依赖；扫描区即使含非 ASCII 字节也只会被当作
-  /// 乱码字符，不影响 charset 关键字匹配。
+  /// 按文档顺序逐个 `<meta>` 标签取声明，空值继续找下一个（与 jsoup 解析
+  /// `<meta>` 的行为一致）。旧实现用 `charset\s*=` 正则在原始前 4KB 里取
+  /// **第一个**匹配，脚本字面量、HTML 注释或 URL 参数里的 `charset=` 会早于
+  /// 真实声明命中，整页按错编码解码。这里跳过注释与 script/style 原文，
+  /// 只在标签内部匹配，因此不会误采页面正文中的同名字样。
+  ///
+  /// 字节以 latin1 逐字节映射（0x00-0xFF → U+0000-U+00FF），偏移与原始字节
+  /// 一致，未解码前不引入编码依赖。
   static String? _extractCharsetFromMeta(Uint8List bytes) {
-    final limit = bytes.length < 4096 ? bytes.length : 4096;
-    // 仅取 ASCII 可读字符拼接，中文/双字节原文会被丢弃（charset 关键字是 ASCII）。
-    final buf = StringBuffer();
-    for (var i = 0; i < limit; i++) {
-      final c = bytes[i];
-      if (c >= 0x20 && c < 0x7f) {
-        buf.writeCharCode(c);
+    final limit =
+        bytes.length < _charsetScanLimit ? bytes.length : _charsetScanLimit;
+    final head = latin1.decode(Uint8List.sublistView(bytes, 0, limit));
+    final lower = head.toLowerCase();
+    var i = 0;
+    while (i < head.length) {
+      final lt = head.indexOf('<', i);
+      if (lt < 0) break;
+      if (head.startsWith('<!--', lt)) {
+        final end = head.indexOf('-->', lt + 4);
+        i = end < 0 ? head.length : end + 3;
+        continue;
       }
+      final gt = _findTagEnd(head, lt + 1);
+      if (gt < 0) break;
+      final tag = head.substring(lt + 1, gt);
+      i = gt + 1;
+      final nameMatch = _tagNamePattern.firstMatch(tag);
+      if (nameMatch == null) continue;
+      final name = nameMatch.group(1)!.toLowerCase();
+      if (name == 'script' || name == 'style') {
+        // 跳过原文块，避免脚本里的 `charset=` 字面量被当成声明。
+        final close = lower.indexOf('</$name', i);
+        if (close < 0) break;
+        final closeEnd = head.indexOf('>', close);
+        i = closeEnd < 0 ? head.length : closeEnd + 1;
+        continue;
+      }
+      if (name != 'meta') continue;
+      final declared =
+          _metaCharsetPattern.firstMatch(tag)?.group(1)?.trim().toLowerCase();
+      if (declared != null && declared.isNotEmpty) return declared;
     }
-    final head = buf.toString();
-    // 属性名大小写不敏感（legado 走 Jsoup/OkHttp 规范化）：不能先做
-    // 大小写敏感的 contains 预检，否则 `<meta CHARSET=gbk>` 直接漏判。
-    final m = RegExp(
-      "charset\\s*=\\s*[\"']?\\s*([a-zA-Z0-9_-]+)",
-      caseSensitive: false,
-    ).firstMatch(head);
-    return m?.group(1)?.trim().toLowerCase();
+    return null;
   }
 
   String? _normalizeCharset(String? charset) {

@@ -185,6 +185,52 @@ void main() {
         await server.close(force: true);
       }
     });
+
+    test('meta 声明按文档顺序取，跳过脚本/注释里的 charset 字样', () async {
+      // 脚本字面量与注释里的 charset 早于真实声明：旧实现取「首个
+      // charset=」，会按 big5 解码 GBK 正文。
+      const html = '<html><head>'
+          '<script>var q = "?charset=big5";</script>'
+          '<!-- <meta charset="big5"> -->'
+          '<meta charset="gbk"><title>t</title></head>'
+          '<body><p>$_gbkText</p></body></html>';
+      final server = await _startServer(byteRoutes: {
+        '/meta-order': (
+          bytes: gbk.encode(html),
+          contentType: 'text/html',
+        ),
+      });
+      try {
+        final au = AnalyzeUrl(
+          url: '${_origin(server)}/meta-order',
+          baseUrl: _origin(server),
+        );
+        expect(await au.getStrResponse(), contains(_gbkText));
+      } finally {
+        await server.close(force: true);
+      }
+    });
+
+    test('空 charset 声明跳过，继续用下一个 http-equiv 声明', () async {
+      const html = '<html><head><meta charset="">'
+          '<meta http-equiv="Content-Type" content="text/html; charset=gbk">'
+          '<title>t</title></head><body><p>$_gbkText</p></body></html>';
+      final server = await _startServer(byteRoutes: {
+        '/meta-empty': (
+          bytes: gbk.encode(html),
+          contentType: 'text/html',
+        ),
+      });
+      try {
+        final au = AnalyzeUrl(
+          url: '${_origin(server)}/meta-empty',
+          baseUrl: _origin(server),
+        );
+        expect(await au.getStrResponse(), contains(_gbkText));
+      } finally {
+        await server.close(force: true);
+      }
+    });
   });
 
   group('A2 webJs 消费条件', () {
