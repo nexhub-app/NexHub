@@ -210,6 +210,41 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         _ => SourceType.mangaSource,
       };
 
+  /// 排序方式菜单：自定义拖动顺序 / 按权重 / 按更新时间 / 按响应时间。
+  ///
+  /// 权重、更新时间、响应时间随书源导入持久化，此前只解析不消费（用户侧
+  /// 没有排序入口）。选择结果写回仓库并持久化。
+  Widget _buildSourceSortMenu(AppLocalizations l10n) {
+    final repo = context.watch<SourceRepository>();
+    return PopupMenuButton<SourceSortMode>(
+      icon: const Icon(Icons.sort_rounded),
+      tooltip: l10n.sortBy,
+      initialValue: repo.sortMode,
+      onSelected: (SourceSortMode mode) {
+        AppHaptics.selectionClick();
+        repo.setSortMode(mode);
+      },
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<SourceSortMode>>[
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.custom,
+          child: Text(l10n.sourceSortCustom),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.weight,
+          child: Text(l10n.sourceSortWeight),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.lastUpdateTime,
+          child: Text(l10n.sourceSortUpdated),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.respondTime,
+          child: Text(l10n.sourceSortRespond),
+        ),
+      ],
+    );
+  }
+
   /// 源列表搜索框（仅「源列表」页签渲染）：设计规范沿用 [AppSearchField]
   /// （与换源弹窗同款），默认左右留白与连体卡（spaceMd）对齐。不吸顶：
   /// 由调用方并入列表同一条滚动流，随内容一起滚走。[padding] 供 header
@@ -668,6 +703,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       appBar: AppBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
+          _buildSourceSortMenu(l10n),
           IconButton(
             icon: const Icon(Icons.ios_share_rounded),
             tooltip: l10n.sourceExport,
@@ -722,34 +758,41 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               horizontal: AppTokens.spaceLg,
               vertical: AppTokens.spaceSm,
             ),
-            child: AppSegmentedTabs<_SourceTab>(
-              selected: <_SourceTab>{_tab},
-              onSelectionChanged: (sel) {
-                if (sel.isNotEmpty) {
-                  setState(() => _tab = sel.first);
-                }
-              },
-              segments: <ButtonSegment<_SourceTab>>[
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.list,
-                  icon: const Icon(Icons.list_rounded),
-                  label: Text(l10n.sourceListTab),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: AppSegmentedTabs<_SourceTab>(
+                    selected: <_SourceTab>{_tab},
+                    onSelectionChanged: (sel) {
+                      if (sel.isNotEmpty) {
+                        setState(() => _tab = sel.first);
+                      }
+                    },
+                    segments: <ButtonSegment<_SourceTab>>[
+                      ButtonSegment<_SourceTab>(
+                        value: _SourceTab.list,
+                        icon: const Icon(Icons.list_rounded),
+                        label: Text(l10n.sourceListTab),
+                      ),
+                      ButtonSegment<_SourceTab>(
+                        value: _SourceTab.library,
+                        icon: const Icon(Icons.cloud_rounded),
+                        label: Text(l10n.libraryBookmarks),
+                      ),
+                      ButtonSegment<_SourceTab>(
+                        value: _SourceTab.network,
+                        icon: const Icon(Icons.cloud_download_rounded),
+                        label: Text(l10n.networkImportTab),
+                      ),
+                      ButtonSegment<_SourceTab>(
+                        value: _SourceTab.local,
+                        icon: const Icon(Icons.file_present_rounded),
+                        label: Text(l10n.localImportTab),
+                      ),
+                    ],
+                  ),
                 ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.library,
-                  icon: const Icon(Icons.cloud_rounded),
-                  label: Text(l10n.libraryBookmarks),
-                ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.network,
-                  icon: const Icon(Icons.cloud_download_rounded),
-                  label: Text(l10n.networkImportTab),
-                ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.local,
-                  icon: const Icon(Icons.file_present_rounded),
-                  label: Text(l10n.localImportTab),
-                ),
+                _buildSourceSortMenu(l10n),
               ],
             ),
           ),

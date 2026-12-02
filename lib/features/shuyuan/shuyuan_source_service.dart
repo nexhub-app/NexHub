@@ -280,7 +280,10 @@ class ShuyuanSource {
         if (ruleReview != null) 'ruleReview': ruleReview,
         if (homepageModules != null) 'homepageModules': homepageModules,
         if (bookUrlPattern != null) 'bookUrlPattern': bookUrlPattern,
-        if (customOrder != 0) 'customOrder': customOrder,
+        // 与 [XiaoshuoBookSource.toJson] 同口径：标量字段无条件写出
+        // （Gson 全字段序列化）。旧实现按「非默认值才写」处理，同一源经
+        // 不同出口导出的字段集合不一致，显式 0 往返后还会变成缺省。
+        'customOrder': customOrder,
         if (enabledExplore != null) 'enabledExplore': enabledExplore,
         if (jsLib != null) 'jsLib': jsLib,
         if (enabledCookieJar != null) 'enabledCookieJar': enabledCookieJar,
@@ -290,9 +293,9 @@ class ShuyuanSource {
         if (loginCheckJs != null) 'loginCheckJs': loginCheckJs,
         if (coverDecodeJs != null) 'coverDecodeJs': coverDecodeJs,
         if (variableComment != null) 'variableComment': variableComment,
-        if (lastUpdateTime != 0) 'lastUpdateTime': lastUpdateTime,
-        if (respondTime != 180000) 'respondTime': respondTime,
-        if (weight != 0) 'weight': weight,
+        'lastUpdateTime': lastUpdateTime,
+        'respondTime': respondTime,
+        'weight': weight,
         if (exploreScreen != null) 'exploreScreen': exploreScreen,
         if (eventListener) 'eventListener': eventListener,
         if (customButton) 'customButton': customButton,

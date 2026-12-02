@@ -138,6 +138,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sortManual => 'Manual';
 
   @override
+  String get sourceSortCustom => 'Custom order';
+
+  @override
+  String get sourceSortWeight => 'By weight';
+
+  @override
+  String get sourceSortUpdated => 'By update time';
+
+  @override
+  String get sourceSortRespond => 'By response time';
+
+  @override
   String get sortDirector => 'Director';
 
   @override

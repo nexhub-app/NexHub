@@ -14,6 +14,14 @@ import '../../features/shuyuan/analyze/source_context.dart';
 import '../../features/shuyuan/analyze/concurrent_rate_limiter.dart';
 import '../../features/shuyuan/shuyuan_explore_info_store.dart';
 
+/// 源列表排序方式。
+///
+/// 基准 `BookSourceViewModel` 提供按键名/URL/权重/更新时间/响应时间排序；
+/// 这些字段随书源导入持久化（`selectors['xiaoshuo']`），此前没有任何消费方。
+/// 这里只做「自定义拖动顺序」之外的三种字段排序，方向取常用语义：
+/// 权重与更新时间降序（高权重/最近更新在前）、响应时间升序（快者在前）。
+enum SourceSortMode { custom, weight, lastUpdateTime, respondTime }
+
 /// 已加载的源仓库（内存级，持久化到 SharedPreferences）。
 ///
 /// 负责：
@@ -132,8 +140,44 @@ class SourceRepository extends ChangeNotifier {
     return List<PluginConfig>.unmodifiable(_applyOrder(map.values.toList()));
   }
 
-  /// 应用「自定义排序」：按 [_customOrder] 顺序，未记录的源按原始顺序追加在末尾。
+  /// 应用排序：字段排序（权重/更新时间/响应时间）在自定义顺序之上重排，
+  /// 同值时保持自定义顺序，避免每次刷新顺序抖动。
   List<PluginConfig> _applyOrder(List<PluginConfig> list) {
+    final ordered = _applyCustomOrder(list);
+    if (_sortMode == SourceSortMode.custom) return ordered;
+    final rank = <String, int>{
+      for (var i = 0; i < ordered.length; i++) ordered[i].id: i,
+    };
+    final key = switch (_sortMode) {
+      SourceSortMode.weight => 'weight',
+      SourceSortMode.lastUpdateTime => 'lastUpdateTime',
+      SourceSortMode.respondTime => 'respondTime',
+      SourceSortMode.custom => 'customOrder',
+    };
+    final ascending = _sortMode == SourceSortMode.respondTime;
+    final sorted = List<PluginConfig>.from(ordered);
+    sorted.sort((a, b) {
+      final av = _sortField(a, key);
+      final bv = _sortField(b, key);
+      final cmp = ascending ? av.compareTo(bv) : bv.compareTo(av);
+      if (cmp != 0) return cmp;
+      return (rank[a.id] ?? 0).compareTo(rank[b.id] ?? 0);
+    });
+    return sorted;
+  }
+
+  /// 读排序字段：legado 源字段随导入保存在 `selectors['xiaoshuo']`；
+  /// 非书源/缺失一律按 0 处理（与 legado 缺省值一致）。
+  static int _sortField(PluginConfig config, String key) {
+    final selectors = config.selectors?['xiaoshuo'];
+    if (selectors is! Map) return 0;
+    final value = selectors[key];
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? 0;
+  }
+
+  /// 应用「自定义排序」：按 [_customOrder] 顺序，未记录的源按原始顺序追加在末尾。
+  List<PluginConfig> _applyCustomOrder(List<PluginConfig> list) {
     if (_customOrder.isEmpty) return list;
     final byId = <String, PluginConfig>{for (final c in list) c.id: c};
     final ordered = <PluginConfig>[];
@@ -151,9 +195,18 @@ class SourceRepository extends ChangeNotifier {
     return ordered;
   }
 
+  SourceSortMode get sortMode => _sortMode;
+
+  /// 切换源列表排序方式（与自定义顺序一起持久化）。
+  Future<void> setSortMode(SourceSortMode mode) async {
+    if (_sortMode == mode) return;
+    _sortMode = mode;
+    await _persistOrder();
+    notifyListeners();
+  }
+
   /// 应用一次拖动排序结果（传入可见源的新 id 顺序）。
-  Future<void> setSourceOrder(List<String> ids) async {
-    _customOrder
+  Future<void> setSourceOrder(List<String> ids) async {    _customOrder
       ..clear()
       ..addAll(ids);
     await _persistOrder();
@@ -226,6 +279,7 @@ class SourceRepository extends ChangeNotifier {
       _orderKey,
       jsonEncode(<String, dynamic>{
         'order': _customOrder,
+        'sortMode': _sortMode.name,
       }),
     );
   }
@@ -523,6 +577,9 @@ class SourceRepository extends ChangeNotifier {
   /// 用户自定义的源排序（完整 id 顺序）。
   /// 仅记录出现在该列表里的 id；未记录的源按原始顺序追加在末尾。
   final List<String> _customOrder = <String>[];
+
+  /// 当前排序方式（默认自定义拖动顺序）。
+  SourceSortMode _sortMode = SourceSortMode.custom;
 
   /// 添加用户导入的源。
   ///
@@ -871,6 +928,13 @@ class SourceRepository extends ChangeNotifier {
                 .map((e) => e.toString())
                 .toList(),
           );
+        final mode = m['sortMode'];
+        if (mode is String) {
+          _sortMode = SourceSortMode.values.firstWhere(
+            (e) => e.name == mode,
+            orElse: () => SourceSortMode.custom,
+          );
+        }
       } catch (_) {
         // 损坏数据忽略
       }

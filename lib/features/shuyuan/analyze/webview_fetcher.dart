@@ -355,8 +355,12 @@ class ShuyuanWebviewFetcher {
         }
       }
       // 规则模式的写缓冲：脚本跑完再取一次，避免每步回主 isolate。
+      // 嗅探命中（matchedUrl 非空）时基准已回调并 destroy()，不再执行页内
+      // 求值——这里同样不该再读写缓冲（多一次求值会与销毁竞态）。
       Map<String, dynamic>? ruleWrites;
-      if (rulePrelude != null && rulePrelude.trim().isNotEmpty) {
+      if (matchedUrl == null &&
+          rulePrelude != null &&
+          rulePrelude.trim().isNotEmpty) {
         try {
           final raw = await c.evaluateJavascript(
               source: 'JSON.stringify(window.__syRuleWrites||null)');

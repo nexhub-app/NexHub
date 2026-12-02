@@ -350,6 +350,30 @@ abstract class AppLocalizations {
   /// **'Manual'**
   String get sortManual;
 
+  /// No description provided for @sourceSortCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom order'**
+  String get sourceSortCustom;
+
+  /// No description provided for @sourceSortWeight.
+  ///
+  /// In en, this message translates to:
+  /// **'By weight'**
+  String get sourceSortWeight;
+
+  /// No description provided for @sourceSortUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'By update time'**
+  String get sourceSortUpdated;
+
+  /// No description provided for @sourceSortRespond.
+  ///
+  /// In en, this message translates to:
+  /// **'By response time'**
+  String get sourceSortRespond;
+
   /// No description provided for @sortDirector.
   ///
   /// In en, this message translates to:

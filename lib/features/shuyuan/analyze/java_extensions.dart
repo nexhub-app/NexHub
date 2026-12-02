@@ -2907,22 +2907,47 @@ const String javaExtensionsJsPrelude = r'''
     return m[1] + stringToInt(m[2]) + m[3];
   }
 
-  // ── HTML 净化（formatKeepImg 近似：保留 <img>，块级标签转换行） ──
+  // ── HTML 净化（对齐 legado HtmlFormatter.formatKeepImg） ──
+  // 基准 `JsExtensions.htmlFormat` 直接调 `HtmlFormatter.formatKeepImg(str)`
+  // （不带 redirectUrl）：保留 <img src>，其余标签剥掉，块级标签转换行，
+  // 每段补两个全角空格缩进，并归一空白实体。旧实现只做剥标签 + 换行，
+  // 没有段首缩进，与基准排版不一致。
+  function imgAttr(tag, name) {
+    var re = new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+    var m = re.exec(tag);
+    if (!m) return null;
+    return m[1] != null ? m[1] : (m[2] != null ? m[2] : (m[3] != null ? m[3] : ''));
+  }
+
   function htmlFormat(v) {
     var s = String(v == null ? '' : v);
-    s = s.replace(/<\s*script[\s\S]*?<\s*\/\s*script\s*>/gi, '');
-    s = s.replace(/<\s*style[\s\S]*?<\s*\/\s*style\s*>/gi, '');
-    s = s.replace(/<\s*br\s*\/?\s*>/gi, '\n');
-    s = s.replace(/<\s*\/\s*(p|div|h[1-6]|li|tr)\s*>/gi, '\n');
-    var imgs = [];
-    s = s.replace(/<\s*img[^>]*>/gi, function (m0) {
-      imgs.push(m0);
-      return '\u0000' + imgs.length + '\u0000';
+    // 空白实体归一（legado format 的预处理：nbsp/ensp/emsp 变换行前空格，
+    // thinsp/zwnj/zwj 与窄空格直接丢弃）。
+    s = s.replace(/(&nbsp;)+/gi, ' ')
+      .replace(/(&ensp;|&emsp;)/gi, ' ')
+      .replace(/(&thinsp;|&zwnj;|&zwj;|\u2009|\u200C|\u200D)/gi, '');
+    // 块级/换行标签 → 换行（含开标签，基准 wrapHtmlRegex 就是这样）。
+    s = s.replace(/<\/?(?:div|p|br|hr|h\d|article|dd|dl)[^>]*>/gi, '\n');
+    s = s.replace(/<!--[^>]*-->/g, '');
+    // 剥掉除 img 以外的全部标签。
+    s = s.replace(/<\/?(?!img)[a-zA-Z]+(?=[ >])[^<>]*>/g, '');
+    // 图片重建为 <img src="…">：src 优先、data-src / data-* 兜底，其余属性
+    // 丢弃（基准用 formatImagePattern 重建标签，不做 baseUrl 绝对化）；
+    // 取不到地址时原样保留（基准的正则不匹配该标签，标签整体留在结果里）。
+    s = s.replace(/<img[^>]*>/gi, function (tag) {
+      var src = imgAttr(tag, 'src');
+      if (src == null || src === '') src = imgAttr(tag, 'data-src');
+      if (src == null || src === '') {
+        var dm = /\sdata-[\w-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+        if (dm) src = dm[1] != null ? dm[1] : dm[2];
+      }
+      if (src == null) return tag;
+      return '<img src="' + String(src).trim() + '">';
     });
-    s = s.replace(/<[^>]+>/g, '');
-    s = s.replace(/\u0000(\d+)\u0000/g, function (m0, idx) {
-      return imgs[Number(idx) - 1] || '';
-    });
+    // 段首缩进：行间空白折叠成单个换行 + 两个全角空格。
+    s = s.replace(/\s*\n+\s*/g, '\n\u3000\u3000')
+      .replace(/^[\n\s]+/, '\u3000\u3000')
+      .replace(/[\n\s]+$/, '');
     return s;
   }
 

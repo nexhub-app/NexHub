@@ -135,6 +135,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sortManual => '手动';
 
   @override
+  String get sourceSortCustom => '自定义排序';
+
+  @override
+  String get sourceSortWeight => '按权重';
+
+  @override
+  String get sourceSortUpdated => '按更新时间';
+
+  @override
+  String get sourceSortRespond => '按响应时间';
+
+  @override
   String get sortDirector => '导演';
 
   @override
