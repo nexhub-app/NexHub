@@ -460,19 +460,62 @@ const String sourceContextJsPrelude = r'''
   };
 
   var book = {
-    getVariable: function (k) { return syCtx().bookVars[String(k)] || ''; },
+    // legado `getVariable`：variableMap 优先，其次大变量（`?:` 链，空串也算
+    // 命中，不再回退）。
+    getVariable: function (k) {
+      var c = syCtx();
+      var key = String(k);
+      if (c.bookVars && Object.prototype.hasOwnProperty.call(c.bookVars, key)) {
+        return c.bookVars[key] || '';
+      }
+      if (c.bookBigVars &&
+          Object.prototype.hasOwnProperty.call(c.bookBigVars, key)) {
+        return c.bookBigVars[key] || '';
+      }
+      return '';
+    },
     putVariable: function (k, v) {
       var key = String(k);
       // legado BaseBook.putVariable：写入/删除都返回 true（Boolean 完成值，
-      // 审计 R29-26）。
+      // 审计 R29-26）。阈值分流（≥10000 字符转大变量）由宿主 op 落地。
       if (v == null) {
         delete syCtx().bookVars[key];
+        if (syCtx().bookBigVars) delete syCtx().bookBigVars[key];
         syOp('bookVarDel', key, '');
         return true;
       }
-      syCtx().bookVars[key] = String(v);
       syOp('bookVar', key, v);
+      var s = String(v);
+      if (s.length >= 10000) {
+        delete syCtx().bookVars[key];
+        if (syCtx().bookBigVars) syCtx().bookBigVars[key] = s;
+      } else {
+        syCtx().bookVars[key] = s;
+        if (syCtx().bookBigVars) delete syCtx().bookBigVars[key];
+      }
       return true;
+    },
+    // legado `RuleDataInterface.putBigVariable/getBigVariable`（脚本可直接
+    // 读写书级大变量，不经过 variableMap）。
+    putBigVariable: function (k, v) {
+      var key = String(k);
+      var c = syCtx();
+      if (!c.bookBigVars) c.bookBigVars = {};
+      if (v == null) {
+        delete c.bookBigVars[key];
+        syOp('bookBigVarDel', key, '');
+        return null;
+      }
+      var s = String(v);
+      c.bookBigVars[key] = s;
+      syOp('bookBigVar', key, s);
+      return null;
+    },
+    getBigVariable: function (k) {
+      var c = syCtx();
+      var key = String(k);
+      var v = c.bookBigVars ? c.bookBigVars[key] : null;
+      return v == null ? null : v;
     },
     setVariable: function (v) { return book.putVariable('__variable', v); },
   };

@@ -206,13 +206,40 @@ class XiaoshuoBook {
   /// 单机长驻的内存压力，Flutter 侧同步文件 IO 会阻塞解析所在的 UI
   /// isolate（真机卡顿），取舍见审计文档。
   void putVariable(String key, String? value) {
+    // legado `RuleDataInterface.putVariable` 的阈值分流：≥10000 字符的值
+    // 转书级大变量（不进 [variableMap]，也就不会序列化进 `variable`）。
     if (value == null) {
       variableMap.remove(key);
+      bigVariableMap.remove(key);
+    } else if (value.length >= bigVariableThreshold) {
+      variableMap.remove(key);
+      bigVariableMap[key] = value;
     } else {
+      bigVariableMap.remove(key);
       variableMap[key] = value;
     }
     _syncVariableJson();
   }
+
+  /// 书级大变量（legado `RuleDataInterface.putBigVariable`）。
+  ///
+  /// 基准按书 URL 落文件；NexHub 驻内存：同步文件 IO 会阻塞解析所在的
+  /// isolate，与章节级大变量保持同一取舍。只在进程内有效，不写 `variable`。
+  final Map<String, String> bigVariableMap = {};
+
+  static const int bigVariableThreshold = 10000;
+
+  void putBigVariable(String key, String? value) {
+    if (value == null) {
+      bigVariableMap.remove(key);
+    } else {
+      bigVariableMap[key] = value;
+    }
+  }
+
+  String? getBigVariable(String key) => bigVariableMap[key];
+
+
 
   /// `variable` 与 `variableMap` 对齐（空表时清空 `variable`）。
   void _syncVariableJson() {
@@ -244,9 +271,10 @@ class XiaoshuoBook {
     } catch (_) {}
   }
 
+  /// `variableMap` 优先，其次大变量（legado `getVariable` 的 `?:` 链）。
   String getVariable(String key) {
     _ensureVariableMap();
-    return variableMap[key] ?? '';
+    return variableMap[key] ?? bigVariableMap[key] ?? '';
   }
 
   bool get isOnLineTxt => type == 0 && bookUrl.startsWith('http');

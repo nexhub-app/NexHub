@@ -667,6 +667,12 @@ class AnalyzeRule {
         activeCtx.bookVars
           ..clear()
           ..addAll(target.variableMap);
+        // 书级大变量（legado putBigVariable）单独一层：≥10000 字符的值只在
+        // 这里，`book.getVariable` 读不到就退到这一层（审计 M29-01）。
+        activeCtx.bookBigVars
+          ..clear()
+          ..addAll(target.bigVariableMap);
+        activeCtx.bookBigVarsDeleted.clear();
       }
       // 种子顺序对齐 legado get 链：源变量 < 书变量 < 规则层变量 < 章节变量
       //（chapter 优先命中；规则层变量表里可能残留书种子，不能压过本章）。
@@ -858,6 +864,18 @@ class AnalyzeRule {
           if (k == '__variable') return;
           target.putVariable(k, v);
         });
+      }
+      // 书级大变量回写（含显式删除）：只在值变化时写，避免每轮重复搬字符。
+      if (activeCtx != null && target != null) {
+        activeCtx.bookBigVars.forEach((k, v) {
+          if (target.bigVariableMap[k] != v) target.putBigVariable(k, v);
+        });
+        if (activeCtx.bookBigVarsDeleted.isNotEmpty) {
+          for (final k in activeCtx.bookBigVarsDeleted) {
+            target.putBigVariable(k, null);
+          }
+          activeCtx.bookBigVarsDeleted.clear();
+        }
       }
       return out;
     } catch (e) {

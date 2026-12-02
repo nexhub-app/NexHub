@@ -28,6 +28,7 @@ import 'analyze_url.dart';
 import 'charset_registry.dart';
 import 'concurrent_rate_limiter.dart';
 import 'java_extensions.dart';
+import '../model/xiaoshuo_book.dart';
 import 'webview_fetcher.dart';
 import '../model/book_source.dart';
 import '../shuyuan_variable_store.dart';
@@ -142,6 +143,12 @@ class ShuyuanSourceContext {
     bookVarsDeleted.clear();
     return taken;
   }
+
+  /// 书级大变量快照（legado `putBigVariable`：≥10000 字符不进 variableMap）。
+  final Map<String, String> bookBigVars = {};
+
+  /// 本轮 `book.putBigVariable(k, null)` 删除的键。
+  final Set<String> bookBigVarsDeleted = <String>{};
 
   /// 书目字段快照（book.name/author/bookUrl 等直读）。
   final Map<String, String> bookInfo = {};
@@ -759,6 +766,7 @@ class ShuyuanSourceContext {
         'temporaryVars': Map<String, String>.from(temporaryVars),
         'sourceMeta': Map<String, dynamic>.from(sourceMeta),
         'bookVars': Map<String, String>.from(bookVars),
+        'bookBigVars': Map<String, String>.from(bookBigVars),
         'bookInfo': Map<String, String>.from(bookInfo),
         'cookies': {
           for (final e in cookies.entries)
@@ -823,11 +831,28 @@ class ShuyuanSourceContext {
           // 一个存在的值，取值链会命中它并阻断后续层）。
           if (sourceVars.remove(a) != null) sourceVarsDirty = true;
         case 'bookVar':
-          bookVars[a] = b;
-          bookVarsDeleted.remove(a);
+          // 阈值分流与 legado 一致：≥10000 字符落大变量，普通值落 variableMap。
+          if (b.length >= XiaoshuoBook.bigVariableThreshold) {
+            bookVars.remove(a);
+            bookVarsDeleted.remove(a);
+            bookBigVars[a] = b;
+            bookBigVarsDeleted.remove(a);
+          } else {
+            bookVars[a] = b;
+            bookVarsDeleted.remove(a);
+            bookBigVars.remove(a);
+          }
         case 'bookVarDel':
           bookVars.remove(a);
           bookVarsDeleted.add(a);
+          bookBigVars.remove(a);
+          bookBigVarsDeleted.add(a);
+        case 'bookBigVar':
+          bookBigVars[a] = b;
+          bookBigVarsDeleted.remove(a);
+        case 'bookBigVarDel':
+          bookBigVars.remove(a);
+          bookBigVarsDeleted.add(a);
         case 'bookField':
           bookInfo[a] = b;
           bookInfoTouched.add(a);
