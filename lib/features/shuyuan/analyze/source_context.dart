@@ -157,6 +157,14 @@ class ShuyuanSourceContext {
   /// 不是按值是否非空——脚本把字段显式清空也必须落到实体上）。
   final Set<String> bookInfoTouched = <String>{};
 
+  /// 本阶段由调用方（阅读器）经 vars 显式传入的阅读进度字段
+  /// （`durChapterIndex`/`durChapterTitle`）。
+  ///
+  /// 书实体只保存目录/详情阶段的值，规则求值每轮都拿实体快照重播种，
+  /// 会把 vars 传入的当前进度覆盖成 0/空串——脚本读 `book.durChapterIndex`
+  /// 永远读不到阅读器所处章节。这两个键以 vars 为准，实体快照不覆盖。
+  final Set<String> readerProgressKeys = <String>{};
+
   /// cache.get/put/delete（会话级内存）。
   final Map<String, String> cache = {};
 
@@ -333,6 +341,13 @@ class ShuyuanSourceContext {
       <String, Map<String, List<String>>>{};
   final Map<String, Uint8List> pageCacheBytes = <String, Uint8List>{};
 
+  /// 该响应是否由 30x 跟随而来（`Dio Response.isRedirect`）。
+  ///
+  /// 重放命中缓存时若不恢复，发生过重定向的响应会被当成直连响应，
+  /// `bookUrlPattern` 与相对基址分支走错（legado 由 `priorResponse` 还原，
+  /// 重放等价于重跑）。
+  final Map<String, bool> pageCacheRedirect = <String, bool>{};
+
   /// 缓存容量按字符数封顶（UTF-16 下约 8MB），超限按插入序淘汰最旧，
   /// 避免长目录（200 页 × 每页几十 KB）把内存顶穿。
   static const int _pageCacheMaxChars = 4 * 1024 * 1024;
@@ -347,6 +362,7 @@ class ShuyuanSourceContext {
     String? statusMessage,
     Map<String, List<String>>? headers,
     Uint8List? bytes,
+    bool redirected = false,
   }) {
     if (body.length > _pageCacheMaxChars) return;
     final prev = pageCache.remove(key);
@@ -378,6 +394,11 @@ class ShuyuanSourceContext {
     } else {
       pageCacheBytes.remove(key);
     }
+    if (redirected) {
+      pageCacheRedirect[key] = true;
+    } else {
+      pageCacheRedirect.remove(key);
+    }
     while (_pageCacheChars > _pageCacheMaxChars && pageCache.isNotEmpty) {
       final oldest = pageCache.keys.first;
       _pageCacheChars -= pageCache[oldest]!.length;
@@ -400,6 +421,7 @@ class ShuyuanSourceContext {
     pageCacheMessage.remove(key);
     pageCacheHeaders.remove(key);
     pageCacheBytes.remove(key);
+    pageCacheRedirect.remove(key);
   }
 
   /// 阶段开始：清空重放相关的全部瞬态缓存（页面 / ajax / webview / 待抓取队列）。
@@ -413,6 +435,7 @@ class ShuyuanSourceContext {
     pageCacheMessage.clear();
     pageCacheHeaders.clear();
     pageCacheBytes.clear();
+    pageCacheRedirect.clear();
     _pageCacheChars = 0;
     ajaxCache.clear();
     ajaxPending.clear();

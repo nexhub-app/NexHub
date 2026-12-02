@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
 
 import 'model/book_source.dart';
+import 'model/json_lenient.dart';
 import 'model/rule_book_info.dart';
 import 'model/rule_content.dart';
 import 'model/rule_explore.dart';
@@ -192,7 +193,15 @@ class ShuyuanSource {
   }
 
   factory ShuyuanSource.fromJson(Map<String, dynamic> json) {
+    // 目录地址以规则字段为唯一正典（legado 只有 `ruleBookInfo.tocUrl`）：
+    // 顶层 `tocUrl` 是本项目历史导入时合成的值，只作缺省回落。旧实现让
+    // 顶层优先，编辑页改了规则字段后旧值仍被沿用，改完不生效。
     String? resolveTocUrl() {
+      final bookInfo = _parseRuleDynamic(json['ruleBookInfo']);
+      if (bookInfo != null) {
+        final tUrl = bookInfo['tocUrl'];
+        if (tUrl is String && tUrl.isNotEmpty) return tUrl;
+      }
       final topToc = json['tocUrl'];
       if (topToc is String && topToc.isNotEmpty) return topToc;
       if (topToc is Map) {
@@ -201,23 +210,18 @@ class ShuyuanSource {
           if (v is String && v.isNotEmpty) return v;
         }
       }
-      final bookInfo = _parseRuleDynamic(json['ruleBookInfo']);
-      if (bookInfo != null) {
-        final tUrl = bookInfo['tocUrl'];
-        if (tUrl is String && tUrl.isNotEmpty) return tUrl;
-      }
       return null;
     }
 
     return ShuyuanSource(
-      bookSourceName: json['bookSourceName'] as String? ?? '',
-      bookSourceUrl: json['bookSourceUrl'] as String? ?? '',
+      bookSourceName: lenientStringOr(json['bookSourceName']),
+      bookSourceUrl: lenientStringOr(json['bookSourceUrl']),
       bookSourceType: _asInt(json['bookSourceType']) ?? 0,
-      bookSourceGroup: json['bookSourceGroup'] as String?,
-      bookSourceComment: json['bookSourceComment'] as String?,
-      enabled: json['enabled'] as bool? ?? true,
-      searchUrl: json['searchUrl'] as String?,
-      exploreUrl: json['exploreUrl'] as String?,
+      bookSourceGroup: lenientString(json['bookSourceGroup']),
+      bookSourceComment: lenientString(json['bookSourceComment']),
+      enabled: lenientBool(json['enabled'], fallback: true),
+      searchUrl: lenientString(json['searchUrl']),
+      exploreUrl: lenientString(json['exploreUrl']),
       // 部分社区源把 header 写成对象形态（{"Referer": ...}），统一转 JSON
       // 字符串；此前 `as String?` 会抛 TypeError 导致整源被静默跳过。
       header: _asJsString(json['header']),
@@ -229,11 +233,15 @@ class ShuyuanSource {
       ruleExplore: _parseRuleDynamic(json['ruleExplore']),
       ruleReview: _parseRuleDynamic(json['ruleReview']),
       homepageModules: _asJsString(json['homepageModules']),
-      bookUrlPattern: json['bookUrlPattern'] as String?,
+      bookUrlPattern: lenientString(json['bookUrlPattern']),
       customOrder: _asInt(json['customOrder']) ?? 0,
-      enabledExplore: json['enabledExplore'] as bool?,
+      enabledExplore: json['enabledExplore'] == null
+          ? null
+          : lenientBool(json['enabledExplore']),
       jsLib: _asJsString(json['jsLib']),
-      enabledCookieJar: json['enabledCookieJar'] as bool?,
+      enabledCookieJar: json['enabledCookieJar'] == null
+          ? null
+          : lenientBool(json['enabledCookieJar']),
       concurrentRate: _asJsString(json['concurrentRate']),
       loginUrl: _asJsString(json['loginUrl']),
       loginUi: _asJsString(json['loginUi']),
@@ -244,8 +252,8 @@ class ShuyuanSource {
       respondTime: _asInt(json['respondTime']) ?? 180000,
       weight: _asInt(json['weight']) ?? 0,
       exploreScreen: _asJsString(json['exploreScreen']),
-      eventListener: json['eventListener'] == true,
-      customButton: json['customButton'] == true,
+      eventListener: lenientBool(json['eventListener']),
+      customButton: lenientBool(json['customButton']),
       // 整图保留原始 JSON：导入不丢字段（含未知扩展）的根本保证。
       raw: json,
       filters: _parseRuleDynamic(json['filters']),
@@ -509,10 +517,7 @@ class ShuyuanSourceService {
     try {
       final decoded = json.decode(jsonStr);
       if (decoded is List) {
-        return decoded
-            .whereType<Map<String, dynamic>>()
-            .map((e) => ShuyuanSource.fromJson(e))
-            .toList();
+        return _mapSources(decoded);
       }
 
       if (decoded is Map<String, dynamic>) {
@@ -521,18 +526,37 @@ class ShuyuanSourceService {
           if (decoded.containsKey(key)) {
             final arr = decoded[key];
             if (arr is List) {
-              return arr
-                  .whereType<Map<String, dynamic>>()
-                  .map((e) => ShuyuanSource.fromJson(e))
-                  .toList();
+              return _mapSources(arr);
             }
           }
         }
         // 视为单个书源对象
-        return [ShuyuanSource.fromJson(decoded)];
+        return _mapSources([decoded]);
       }
     } catch (_) {}
     return <ShuyuanSource>[];
+  }
+
+  /// 逐条解析，单条类型漂移只跳过该条（legado Gson 宽松适配等价）。
+  ///
+  /// 旧实现把整个列表放在同一个 try 里，一条 `bookSourceName` 是数字或
+  /// `enabled` 是字符串就抛 TypeError，被外层 catch 吞成空列表——整批导入
+  /// 清零。现在每条独立容错，坏条目跳过、其余正常入库。
+  List<ShuyuanSource> _mapSources(List<dynamic> items) {
+    final out = <ShuyuanSource>[];
+    for (final item in items) {
+      Map<String, dynamic>? map;
+      if (item is Map<String, dynamic>) {
+        map = item;
+      } else if (item is Map) {
+        map = Map<String, dynamic>.from(item);
+      }
+      if (map == null) continue;
+      try {
+        out.add(ShuyuanSource.fromJson(map));
+      } catch (_) {}
+    }
+    return out;
   }
 
   ShuyuanSource? _parseSingleSource(String jsonStr) {
@@ -559,7 +583,9 @@ class ShuyuanSourceService {
           if (val.isNotEmpty) map[tag] = val;
         }
         if (map.isNotEmpty) {
-          sources.add(ShuyuanSource.fromJson(map));
+          try {
+            sources.add(ShuyuanSource.fromJson(map));
+          } catch (_) {}
         }
       }
     } catch (_) {}

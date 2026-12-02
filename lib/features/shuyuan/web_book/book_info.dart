@@ -51,9 +51,10 @@ class BookInfo {
     }
 
     // 对照 legado BookInfo：仅当书源声明了 ruleBookInfo.canReName 时才允许
-    // 覆盖已有书名/作者（旧实现取反：规则为空反而允许覆盖）。
+    // 覆盖已有书名/作者（旧实现取反：规则为空反而允许覆盖）。判定用
+    // `isNullOrBlank`：纯空白规则不算声明，否则详情会覆盖搜索阶段的值。
     final canReNameFlag =
-        canReName && (bookInfoRule.canReName?.isNotEmpty ?? false);
+        canReName && (bookInfoRule.canReName?.trim().isNotEmpty ?? false);
 
     if (bookInfoRule.name != null && bookInfoRule.name!.isNotEmpty) {
       // legado BookInfo.getName：name 规则**不包 try/catch**——脚本异常令

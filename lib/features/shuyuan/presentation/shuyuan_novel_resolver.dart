@@ -274,12 +274,18 @@ class ShuyuanNovelResolver
   /// 缺省的阶段保持已有值（legado 的 Book 对象跨阶段持久，进度不会因
   /// 一次目录/搜索请求被清零）。
   void _seedReaderProgress(ShuyuanSourceContext ctx, Map<String, String> vars) {
+    // 每次调用先重置：上一阶段传过进度、本阶段没传时不能继续沿用标记。
+    ctx.readerProgressKeys.clear();
     final index = vars['durChapterIndex'];
     if (index != null) {
       ctx.bookInfo['durChapterIndex'] = '${int.tryParse(index) ?? 0}';
+      ctx.readerProgressKeys.add('durChapterIndex');
     }
     final title = vars['durChapterTitle'];
-    if (title != null) ctx.bookInfo['durChapterTitle'] = title;
+    if (title != null) {
+      ctx.bookInfo['durChapterTitle'] = title;
+      ctx.readerProgressKeys.add('durChapterTitle');
+    }
   }
 
   /// 重放轮次上限（安全阀）：正常多跳脚本 3–6 轮即收敛。
@@ -598,6 +604,10 @@ class ShuyuanNovelResolver
             baseUrl: id,
             redirectUrl: id,
             body: html,
+            // `-` 前缀只作用于合并后的整列（legado BookChapterList 在
+            // `!reverse` 时才反转，`-` 前缀由合并层统一翻转）。解析层若先
+            // 反转一次，合并层再按前缀翻一次会抵销，整页目录倒序。
+            applyReverse: false,
           );
           if (pageChapters.isEmpty) throw TocEmptyException();
           final listReversed =
@@ -2093,12 +2103,17 @@ class ShuyuanNovelResolver
     final book = _bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
         _seedFor(bookUrl, bookSource.bookSourceUrl) ??
         XiaoshuoBook(bookUrl: bookUrl, name: vars['bookName'] ?? '');
-    final chapter = XiaoshuoBookChapter(
-      bookUrl: bookUrl,
-      url: chapterUrl,
-      title: vars['chapterTitle'] ?? '',
-      isVip: true,
-    );
+    // 目录阶段缓存的章节实体（带 index 与 `@put` 变量）。legado 付费路径
+    // 取 `currentChapter()` 原对象，脚本里的 `chapter.index`、目录期签名
+    // 变量、大变量都能读到；新建裸章会让 API 型源的支付地址算错。
+    final chapter = _chapterFor(bookUrl, chapterUrl, bookSource.bookSourceUrl) ??
+        XiaoshuoBookChapter(
+          bookUrl: bookUrl,
+          url: chapterUrl,
+          title: vars['chapterTitle'] ?? '',
+          index: int.tryParse(vars['chapterIndex'] ?? '') ?? 0,
+          isVip: true,
+        );
     final rule = AnalyzeRule(book: book, chapter: chapter)
       ..setBaseUrl(chapterUrl);
     final result = rule.evalJs(payAction, null).trim();
@@ -2151,14 +2166,18 @@ class ShuyuanNovelResolver
     final chapterUrl = vars['chapterUrl'] ?? '';
     XiaoshuoBookChapter? chapter;
     if (chapterUrl.isNotEmpty) {
-      chapter = XiaoshuoBookChapter(
-        bookUrl: bookUrl,
-        url: chapterUrl,
-        title: vars['chapterTitle'] ?? '',
-        index: int.tryParse(vars['chapterIndex'] ?? '') ?? 0,
-        isVip: vars['chapterVip'] == '1',
-        isPay: vars['chapterPay'] == '1',
-      );
+      // 与付费同口径：优先复用目录期章节实体（index/变量/大变量齐全），
+      // 只有未命中缓存时才按调用方参数造一个（legado SourceCallBack 把
+      // 调用方传入的 chapter 原样绑定）。
+      chapter = _chapterFor(bookUrl, chapterUrl, bookSource.bookSourceUrl) ??
+          XiaoshuoBookChapter(
+            bookUrl: bookUrl,
+            url: chapterUrl,
+            title: vars['chapterTitle'] ?? '',
+            index: int.tryParse(vars['chapterIndex'] ?? '') ?? 0,
+            isVip: vars['chapterVip'] == '1',
+            isPay: vars['chapterPay'] == '1',
+          );
     }
     final rule = AnalyzeRule(book: book, chapter: chapter)
       ..setBaseUrl(bookSource.bookSourceUrl);

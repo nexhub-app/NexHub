@@ -8860,7 +8860,16 @@ const String javaExtensionsJsPrelude = r'''
     androidId: function () { return ANDROID_ID; },
     // 日志/提示（宿主排空；log 返回原值以便链式）
     log: function (m) { pushLog(m); return m; },
-    logType: function (m) { pushLog(m); return m; },
+    // legado `logType`：输出参数的类型名并返回 void（旧实现把值当日志输出、
+    // 还多返回一个值，按基准写类型调试的脚本看到的内容不对）。
+    logType: function (m) {
+      var t;
+      if (m === null) t = 'null';
+      else if (m === undefined) t = 'undefined';
+      else if (Array.isArray(m)) t = 'array';
+      else t = typeof m;
+      pushLog(t);
+    },
     toast: function (m) { pushToast(m, false); },
     longToast: function (m) { pushToast(m, true); },
     // 变量：get 读宿主种子+本轮 put 的快照；put 仅供宿主排空回写变量表

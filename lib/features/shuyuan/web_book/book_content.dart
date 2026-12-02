@@ -344,6 +344,9 @@ class BookContent {
       }
       if (title.isEmpty) return null;
       bookChapter.title = title;
+      // legado BookContent：改名同时清 titleMD5，否则旧哈希继续用于章节
+      // 文件名/段评寻址，正文标题与缓存键错位。
+      bookChapter.titleMD5 = null;
       return title;
     } catch (_) {
       return null;

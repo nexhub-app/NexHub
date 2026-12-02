@@ -61,6 +61,11 @@ class AnalyzeUrl {
   bool useWebView = false;
   String? webJs;
   String? bodyJs;
+
+  /// legado `BackstageWebView.overrideUrlRegex`：导航拦截正则，命中即把
+  /// 跳转目标当作正文地址（与资源嗅探 `sourceRegex` 并行）。URL 选项
+  /// `{"overrideUrlRegex":"…"}` 或内部标记 `_syOverrideUrlRegex` 写入。
+  String? overrideUrlRegex;
   String? proxy;
   String? dnsIp;
   String? requestType;
@@ -563,6 +568,14 @@ class AnalyzeUrl {
         final injectedRegex = option['_sySourceRegex']?.toString();
         if (injectedRegex != null && injectedRegex.trim().isNotEmpty) {
           _injectedSourceRegex = injectedRegex.trim();
+        }
+        // 跳转拦截嗅探：legado 的 BackstageWebView 支持 overrideUrlRegex，
+        // 旧实现只在 fetcher 里实现参数、URL 链路从不透传，依赖导航拦截的
+        // 源在书源路径永远只有资源嗅探可用。
+        final overrideRegex =
+            option['overrideUrlRegex'] ?? option['_syOverrideUrlRegex'];
+        if (overrideRegex != null && '$overrideRegex'.trim().isNotEmpty) {
+          overrideUrlRegex = '$overrideRegex'.trim();
         }
 
         // 内部标记：JS 垫片（java.connect/get/post/head、Jsoup）声明本次
@@ -1107,14 +1120,6 @@ class AnalyzeUrl {
       // 源 header 与 per-source Cookie 覆盖层透传给 WebView，页面写下的
       // Cookie 回写覆盖层（不写全局 jar）。
       final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-      // legado getStrResponseAwait 的 withLimit 同时覆盖 WebView 与直连取数；
-      // skipRateLimit（java.ajaxAll 批请求）整批放行。
-      final rateKey = source?.bookSourceUrl ?? url;
-      if (!skipRateLimit) {
-        await ConcurrentRateLimiter.gate(
-            ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
-            rateKey);
-      }
       final webHeaders = <String, String>{};
       if (!_headerMapReplaced) {
         try {
@@ -1187,9 +1192,21 @@ class AnalyzeUrl {
           // 与 HTTP 分支同款：记录本次响应对应的缓存键，loginCheck 重取前
           // 才会被精确撤销（否则重取命中旧墙页/旧登录态）。
           _lastCacheKey = webviewCacheKey;
+          // 缓存命中不占并发名额（legado 只对真实访问 withLimit）；WebView
+          // 渲染不产生 30x 重定向事实，标志位保持本请求的缺省值。
+          _httpRedirected = activeCtx.pageCacheRedirect[webviewCacheKey] ?? false;
           AppLog.instance.d('[书源HTTP] 阶段缓存命中 $url');
           return hit;
         }
+      }
+      // legado getStrResponseAwait 的 withLimit 同时覆盖 WebView 与直连取数；
+      // skipRateLimit（java.ajaxAll 批请求）整批放行。放在缓存判定之后：
+      // 命中缓存的重复请求不应排队等并发窗口。
+      final rateKey = source?.bookSourceUrl ?? url;
+      if (!skipRateLimit) {
+        await ConcurrentRateLimiter.gate(
+            ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
+            rateKey);
       }
       // 与下方 HTTP 分支同款护栏：源 header 的 @js 可能调用 java.ajax，首轮
       // 拿到的是 __AJAX_n__ 占位符（`__WEBVIEW_n__` 同理）。带着占位符进
@@ -1230,8 +1247,17 @@ class AnalyzeUrl {
         // legado：sourceRegex 由 BackstageWebView 在资源/导航层整串嗅探，
         // 命中即返回资源 URL 作为正文（不是对渲染后的 HTML 再做捕获组正则）。
         sourceRegex: sourceRegex ?? _injectedSourceRegex,
+        overrideUrlRegex: overrideUrlRegex,
       ).timeout(const Duration(seconds: 60));
       final rendered = result?.html ?? '';
+      // 先回写 Cookie 再判定是否抛错（legado `onPageFinished` 首行
+      // `setCookie(url)`）：渲染为空（JS 超时/未就绪）时页面已写入的
+      // 会话 Cookie 若被跳过，后续重取仍拿空结果；挑战页分支同样依赖它。
+      if (activeCtx != null && activeCtx.cookieJarEnabled && result != null) {
+        for (final e in result.cookieHeaders.entries) {
+          activeCtx.syncCookies(e.key, e.value);
+        }
+      }
       if (rendered.isEmpty) {
         throw VerificationRequiredException(
           url: url,
@@ -1240,11 +1266,6 @@ class AnalyzeUrl {
           preferWebView: true,
           webJs: webJs,
         );
-      }
-      if (activeCtx != null && activeCtx.cookieJarEnabled && result != null) {
-        for (final e in result.cookieHeaders.entries) {
-          activeCtx.syncCookies(e.key, e.value);
-        }
       }
       // WebView 没有可读状态行与响应头：按基准写 200/OK 并回填本次耗时，
       // 让 `ajaxTestAll` 的 ct 与脚本里的 `res.code()/message()` 不再读到
@@ -1291,7 +1312,8 @@ class AnalyzeUrl {
       }
       if (activeCtx != null && webviewCacheKey != null) {
         _lastCacheKey = webviewCacheKey;
-        activeCtx.pageCachePut(webviewCacheKey, out, finalUrl: lastFinalUrl);
+        activeCtx.pageCachePut(webviewCacheKey, out,
+            finalUrl: lastFinalUrl, redirected: _httpRedirected);
       }
       lastResponseBytes = Uint8List.fromList(utf8.encode(out));
       return out;
@@ -1410,6 +1432,10 @@ class AnalyzeUrl {
         lastResponseHeaders = activeCtx.pageCacheHeaders[cacheKey];
         final cachedBytes = activeCtx.pageCacheBytes[cacheKey];
         lastResponseBytes = cachedBytes;
+        // 30x 事实也是响应身份的一部分：复用过 30x 的响应当非重定向会让
+        // `bookUrlPattern` / 相对基址在重放轮走错分支（legado 由
+        // `priorResponse` 还原，重放等价于重跑）。
+        _httpRedirected = activeCtx.pageCacheRedirect[cacheKey] ?? false;
         AppLog.instance.d('[书源HTTP] 阶段缓存命中 $url');
         return hit;
       }
@@ -1496,9 +1522,10 @@ class AnalyzeUrl {
 
       // concurrentRate 限速（legado ConcurrentRateLimiter 等效，书源侧
       // 包装——按源计数，媒体源链路零影响）。运行期 putConcurrent 覆盖优先；
-      // skipRateLimit（java.ajaxAll 批请求）整批放行。
+      // skipRateLimit（java.ajaxAll 批请求）整批放行。type=hex 直接返回原始
+      // 字节（legado 在 withLimit 之前返回），不占并发名额。
       final rateKey = source?.bookSourceUrl ?? url;
-      if (!skipRateLimit) {
+      if (!skipRateLimit && !typeHex) {
         await ConcurrentRateLimiter.gate(
             ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
             rateKey);
@@ -1608,7 +1635,11 @@ class AnalyzeUrl {
       // 网络层的重定向事实只在 HTTP 分支记录（Dio `isRedirect` 由适配器的
       // 30x 计数得出）；WebView 渲染与 loginCheck 替换不参与。
       _httpRedirected = response.isRedirect;
-      _storeResponseCookies(activeCtx, url, response.headers.map);
+      // Set-Cookie 归属**跟随后**的地址（legado 用 `response.request.url`）：
+      // 跨站 302 下发的会话 Cookie 挂到起始 host 会带不上，登录态直接丢。
+      _storeResponseCookies(
+          activeCtx, lastFinalUrl ?? response.realUri.toString(),
+          response.headers.map);
       final contentType = _extractHeaderValue(
         response.headers['content-type'],
       );
@@ -1735,6 +1766,7 @@ class AnalyzeUrl {
         statusMessage: lastStatusMessage,
         headers: lastResponseHeaders,
         bytes: lastResponseBytes,
+        redirected: _httpRedirected,
       );
     }
     return body;
@@ -1827,6 +1859,7 @@ class AnalyzeUrl {
         // retry、webJs、delay、charset 变化时不能复用上一轮的页面。
         '${proxy ?? ''}\n${dnsIp ?? ''}\n$retry\n'
         '${useWebView ? 'wv' : ''}\n${webJs ?? ''}\n$webViewDelayTime\n'
+        '${overrideUrlRegex ?? ''}\n'
         '${charset ?? ''}\n$h${_arbitraryMethod ? '\narb' : ''}';
   }
 

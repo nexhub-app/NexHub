@@ -73,8 +73,17 @@ class ShuyuanAdapter {
       xiaoshuoSelectors['bookSourceUrl'] = source.bookSourceUrl;
       xiaoshuoSelectors['bookSourceType'] = source.bookSourceType;
       xiaoshuoSelectors['enabled'] = source.enabled;
-      if (source.tocUrl != null && source.tocUrl!.isNotEmpty) {
-        xiaoshuoSelectors['tocUrl'] = source.tocUrl;
+      // 目录地址：`ruleBookInfo.tocUrl` 是运行期唯一正典。原始 JSON 只有历史
+      // 顶层 `tocUrl` 时，把它注入规则字段供运行期读取；不往顶层回写合成值
+      // （否则导出带上 legado 没有的字段，编辑往返还会用旧值覆盖规则字段）。
+      final rawBookInfo = xiaoshuoSelectors['ruleBookInfo'];
+      final rawRuleToc = rawBookInfo is Map ? rawBookInfo['tocUrl'] : null;
+      final hasRuleToc = rawRuleToc is String && rawRuleToc.isNotEmpty;
+      if (!hasRuleToc && source.tocUrl != null && source.tocUrl!.isNotEmpty) {
+        xiaoshuoSelectors['ruleBookInfo'] = <String, dynamic>{
+          if (rawBookInfo is Map) ...Map<String, dynamic>.from(rawBookInfo),
+          'tocUrl': source.tocUrl,
+        };
       }
     } else {
       // 显式字段映射（无 raw 的来源：代码内置源、历史存量）。列表必须与

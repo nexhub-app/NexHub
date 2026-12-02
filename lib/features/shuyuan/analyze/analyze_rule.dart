@@ -594,13 +594,18 @@ class AnalyzeRule {
         if (single) return _parseWebJsElement(raw);
         return _parseWebJsElements(raw) ?? const [];
       case Mode.regex:
-        if (result is String) {
-          // legado AnalyzeByRegex.getElements：每次命中产出「整串+全部分组」
-          // 的分组数组，供 chapterName/chapterUrl 的 `$N` 规则取值。
-          if (single) return AnalyzeByRegex.getElement(result, rule);
-          return AnalyzeByRegex.getElements(result, rule);
-        }
-        return single ? null : [];
+        // legado `AnalyzeByRegex.getElement(result.toString(), ...)`：正则段
+        // 前一段是 `@js:`/JSONPath 时结果可能是数字/Map/列表，基准先统一
+        // 成文本再匹配。旧实现只认 String，其余直接放弃，整条字段为空。
+        if (result == null) return single ? null : [];
+        final regexText = result is String
+            ? result
+            // jsoup Element 的 Java `toString()` 是 outerHtml。
+            : (result is Element ? result.outerHtml : result.toString());
+        // legado AnalyzeByRegex.getElements：每次命中产出「整串+全部分组」
+        // 的分组数组，供 chapterName/chapterUrl 的 `$N` 规则取值。
+        if (single) return AnalyzeByRegex.getElement(regexText, rule);
+        return AnalyzeByRegex.getElements(regexText, rule);
       case Mode.json:
         final analyzer = _getJsonAnalyzer(result);
         // single（getElement/init 规则）：返回对象本身；列表规则返回元素数组。
@@ -712,6 +717,15 @@ class AnalyzeRule {
       };
       // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。
       if (activeCtx != null && target != null) {
+        // 阅读进度以调用方 vars 为准：书实体只保存目录/详情阶段的值，
+        // 无条件回写会把当前章节覆盖成 0/空串（`book.durChapterIndex`
+        // 永远读不到阅读器所处章节）。
+        final durIndex = activeCtx.readerProgressKeys.contains('durChapterIndex')
+            ? activeCtx.bookInfo['durChapterIndex'] ?? '0'
+            : '${target.durChapterIndex}';
+        final durTitle = activeCtx.readerProgressKeys.contains('durChapterTitle')
+            ? activeCtx.bookInfo['durChapterTitle'] ?? ''
+            : target.durChapterTitle;
         activeCtx.bookInfo
           ..['name'] = target.name
           ..['author'] = target.author
@@ -735,8 +749,8 @@ class AnalyzeRule {
               target.lastChapter ??
               ''
           ..['latestChapterTime'] = '${target.latestChapterTime}'
-          ..['durChapterIndex'] = '${target.durChapterIndex}'
-          ..['durChapterTitle'] = target.durChapterTitle
+          ..['durChapterIndex'] = durIndex
+          ..['durChapterTitle'] = durTitle
           ..['durChapterPos'] = '${target.durChapterPos}'
           ..['infoHtml'] = target.bookInfoHtml ?? ''
           ..['tocHtml'] = target.tocHtml ?? ''
