@@ -43,16 +43,19 @@ String? shuyuanLoginUrl(PluginConfig source) {
   return s.isEmpty ? null : s;
 }
 
-/// 提取书源的 loginUi（RowUi 数组，JSON 字符串或数组形态）。
-List<Map<String, dynamic>> shuyuanLoginUi(PluginConfig source) {
-  if (!isShuyuanSourceConfig(source)) return const [];
-  final xiaoshuo = source.selectors!['xiaoshuo'] as Map<String, dynamic>;
-  final v = xiaoshuo['loginUi'];
-  if (v == null) return const [];
+/// 提取书源的 loginUi 原文（RowUi 数组，或 `@js:`/`<js>` 脚本、JSON 字符串）。
+Object? shuyuanLoginUiRaw(PluginConfig source) {
+  if (!isShuyuanSourceConfig(source)) return null;
+  return source.selectors!['xiaoshuo']['loginUi'];
+}
+
+/// loginUi 值 → RowUi 映射列表（JSON 字符串/数组两种形态）。
+List<Map<String, dynamic>> rowsFromLoginUi(Object? value) {
+  if (value == null) return const [];
   try {
-    final decoded = v is String
-        ? (v.trim().isEmpty ? null : jsonDecode(v))
-        : v;
+    final decoded = value is String
+        ? (value.trim().isEmpty ? null : jsonDecode(value))
+        : value;
     if (decoded is List) {
       return [
         for (final e in decoded)
@@ -62,6 +65,10 @@ List<Map<String, dynamic>> shuyuanLoginUi(PluginConfig source) {
   } catch (_) {}
   return const [];
 }
+
+/// 提取书源的 loginUi（RowUi 数组，JSON 字符串或数组形态）。
+List<Map<String, dynamic>> shuyuanLoginUi(PluginConfig source) =>
+    rowsFromLoginUi(shuyuanLoginUiRaw(source));
 
 /// 登录表单行（legado `RowUi`：type/action/chars/default/viewName/style）。
 class ShuyuanLoginRow {
@@ -681,8 +688,6 @@ Future<void> _runFormLogin(
 ) async {
   final l10n = AppLocalizations.of(context);
   final xiaoshuo = source.selectors!['xiaoshuo'] as Map<String, dynamic>;
-  final rows = shuyuanLoginRows(shuyuanLoginUi(source));
-
   final ctx = await ShuyuanSourceContext.forSource(source.id);
   final vcRaw = xiaoshuo['variableComment'];
   final variableComment = vcRaw == null ? '' : '$vcRaw'.trim();
@@ -696,158 +701,228 @@ Future<void> _runFormLogin(
       ? loginUrl.substring(4)
       : _extractJsBody(loginUrl);
 
-  // 行显示名（legado viewName）：字面量直接取下；其余拼 loginJs 求值
-  // （绑定 result），空结果回落 name。
-  final values = shuyuanLoginRowDefaults(rows, ctx.loginInfo);
-  // 脚本 upLoginData/reLoginView 的写入口（行 action 期间表单仍在屏幕上）。
+  final values = <String, String>{};
+  var rows = <ShuyuanLoginRow>[];
   final formController = ShuyuanLoginFormController();
-  for (final row in rows) {
-    row.title = shuyuanLoginRowTitle(row, (script) {
-      try {
-        return ShuyuanSourceContext.run(
-          ctx,
-          () => engine.eval(
-            js.isEmpty ? script : '$js\n$script',
-            bindings: <String, dynamic>{
-              'result': Map<String, String>.from(values),
-            },
-          ),
-        );
-      } catch (_) {
-        return null;
+
+  /// 解析 loginUi：字符串形态先按 `@js:`/`<js>` 求值（legado `buildForm`），
+  /// 再解析 RowUi 数组。`reLoginView`/`java.refreshExplore` 后重新调用即可
+  /// 拿到脚本新生成的表单行（审计 UN32）。
+  List<ShuyuanLoginRow> resolveRows() {
+    Object? ui = shuyuanLoginUiRaw(source);
+    if (ui is String) {
+      final text = ui.trim();
+      if (text.startsWith('@js:') || text.contains('<js>')) {
+        try {
+          final code =
+              text.startsWith('@js:') ? text.substring(4) : _extractJsBody(text);
+          ui = ShuyuanSourceContext.run(
+            ctx,
+            () => engine.eval(
+              js.isEmpty ? code : '$js\n$code',
+              bindings: <String, dynamic>{
+                'result': Map<String, String>.from(values),
+              },
+            ),
+          );
+        } catch (_) {
+          ui = null;
+        }
       }
-    });
+    }
+    final parsed = shuyuanLoginRows(rowsFromLoginUi(ui));
+    for (final row in parsed) {
+      row.title = shuyuanLoginRowTitle(row, (script) {
+        try {
+          return ShuyuanSourceContext.run(
+            ctx,
+            () => engine.eval(
+              js.isEmpty ? script : '$js\n$script',
+              bindings: <String, dynamic>{
+                'result': Map<String, String>.from(values),
+              },
+            ),
+          );
+        } catch (_) {
+          return null;
+        }
+      });
+    }
+    return parsed;
   }
 
-  if (!context.mounted) return;
-  final saved = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(l10n.bookSourceLogin),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              if (variableComment.isNotEmpty) ...<Widget>[
-                Text(variableComment,
-                    style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: AppTokens.spaceSm),
-              ],
-              if (!rows.any((r) => r.type != 'button' && r.type != 'label'))
-                Text(l10n.bookSourceLoginNoForm,
-                    style: Theme.of(context).textTheme.bodySmall),
-              ShuyuanLoginForm(
-                rows: rows,
-                values: values,
-                controller: formController,
-                // 审计 UN31：编辑即写回 ctx.loginInfo 并标 dirty，后续行
-                // action（source.getLoginInfoMap / result）读到的是最新值，
-                // 不再停留在打开表单时的快照。
-                onChanged: (row, value) {
-                  ctx.loginInfo[row.name] = value;
-                  ctx.loginDirty = true;
-                },
-                onAction: (row, isLongClick) => _runRowAction(
-                  context,
-                  ctx,
-                  engine,
-                  bookSource,
-                  source,
-                  js,
-                  row,
-                  values,
-                  formController,
-                  isLongClick: isLongClick,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: <Widget>[
-        // legado `SourceLoginViewModel` 的 ShowLoginHeader/DeleteLoginHeader/
-        // CopyLoginHeader 三项操作面：脚本写入的登录头此前只能靠脚本自己
-        // 删除，用户无从检查/清理。
-        TextButton(
-          onPressed: () => _showLoginHeaderSheet(context, ctx, l10n),
-          child: Text(l10n.bookSourceLoginHeader),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(
-              MaterialLocalizations.of(dialogContext).cancelButtonLabel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(l10n.bookSourceLoginSubmit),
-        ),
-      ],
-    ),
-  );
-  if (saved != true) {
-    // legado `SourceLoginViewModel`：取消/返回时把当前表单写回登录信息
-    //（草稿），下次打开保留用户已填内容。旧实现直接丢弃本次修改。
-    var draftChanged = false;
+  /// 按 loginInfo 重填表单值（首次打开与 reLoginView 重建共用）。
+  void syncValues() {
+    values
+      ..clear()
+      ..addAll(shuyuanLoginRowDefaults(rows, ctx.loginInfo));
+  }
+
+  rows = resolveRows();
+  syncValues();
+
+  /// 提交：写表单值 → 执行登录脚本 → 排空 upLoginData/reLoginView。
+  /// 返回是否要求重建表单（脚本改动了 loginUi 生成的条件行）。
+  Future<({ShuyuanLoginScriptOutcome outcome, bool reload})> runLogin() async {
     for (final row in rows) {
       if (row.type == 'button' || row.type == 'label') continue;
-      final value = values[row.name] ?? '';
-      if (ctx.loginInfo[row.name] != value) {
-        ctx.loginInfo[row.name] = value;
-        draftChanged = true;
-      }
+      ctx.loginInfo[row.name] = values[row.name] ?? '';
     }
-    if (draftChanged) {
-      ctx.loginDirty = true;
-      await ctx.persistIfNeeded();
-    }
-    return;
+    ctx.loginDirty = true;
+    // 每次登录都重新抓取：清掉上次尝试的 ajax 缓存（宿主表 + JS 全局），
+    // 否则重试会命中旧响应（典型是上次失败留下的登录页）。
+    ctx.clearStageCaches();
+    engine.resetReplayCaches();
+    // legado confirm：先求值 loginJs，再显式 `login.apply(this)`——真正的
+    // 登录请求写在 login() 里，只求值不调用等于没登录。绑定 result（表单值）
+    // 与 isLongClick:false，和 legado 的求值环境一致。
+    final outcome = await evalShuyuanLoginScript(
+      ctx,
+      engine,
+      bookSource,
+      source,
+      js.isEmpty ? kShuyuanLoginCallJs : '$js\n$kShuyuanLoginCallJs',
+      bindings: <String, dynamic>{
+        'result': Map<String, String>.from(ctx.loginInfo),
+        'isLongClick': false,
+      },
+    );
+    // 提交脚本里的 upLoginData 也要落到 loginInfo（表单已关闭，只走数据面）。
+    final reload = _drainLoginFormPushes(ctx, formController: formController);
+    await ctx.persistIfNeeded();
+    return (outcome: outcome, reload: reload);
   }
 
-  // 表单值写入 ctx.loginInfo（登录脚本经 source.getLoginInfoMap 读取），
-  // 并标记为待持久化：重启后表单预填值仍在（legado putLoginInfo 落盘）。
-  for (final row in rows) {
-    if (row.type == 'button' || row.type == 'label') continue;
-    ctx.loginInfo[row.name] = values[row.name] ?? '';
-  }
-  ctx.loginDirty = true;
-
-  // 执行登录脚本（mini-settle：java.ajax 走确定性重放）。
-  // 每次登录都重新抓取：清掉上次尝试的 ajax 缓存（宿主表 + JS 全局），
-  // 否则重试会命中旧响应（典型是上次失败留下的登录页）。
-  ctx.clearStageCaches();
-  engine.resetReplayCaches();
-  // legado confirm：先求值 loginJs，再显式 `login.apply(this)`——真正的
-  // 登录请求写在 login() 里，只求值不调用等于没登录。绑定 result（表单值）
-  // 与 isLongClick:false，和 legado 的求值环境一致。
-  final outcome = await evalShuyuanLoginScript(
-    ctx,
-    engine,
-    bookSource,
-    source,
-    js.isEmpty ? kShuyuanLoginCallJs : '$js\n$kShuyuanLoginCallJs',
-    bindings: <String, dynamic>{
-      'result': Map<String, String>.from(ctx.loginInfo),
-      'isLongClick': false,
-    },
-  );
-  // 提交脚本里的 upLoginData 也要落到 loginInfo（表单已关闭，只走数据面）。
-  _drainLoginFormPushes(ctx);
-  await ctx.persistIfNeeded();
-
-  if (!context.mounted) return;
-  final message = outcome.ok
+  String messageOf(ShuyuanLoginScriptOutcome outcome) => outcome.ok
       ? l10n.bookSourceLoginSubmitted
       : outcome.missingLoginFunction
           ? l10n.bookSourceLoginMissingFunction
           : outcome.error != null
               ? l10n.bookSourceLoginScriptError(outcome.error!)
               : l10n.failed;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message)),
+
+  if (!context.mounted) return;
+  var submitting = false;
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        title: Text(l10n.bookSourceLogin),
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                if (variableComment.isNotEmpty) ...<Widget>[
+                  Text(variableComment,
+                      style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: AppTokens.spaceSm),
+                ],
+                if (!rows.any((r) => r.type != 'button' && r.type != 'label'))
+                  Text(l10n.bookSourceLoginNoForm,
+                      style: Theme.of(context).textTheme.bodySmall),
+                ShuyuanLoginForm(
+                  rows: rows,
+                  values: values,
+                  controller: formController,
+                  // 审计 UN31：编辑即写回 ctx.loginInfo 并标 dirty，后续行
+                  // action（source.getLoginInfoMap / result）读到的是最新值，
+                  // 不再停留在打开表单时的快照。
+                  onChanged: (row, value) {
+                    ctx.loginInfo[row.name] = value;
+                    ctx.loginDirty = true;
+                  },
+                  onAction: (row, isLongClick) => _runRowAction(
+                    context,
+                    ctx,
+                    engine,
+                    bookSource,
+                    source,
+                    js,
+                    row,
+                    values,
+                    formController,
+                    isLongClick: isLongClick,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          // legado `SourceLoginViewModel` 的 ShowLoginHeader/DeleteLoginHeader/
+          // CopyLoginHeader 三项操作面：脚本写入的登录头此前只能靠脚本自己
+          // 删除，用户无从检查/清理。
+          TextButton(
+            onPressed: () => _showLoginHeaderSheet(context, ctx, l10n),
+            child: Text(l10n.bookSourceLoginHeader),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(
+                MaterialLocalizations.of(dialogContext).cancelButtonLabel),
+          ),
+          FilledButton(
+            // 基准 `SourceLoginViewModel.confirm`：登录脚本在窗体关闭**之前**
+            // 执行；失败时提示并留在表单里，用户可原地重试（旧实现先关窗再
+            // 跑脚本，失败后只能从头再来）。
+            onPressed: submitting
+                ? null
+                : () async {
+                    setDialogState(() => submitting = true);
+                    final result = await runLogin();
+                    if (!dialogContext.mounted) return;
+                    if (result.outcome.ok) {
+                      Navigator.of(dialogContext).pop(true);
+                      return;
+                    }
+                    if (result.reload) {
+                      // 脚本重载了登录视图：按新的 loginUi 重建行并回填值。
+                      rows = resolveRows();
+                      syncValues();
+                    }
+                    setDialogState(() => submitting = false);
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text(messageOf(result.outcome))),
+                    );
+                  },
+            child: submitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(l10n.bookSourceLoginSubmit),
+          ),
+        ],
+      ),
+    ),
   );
+  if (saved == true) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.bookSourceLoginSubmitted)),
+      );
+    }
+    return;
+  }
+  // legado `SourceLoginViewModel`：取消/返回时把当前表单写回登录信息
+  //（草稿），下次打开保留用户已填内容。旧实现直接丢弃本次修改。
+  var draftChanged = false;
+  for (final row in rows) {
+    if (row.type == 'button' || row.type == 'label') continue;
+    final value = values[row.name] ?? '';
+    if (ctx.loginInfo[row.name] != value) {
+      ctx.loginInfo[row.name] = value;
+      draftChanged = true;
+    }
+  }
+  if (draftChanged) {
+    ctx.loginDirty = true;
+    await ctx.persistIfNeeded();
+  }
 }
 
 /// 登录头查看/复制/删除（legado `SourceLoginViewModel` 三项 UI action）。
@@ -969,16 +1044,21 @@ Future<void> _runRowAction(
 ///
 /// 对话框已关闭时 `formController` 的写入口为 null，只更新 loginInfo；
 /// 行 action 期间两个通道都更新（legado 的 ViewModel 是同一份状态）。
-void _drainLoginFormPushes(
+///
+/// 返回是否请求了**表单重建**（`reLoginView` / 登录态 `refreshExplore`）：
+/// 调用方据此按最新的 loginUi 重新生成行（审计 UN32）。
+bool _drainLoginFormPushes(
   ShuyuanSourceContext ctx, {
   ShuyuanLoginFormController? formController,
 }) {
+  var reload = false;
   if (ctx.loginViewReloadRequested) {
     ctx.loginViewReloadRequested = false;
+    reload = true;
     // 重载 = 按当前 loginInfo 重填（增量已在下面的合并里落库）。
     formController?.apply(Map<String, String>.from(ctx.loginInfo));
   }
-  if (ctx.pendingLoginData.isEmpty) return;
+  if (ctx.pendingLoginData.isEmpty) return reload;
   final merged = <String, String>{};
   for (final delta in ctx.pendingLoginData) {
     merged.addAll(delta);
@@ -987,6 +1067,7 @@ void _drainLoginFormPushes(
   ctx.loginInfo.addAll(merged);
   ctx.loginDirty = true;
   formController?.apply(merged);
+  return reload;
 }
 
 String _extractJsBody(String s) {

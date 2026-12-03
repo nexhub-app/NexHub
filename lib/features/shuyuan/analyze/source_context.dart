@@ -1006,7 +1006,14 @@ class ShuyuanSourceContext {
             fileOpArgs[a] = b;
           }
         case 'refreshKinds':
-          kindRefreshRequested = true;
+          // 按求值上下文分派（审计 UN32）：登录脚本里的 refreshExplore 等价
+          // legado `SourceLoginJsExtensions.refreshExplore` → reUiView，要重建
+          // 登录表单；其他阶段才刷新发现页选项栏。
+          if (inLoginScript) {
+            loginViewReloadRequested = true;
+          } else {
+            kindRefreshRequested = true;
+          }
         case 'loginData':
           // `java.upLoginData(delta)`：键值对或 RowUi 形态的数组，统一归一
           // 成 name→value 供对话框写回输入框。

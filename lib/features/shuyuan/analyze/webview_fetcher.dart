@@ -51,6 +51,7 @@ class ShuyuanWebviewTuning {
     this.jsRetryMax = 30,
     this.jsRetryBudget = const Duration(seconds: 30),
     this.jsEmptyFallsBackToHtml = true,
+    this.loadTimeout = const Duration(seconds: 45),
   });
 
   /// 页面加载完成后的固定沉降（等前端路由/懒加载渲染）。
@@ -70,6 +71,12 @@ class ShuyuanWebviewTuning {
   /// legado 直接报「js执行超时」；NexHub 默认保留更稳健的回退，需要严格
   /// 对齐时把此项置 false。
   final bool jsEmptyFallsBackToHtml;
+
+  /// 单次页面加载超时（legado `BackstageWebView` 的 45s 口径，可按源注入）。
+  ///
+  /// 超时后主动 `stopLoading` 并放弃本次渲染：旧实现只放弃 `loaded` 等待，
+  /// WebView 仍在后台继续加载/执行脚本，句柄要等下一次 GC 或销毁（审计 U32）。
+  final Duration loadTimeout;
 }
 
 class ShuyuanWebviewFetcher {
@@ -90,7 +97,6 @@ class ShuyuanWebviewFetcher {
   /// legado `BackstageWebView.EvalJsRunnable`：JS 结果为空/`null` 时每秒
   /// 重试，`retry > 30` 才判超时（次数/预算见 [ShuyuanWebviewTuning]）。
   static const Duration _jsRetryInterval = Duration(seconds: 1);
-  static const Duration _loadTimeout = Duration(seconds: 45);
   static const String _defaultUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -263,7 +269,7 @@ class ShuyuanWebviewFetcher {
             JsConfirmResponse(handledByClient: true),
       );
       await webview.run();
-      final c = await created.future.timeout(_loadTimeout);
+      final c = await created.future.timeout(tuning.loadTimeout);
 
       if (cookiePairs.isNotEmpty) {
         final uri = Uri.tryParse(startUrl);
@@ -299,7 +305,19 @@ class ShuyuanWebviewFetcher {
             ),
           );
         }
-        await loaded.future.timeout(_loadTimeout, onTimeout: () {});
+        var loadTimedOut = false;
+        await loaded.future.timeout(
+          tuning.loadTimeout,
+          onTimeout: () => loadTimedOut = true,
+        );
+        if (loadTimedOut) {
+          // 超时即停：不留后台加载/执行脚本的 WebView 句柄（审计 U32）。
+          try {
+            await c.stopLoading();
+          } catch (_) {}
+          debugPrint('[书源webView] 加载超时，放弃本次抓取：$startUrl');
+          return null;
+        }
         if (renderGone) {
           debugPrint('[书源webView] 渲染进程退出，放弃本次抓取：$mainFrameError');
           return null;

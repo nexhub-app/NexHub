@@ -976,13 +976,18 @@ class ShuyuanNovelResolver
     // 才写；失败/部分写入不落盘（旧实现在 finally 无条件 save，失败请求
     // 也会污染持久状态）。
     var infoCommitted = false;
-    if (refresh) await ShuyuanExploreKindsStore.clear(infoKey);
+    // 脚本调用过 `source.refreshExplore()`：立即清 kinds 缓存（legado
+    // `BaseSource.refreshExplore` 清 ACache + 内存），否则刷新意图会留到
+    // 下一次 action 被无条件重置而失效（审计 UN32）。
+    final ctx = await _contextFor(source);
+    ctx.bindSource(bookSource);
+    final scriptRefresh = ctx.kindRefreshRequested;
+    if (scriptRefresh) ctx.kindRefreshRequested = false;
+    if (refresh || scriptRefresh) await ShuyuanExploreKindsStore.clear(infoKey);
     final cached = await ShuyuanExploreKindsStore.load(
       infoKey,
       exploreUrl: exploreUrl,
     );
-    final ctx = await _contextFor(source);
-    ctx.bindSource(bookSource);
     try {
       return await ShuyuanSourceContext.run(ctx, () async {
         ctx.clearStageCaches();

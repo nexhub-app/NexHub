@@ -161,40 +161,44 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
       html: html,
       source: pluginSource,
     );
+    if (outcome == null) {
+      // 用户取消/浏览器没有返回：基准按「验证结果为空」失败，不写成功缓存。
+      // 旧实现写 body='' code=0 继续重放，脚本会把空响应当成成功响应解析
+      // （整章空正文且无提示，审计 U32/U29-20）。
+      throw Exception('浏览器未返回结果（已取消）：$url');
+    }
     var body = '';
     var code = 0;
     var finalUrl = url;
     var responseHeaders = const <String, String>{};
-    if (outcome != null) {
-      for (final e in outcome.cookieHeaders.entries) {
-        ctx.syncCookies(e.key, e.value);
+    for (final e in outcome.cookieHeaders.entries) {
+      ctx.syncCookies(e.key, e.value);
+    }
+    if (refetch && url.isNotEmpty) {
+      final analyze = AnalyzeUrl(
+        url: url,
+        baseUrl: pluginSource.site.baseUrl,
+        source: bookSource,
+      );
+      // legado `JsExtensions.startBrowserAwait`：重取走真实请求，异常
+      // （验证/网络）直接上抛——把失败吞成 code=0 会让脚本把「没拿到」
+      // 当成成功响应继续解析，最终表现为整章空正文且无任何提示。
+      body = await analyze
+          .getStrResponse()
+          .timeout(const Duration(seconds: 45));
+      code = analyze.lastStatusCode ?? 200;
+      finalUrl = analyze.lastFinalUrl ?? url;
+      final headers = analyze.lastResponseHeaders;
+      if (headers != null) {
+        responseHeaders = <String, String>{
+          for (final e in headers.entries)
+            if (e.value.isNotEmpty) e.key: e.value.last,
+        };
       }
-      if (refetch && url.isNotEmpty) {
-        final analyze = AnalyzeUrl(
-          url: url,
-          baseUrl: pluginSource.site.baseUrl,
-          source: bookSource,
-        );
-        // legado `JsExtensions.startBrowserAwait`：重取走真实请求，异常
-        // （验证/网络）直接上抛——把失败吞成 code=0 会让脚本把「没拿到」
-        // 当成成功响应继续解析，最终表现为整章空正文且无任何提示。
-        body = await analyze
-            .getStrResponse()
-            .timeout(const Duration(seconds: 45));
-        code = analyze.lastStatusCode ?? 200;
-        finalUrl = analyze.lastFinalUrl ?? url;
-        final headers = analyze.lastResponseHeaders;
-        if (headers != null) {
-          responseHeaders = <String, String>{
-            for (final e in headers.entries)
-              if (e.value.isNotEmpty) e.key: e.value.last,
-          };
-        }
-      } else {
-        body = outcome.html;
-        finalUrl = outcome.finalUrl.isEmpty ? url : outcome.finalUrl;
-        code = body.isEmpty ? 0 : 200;
-      }
+    } else {
+      body = outcome.html;
+      finalUrl = outcome.finalUrl.isEmpty ? url : outcome.finalUrl;
+      code = body.isEmpty ? 0 : 200;
     }
     ctx.browserAwaitCache[key] = jsonEncode(<String, dynamic>{
       'body': body,

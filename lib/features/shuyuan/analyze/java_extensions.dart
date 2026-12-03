@@ -444,7 +444,8 @@ const String sourceContextJsPrelude = r'''
       return null;
     },
     refreshExplore: function () {
-      syOp('refreshKinds', '', '');
+      // 登录脚本里等价 `reUiView()`（重建登录表单）；其余阶段才刷新发现页。
+      syOp(global.__syInLoginScript ? 'loginViewReload' : 'refreshKinds', '', '');
       return true;
     },
     // legado BaseSource.refreshJSLib：清除 jsLib 作用域，下次求值重新执行
@@ -2221,7 +2222,7 @@ const String sourceContextJsPrelude = r'''
       return null;
     };
     global.java.refreshExplore = function () {
-      syOp('refreshKinds', '', '');
+      syOp(global.__syInLoginScript ? 'loginViewReload' : 'refreshKinds', '', '');
       return true;
     };
     // legado SourceLoginJsExtensions（登录/发现页 action 的 java 对象）：
@@ -7404,11 +7405,50 @@ const String javaExtensionsJsPrelude = r'''
   function OkHttpCall(client, req) {
     this.__client = client;
     this.__req = req;
+    this.__cancelled = false;
   }
   jmark(OkHttpCall, 'okhttp3.Call');
-  OkHttpCall.prototype.execute = function () { return okExecute(this.__req); };
+  OkHttpCall.prototype.execute = function () {
+    if (this.__cancelled) throw new Error('java.io.IOException: Canceled');
+    var res = okExecute(this.__req);
+    // 执行期间被 cancel：基准的 execute 会抛 IOException，而不是返回响应。
+    if (this.__cancelled) throw new Error('java.io.IOException: Canceled');
+    return res;
+  };
   OkHttpCall.prototype.isExecuted = function () { return true; };
-  OkHttpCall.prototype.cancel = function () { return null; };
+  OkHttpCall.prototype.isCanceled = function () { return !!this.__cancelled; };
+  OkHttpCall.prototype.cancel = function () {
+    this.__cancelled = true;
+    return null;
+  };
+  // enqueue：沙箱无真实异步线程，按同步结算后立即回调（首轮命中缓存/占位
+  // 协议与 java.ajax 一致，由重放轮收敛）。至少让依赖 Callback 的脚本不再
+  // 因 `call.enqueue is not a function` 直接失败（审计 U32）。
+  OkHttpCall.prototype.enqueue = function (callback) {
+    var failed = null;
+    var res = null;
+    try {
+      res = this.execute();
+    } catch (e) {
+      failed = e;
+    }
+    if (callback && typeof callback.onResponse === 'function') {
+      if (failed) {
+        if (typeof callback.onFailure === 'function') {
+          callback.onFailure(this, { message: String(failed) });
+        }
+      } else {
+        callback.onResponse(this, res);
+      }
+      return null;
+    }
+    if (typeof callback === 'function') {
+      callback(failed ? null : res);
+      return null;
+    }
+    if (failed) throw failed;
+    return null;
+  };
 
   function OkHttpClient() {}
   jmark(OkHttpClient, 'okhttp3.OkHttpClient');
