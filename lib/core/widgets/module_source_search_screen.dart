@@ -22,6 +22,7 @@ import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/scraper/media_api_service.dart';
 import '../../../core/scraper/search_paging.dart';
+import '../../../core/scraper/search_result_merger.dart';
 import '../../../core/scraper/verification_navigator.dart';
 import '../../../core/services/config_loader.dart';
 import '../../../core/settings/layout_settings.dart';
@@ -84,8 +85,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 网络源搜索进行中：结果逐源到达即插入列表，全部源落定后置 false。
   bool _loading = false;
   List<MediaItem> _results = const <MediaItem>[];
-  /// 已展示结果的 id 集合：逐源追加/翻页合并时按 id 去重。
-  final Set<String> _resultIds = <String>{};
+  /// 本轮搜索的跨页/跨源合并器（新搜索重建；负责去重、优先级排序与上限）。
+  SearchResultMerger? _merger;
+  /// 本地内容结果的来源标记（合并器里恒排最前）。
+  static const String _localOriginId = '__local__';
   /// 源勾选条滚动控制器，桌面端滚轮/拖动可横滚。
   final ScrollController _sourceScrollController = ScrollController();
   /// 详情页预勾选源 chip 的 key，供 [Scrollable.ensureVisible] 定位。
@@ -236,7 +239,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       if (mounted) {
         setState(() {
           _results = const <MediaItem>[];
-          _resultIds.clear();
+          _merger = null;
           _loading = false;
           _needSource = false;
           _sourcesWithMore.clear();
@@ -258,7 +261,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       if (mounted) {
         setState(() {
           _results = const <MediaItem>[];
-          _resultIds.clear();
+          _merger = null;
           _loading = false;
           _needSource = true;
           _sourcesWithMore.clear();
@@ -281,10 +284,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _networkKeyword = null;
       _sourcesWithMore.clear();
       _failedSources.clear();
-      _results = List<MediaItem>.of(localResults);
-      _resultIds
-        ..clear()
-        ..addAll(localResults.map((e) => e.id));
+      // 新搜索重建合并器：本地内容先入本地桶（置顶），网络结果随后并入。
+      _merger = SearchResultMerger(keyword: trimmed)
+        ..addAll(localResults, originId: _localOriginId, local: true);
+      _results = _merger!.ordered();
     });
     if (checked.isEmpty) return;
     // 简繁兜底仅在勾选单个源时启用（与原单源搜索口径一致）。
@@ -329,10 +332,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         }
       }
       if (!mounted || gen != _searchGen) return 0;
-      int added = 0;
-      final fresh =
-          items.where((it) => !_resultIds.contains(it.id)).toList();
-      added = fresh.length;
+      final merger = _merger;
+      if (merger == null) return 0;
+      // 合并器负责跨页/跨源去重与上限；返回的 fresh 只含真正新增的条目。
+      final fresh = merger.addAll(
+        items,
+        originId: source.id,
+        originName: source.name,
+      );
+      final added = fresh.length;
       setState(() {
         if (page == 1) {
           if (items.isNotEmpty && _sourcePaged(source)) {
@@ -345,8 +353,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           // （否则触底会反复拉同一页）。
           _sourcesWithMore.remove(source.id);
         }
-        _resultIds.addAll(fresh.map((e) => e.id));
-        _results = <MediaItem>[..._results, ...fresh];
+        // 触达 1000 条上限后不再翻页（基准 `resultLimitReached` → hasMore=false）。
+        if (merger.limitReached) _sourcesWithMore.clear();
+        _results = merger.ordered();
       });
       return added;
     } on Object catch (e) {
