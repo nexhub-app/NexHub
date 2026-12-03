@@ -21,6 +21,7 @@ import '../../../core/local/local_content_manager.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/scraper/search_paging.dart';
 import '../../../core/scraper/verification_navigator.dart';
 import '../../../core/services/config_loader.dart';
 import '../../../core/settings/layout_settings.dart';
@@ -273,6 +274,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _loading = checked.isNotEmpty;
       _needSource = false;
       _page = 1;
+      // 新一轮搜索要清掉上一轮的追加态：旧实现在这里漏了 _loadingMore，
+      // 若上一轮「加载更多」还在飞（随后因代际不符被丢弃），标记永久为真，
+      // 本轮再也不会触发翻页。
+      _loadingMore = false;
       _networkKeyword = null;
       _sourcesWithMore.clear();
       _failedSources.clear();
@@ -325,6 +330,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       }
       if (!mounted || gen != _searchGen) return 0;
       int added = 0;
+      final fresh =
+          items.where((it) => !_resultIds.contains(it.id)).toList();
+      added = fresh.length;
       setState(() {
         if (page == 1) {
           if (items.isNotEmpty && _sourcePaged(source)) {
@@ -332,10 +340,11 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           }
         } else if (items.isEmpty) {
           _sourcesWithMore.remove(source.id);
+        } else if (added == 0) {
+          // 非空但全是重复项：该源后续页只会重复，视为已到底
+          // （否则触底会反复拉同一页）。
+          _sourcesWithMore.remove(source.id);
         }
-        final fresh =
-            items.where((it) => !_resultIds.contains(it.id)).toList();
-        added = fresh.length;
         _resultIds.addAll(fresh.map((e) => e.id));
         _results = <MediaItem>[..._results, ...fresh];
       });
@@ -370,13 +379,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     return text.length <= 300 ? text : '${text.substring(0, 300)}…';
   }
 
-  /// 该源的搜索路由 URL 是否声明了 `{page}` 占位符。
-  /// 只有声明了的源才参与「加载更多」，避免对无分页源重复拉同一页。
-  bool _sourcePaged(PluginConfig source) => source.routes.entries.any(
-        (r) =>
-            r.key.toLowerCase().contains('search') &&
-            r.value.url.contains('{page}'),
-      );
+  /// 该源是否支持搜索翻页（判定规则见 [sourceSupportsSearchPaging]）。
+  bool _sourcePaged(PluginConfig source) =>
+      sourceSupportsSearchPaging(source);
 
   /// 滚动触底追加下一页：仍可能有下一页的源并发拉取，结果逐源并入。
   Future<void> _loadMore() async {
@@ -399,7 +404,13 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       for (final source in targets)
         _runSourceSearch(source, keyword, gen, page: next),
     ]);
-    if (!mounted || gen != _searchGen) return;
+    if (!mounted) return;
+    if (gen != _searchGen) {
+      // 期间换了搜索词：结果已被代际丢弃，追加态必须复位，否则本轮
+      // 永远停在「加载中」。
+      setState(() => _loadingMore = false);
+      return;
+    }
     setState(() {
       _loadingMore = false;
       // 各源第 next 页都为空（无新增）→ 停止翻页；否则记录页码继续。
