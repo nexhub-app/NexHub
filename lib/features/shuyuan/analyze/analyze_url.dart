@@ -1867,6 +1867,58 @@ class AnalyzeUrl {
   ///
   /// 无活动上下文（离线调用/非书源链路）时不写：cookie 只进 per-source
   /// 覆盖层，绝不写全局 HttpFetcher 罐（三通道隔离红线）。
+  /// 组装源的认证请求头：源 header（含 `@js:` 求值）+ 登录头 + per-source
+  /// Cookie 覆盖层 + 宿主 UA。
+  ///
+  /// 可见登录浏览器、验证页等「不走 AnalyzeUrl」的通道也要带同一套认证
+  /// 上下文，否则站点按未登录处理：登录页能打开、提交后仍拿不到会话
+  /// Cookie（审计 UN25）。
+  static Map<String, String> buildAuthHeaders({
+    required String url,
+    XiaoshuoBookSource? source,
+    ShuyuanSourceContext? ctx,
+  }) {
+    final headers = <String, String>{};
+    if (source != null) {
+      try {
+        // 借实例复用源 header 的解析/求值口径（`@js:`、JSON、逐行文本）。
+        final probe = AnalyzeUrl(url: url, baseUrl: url, source: source);
+        headers.addAll(probe._sourceHeaders());
+      } catch (_) {}
+    }
+    // 源 header 未声明 UA 时补宿主 UA（大小写不敏感：源常写 `user-agent`）。
+    final hasUa = headers.keys.any((k) => k.toLowerCase() == 'user-agent');
+    if (!hasUa) {
+      try {
+        final ua = HttpFetcher.instance.userAgentForUrl(url);
+        if (ua.isNotEmpty) headers['User-Agent'] = ua;
+      } catch (_) {}
+    }
+    if (ctx == null) return headers;
+    ctx.loginHeader.forEach((k, v) {
+      if (v.trim().isNotEmpty) headers[k] = v;
+    });
+    if (ctx.cookieJarEnabled) {
+      final uri = Uri.tryParse(url);
+      final overlay = ctx.cookiesForHost(
+        uri?.host.toLowerCase() ?? '',
+        path: uri?.path ?? '/',
+        secure: uri?.scheme.toLowerCase() == 'https',
+      );
+      if (overlay.isNotEmpty) {
+        final cookie =
+            overlay.entries.map((e) => '${e.key}=${e.value}').join('; ');
+        final existing = headers.entries
+            .where((e) => e.key.toLowerCase() == 'cookie')
+            .map((e) => e.value)
+            .join('; ');
+        headers.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+        headers['Cookie'] = existing.isEmpty ? cookie : '$existing; $cookie';
+      }
+    }
+    return headers;
+  }
+
   static void _storeResponseCookies(ShuyuanSourceContext? ctx, String url,
       Map<String, List<String>>? headers) {
     // legado `enabledCookieJar` 总闸：关罐源不吸收响应 Set-Cookie。

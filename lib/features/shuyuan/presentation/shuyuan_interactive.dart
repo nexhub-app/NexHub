@@ -35,6 +35,30 @@ abstract class ShuyuanInteractiveHost {
 class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
   const _DefaultShuyuanInteractiveHost();
 
+  /// 组装可见浏览器的认证头；无源/无上下文时返回空表（浏览器仍可打开）。
+  static Map<String, String> _authHeadersFor(
+    PluginConfig? source,
+    String url,
+  ) {
+    if (source == null) return const <String, String>{};
+    final ctx = ShuyuanSourceContext.current;
+    if (ctx == null) return const <String, String>{};
+    final xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return const <String, String>{};
+    try {
+      final bookSource = XiaoshuoBookSource.fromJson(
+        Map<String, dynamic>.from(xiaoshuo),
+      );
+      return AnalyzeUrl.buildAuthHeaders(
+        url: url,
+        source: bookSource,
+        ctx: ctx,
+      );
+    } catch (_) {
+      return const <String, String>{};
+    }
+  }
+
   @override
   Future<ShuyuanBrowserOutcome?> openBrowser({
     required String url,
@@ -45,6 +69,10 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
   }) async {
     final navigator = AppNavigator.navigator;
     if (navigator == null) return null;
+    // 可见浏览器与源请求共用认证上下文（源 header + 登录头 + Cookie 覆盖层 +
+    // UA）：验证页/登录页按会话渲染，缺头时表现为「验证通过但请求仍是未登录
+    // 状态」（审计 UN25）。
+    final headers = _authHeadersFor(source, url);
     return navigator.push<ShuyuanBrowserOutcome>(
       AppPageRoute<ShuyuanBrowserOutcome>(
         builder: (_) => ShuyuanBrowserScreen(
@@ -52,6 +80,7 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
           html: html,
           title: title,
           source: source,
+          requestHeaders: headers,
         ),
       ),
     );

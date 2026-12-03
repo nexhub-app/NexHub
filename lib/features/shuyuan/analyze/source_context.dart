@@ -1102,6 +1102,7 @@ class ShuyuanSourceContext {
                 }
               } catch (_) {}
               loginDirty = true;
+              _syncCookieOverlayFromLoginHeader();
             } else if (decoded is Map) {
               loginHeader
                 ..clear()
@@ -1111,12 +1112,15 @@ class ShuyuanSourceContext {
                 });
               loginHeaderRaw = jsonEncode(loginHeader);
               loginDirty = true;
+              _syncCookieOverlayFromLoginHeader();
             }
           } catch (_) {}
         case 'loginHeaderDel':
           loginHeaderRaw = '';
           loginHeader.clear();
           loginDirty = true;
+          // legado `BaseSource.removeLoginHeader`：同时清本源 Cookie 覆盖层。
+          _dropCookieOverlayForSource();
       }
     }
   }
@@ -1157,6 +1161,60 @@ class ShuyuanSourceContext {
   /// 取 host 匹配的 cookie 覆盖层（后缀匹配：cookie host 或请求 host 任一
   /// 为对方后缀即命中，兼容登录域与站点域不同的情况）。
   ///
+  /// 登录头里的 Cookie 整段替换覆盖层（legado `BaseSource.putLoginHeader`
+  /// → `CookieStore.replaceCookie(key, cookie)`）。
+  ///
+  /// 只在登录头显式带 Cookie 时触发：Cookie 归本源所有，替换而不是合并，
+  /// 避免旧会话残留把新登录态顶掉。
+  void replaceCookiesFromHeader(String cookieHeader) {
+    final host = _sourceCookieHost();
+    if (host.isEmpty || cookieHeader.trim().isEmpty) return;
+    cookies.removeWhere((_, meta) => hostMatches(meta['host'] ?? '', host));
+    for (final part in cookieHeader.split(';')) {
+      final idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      final name = part.substring(0, idx).trim();
+      if (name.isEmpty) continue;
+      cookies[name] = <String, String>{
+        'value': part.substring(idx + 1).trim(),
+        'host': host,
+      };
+    }
+    cookiesDirty = true;
+  }
+
+  /// legado `BaseSource.removeLoginHeader`：清登录头并同步清本源 Cookie
+  /// 覆盖层（旧实现只清头，退出登录后旧 Cookie 仍随请求发送）。
+  void removeLoginHeader() {
+    loginHeader.clear();
+    loginHeaderRaw = '';
+    loginDirty = true;
+    _dropCookieOverlayForSource();
+  }
+
+  String _sourceCookieHost() {
+    final key = bookSourceUrl.trim();
+    if (key.isEmpty) return '';
+    return Uri.tryParse(key)?.host.toLowerCase() ?? '';
+  }
+
+  void _dropCookieOverlayForSource() {
+    final host = _sourceCookieHost();
+    if (host.isEmpty) return;
+    final before = cookies.length;
+    cookies.removeWhere((_, meta) => hostMatches(meta['host'] ?? '', host));
+    if (cookies.length != before) cookiesDirty = true;
+  }
+
+  void _syncCookieOverlayFromLoginHeader() {
+    String? cookie;
+    loginHeader.forEach((k, v) {
+      if (k.toLowerCase() == 'cookie' && v.trim().isNotEmpty) cookie = v;
+    });
+    final value = cookie;
+    if (value != null) replaceCookiesFromHeader(value);
+  }
+
   /// 发送前按 Cookie 属性过滤（审计 RJ112）：
   /// - `path`：RFC 6265 path-match，缺省 `/`（旧条目按全站生效，不改变行为）；
   /// - `secure`：只对 https 请求回放；

@@ -24,6 +24,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../analyze/analyze_url.dart';
 import '../analyze/js_engine.dart';
 import '../analyze/source_context.dart';
 import '../model/book_source.dart';
@@ -546,43 +547,107 @@ ShuyuanLoginScriptOutcome _loginOutcome(bool ok, String? error) {
   );
 }
 
-/// 书源登录入口：按 loginUrl 形态分派（应用内浏览器 / 表单脚本）。
+/// 登录入口形态（legado `SourceLoginViewModel`：按 `loginUi` 是否为空分派）。
+enum ShuyuanLoginMode {
+  /// 既无 loginUi 也无 loginUrl：无法登录。
+  none,
+
+  /// 有 loginUi：表单模式（loginUrl 可为空，登录逻辑在 loginJs/login 里）。
+  form,
+
+  /// 无 loginUi 但有 loginUrl：可见浏览器登录。
+  web,
+}
+
+/// 登录形态判定：**先看 loginUi**，只有它为空才回落到 loginUrl。
+///
+/// 基准 `SourceLoginViewModel`：`mode = if (loginUi.isNullOrBlank()) Web else
+/// Form`。旧实现按 loginUrl 形态分派，只有 loginUi、没有 loginUrl 的表单源
+/// 直接被告知「未声明登录方式」（审计 U29-21）。
+ShuyuanLoginMode shuyuanLoginModeOf(PluginConfig source) {
+  if (shuyuanLoginUi(source).isNotEmpty) return ShuyuanLoginMode.form;
+  final loginUrl = shuyuanLoginUrl(source);
+  if (loginUrl == null) return ShuyuanLoginMode.none;
+  // NexHub 既有超集：loginUrl 是脚本、且没有 loginUi 时仍走表单壳执行 login()
+  // （基准会把它当 Web 地址加载而失败）。
+  if (loginUrl.startsWith('@js:') || loginUrl.contains('<js>')) {
+    return ShuyuanLoginMode.form;
+  }
+  return ShuyuanLoginMode.web;
+}
+
+/// 书源登录入口：按 [shuyuanLoginModeOf] 分派（应用内浏览器 / 表单脚本）。
 Future<void> showShuyuanLogin(BuildContext context, PluginConfig source) async {
+  final mode = shuyuanLoginModeOf(source);
   final rawLoginUrl = shuyuanLoginUrl(source);
-  if (rawLoginUrl == null) {
+  if (mode == ShuyuanLoginMode.none) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('该源未声明登录方式（loginUrl）')),
+      const SnackBar(content: Text('该源未声明登录方式（loginUi / loginUrl）')),
     );
+    return;
+  }
+  if (mode == ShuyuanLoginMode.form) {
+    // 表单模式允许空 loginUrl：row action / `login()` 自会发请求。
+    // loginUrl 是脚本时作为 loginJs 前置执行；是普通 URL 时表单模式不使用它
+    // （基准 Form 模式只跑 loginUi + login()）。
+    var loginJs = '';
+    if (rawLoginUrl != null) {
+      final absolute = _absoluteLoginUrl(source, rawLoginUrl);
+      if (absolute.startsWith('@js:') || absolute.contains('<js>')) {
+        loginJs = absolute;
+      }
+    }
+    await _runFormLogin(context, source, loginJs);
     return;
   }
   // legado `SourceLoginViewModel`：打开前先
   // `NetworkUtils.getAbsoluteURL(source.key, loginUrl)`——相对 loginUrl
   //（`/login`、`login.php`）必须按书源地址补全，否则浏览器打开的是非法地址。
-  final loginUrl = _absoluteLoginUrl(source, rawLoginUrl);
-  final isScript =
-      loginUrl.startsWith('@js:') || loginUrl.contains('<js>');
-  if (!isScript) {
-    // URL 形态：应用内浏览器登录，完成时回传 Cookie 覆盖层。
-    final ctx = await ShuyuanSourceContext.forSource(source.id);
-    if (!context.mounted) return;
-    final outcome = await Navigator.of(context).push<ShuyuanBrowserOutcome>(
-      AppPageRoute<ShuyuanBrowserOutcome>(
-        builder: (_) => ShuyuanBrowserScreen(
-          url: loginUrl,
-          title: source.name,
-          source: source,
-        ),
+  final loginUrl = _absoluteLoginUrl(source, rawLoginUrl!);
+  final ctx = await ShuyuanSourceContext.forSource(source.id);
+  if (!context.mounted) return;
+  // 可见浏览器带同一套认证头（源 header + 登录头 + Cookie 覆盖层 + UA），
+  // 否则按未登录渲染（审计 UN25）。
+  final headers = _authHeadersFor(source, loginUrl, ctx);
+  final outcome = await Navigator.of(context).push<ShuyuanBrowserOutcome>(
+    AppPageRoute<ShuyuanBrowserOutcome>(
+      builder: (_) => ShuyuanBrowserScreen(
+        url: loginUrl,
+        title: source.name,
+        source: source,
+        requestHeaders: headers,
       ),
-    );
-    if (outcome != null) {
-      for (final e in outcome.cookieHeaders.entries) {
-        ctx.syncCookies(e.key, e.value);
-      }
-      await ctx.persistIfNeeded();
+    ),
+  );
+  if (outcome != null) {
+    for (final e in outcome.cookieHeaders.entries) {
+      ctx.syncCookies(e.key, e.value);
     }
-    return;
+    await ctx.persistIfNeeded();
   }
-  await _runFormLogin(context, source, loginUrl);
+}
+
+/// 组装登录浏览器的认证头（失败时退回空表，浏览器仍可打开）。
+Map<String, String> _authHeadersFor(
+  PluginConfig source,
+  String url,
+  ShuyuanSourceContext ctx,
+) {
+  try {
+    final xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return const <String, String>{};
+    final bookSource = ShuyuanSource.fromJson(
+      Map<String, dynamic>.from(xiaoshuo),
+    ).toBookSource();
+    ctx.bindSource(bookSource);
+    return AnalyzeUrl.buildAuthHeaders(
+      url: url,
+      source: bookSource,
+      ctx: ctx,
+    );
+  } catch (_) {
+    return const <String, String>{};
+  }
 }
 
 /// loginUrl 绝对化（legado `NetworkUtils.getAbsoluteURL(source.key, loginUrl)`）。
@@ -831,9 +896,9 @@ Future<void> _showLoginHeaderSheet(
         if (text.isNotEmpty)
           TextButton(
             onPressed: () async {
-              ctx.loginHeader.clear();
-              ctx.loginHeaderRaw = '';
-              ctx.loginDirty = true;
+              // 与基准 `BaseSource.removeLoginHeader` 同口径：登录头与本源
+              // Cookie 覆盖层一起清（旧实现只清头，旧会话 Cookie 仍随请求发）。
+              ctx.removeLoginHeader();
               await ctx.persistIfNeeded();
               if (!dialogContext.mounted) return;
               Navigator.of(dialogContext).pop();

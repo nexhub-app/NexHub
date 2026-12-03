@@ -39,12 +39,19 @@ class ShuyuanBrowserScreen extends StatefulWidget {
     this.html = '',
     this.title = '',
     this.source,
+    this.requestHeaders = const <String, String>{},
   });
 
   final String url;
   final String html;
   final String title;
   final PluginConfig? source;
+
+  /// 与源请求同一套认证头（源 header + 登录头 + Cookie 覆盖层 + UA）。
+  ///
+  /// 登录页大多按会话/UA 渲染，缺头时表现为「页面能开、登录后仍拿不到
+  /// Cookie」（审计 UN25）；确认后重载也用同一份头。
+  final Map<String, String> requestHeaders;
 
   /// data: URL → 可注入 WebView 的 HTML（WebView2 禁止顶层 data: 导航）。
   static String? dataUrlToHtml(String url) =>
@@ -71,6 +78,14 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
   WebViewEnvironment? _env;
   bool _envReady = false;
   Future<void>? _applyFuture;
+
+  /// legado `SourceLoginViewModel.checkingCookie`：点「完成」后先按初始地址 +
+  /// 认证头重载一次，等下一次 pageFinished 才读取 Cookie 收尾。
+  bool _checkingCookie = false;
+  Timer? _checkTimeout;
+
+  /// 收尾只做一次（pageFinished 与超时兜底可能同时到达）。
+  bool _completed = false;
 
   bool get _supported =>
       PlatformService.instance.isAndroid ||
@@ -121,6 +136,7 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
 
   @override
   void dispose() {
+    _checkTimeout?.cancel();
     if (widget.source != null) {
       final apply = _applyFuture;
       if (apply != null) {
@@ -152,6 +168,9 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                   initialUrlRequest: URLRequest(
                     url: WebUri(
                         _inlineHtml == null ? widget.url : 'about:blank'),
+                    headers: widget.requestHeaders.isEmpty
+                        ? null
+                        : Map<String, String>.from(widget.requestHeaders),
                   ),
                   initialSettings: InAppWebViewSettings(
                     javaScriptEnabled: true,
@@ -190,6 +209,11 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                       JsAlertResponse(handledByClient: true),
                   onJsConfirm: (controller, request) async =>
                       JsConfirmResponse(handledByClient: true),
+                  onLoadStop: (controller, url) async {
+                    // 确认后的重载落地：legado 以下一次 pageFinished 作为
+                    // 完成条件（Cookie 已被这次重载刷新）。
+                    if (_checkingCookie) await _complete();
+                  },
                 ),
       bottomNavigationBar: SafeArea(
         child: Padding(
@@ -208,6 +232,45 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
       Navigator.of(context).pop();
       return;
     }
+    // 登录场景（带源）：先按初始地址 + 认证头重载，等下一次 pageFinished
+    // 再收尾——直接读当前页会漏掉站点在重载时才下发的会话 Cookie。
+    if (widget.source != null && !_checkingCookie && _canReload) {
+      setState(() => _checkingCookie = true);
+      // 重载不带旧 Cookie 头：登录期间写下的会话 Cookie 在 WebView 自己的
+      // 罐里，继续钉住打开时的覆盖层 Cookie 会把新会话顶掉。其余认证头
+      // （源 header/登录头/UA）保持不变。
+      final reloadHeaders = <String, String>{
+        for (final e in widget.requestHeaders.entries)
+          if (e.key.toLowerCase() != 'cookie') e.key: e.value,
+      };
+      try {
+        await _controller?.loadUrl(
+          urlRequest: URLRequest(
+            url: WebUri(widget.url),
+            headers: reloadHeaders.isEmpty ? null : reloadHeaders,
+          ),
+        );
+      } catch (_) {}
+      // 兜底：页面迟迟不 finished（或被站点拦住）也要能结束。
+      _checkTimeout =
+          Timer(const Duration(seconds: 20), () => unawaited(_complete()));
+      return;
+    }
+    await _complete();
+  }
+
+  /// 重载后才会用同一地址重开：data:/about 页无意义，注入 HTML 场景保持旧行为。
+  bool get _canReload {
+    if (_controller == null) return false;
+    if (_inlineHtml != null) return false;
+    final lower = widget.url.toLowerCase();
+    return lower.startsWith('http://') || lower.startsWith('https://');
+  }
+
+  Future<void> _complete() async {
+    if (_completed || !mounted) return;
+    _completed = true;
+    _checkTimeout?.cancel();
     final controller = _controller;
     var html = '';
     var finalUrl = widget.url;
