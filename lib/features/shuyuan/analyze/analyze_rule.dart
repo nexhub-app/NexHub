@@ -844,7 +844,10 @@ class AnalyzeRule {
           setter(activeCtx.bookInfo[key] == 'true');
         }
 
-        applyInt('type', (v) => target.type = v);
+        // Book.type 是位掩码：脚本赋的是书源媒体类型，只替换媒体位
+        // （4 视频 / 8 文本 / 32 音频 / 64 图片 / 128 文件源），保留
+        // local / archive / updateError / notShelf 这些非媒体位。
+        applyInt('type', (v) => target.applySourceTypeMask(v));
         applyInt('originOrder', (v) => target.originOrder = v);
         applyInt('fixedType', (v) => target.fixedType = v);
         applyInt('totalChapterNum', (v) => target.totalChapterNum = v);

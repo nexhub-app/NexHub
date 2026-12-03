@@ -388,7 +388,8 @@ class WebBook {
     // 登录检查与详情解析共用同一对象。
     final book = seed ?? XiaoshuoBook(bookUrl: bookUrl, name: '');
     if (book.fixedType == 0) {
-      book.type = source.bookTypeMask;
+      // 只替换媒体位：本地/压缩包/更新失败/临时阅读等状态位不能被清掉。
+      book.applySourceTypeMask(source.bookTypeMask);
     }
     // legado WebBook.getBookInfoAwait：搜索/发现阶段已把列表响应体存进
     // book.infoHtml 时直接解析，不再请求同一页面（redirectUrl 取 bookUrl）。
@@ -466,9 +467,9 @@ class WebBook {
       stagedVars.forEach((k, v) => book.variableMap.putIfAbsent(k, () => v));
     }
     // legado `getChapterListAwait` 入口同样按书源类型同步 type（非 fixedType），
-    // 目录规则里的文件/在线文本分支依赖它。
+    // 目录规则里的文件/在线文本分支依赖它；同样只换媒体位。
     if (book.fixedType == 0) {
-      book.type = source.bookTypeMask;
+      book.applySourceTypeMask(source.bookTypeMask);
     }
     final tocRule = source.getTocRule();
     // legado WebBook.getChapterListAwait(runPerJs=false)：目录抓取本身不执行

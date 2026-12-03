@@ -522,8 +522,9 @@ const String sourceContextJsPrelude = r'''
   ['name', 'author', 'bookUrl', 'intro', 'kind', 'coverUrl', 'lastChapter',
    'tocUrl', 'wordCount', 'origin', 'durChapterTitle',
    // E8：legado `Book` 其余字符串字段（脚本读 `book.originName` 分支、
-   // 写 `book.latestChapterTitle` 修正最新章节等）。
-   'originName', 'latestChapterTitle', 'infoHtml', 'tocHtml', 'group',
+   // 写 `book.latestChapterTitle` 修正最新章节等）。`group` 不在此列：
+   // legado 是 Long 位掩码，数字语义见下方数值字段表（审计 N29-11）。
+   'originName', 'latestChapterTitle', 'infoHtml', 'tocHtml',
    'customTag', 'customIntro', 'customCoverUrl']
       .forEach(function (f) {
         Object.defineProperty(book, f, {
@@ -574,9 +575,11 @@ const String sourceContextJsPrelude = r'''
       return v;
     },
   });
-  // E8：legado 数值字段可写（脚本按章修正进度/总数）。
+  // E8：legado 数值字段可写（脚本按章修正进度/总数）。`group` 是分组
+  // 位掩码（legado `Book.group: Long`），脚本里按数字读写（`book.group or 4`），
+  // 旧实现把它当字符串返回，位运算拿不到 number（审计 N29-11）。
   ['originOrder', 'totalChapterNum', 'latestChapterTime', 'durChapterPos',
-   'fixedType']
+   'fixedType', 'group']
       .forEach(function (f) {
         Object.defineProperty(book, f, {
           get: function () {

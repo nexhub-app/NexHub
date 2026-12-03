@@ -1849,19 +1849,20 @@ class ShuyuanSourceContext {
     seedLogin(ctx, _loginCache?[ctx.sourceId]);
   }
 
-  /// 消费脚本累积的 `Thread.sleep`：按本轮最大值等待一次后清空。
+  /// 消费脚本累积的 `Thread.sleep`：按本轮**总和**等待一次后清空。
   ///
-  /// 逐键延迟只在脚本「sleep 后立刻发一条请求」时记录了一条，基准里它是
-  /// 阻塞整个脚本线程——本轮所有请求（含 `ajaxAll` 的其余项）都要等。
+  /// 基准 `Thread.sleep` 阻塞脚本线程，多次 sleep 是串行叠加（各 1s 就是
+  /// 2s）；旧实现取最大值，多个 sleep 只等最长的那一段。逐键延迟只在脚本
+  /// 「sleep 后立刻发一条请求」时记录一条，故按键求和不会重复计数。
   static Future<void> _drainScriptSleep(ShuyuanSourceContext ctx) async {
     if (ctx.ajaxDelays.isEmpty) return;
-    var max = 0;
+    var total = 0;
     for (final v in ctx.ajaxDelays.values) {
-      if (v > max) max = v;
+      total += v;
     }
     ctx.ajaxDelays.clear();
-    if (max > 0) {
-      await Future<void>.delayed(Duration(milliseconds: max));
+    if (total > 0) {
+      await Future<void>.delayed(Duration(milliseconds: total));
     }
   }
 
@@ -1881,8 +1882,8 @@ class ShuyuanSourceContext {
     DateTime? deadline,
   }) async {
     // `Thread.sleep` 在基准是**阻塞脚本线程**：同一轮里后续所有请求都被
-    // 推后，而不是只拖慢「下一条」。沙箱把等待挪到宿主后按整批处理：
-    // 先取本轮最大的 sleep 等一次，再并发/串行发请求。
+    // 推后，且多次 sleep 串行叠加。沙箱把等待挪到宿主后按整批处理：
+    // 先按本轮 sleep 总和等一次，再并发/串行发请求。
     // 没有任何网络待办时也照等——脚本 sleep 后的副作用时序不变。
     await _drainScriptSleep(ctx);
     var fetched = 0;

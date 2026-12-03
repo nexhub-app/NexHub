@@ -286,6 +286,19 @@ class XiaoshuoBook {
   // 书源仍可能用 `bookSourceType` 编号落库，故两个口径都认。
   bool _hasBit(int bit) => (type & bit) == bit;
 
+  /// 随书源变化的媒体类型位：4 视频 / 8 文本 / 32 音频 / 64 图片 / 128 文件源。
+  static const int _mediaTypeBits = 4 | 8 | 32 | 64 | 128;
+
+  /// 与书源无关的书籍状态位：16 更新失败 / 256 本地 / 512 压缩包 /
+  /// 1024 未入书架的临时阅读。整值赋值会把这些标记一起清掉。
+  static const int _stateTypeBits = 16 | 256 | 512 | 1024;
+
+  /// 应用书源媒体类型（legado `BookSource.getBookType()`）：只替换媒体位，
+  /// 保留 local/archive/updateError/notShelf 等状态位。
+  void applySourceTypeMask(int mask) {
+    type = (type & _stateTypeBits) | (mask & _mediaTypeBits);
+  }
+
   /// 文件类书源（legado `Book.isWebFile`）。
   bool get isWebFileBook => type == 3 || _hasBit(128);
 
