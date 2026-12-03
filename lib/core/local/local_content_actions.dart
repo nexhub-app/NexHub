@@ -20,7 +20,8 @@ import 'package:nexhub/core/local/saf_bridge.dart'
         safBaseName,
         gatherSafImages,
         listFolderFilesByKindSaf,
-        scanComicFolderSaf;
+        scanComicFolderSaf,
+        ensureSafBridgeRegistered;
 import 'package:nexhub/core/models/episode.dart';
 import 'package:nexhub/core/models/media_item.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
@@ -653,9 +654,23 @@ Future<void> deleteLocalEntry(BuildContext context, LocalContentEntry e) async {
     ),
   );
   if (choice != null) {
-    await context
+    // 删除前确保 SAF/文档删除回调已注册（冷启动直接删除历史条目时也不会
+    // 走到「不支持」分支）。
+    ensureSafBridgeRegistered();
+    final result = await context
         .read<LocalContentManager>()
         .remove(e.id, deleteFile: choice);
+    if (!context.mounted) return;
+    final String message = switch (result.status) {
+      LocalDeleteStatus.recordOnly => l10n.localDeleteRecordOnlyDone,
+      LocalDeleteStatus.fileDeleted => l10n.localDeleteFileDone,
+      LocalDeleteStatus.fileDeleteFailed =>
+        l10n.localDeleteFileFailed('${result.error ?? ''}'),
+      LocalDeleteStatus.fileDeleteUnsupported => l10n.localDeleteSafManual,
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 }
 

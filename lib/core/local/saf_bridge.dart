@@ -32,6 +32,7 @@ import 'local_content_manager.dart'
         isComicArchive,
         isComicIgnored,
         registerSafCoverResolver,
+        registerDocUriDeleteHandler,
         extractVideoThumbnail,
         kFolderCoverNames;
 import 'archive_extractor.dart' show extractFirstArchiveImage;
@@ -72,7 +73,34 @@ bool _registered = false;
 void _ensureRegistered() {
   if (_registered) return;
   registerSafCoverResolver(_computeLocalCoverSaf);
+  registerDocUriDeleteHandler(_deleteDocUri);
   _registered = true;
+}
+
+/// 供 UI 在删除/读取等「可能先于任何 SAF 枚举」的入口提前注册回调。
+void ensureSafBridgeRegistered() => _ensureRegistered();
+
+/// 删除文档 URI（Android SAF `content://` / 鸿蒙公共目录 `ohosdoc://`）。
+///
+/// 返回是否真的删除成功；当前平台/环境不支持时返回 false，由调用方提示
+/// 「记录已移除、文件需手动删除」，不伪装成功（审计 X27）。
+Future<bool> _deleteDocUri(String path) async {
+  try {
+    if (isAndroidSafUri(path)) {
+      if (!PlatformService.instance.isAndroid) return false;
+      await saf.delete(path);
+      return true;
+    }
+    if (isOhosDocPath(path)) {
+      if (!PlatformService.instance.isOHOS) return false;
+      await OhosPublicStorage.delete(ohosDocToPlainPath(path));
+      return true;
+    }
+  } on Object catch (e) {
+    AppLog.instance.w('[本地删除] 文档删除失败：$path $e');
+    return false;
+  }
+  return false;
 }
 
 /// content:// SAF URI → 应用私有缓存里的真实文件路径（记忆化）。

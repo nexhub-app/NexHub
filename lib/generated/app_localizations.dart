@@ -1304,6 +1304,30 @@ abstract class AppLocalizations {
   /// **'Delete record and files'**
   String get deleteRecordAndFile;
 
+  /// No description provided for @localDeleteRecordOnlyDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed (file kept)'**
+  String get localDeleteRecordOnlyDone;
+
+  /// No description provided for @localDeleteFileDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Record and file deleted'**
+  String get localDeleteFileDone;
+
+  /// No description provided for @localDeleteFileFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed, but deleting the file failed: {error}'**
+  String localDeleteFileFailed(String error);
+
+  /// No description provided for @localDeleteSafManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed; the file must be deleted manually due to system restrictions'**
+  String get localDeleteSafManual;
+
   /// No description provided for @addSource.
   ///
   /// In en, this message translates to:

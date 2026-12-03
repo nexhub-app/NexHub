@@ -230,6 +230,17 @@
   "deleteConfirmContent": "确定删除「{name}」吗？此操作不可撤销。",
   "deleteRecordOnly": "仅删除记录",
   "deleteRecordAndFile": "删除记录和文件",
+  "localDeleteRecordOnlyDone": "已移除记录（原文件保留）",
+  "localDeleteFileDone": "已删除记录与原文件",
+  "localDeleteFileFailed": "记录已移除，但原文件删除失败：{error}",
+  "@localDeleteFileFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localDeleteSafManual": "记录已移除；受系统权限限制，原文件需手动删除",
   "addSource": "添加源",
   "importSource": "导入源",
   "exportSource": "导出源",

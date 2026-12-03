@@ -120,6 +120,16 @@ void registerSafCoverResolver(Future<String?> Function(String, LocalMediaKind) f
   _safCoverResolver = fn;
 }
 
+/// 文档 URI（SAF / 鸿蒙公共目录）删除注入（由 saf_bridge 注册）。
+///
+/// 返回 true 表示底层文档已删除；false / 未注入表示当前环境删不了，调用方
+/// 需要向用户明示「记录已移除、文件需手动删除」（审计 X27）。
+Future<bool> Function(String path)? _docUriDeleteHandler;
+
+void registerDocUriDeleteHandler(Future<bool> Function(String path) fn) {
+  _docUriDeleteHandler = fn;
+}
+
 /// 本次会话内生成视频封面失败过的路径，避免 [computeLocalCover] 回填时
 /// 反复创建 media_kit Player 拖慢启动（失败多为解码/平台不支持，重试无意义）。
 final Set<String> _failedVideoCoverTries = <String>{};
@@ -602,6 +612,34 @@ class LocalContentEntry {
       );
 }
 
+/// 本地条目删除结果（区分「只删记录」与「原文件是否真的删掉」）。
+enum LocalDeleteStatus {
+  /// 只移除了记录，原文件未动（用户选择「仅删除记录」）。
+  recordOnly,
+
+  /// 记录与原文件都删掉了。
+  fileDeleted,
+
+  /// 记录已移除，但原文件删除失败（需向用户明示，不能伪装成功）。
+  fileDeleteFailed,
+
+  /// 文档 URI（SAF/鸿蒙公共目录）在当前环境无法删除，只能提示手动处理。
+  fileDeleteUnsupported,
+}
+
+class LocalDeleteResult {
+  const LocalDeleteResult(this.status, {this.error});
+
+  final LocalDeleteStatus status;
+
+  /// 删除失败时的底层错误（用于提示/日志）。
+  final Object? error;
+
+  bool get fileDeleted =>
+      status == LocalDeleteStatus.fileDeleted ||
+      status == LocalDeleteStatus.recordOnly;
+}
+
 /// 本地导入历史管理（SharedPreferences 持久化）。
 ///
 /// 继承 [ChangeNotifier] 以便书架等 UI 订阅导入列表变化（修复）：
@@ -745,34 +783,63 @@ class LocalContentManager extends ChangeNotifier {
   ///
   /// [deleteFile] 为 true 时同时删除磁盘上的文件 / 目录（Android SAF 的
   /// `content://` 路径无法用 dart:io 删除，自动跳过仅删记录）。
-  Future<void> remove(String id, {bool deleteFile = false}) async {
+  /// 删除本地条目：只移除记录，或连同磁盘文件（整个文件夹）一起删。
+  ///
+  /// 返回值区分四种结果（审计 X27）：旧实现返回 void 并把 SAF / 删除失败
+  /// 全部静默吞掉，UI 无法告出「记录没了但文件还在」，用户以为已删干净。
+  Future<LocalDeleteResult> remove(String id, {bool deleteFile = false}) async {
     final entry = _items.cast<LocalContentEntry?>().firstWhere(
           (e) => e?.id == id,
           orElse: () => null,
         );
     _items.removeWhere((e) => e.id == id);
+    var result = const LocalDeleteResult(LocalDeleteStatus.recordOnly);
     if (deleteFile && entry != null) {
-      await _deleteFileAt(entry.path);
+      result = await _deleteFileAt(entry.path);
     }
     await _persist();
     notifyListeners();
+    return result;
   }
 
-  /// 删除磁盘上的本地文件 / 目录；SAF 路径或删除失败均静默忽略（记录已移除）。
-  Future<void> _deleteFileAt(String path) async {
-    if (isAndroidSafUri(path)) return;
+  /// 删除磁盘上的本地文件 / 目录，并把结果如实回给调用方。
+  ///
+  /// - dart:io 路径：文件不存在视为已删除（幂等），异常归为失败；
+  /// - `content://` / `ohosdoc://`：交给 [registerDocUriDeleteHandler] 注入的
+  ///   文档 API；未注入或返回 false 时报「不支持」，不再当作成功。
+  Future<LocalDeleteResult> _deleteFileAt(String path) async {
+    if (isDocUri(path)) {
+      final handler = _docUriDeleteHandler;
+      if (handler == null) {
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleteUnsupported);
+      }
+      try {
+        final ok = await handler(path);
+        return ok
+            ? const LocalDeleteResult(LocalDeleteStatus.fileDeleted)
+            : const LocalDeleteResult(
+                LocalDeleteStatus.fileDeleteUnsupported,
+                error: '文档删除未完成',
+              );
+      } on Object catch (e) {
+        return LocalDeleteResult(LocalDeleteStatus.fileDeleteFailed, error: e);
+      }
+    }
     try {
       final f = File(path);
       if (await f.exists()) {
         await f.delete();
-        return;
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
       }
       final d = Directory(path);
       if (await d.exists()) {
         await d.delete(recursive: true);
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
       }
-    } on Object {
-      // 删除失败不影响记录移除结果。
+      // 文件已不存在：目标状态已达成。
+      return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
+    } on Object catch (e) {
+      return LocalDeleteResult(LocalDeleteStatus.fileDeleteFailed, error: e);
     }
   }
 

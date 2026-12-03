@@ -626,6 +626,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteRecordAndFile => '删除记录和文件';
 
   @override
+  String get localDeleteRecordOnlyDone => '已移除记录（原文件保留）';
+
+  @override
+  String get localDeleteFileDone => '已删除记录与原文件';
+
+  @override
+  String localDeleteFileFailed(String error) {
+    return '记录已移除，但原文件删除失败：$error';
+  }
+
+  @override
+  String get localDeleteSafManual => '记录已移除；受系统权限限制，原文件需手动删除';
+
+  @override
   String get addSource => '添加源';
 
   @override

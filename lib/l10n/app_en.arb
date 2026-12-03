@@ -247,6 +247,17 @@
   },
   "deleteRecordOnly": "Delete record only",
   "deleteRecordAndFile": "Delete record and files",
+  "localDeleteRecordOnlyDone": "Record removed (file kept)",
+  "localDeleteFileDone": "Record and file deleted",
+  "localDeleteFileFailed": "Record removed, but deleting the file failed: {error}",
+  "@localDeleteFileFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localDeleteSafManual": "Record removed; the file must be deleted manually due to system restrictions",
   "addSource": "Add source",
   "importSource": "Import source",
   "exportSource": "Export source",

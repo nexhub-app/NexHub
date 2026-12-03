@@ -641,6 +641,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteRecordAndFile => 'Delete record and files';
 
   @override
+  String get localDeleteRecordOnlyDone => 'Record removed (file kept)';
+
+  @override
+  String get localDeleteFileDone => 'Record and file deleted';
+
+  @override
+  String localDeleteFileFailed(String error) {
+    return 'Record removed, but deleting the file failed: $error';
+  }
+
+  @override
+  String get localDeleteSafManual =>
+      'Record removed; the file must be deleted manually due to system restrictions';
+
+  @override
   String get addSource => 'Add source';
 
   @override
