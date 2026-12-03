@@ -38,14 +38,19 @@ int? lenientInt(Object? value) {
 int lenientIntOr(Object? value, [int fallback = 0]) =>
     lenientInt(value) ?? fallback;
 
-/// 宽松布尔（Gson 默认布尔适配器：bool 或 `"true"`/`"false"`）。
+/// 宽松布尔（Gson 默认布尔适配器语义，审计 PE13）。
+///
+/// - 缺失 / `null` → [fallback]（Kotlin 构造默认值：只有这两种情况算「未声明」）；
+/// - `bool` → 原值；
+/// - 数字 → 非 0 为 true；
+/// - 字符串 → 忽略大小写等值 `"true"` 才为 true，其余**显式非法值一律 false**
+///   （对齐 `Boolean.parseBoolean`，不再被 fallback 吞成默认值）；
+/// - 对象/数组 → fallback（Gson 会抛语法错误，这里不因单个坏字段废掉整源）。
 bool lenientBool(Object? value, {bool fallback = false}) {
+  if (value == null) return fallback;
   if (value is bool) return value;
-  if (value is String) {
-    final t = value.trim().toLowerCase();
-    if (t == 'true') return true;
-    if (t == 'false') return false;
-  }
+  if (value is num) return value != 0;
+  if (value is String) return value.trim().toLowerCase() == 'true';
   return fallback;
 }
 
