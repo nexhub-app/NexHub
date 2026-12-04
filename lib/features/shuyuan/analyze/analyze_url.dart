@@ -2936,25 +2936,22 @@ class AnalyzeUrl {
             // 重放轮：initUrl 已生效，跳过（副作用按 op 去重）。
           } else {
             initUrlApplied = true;
-            // 本轮在重解析之前记下的请求基于旧模板，Legado 不会发出它们
-            // （initUrl 在调用点之后才构造新 URL）——丢弃，等重放按新模板重建。
-            final afterInit = <String>{
-              ...activeCtx.ajaxPending,
-              ...activeCtx.ajaxBytesPending,
-            }..removeAll(before);
-            for (final k in afterInit) {
-              activeCtx.ajaxPending.remove(k);
-              activeCtx.ajaxBytesPending.remove(k);
-              activeCtx.ajaxTimeouts.remove(k);
-              activeCtx.ajaxBatch.remove(k);
-              activeCtx.ajaxBatchIds.remove(k);
-              activeCtx.ajaxTestKeys.remove(k);
-              activeCtx.ajaxSkipRateLimit.remove(k);
-            }
+            // 基准里 `java.ajax` 是同步的：initUrl 调用点**之前**发出的请求
+            // 已经真的发出去了，不能因为「模板要换」就丢弃（旧实现在这里按
+            // 快照差集删掉它们，登录脚本带前置请求时少发一次）。
+            // 这里先把本轮的待结算请求抓完，再用新模板重跑脚本。
             reinitUrl();
             if (!DateTime.now().isBefore(deadline)) {
               budgetHit = true;
               break;
+            }
+            if (activeCtx.ajaxPending.isNotEmpty ||
+                activeCtx.ajaxBytesPending.isNotEmpty) {
+              await ShuyuanSourceContext.settleAjax(
+                activeCtx,
+                source!,
+                deadline: deadline,
+              );
             }
             continue;
           }
