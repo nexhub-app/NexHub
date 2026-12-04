@@ -149,6 +149,28 @@ final String _jsoupDomBody = r'''
       __parent: null};
   }
 
+  // 深拷贝（jsoup `Element.clone`）：属性表独立、子节点递归复制。
+  function cloneNode(node, parent) {
+    if (node.__kind === "text") {
+      var t = textNode(node.__text, node.__data);
+      t.__parent = parent || null;
+      return t;
+    }
+    var el = new SyNode(node.__kind, node.__tag, {}, parent);
+    for (var k in node.__attrs) {
+      if (Object.prototype.hasOwnProperty.call(node.__attrs, k)) {
+        el.__attrs[k] = node.__attrs[k];
+      }
+    }
+    el.__baseUri = node.__baseUri;
+    el.__order = node.__order;
+    for (var i = 0; i < node.__children.length; i++) {
+      el.__children.push(cloneNode(node.__children[i], el));
+    }
+    if (node.__kind === "el") attachProto(el);
+    return el;
+  }
+
   function parentEl(node) {
     var p = node.__parent;
     return p && p.__kind === "el" ? p : null;
@@ -917,7 +939,17 @@ final String _jsoupDomBody = r'''
       var all = select(docOf(this), sel);
       return all.indexOf(this) >= 0;
     },
-    text: function () { return textOf(this); },
+    text: function (value) {
+      // jsoup `Element.text(String)`：写入时清空子节点只留一个文本节点。
+      if (arguments.length >= 1) {
+        this.__children = [];
+        var t = textNode(String(value == null ? "" : value), false);
+        t.__parent = this;
+        this.__children.push(t);
+        return this;
+      }
+      return textOf(this);
+    },
     ownText: function () { return ownTextOf(this); },
     attr: function (key, value) {
       var raw = String(key == null ? "" : key);
@@ -994,7 +1026,13 @@ final String _jsoupDomBody = r'''
       var idx = i < 0 ? kids.length + i : i;
       return kids[idx] || null;
     },
-    tagName: function () { return this.__tag; },
+    tagName: function (value) {
+      if (arguments.length >= 1) {
+        this.__tag = String(value == null ? "" : value).toLowerCase();
+        return this;
+      }
+      return this.__tag;
+    },
     nodeName: function () {
       return this.__kind === "doc" ? "#document" : this.__tag.toUpperCase();
     },
@@ -1117,6 +1155,68 @@ final String _jsoupDomBody = r'''
       }
       return String(this.__attrs["value"] || "");
     },
+    removeAttr: function (key) {
+      delete this.__attrs[String(key == null ? "" : key).toLowerCase()];
+      return this;
+    },
+    clearAttributes: function () {
+      this.__attrs = {};
+      return this;
+    },
+    empty: function () {
+      this.__children = [];
+      return this;
+    },
+    replaceWith: function (html) {
+      var p = this.__parent;
+      if (!p) return this;
+      var nodes = parseFragmentNodes(html);
+      var idx = p.__children.indexOf(this);
+      if (idx < 0) return this;
+      detach(this);
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].__parent = p;
+        p.__children.splice(idx + i, 0, nodes[i]);
+      }
+      return this;
+    },
+    wrap: function (html) {
+      var p = this.__parent;
+      if (!p) return this;
+      var nodes = parseFragmentNodes(html);
+      if (!nodes.length) return this;
+      var wrapper = nodes[0];
+      if (wrapper.__kind !== "el") return this;
+      var idx = p.__children.indexOf(this);
+      if (idx < 0) return this;
+      detach(this);
+      wrapper.__parent = p;
+      p.__children.splice(idx, 0, wrapper);
+      var target = wrapper;
+      var inner = childEls(target);
+      while (inner.length) {
+        target = inner[0];
+        inner = childEls(target);
+      }
+      this.__parent = target;
+      target.__children.push(this);
+      return this;
+    },
+    unwrap: function () {
+      var p = this.__parent;
+      if (!p) return this;
+      var idx = p.__children.indexOf(this);
+      if (idx < 0) return this;
+      detach(this);
+      var kids = this.__children.slice();
+      this.__children = [];
+      for (var i = 0; i < kids.length; i++) {
+        kids[i].__parent = p;
+        p.__children.splice(idx + i, 0, kids[i]);
+      }
+      return this;
+    },
+    clone: function () { return cloneNode(this, null); },
     body: function () {
       return firstByTag(this, "body") || this;
     },

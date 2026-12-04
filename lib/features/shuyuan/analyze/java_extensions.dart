@@ -3126,20 +3126,92 @@ const String javaExtensionsJsPrelude = r'''
       return l.length ? l[0] : null;
     }
     function many(nodes) { return __wrapNodes(nodes, o.u); }
+    function syncLit() {
+      var n = nav();
+      if (!n) return;
+      o.t = n.text();
+      o.h = n.html();
+      if (typeof n.ownText === 'function') o.ot = n.ownText();
+      if (typeof n.outerHtml === 'function') o.o = n.outerHtml();
+      o.g = typeof n.tagName === 'function' ? n.tagName() : o.g;
+      var raw = n.__attrs || {};
+      var attrs = {};
+      for (var k in raw) {
+        if (Object.prototype.hasOwnProperty.call(raw, k)) attrs[k] = raw[k];
+      }
+      o.a = attrs;
+      // 结构写操作会让按路径缓存的节点失效（兄弟索引变化）。
+      if (ctx && ctx.nodes) ctx.nodes = {};
+    }
     var el = {
       __javaEl: true,
-      text: function () { return o.t || ''; },
-      html: function () { return o.h || ''; },
-      ownText: function () { return o.ot || ''; },
-      outerHtml: function () { return o.o != null ? o.o : (o.h || ''); },
+      // 读取一律走真实节点：脚本对 attr/text/html/append 的写入必须在
+      // 同一元素的后续读取与 select 里立刻可见（旧实现只改本地字面量，
+      // 写后仍读到旧值，属 R17 缺口）。
+      text: function (v) {
+        if (arguments.length >= 1) {
+          var n = nav();
+          var s = String(v == null ? '' : v);
+          if (n) {
+            n.text(s);
+            syncLit();
+          } else {
+            o.t = s;
+            o.h = s;
+          }
+          return el;
+        }
+        var cur = nav();
+        return cur ? cur.text() : (o.t || '');
+      },
+      html: function (v) {
+        if (arguments.length >= 1) {
+          var n = nav();
+          var s = String(v == null ? '' : v);
+          if (n) {
+            n.html(s);
+            syncLit();
+          } else {
+            o.h = s;
+            o.o = s;
+          }
+          return el;
+        }
+        var cur = nav();
+        return cur ? cur.html() : (o.h || '');
+      },
+      ownText: function (v) {
+        if (arguments.length >= 1) return el.text(v);
+        var cur = nav();
+        if (cur && typeof cur.ownText === 'function') return cur.ownText();
+        return o.ot || '';
+      },
+      outerHtml: function () {
+        var cur = nav();
+        if (cur && typeof cur.outerHtml === 'function') return cur.outerHtml();
+        return o.o != null ? o.o : (o.h || '');
+      },
       attr: function (k, value) {
         var name = String(k == null ? '' : k);
         var abs = name.indexOf('abs:') === 0;
         if (abs) name = name.substring(4);
         if (arguments.length >= 2) {
-          if (!o.a) o.a = {};
-          o.a[name] = String(value == null ? '' : value);
+          var n = nav();
+          var s = String(value == null ? '' : value);
+          if (n) {
+            n.attr(name, s);
+            syncLit();
+          } else {
+            if (!o.a) o.a = {};
+            o.a[name] = s;
+            o.o = null;
+          }
           return el;
+        }
+        var cur = nav();
+        if (cur) {
+          var got = cur.attr(abs ? ('abs:' + name) : name);
+          return got == null ? '' : String(got);
         }
         var raw = (o.a && o.a[name] != null) ? String(o.a[name]) : '';
         return abs ? syAbsUrl(raw, o.u) : raw;
@@ -3147,23 +3219,43 @@ const String javaExtensionsJsPrelude = r'''
       hasAttr: function (k) {
         var name = String(k == null ? '' : k);
         if (name.indexOf('abs:') === 0) name = name.substring(4);
+        var cur = nav();
+        if (cur && typeof cur.hasAttr === 'function') return !!cur.hasAttr(name);
         return !!(o.a && Object.prototype.hasOwnProperty.call(o.a, name));
       },
       removeAttr: function (k) {
         var name = String(k == null ? '' : k);
         if (name.indexOf('abs:') === 0) name = name.substring(4);
-        if (o.a) delete o.a[name];
+        var cur = nav();
+        if (cur && typeof cur.removeAttr === 'function') {
+          cur.removeAttr(name);
+          syncLit();
+        } else if (o.a) {
+          delete o.a[name];
+          o.o = null;
+        }
+        return el;
+      },
+      clearAttributes: function () {
+        var cur = nav();
+        if (cur && typeof cur.clearAttributes === 'function') {
+          cur.clearAttributes();
+          syncLit();
+        } else {
+          o.a = {};
+          o.o = null;
+        }
         return el;
       },
       id: function () {
-        return (o.a && o.a['id'] != null) ? String(o.a['id']) : '';
+        return el.attr('id');
       },
       className: function () {
-        return (o.a && o.a['class'] != null) ? String(o.a['class']) : '';
+        return el.attr('class');
       },
       classNames: function () {
-        var cls = o.a && o.a['class'];
-        if (cls == null) return [];
+        var cls = el.attr('class');
+        if (!cls) return [];
         return String(cls).split(/\s+/).filter(function (s) { return !!s; });
       },
       hasClass: function (name) {
@@ -3180,13 +3272,131 @@ const String javaExtensionsJsPrelude = r'''
       removeClass: function (name) {
         var n = String(name);
         var kept = el.classNames().filter(function (s) { return s !== n; });
-        if (o.a) o.a['class'] = kept.join(' ');
+        el.attr('class', kept.join(' '));
         return el;
       },
       toggleClass: function (name) {
         return el.hasClass(name) ? el.removeClass(name) : el.addClass(name);
       },
-      tagName: function () { return o.g ? String(o.g) : ''; },
+      tagName: function (v) {
+        var cur = nav();
+        if (arguments.length >= 1) {
+          var s = String(v == null ? '' : v);
+          if (cur && typeof cur.tagName === 'function') {
+            cur.tagName(s);
+            syncLit();
+          } else {
+            o.g = s;
+            o.o = null;
+          }
+          return el;
+        }
+        if (cur && typeof cur.tagName === 'function') return String(cur.tagName());
+        return o.g ? String(o.g) : '';
+      },
+      // jsoup 结构写操作：直接作用于真实节点，写完刷新字面量并让
+      // select/parent/children 立刻看到新结构（R17）。
+      append: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.append === 'function') {
+          cur.append(String(html == null ? '' : html));
+          syncLit();
+        } else {
+          o.h = (o.h || '') + String(html == null ? '' : html);
+          o.o = null;
+        }
+        return el;
+      },
+      prepend: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.prepend === 'function') {
+          cur.prepend(String(html == null ? '' : html));
+          syncLit();
+        } else {
+          o.h = String(html == null ? '' : html) + (o.h || '');
+          o.o = null;
+        }
+        return el;
+      },
+      before: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.before === 'function') {
+          cur.before(String(html == null ? '' : html));
+          syncLit();
+        }
+        return el;
+      },
+      after: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.after === 'function') {
+          cur.after(String(html == null ? '' : html));
+          syncLit();
+        }
+        return el;
+      },
+      empty: function () {
+        var cur = nav();
+        if (cur && typeof cur.empty === 'function') {
+          cur.empty();
+          syncLit();
+        } else {
+          o.h = '';
+          o.o = null;
+        }
+        return el;
+      },
+      remove: function () {
+        var cur = nav();
+        if (cur && typeof cur.remove === 'function') {
+          cur.remove();
+          syncLit();
+          // 已detach：路径不再指向本元素，后续导航按无上下文处理。
+          o.p = null;
+        }
+        return el;
+      },
+      replaceWith: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.replaceWith === 'function') {
+          cur.replaceWith(String(html == null ? '' : html));
+          syncLit();
+          o.p = null;
+        }
+        return el;
+      },
+      wrap: function (html) {
+        var cur = nav();
+        if (cur && typeof cur.wrap === 'function') {
+          cur.wrap(String(html == null ? '' : html));
+          syncLit();
+          o.p = null;
+        }
+        return el;
+      },
+      unwrap: function () {
+        var cur = nav();
+        if (cur && typeof cur.unwrap === 'function') {
+          cur.unwrap();
+          syncLit();
+          o.p = null;
+        }
+        return el;
+      },
+      clone: function () {
+        // 克隆出来的节点不在原文档里，返回无路径的字面量包装：读取与
+        // select（按 outerHtml 重解析）仍可用，跨文档导航按无上下文处理。
+        var html = el.outerHtml();
+        var cloned = __wrapEl({
+          t: o.t || '', h: o.h || '', ot: o.ot || '', o: html,
+          a: o.a ? (function () {
+            var m = {};
+            for (var k in o.a) m[k] = o.a[k];
+            return m;
+          })() : {},
+          u: o.u, g: o.g, j: o.j,
+        }, __elCtx([]));
+        return cloned;
+      },
       val: function (value) {
         if (arguments.length >= 1) return el.attr('value', value);
         return el.attr('value');
