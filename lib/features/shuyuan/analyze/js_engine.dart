@@ -532,7 +532,12 @@ class JsEngine {
 
   /// 重放中间轮丢弃的一次性副作用 op（审计 X10）：最终轮会重新产生，
   /// 与 legado 的恰好一次提交对齐。
-  static const Set<String> _oneShotOps = {'open', 'copyText'};
+  ///
+  /// `browserOpen`（`startBrowser` 非等待版）同样只应提交一次：旧实现只在
+  /// 中间轮累积，脚本同时用到加密/编码重放时每轮都弹一次浏览器
+  /// 。`browserAwait` 是同步返回结果的桥，走独立的
+  /// pending/args 通道，不在此列。
+  static const Set<String> _oneShotOps = {'open', 'copyText', 'browserOpen'};
 
   /// 取走本轮脚本登记的 createAsymmetricCrypto 待办（按调用顺序）。
   List<Map<String, dynamic>> _takeAsymOps() {

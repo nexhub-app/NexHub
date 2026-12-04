@@ -698,7 +698,9 @@ const String sourceContextJsPrelude = r'''
         cb[String(k)] = b64;
         // 同键换类型：旧文本值必须同轮失效（legado 单表覆盖）。
         delete syCtx().cache[String(k)];
-        syOp('cachePutBytes', k, b64);
+        // saveTime 与文本分支同语义（秒，0/缺省 = 永久）：漏传会让字节条目
+        // 永不过期，且会把同键原有的 TTL 清掉。
+        syOp('cachePutBytes', k, b64, saveTime);
         return null;
       }
       var s = String(v == null ? '' : v);
@@ -1099,7 +1101,11 @@ const String sourceContextJsPrelude = r'''
   }
   // java.connect/get/post/head 的统一返回对象：StrResponse 与 Jsoup Response
   // 的超集（body()/code()/headers()/header()/cookies()/url()/raw()…）。
-  function syResp(key, bodyText) {
+  //
+  // [throwOnFailure]：只有 `connect` 走 legado 的 `runCatching` 合成语义
+  // （失败也返回 code=200 + 异常栈正文）；`get/post/head` 在基准里由
+  // `Jsoup.execute()` 直接抛 IOException，不能给脚本假 200。
+  function syResp(key, bodyText, throwOnFailure) {
     var meta = syMetaOf(key);
     var isFailure = !!(meta && meta.e);
     var code = meta && meta.code != null ? Number(meta.code)
@@ -1108,7 +1114,15 @@ const String sourceContextJsPrelude = r'''
     // headers 为空 → `code()` 恒 200、`message()` 恒 "OK"，正文是异常栈文本。
     // 旧实现保留宿主诊断码 0，脚本按 code()==200 判断连接状态时与基准分叉
     //（审计 U29-13）。
-    if (isFailure) code = 200;
+    if (isFailure) {
+      if (throwOnFailure) {
+        var fmsg = meta && meta.em ? String(meta.em) : String(bodyText);
+        var ferr = new Error(fmsg);
+        ferr.name = 'java.io.IOException';
+        throw ferr;
+      }
+      code = 200;
+    }
     var finalUrl = meta && meta.url ? String(meta.url) : '';
     var headers = (meta && meta.headers) || {};
     // legado StrResponse：`callTime` 既是公开字段也是同名方法。用一个可调用值
@@ -1395,26 +1409,19 @@ const String sourceContextJsPrelude = r'''
     // get 分派（legado 两个重载）：
     // - 2 参及以上 → HTTP GET（JsExtensions.get(url, headers)，Jsoup 口径：
     //   不跟随重定向、headers 是 Map，timeout 缺省 30000ms）；
-    // - 1 参 → **AnalyzeRule 变量链优先**（bookName/title 特殊键 +
-    //   chapter → book → ruleData → source.put 命名空间），链路全空且
-    //   形如 URL 才发请求。变量优先很关键：`java.get('bookUrl')` 的值
-    //   本身就是 URL，按「看起来像 URL 就发请求」会把它误当接口。
+    // - 1 参 → **只查变量链**（AnalyzeRule.get：bookName/title 特殊键 +
+    //   chapter → book → ruleData → source.put 命名空间）。基准的单参重载
+    //   永不发请求：旧实现在链路全空且形如 URL 时继续联网，变量值本身是
+    //   URL 的脚本会被意外发起请求。需要请求请用双参
+    //   `get/post/connect/ajax`。
     global.java.get = function (a, b, c) {
       if (arguments.length >= 2) {
         var key = syWithHeaders(a, b,
             { followRedirects: false, _syHeaderMode: 'replace' });
         var to = (c === undefined || c === null) ? 30000 : c;
-        return syResp(key, global.java.__ajaxReq(key, to));
+        return syResp(key, global.java.__ajaxReq(key, to), true);
       }
-      var s = String(a == null ? '' : a);
-      var v = syRuleGet(s);
-      if (v !== '') return v;
-      if (/^https?:\/\//i.test(s)) {
-        var key2 = syWithHeaders(s, null,
-            { followRedirects: false, _syHeaderMode: 'replace' });
-        return syResp(key2, global.java.__ajaxReq(key2));
-      }
-      return '';
+      return syRuleGet(String(a == null ? '' : a));
     };
     // POST 记录组合键 url||POST||body（宿主 settle 拆分后组装选项串；
     // 选项串在标记之前，headers/followRedirects 随 URL 一起保留）。
@@ -1426,13 +1433,13 @@ const String sourceContextJsPrelude = r'''
       var b = bodyStr == null ? '' : String(bodyStr);
       var key = keyUrl + '||POST||' + b;
       var to = (timeout === undefined || timeout === null) ? 30000 : timeout;
-      return syResp(key, global.java.__ajaxReq(key, to));
+      return syResp(key, global.java.__ajaxReq(key, to), true);
     };
     global.java.head = function (urlStr, headers, timeout) {
       var key = syWithHeaders(urlStr, headers,
           { followRedirects: false, method: 'HEAD', _syHeaderMode: 'replace' });
       var to = (timeout === undefined || timeout === null) ? 30000 : timeout;
-      return syResp(key, global.java.__ajaxReq(key, to));
+      return syResp(key, global.java.__ajaxReq(key, to), true);
     };
     // legado JsExtensions.importScript：取远端/本地脚本文本（远程 jsLib 里的
     // Reload 等助手靠它加载发现页规则）。沿用 ajax 确定性重放：首轮返回
@@ -2087,7 +2094,10 @@ const String sourceContextJsPrelude = r'''
           return '';
         }
       } else {
-        var bytes = global.__syHexToBytes(u);
+        // 严格 hex：legado `hexToByteArray` 对奇数长度/非法字符抛异常，
+        // 脚本用 catch 区分「载荷损坏」与「包内无条目」。宽松解码会把损坏
+        // 载荷静默变成空字节。
+        var bytes = hexStrictBytes(u);
         if (!bytes.length) return '';
         b64 = global.__syB64FromBytes(bytes.map(function (x) { return x & 0xff; }));
       }
@@ -2118,7 +2128,8 @@ const String sourceContextJsPrelude = r'''
           return [];
         }
       } else {
-        var bytes = global.__syHexToBytes(u);
+        // 严格 hex（同 getZipStringContent）。
+        var bytes = hexStrictBytes(u);
         if (!bytes.length) return [];
         b64 = global.__syB64FromBytes(bytes.map(function (x) { return x & 0xff; }));
       }
@@ -2510,6 +2521,19 @@ const String javaExtensionsJsPrelude = r'''
 
   // android.util.Base64 标志位：NO_PADDING=1、NO_WRAP=2、CRLF=4、
   // URL_SAFE=8。DEFAULT(0) 按 76 字符换行且末尾带行分隔符。
+  //
+  // 解码侧 flags 不能忽略：`URL_SAFE` 选字母表、`NO_PADDING`
+  // 放宽填充，其它情况按 Android `Base64.decode` 严格校验并抛错。
+  function bytesFromB64Flags(s, flags) {
+    var f = flags == null ? 0 : (flags | 0);
+    var text = String(s == null ? '' : s).replace(/[\r\n\t ]/g, '');
+    var urlSafe = (f & 8) !== 0;
+    var allowed = urlSafe ? /^[A-Za-z0-9\-_]*=*$/ : /^[A-Za-z0-9+\/]*=*$/;
+    if (!allowed.test(text)) throw new Error('bad base-64');
+    if (!(f & 1) && text.length % 4 !== 0) throw new Error('bad base-64');
+    return bytesFromB64(text);
+  }
+
   function b64EncodeFlags(bytes, flags) {
     var f = flags == null ? 2 : (flags | 0);
     var out = b64FromBytes(bytes.map(function (b) { return b & 0xff; }));
@@ -3964,7 +3988,9 @@ const String javaExtensionsJsPrelude = r'''
     // 基准 `hexToByteArray` / `base64ToByteArray` 遇到非法字符直接抛
     // IllegalArgumentException；静默返回空数组会让脚本把「解密失败」
     // 当成「明文为空」，错误被埋到下一层。
-    if (!isHex && !/^[A-Za-z0-9+/=\r\n]+$/.test(s)) {
+    // 白名单必须放行 URL-safe 字母表（`-`/`_`）：Hutool `Base64.decode`
+    // 接受它，站点下发 URL-safe 密文时旧实现直接抛错。
+    if (!isHex && !/^[A-Za-z0-9+/=_\-\r\n]+$/.test(s)) {
       throw new Error('cipher: 密文既不是合法 hex，也不是合法 base64');
     }
     var bytes = isHex ? hexToBytes(s) : bytesFromB64(s);
@@ -8755,18 +8781,21 @@ const String javaExtensionsJsPrelude = r'''
     // 字符串时按该字符集解码字节（legado `base64Decode(str, charset)`）；
     // 是数字时按 Android Base64 flags 处理（不影响解码结果）。
     base64Decode: function (s, charsetOrFlags) {
-      var bytes = bytesFromB64(s);
       // 字符串第二参即 charset 重载：显式 '' 也进 charset 路径（Java
-      // Charset.forName("") 抛异常），只有未传/数字 flags 才按 UTF-8。
+      // Charset.forName("") 抛异常）；未传/数字 flags 走 base64 解码。
       if (typeof charsetOrFlags === 'string') {
-        return csBytesToStr(bytes, charsetOrFlags);
+        return csBytesToStr(bytesFromB64(s), charsetOrFlags);
       }
+      var bytes = typeof charsetOrFlags === 'number'
+          ? bytesFromB64Flags(s, charsetOrFlags)
+          : bytesFromB64(s);
       return utf8Decode(bytes);
     },
     // 空白输入返回 null（legado base64DecodeToByteArray 口径）。
     base64DecodeToByteArray: function (s, flags) {
       if (s == null || String(s).trim() === '') return null;
-      return bytesFromB64(s);
+      return typeof flags === 'number' ? bytesFromB64Flags(s, flags)
+          : bytesFromB64(s);
     },
     // legado JsExtensions.strToBytes/bytesToStr：默认 UTF-8，字节按 Java
     // byte[]（有符号）口径；charset 重载按真实字符集编解码（宿主回填，
@@ -8902,7 +8931,10 @@ const String javaExtensionsJsPrelude = r'''
         if (font && useCache !== false) __ttfCache[key] = font;
         return font;
       } catch (e) {
-        return null;
+        // 解析失败必须抛错：legado `queryTTF` 记录日志后 `throw e`，脚本
+        // 用 try/catch 区分「字体损坏」与「未取到（null）」。吞成 null 会让
+        // 两个分支混在一起。
+        throw e;
       }
     },
     // 按字形轮廓把「错误字体渲染的文本」还原为「正确字体对应的字符」。
