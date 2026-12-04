@@ -2468,7 +2468,7 @@ class AnalyzeUrl {
           charset: charset,
         );
       } on ShuyuanUnsupportedCharsetException {
-        // Dart 生态缺编码器（shift_jis 等）：保持原有 UTF-8 容错路径。
+        // 未注册的标签（如 `x-user-defined`）：保持原有 UTF-8 容错路径。
       }
     }
     return (

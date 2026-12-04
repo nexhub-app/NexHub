@@ -14,10 +14,12 @@ library;
 import 'dart:convert';
 
 import 'package:enough_convert/big5.dart' show Big5Codec;
+import 'package:cp949_codec/cp949_codec.dart' show cp949;
 import 'package:enough_convert/koi8.dart';
 import 'package:enough_convert/latin.dart';
 import 'package:enough_convert/windows.dart';
 import 'package:fast_gbk/fast_gbk.dart';
+import 'package:jis0208/jis0208.dart' show EucJpCodec, Windows31JCodec;
 
 /// 未知/不支持的字符集（对齐 Java `UnsupportedCharsetException`）。
 class ShuyuanUnsupportedCharsetException implements Exception {
@@ -82,7 +84,40 @@ class ShuyuanCharset {
     'utf16be': 'utf-16be',
     'unicode': 'utf-16',
     'unicodefffe': 'utf-16be',
+    // 日韩站点：Java `Charset.forName` 的别名族（`Charset.forName` 大小写
+    // 不敏感，`Shift_JIS`/`EUC-JP`/`EUC-KR` 及其 windows/ms/cp 变体都合法）。
+    'shift-jis': 'shift-jis',
+    'shiftjis': 'shift-jis',
+    'sjis': 'shift-jis',
+    'ms932': 'shift-jis',
+    'windows-31j': 'shift-jis',
+    'cp932': 'shift-jis',
+    'csshiftjis': 'shift-jis',
+    'x-sjis': 'shift-jis',
+    'euc-jp': 'euc-jp',
+    'eucjp': 'euc-jp',
+    'x-euc-jp': 'euc-jp',
+    'cseucpkdfmtjapanese': 'euc-jp',
+    'euc-kr': 'euc-kr',
+    'euckr': 'euc-kr',
+    'ksc5601': 'euc-kr',
+    'ks-c-5601': 'euc-kr',
+    'ks-c-5601-1987': 'euc-kr',
+    // CP949/MS949 是 EUC-KR 的超集：按 EUC-KR 解，扩展区（谚文音节）
+    // 拿不到映射时按替换字符处理，不会把整页解成乱码。
+    'cp949': 'euc-kr',
+    'ms949': 'euc-kr',
+    'windows-949': 'euc-kr',
+    'x-windows-949': 'euc-kr',
   };
+
+  /// Shift_JIS 走 Windows-31J（CP932）：网页上的「Shift_JIS」几乎都带
+  /// NEC/IBM 扩展字符，严格 JIS X 0208 会把它们判成不可映射（Java 的
+  /// `Shift_JIS` 是严格的，`windows-31j`/`MS932` 才是这一支）。
+  static final Encoding _shiftJis = Windows31JCodec();
+
+  /// EUC-JP（JIS X 0208 + JIS X 0212）。
+  static final Encoding _eucJp = EucJpCodec();
 
   /// 解析标签：null（未声明）→ UTF-8；显式空串/纯空白 → 非法标签。
   static String _resolve(String? label) {
@@ -161,6 +196,14 @@ class ShuyuanCharset {
         return const Koi8rCodec().encode(value);
       case 'koi8-u':
         return const Koi8uCodec().encode(value);
+      // 日韩旧编码：库对不可映射字符会静默丢弃或写 U+FFFD 的 UTF-8 字节，
+      // Java `String.getBytes(cs)` 是写 '?'，这里按码点逐个校验（同 GBK 口径）。
+      case 'shift-jis':
+        return _verifiedBytes(value, _shiftJis);
+      case 'euc-jp':
+        return _verifiedBytes(value, _eucJp);
+      case 'euc-kr':
+        return _verifiedBytes(value, cp949);
       // Java `Charset.forName("UTF-16")` = 大端 + BOM（审计 G29-02）。
       case 'utf-16':
         return _utf16Bytes(value, littleEndian: false, withBom: true);
@@ -169,9 +212,41 @@ class ShuyuanCharset {
       case 'utf-16be':
         return _utf16Bytes(value, littleEndian: false, withBom: false);
     }
-    // shift_jis / euc-jp / euc-kr 等 Dart 生态缺编码器的字符集：显式失败，
-    // 让源作者看到「不支持的字符集」而不是拿到一串 UTF-8 乱码去猜。
     throw ShuyuanUnsupportedCharsetException(label ?? cs);
+  }
+
+  /// 逐码点编码并回退：库编不出的码点按 Java 口径写 `?`。
+  ///
+  /// 不做整串 encode 的原因：这些库对不可映射字符有的静默丢弃（EUC-JP 返回
+  /// 空）、有的写 U+FFFD 的 UTF-8 三字节，两者都会把错误带进服务端签名或
+  /// 搜索词；逐字符「编码后再解回比对」能挡住所有静默替换。
+  static List<int> _verifiedBytes(String value, Encoding codec) {
+    final out = <int>[];
+    for (final rune in value.runes) {
+      final ch = String.fromCharCode(rune);
+      List<int> bytes;
+      try {
+        bytes = codec.encode(ch);
+      } on Object {
+        out.add(0x3F);
+        continue;
+      }
+      if (bytes.isEmpty) {
+        out.add(0x3F);
+        continue;
+      }
+      try {
+        if (codec.decode(bytes) != ch) {
+          out.add(0x3F);
+          continue;
+        }
+      } on Object {
+        out.add(0x3F);
+        continue;
+      }
+      out.addAll(bytes);
+    }
+    return out;
   }
 
   /// GBK 编码（逐字校验 round-trip）。
@@ -274,6 +349,14 @@ class ShuyuanCharset {
         return const Koi8rCodec(allowInvalid: true).decode(bytes);
       case 'koi8-u':
         return const Koi8uCodec(allowInvalid: true).decode(bytes);
+      // 日韩旧编码：截断/非法序列按 Java `new String(bytes, cs)` 替换 U+FFFD
+      // 继续解，不能让一个坏字节把整页正文丢掉。
+      case 'shift-jis':
+        return _legacyDecode(bytes, _shiftJis);
+      case 'euc-jp':
+        return _legacyDecode(bytes, _eucJp);
+      case 'euc-kr':
+        return cp949.decode(bytes, allowInvalid: true);
       case 'utf-16':
         // 通用别名：BOM 优先，无 BOM 按大端（Java 口径）。
         return _utf16Decode(bytes, littleEndian: false, detectBom: true);
@@ -283,6 +366,43 @@ class ShuyuanCharset {
         return _utf16Decode(bytes, littleEndian: false, detectBom: false);
     }
     throw ShuyuanUnsupportedCharsetException(label ?? cs);
+  }
+
+  /// 日韩旧编码的容错解码。
+  ///
+  /// 这些库遇到截断序列会越界抛 `RangeError`/`FormatException`（EUC-JP 一次
+  /// 前读 2-3 字节、EUC-KR 记尾字节），Java `new String(bytes, cs)` 则替换成
+  /// U+FFFD 继续。先整串解一次（快路径），失败后按「最短可解前缀」贪心重解，
+  /// 坏字节替换 U+FFFD——一个坏字节不该让整页正文变成空。
+  static String _legacyDecode(List<int> bytes, Encoding codec) {
+    try {
+      return codec.decode(bytes);
+    } on Object {
+      // 落到逐段重解
+    }
+    final out = StringBuffer();
+    var i = 0;
+    while (i < bytes.length) {
+      var matched = false;
+      for (var len = 1; len <= 3 && i + len <= bytes.length; len++) {
+        String decoded;
+        try {
+          decoded = codec.decode(bytes.sublist(i, i + len));
+        } on Object {
+          continue;
+        }
+        if (decoded.isEmpty || decoded.contains('\uFFFD')) continue;
+        out.write(decoded);
+        i += len;
+        matched = true;
+        break;
+      }
+      if (!matched) {
+        out.writeCharCode(0xFFFD);
+        i++;
+      }
+    }
+    return out.toString();
   }
 
   /// UTF-16 解码：按 Java `new String(bytes, cs)` 的替换语义处理不完整输入。

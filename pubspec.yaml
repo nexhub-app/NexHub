@@ -83,6 +83,11 @@ dependencies:
   fast_gbk: ^1.0.0
   # Big5 解码（繁体源站；dart:convert 无 Big5 编解码器）
   enough_convert: ^1.7.1
+  # Shift_JIS(Windows-31J) / EUC-JP 编解码（日文源站；dart:convert 与
+  # enough_convert 都不提供，Java 侧 `Charset.forName` 支持）
+  jis0208: ^1.0.1
+  # CP949/EUC-KR 编解码（韩文源站；同上）
+  cp949_codec: ^1.0.2
   # WebView（验证流程 / WebView 视频提取 / WebViewResolver）
   flutter_inappwebview: ^6.0.0
   # 视频播放器内核（media_kit / libmpv）
