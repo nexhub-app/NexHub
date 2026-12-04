@@ -54,6 +54,7 @@ import '../analyze/analyze_rule.dart';
 import '../analyze/analyze_url.dart';
 import '../analyze/image_decoder.dart';
 import '../analyze/source_context.dart';
+import '../analyze/source_callback_budget.dart';
 import '../analyze/string_utils.dart';
 import '../analyze/web_file_naming.dart';
 import '../shuyuan_adapter.dart';
@@ -2230,16 +2231,27 @@ class ShuyuanNovelResolver
         '})()';
     // md3 CopyTocUrl 的 result 变量就是 book.tocUrl（详情阶段解析并回填）；
     // 界面调用方拿不到书对象，这里按事件补齐。
+    final String event = vars['event'] ?? '';
     final String? resultText = vars['result'] ??
-        ((vars['event'] ?? '') == 'clickCopyTocUrl' ? book.tocUrl : null);
-    final raw = rule.evalJs(
-      wrapper,
-      resultText,
-      extraBindings: <String, dynamic>{
-        'event': vars['event'] ?? '',
-        '__src': jsStr,
-      },
-    );
+        (event == 'clickCopyTocUrl' ? book.tocUrl : null);
+    // 事件时限分档（基准 SourceCallBack 的三个入口各有时限）：书籍/进度
+    // 事件整次回调 60 秒、源级事件 30 秒，按钮事件沿用引擎按次预算。
+    // 求值同步执行，设置与恢复之间不会有别的求值插入。
+    final DateTime? prevDeadline = JsEngine.deadlineOverride;
+    JsEngine.deadlineOverride = shuyuanCallbackDeadline(event);
+    String raw;
+    try {
+      raw = rule.evalJs(
+        wrapper,
+        resultText,
+        extraBindings: <String, dynamic>{
+          'event': event,
+          '__src': jsStr,
+        },
+      );
+    } finally {
+      JsEngine.deadlineOverride = prevDeadline;
+    }
     String value = '';
     String? error;
     try {

@@ -726,6 +726,13 @@ class JsEngine {
   /// [evalBudget] 的较早者），由原生中断句柄或宿主调用点检查执行。
   static Duration evalBudget = const Duration(seconds: 30);
 
+  /// 本次求值的绝对截止时间覆盖（事件回调按基准分档时使用）。
+  ///
+  /// 基准 `SourceCallBack` 的书籍事件是整次回调 60 秒、源级事件 30 秒，而
+  /// [evalBudget] 是「每次求值」的上限，多轮重放会逐轮重置。回调入口在进入
+  /// 前设置、退出后恢复（求值同步执行，不会与其它调用交错）。
+  static DateTime? deadlineOverride;
+
   /// 注入上下文/绑定后执行脚本并排空 java 桥（[eval]/[evalStructured] 共用）。
   ///
   /// 外层负责登记/撤销求值截止：无论求值成功、抛错还是被中断，都要把原生
@@ -739,8 +746,9 @@ class JsEngine {
     try {
       final result = _evaluatePreparedInner(jsStr, bindings);
       if (result.isError && _isInterrupted(result.stringResult)) {
-        AppLog.instance.w('[书源JS] 求值被截止时间中止（上限 '
-            '${evalBudget.inMilliseconds}ms，阶段截止 '
+        AppLog.instance.w('[书源JS] 求值被截止时间中止（按次预算 '
+            '${evalBudget.inMilliseconds}ms，回调覆盖 '
+            '${deadlineOverride?.toIso8601String() ?? '无'}，阶段截止 '
             '${ShuyuanSourceContext.current?.phaseDeadline?.toIso8601String() ?? '无'}）'
             ' 片段=${_brief(jsStr)}');
       }
@@ -752,9 +760,11 @@ class JsEngine {
     }
   }
 
-  /// 本次求值的截止时间：阶段截止（resolver 登记）与 [evalBudget] 取较早者。
+  /// 本次求值的截止时间：阶段截止（resolver 登记）与「预算 / 覆盖」取较早者。
   DateTime? _resolveEvalDeadline() {
-    final budget = DateTime.now().add(evalBudget);
+    // 回调入口的覆盖是整次回调的总时限（基准 withTimeout），优先于按次预算。
+    final DateTime budget =
+        deadlineOverride ?? DateTime.now().add(evalBudget);
     final phase = ShuyuanSourceContext.current?.phaseDeadline;
     if (phase != null && phase.isBefore(budget)) return phase;
     return budget;
