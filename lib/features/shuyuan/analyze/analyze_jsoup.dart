@@ -166,6 +166,26 @@ class AnalyzeByJsoup {
     return StringUtils.trimAscii(out.toString());
   }
 
+  /// jsoup `Element.wholeText()`：保留原始空白与换行（不折叠、不 trim），
+  /// 供 `:containsWholeText` / `:matchText` 使用。
+  static String _jsoupWholeText(Element root) {
+    final buf = StringBuffer();
+    void walk(Element el) {
+      final name = (el.localName ?? '').toLowerCase();
+      if (name == 'script' || name == 'style') return;
+      for (final node in el.nodes) {
+        if (node is Text) {
+          buf.write(node.text);
+        } else if (node is Element) {
+          walk(node);
+        }
+      }
+    }
+
+    walk(root);
+    return buf.toString();
+  }
+
   /// jsoup `Element.data()`：拼接 script/style 的数据节点内容。
   static String _jsoupData(Element root) {
     final buf = StringBuffer();
@@ -694,6 +714,9 @@ class AnalyzeByJsoup {
         lower.contains(':matches(') ||
         lower.contains(':matchesown(') ||
         lower.contains(':containsown(') ||
+        lower.contains(':containswholetext(') ||
+        lower.contains(':matchtext(') ||
+        lower.contains(':hastext') ||
         lower.contains(':empty') ||
         _aliasPseudoRegex.hasMatch(lower);
   }
@@ -857,6 +880,21 @@ class AnalyzeByJsoup {
               .contains(_unquote(arg).toLowerCase())) {
             return false;
           }
+          break;
+        // jsoup 1.14+ 文本伪类：`:hasText`（归一文本非空）、`:containsWholeText`
+        // （不折叠空白）、`:matchText`（整段文本按正则匹配）。
+        case 'hastext':
+          if (_jsoupText(el).isEmpty) return false;
+          break;
+        case 'containswholetext':
+          if (!_jsoupWholeText(el)
+              .toLowerCase()
+              .contains(_unquote(arg).toLowerCase())) {
+            return false;
+          }
+          break;
+        case 'matchtext':
+          if (!_regexMatch(arg, _jsoupWholeText(el))) return false;
           break;
         case 'matches':
           if (!_regexMatch(arg, _jsoupText(el))) return false;
@@ -1161,6 +1199,8 @@ class AnalyzeByJsoup {
           case 'matchesown':
           case 'contains':
           case 'containsown':
+          case 'containswholetext':
+          case 'matchtext':
           case 'has':
             conds.add(_PseudoCond(name, arg));
             i = end;
@@ -1186,6 +1226,10 @@ class AnalyzeByJsoup {
       switch (name) {
         case 'empty':
           conds.add(const _PseudoCond('empty', ''));
+          i = j;
+          break;
+        case 'hastext':
+          conds.add(const _PseudoCond('hastext', ''));
           i = j;
           break;
         case 'first':
