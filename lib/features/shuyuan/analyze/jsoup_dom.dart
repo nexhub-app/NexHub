@@ -64,34 +64,55 @@ final String _jsoupDomBody = r'''
   // HTML4 命名实体码点表（252 项全集，注入见 _html4EntitiesJsLiteral）。
   var ENT = $__HTML4_ENT__$;
 
+  // 实体解码（HTML5 容错口径，与 jsoup tokenizer 一致）：
+  // - 有分号：命名/数字实体都解；
+  // - 无分号：数字实体仍解；命名实体只解已知名字，且后继不能是字母数字
+  //   （`&ampx` 不解），属性值里后继为 `=` 时也不解（`&amp=1`）。
+  // 旧实现要求分号，源站常见的 `&amp ` / `&lt ` 会被原样保留（R30）。
+  function decodeEntityToken(e, semi, next) {
+    if (e.charAt(0) === "#") {
+      var code = (e.charAt(1) === "x" || e.charAt(1) === "X")
+        ? parseInt(e.substring(2), 16) : parseInt(e.substring(1), 10);
+      if (isNaN(code)) return null;
+      try { return String.fromCodePoint(code); } catch (_) { return null; }
+    }
+    if (!semi && next === "=") return null;
+    // HTML4 表区分大小写（`&Alpha;` 与 `&alpha;` 是不同实体），
+    // 先按原样查，未命中再按小写兜底（兼容 `&NBSP;` 之类写法）。
+    var v = ENT[e];
+    if (v == null) v = ENT[e.toLowerCase()];
+    return v != null ? String.fromCodePoint(v) : null;
+  }
+
   function unescapeHtml(s) {
-    return String(s).replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
-      function (m, e) {
-        if (e.charAt(0) === "#") {
-          var code = (e.charAt(1) === "x" || e.charAt(1) === "X")
-            ? parseInt(e.substring(2), 16) : parseInt(e.substring(1), 10);
-          try { return String.fromCodePoint(code); } catch (_) { return m; }
-        }
-        // HTML4 表区分大小写（`&Alpha;` 与 `&alpha;` 是不同实体），
-        // 先按原样查，未命中再按小写兜底（兼容 `&NBSP;` 之类写法）。
-        var v = ENT[e];
-        if (v == null) v = ENT[e.toLowerCase()];
-        return v != null ? String.fromCodePoint(v) : m;
+    var text = String(s);
+    return text.replace(
+      /&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;?)/g,
+      function (m, e, semi, offset) {
+        var next = text.charAt(offset + m.length);
+        var out = decodeEntityToken(e, !!semi, next);
+        return out == null ? m : out;
       });
   }
 
   function escapeText(s) {
+    // jsoup `Entities.escape`：`&`/`<`/`>` 转义，非断行空格输出 `&nbsp;`。
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+      .replace(/>/g, "&gt;").replace(/\u00a0/g, "&nbsp;");
   }
 
   function escapeAttr(s) {
     return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
-      .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      .replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/\u00a0/g, "&nbsp;");
   }
 
+  // jsoup `StringUtil.normaliseWhitespace` + `trim`：只折叠 ASCII 空白，
+  // `\u00a0`（&nbsp;）原样保留在文本里（旧实现把它并成空格并 trim 掉）。
   function normText(s) {
-    return String(s).replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+    return String(s).replace(/[\t\n\x0b\f\r ]+/g, " ")
+      .replace(/^[ \t\n\x0b\f\r]+/, "")
+      .replace(/[ \t\n\x0b\f\r]+$/, "");
   }
 
   // jsoup `abs:` 属性：按文档 baseUri 解析相对地址（RFC 3986 简化实现）。
@@ -513,6 +534,11 @@ final String _jsoupDomBody = r'''
     var inner = [];
     for (var j = 0; j < node.__children.length; j++) {
       inner.push(serialize(node.__children[j]));
+    }
+    // 空元素（br/img/input…）不能输出闭合标签：jsoup `outerHtml` 是
+    // `<br>`，旧实现输出 `<br></br>`，回写正文/比对都会带上伪结束标签。
+    if (VOID[node.__tag] && inner.length === 0) {
+      return "<" + node.__tag + attrs + ">";
     }
     return "<" + node.__tag + attrs + ">" + inner.join("") + "</" +
       node.__tag + ">";
