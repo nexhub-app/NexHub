@@ -13,6 +13,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'analyze/source_variable_map.dart';
+
 class ShuyuanVariableStore {
   ShuyuanVariableStore._();
 
@@ -56,18 +58,23 @@ class ShuyuanVariableStore {
   }
 
   /// 读取某源的变量表（快照副本）。
+  ///
+  /// 按权威口径归一：`__variable` 是 JSON 对象时，键值镜像由它重建（审计
+  /// PE201）。归一放在读写边界，运行期 JS 侧同口径处理。
   static Future<Map<String, String>> load(String sourceId) async {
     final all = await _loadAll();
-    return Map<String, String>.from(all[sourceId] ?? const {});
+    return normalizeSourceVariables(
+        Map<String, String>.from(all[sourceId] ?? const {}));
   }
 
   /// 整表保存某源变量（空表时清除该源条目）。
   static Future<void> save(String sourceId, Map<String, String> vars) async {
+    final normalized = normalizeSourceVariables(vars);
     final all = await _loadAll();
-    if (vars.isEmpty) {
+    if (normalized.isEmpty) {
       all.remove(sourceId);
     } else {
-      all[sourceId] = Map<String, String>.from(vars);
+      all[sourceId] = Map<String, String>.from(normalized);
     }
     await _persistAll();
   }

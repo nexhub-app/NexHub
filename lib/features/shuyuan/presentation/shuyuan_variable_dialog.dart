@@ -2,11 +2,14 @@
 /// 直接挂进源管理的源瓦片「编辑」菜单，仅对 legado 书源生效）。
 library;
 
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/models/plugin_config.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../analyze/source_variable_map.dart';
 import '../shuyuan_variable_store.dart';
 
 /// 读取书源 variableComment（selectors['xiaoshuo'] 原图内）。
@@ -23,6 +26,17 @@ String? shuyuanVariableComment(PluginConfig source) {
 bool isShuyuanSourceConfig(PluginConfig source) =>
     source.selectors?['xiaoshuo'] is Map<String, dynamic>;
 
+/// 整段源变量是否为 JSON 对象（只有对象形态才与键值表等价）。
+bool _isJsonObject(String text) {
+  final String t = text.trim();
+  if (!t.startsWith('{') || !t.endsWith('}')) return false;
+  try {
+    return jsonDecode(t) is Map;
+  } on Object {
+    return false;
+  }
+}
+
 /// 弹出源变量键值编辑器并保存（空表清除该源条目）。
 Future<void> showShuyuanVariableEditor(
   BuildContext context,
@@ -33,11 +47,20 @@ Future<void> showShuyuanVariableEditor(
   final existing = await ShuyuanVariableStore.load(source.id);
   if (!context.mounted) return;
 
+  // 源变量以整段字符串 `__variable` 为权威（审计 PE201）：它是 JSON 对象时
+  // 就是这些键值的序列化结果，编辑区不再单列一行，保存时再序列化回去；
+  // 非 JSON 的整段（纯文本变量）仍按普通一行展示与编辑。
+  final String wholeValue = existing[kSourceVariableWholeKey] ?? '';
+  final bool wholeIsJson = _isJsonObject(wholeValue);
+  final Map<String, String> editable = Map<String, String>.of(existing);
+  if (wholeIsJson) editable.remove(kSourceVariableWholeKey);
+
   final keys = <TextEditingController>[
-    for (final k in existing.keys) TextEditingController(text: k)
+    for (final k in editable.keys) TextEditingController(text: k)
   ];
   final values = <TextEditingController>[
-    for (final k in existing.keys) TextEditingController(text: existing[k] ?? '')
+    for (final k in editable.keys)
+      TextEditingController(text: editable[k] ?? '')
   ];
 
   final saved = await showDialog<bool>(
@@ -138,6 +161,12 @@ Future<void> showShuyuanVariableEditor(
     final k = keys[i].text.trim();
     if (k.isEmpty) continue;
     vars[k] = values[i].text;
+  }
+  // 权威整段：JSON 形态由键值表重新序列化；纯文本整段原样保留。
+  if (wholeIsJson) {
+    if (vars.isNotEmpty) vars[kSourceVariableWholeKey] = jsonEncode(vars);
+  } else if (wholeValue.isNotEmpty && !vars.containsKey(kSourceVariableWholeKey)) {
+    vars[kSourceVariableWholeKey] = wholeValue;
   }
   await ShuyuanVariableStore.save(source.id, vars);
   for (final c in keys) {

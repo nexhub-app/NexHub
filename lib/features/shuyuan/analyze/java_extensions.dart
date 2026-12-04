@@ -257,6 +257,49 @@ const String sourceContextJsPrelude = r'''
     },
   };
 
+  // 源变量：权威形态是整段字符串 `__variable`（legado BaseSource 只存这一个
+  // 值），键值表是兼容层。以下工具让读、写、删都落在同一份数据上（审计
+  // PE201 拍板：字符串为权威，镜像由它派生）。
+  function sySourceVarWhole(c) {
+    return c && c.sourceVars ? (c.sourceVars['__variable'] || '') : '';
+  }
+  function sySourceVarJson(whole) {
+    if (!whole) return null;
+    try {
+      var o = JSON.parse(whole);
+      return (o && typeof o === 'object' && Object.prototype.toString.call(o) !== '[object Array]') ? o : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  // 整段写入后按 JSON 键重建镜像：新增/改值的键逐条登记，消失的键显式删除。
+  function sySourceVarRebuildMirror(c, whole) {
+    var obj = sySourceVarJson(whole);
+    if (!obj) return;
+    var keep = {};
+    for (var k in obj) {
+      if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
+      var val = String(obj[k] == null ? '' : obj[k]);
+      keep[k] = val;
+      if (c.sourceVars[k] !== val) {
+        c.sourceVars[k] = val;
+        syOp('sourceVar', k, val);
+      }
+    }
+    var stale = [];
+    for (var old in c.sourceVars) {
+      if (!Object.prototype.hasOwnProperty.call(c.sourceVars, old)) continue;
+      if (old === '__variable') continue;
+      // `__v:` 缓存命名空间与其它内部键不参与镜像重建。
+      if (old.indexOf('__') === 0) continue;
+      if (!Object.prototype.hasOwnProperty.call(keep, old)) stale.push(old);
+    }
+    for (var i = 0; i < stale.length; i++) {
+      delete c.sourceVars[stale[i]];
+      syOp('sourceVarDel', stale[i], '');
+    }
+  }
+
   var source = {
     getKey: function () { return syCtx().sourceKey || syCtx().sourceId; },
     // legado `JsExtensions.getFile(path)` 声明了该方法，但 `java.io.File` 在
@@ -293,24 +336,32 @@ const String sourceContextJsPrelude = r'''
             ? t['__variable']
             : (c.sourceVars['__variable'] || '');
       }
-      return (t && t[String(k)] != null)
-          ? t[String(k)]
-          : (c.sourceVars[String(k)] || '');
+      var key = String(k);
+      if (t && t[key] != null) return t[key];
+      if (c.sourceVars[key] != null) return c.sourceVars[key];
+      // 键值镜像未命中时回落到权威整段字符串的 JSON 键：脚本只用
+      // putVariable(JSON 串) 写整段时，键读也要能看到同一份数据（审计 PE201）。
+      var whole = sySourceVarWhole(c);
+      var obj = sySourceVarJson(whole);
+      return (obj && obj[key] != null) ? String(obj[key]) : '';
     },
     putVariable: function (k, v) {
+      var c = syCtx();
       // legado BaseSource.putVariable(variable) 是单参：写入整段源变量，
       // 与 getVariable()/setVariable() 同一存储（发现页设置状态、登录数据
       // 都走这条通道）。两参写法是本实现的键值扩展，保留兼容。
       if (arguments.length < 2) {
         // legado BaseSource.putVariable(variable: String?)：null 删除整段源变量。
         if (k == null) {
-          delete syCtx().sourceVars['__variable'];
+          delete c.sourceVars['__variable'];
           syOp('sourceVarDel', '__variable', '');
           return null;
         }
         var whole = String(k);
-        syCtx().sourceVars['__variable'] = whole;
+        c.sourceVars['__variable'] = whole;
         syOp('sourceVar', '__variable', whole);
+        // 整段是 JSON 对象时，键值镜像按它重建（权威字符串决定键集合）。
+        sySourceVarRebuildMirror(c, whole);
         // legado BaseSource.putVariable 返回 Unit（审计 R29-26）。
         return null;
       }
@@ -318,12 +369,32 @@ const String sourceContextJsPrelude = r'''
       var key = String(k);
       // legado BaseSource.putVariable(k, null)：删除键，不能写空串占位。
       if (v == null) {
-        delete syCtx().sourceVars[key];
+        delete c.sourceVars[key];
         syOp('sourceVarDel', key, '');
+        // 权威整段里对应的键一并移除，避免 getVariable() 又把它读回来。
+        var wholeDel = sySourceVarWhole(c);
+        var objDel = sySourceVarJson(wholeDel);
+        if (objDel && objDel[key] != null) {
+          delete objDel[key];
+          var sDel = JSON.stringify(objDel);
+          c.sourceVars['__variable'] = sDel;
+          syOp('sourceVar', '__variable', sDel);
+        }
         return null;
       }
-      syCtx().sourceVars[key] = String(v);
-      syOp('sourceVar', key, v);
+      var sv = String(v);
+      c.sourceVars[key] = sv;
+      syOp('sourceVar', key, sv);
+      // 权威整段同步：空串起一个 JSON；已是 JSON 对象则合并回写；非 JSON
+      // 的整段（如纯文本 cookie）保持原样，键值只落在镜像层。
+      var wholeNow = sySourceVarWhole(c);
+      var obj = wholeNow === '' ? {} : sySourceVarJson(wholeNow);
+      if (obj) {
+        obj[key] = sv;
+        var s = JSON.stringify(obj);
+        c.sourceVars['__variable'] = s;
+        syOp('sourceVar', '__variable', s);
+      }
       // 与基准一致返回 Unit（审计 R29-26）。
       return null;
     },
