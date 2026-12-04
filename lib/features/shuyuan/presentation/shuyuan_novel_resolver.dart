@@ -388,6 +388,11 @@ class ShuyuanNovelResolver
               '抓取=${settled.fetched} 耗时=${settleWatch.elapsedMilliseconds}ms');
           if (settled.fetched == 0) break;
         }
+        // 轮次/预算耗尽仍未收敛时，结果里会残留 `__AJAX_n__` /
+        // `__WEBVIEW_n__` 占位符（表现是空正文或畸形链接）。这里只记
+        // 可定位的根因，不改变返回值——把「没抓到」升级成显式失败属于
+        // 语义变更，需单独拍板。
+        _reportUnresolvedReplay(out, apiName, bookSource.bookSourceName);
         return out;
       } on VerificationRequiredException catch (e) {
         // 反爬拦截（Cloudflare / 滑块 / 临时挑战）。声明 useWebview 的书源（如
@@ -496,31 +501,60 @@ class ShuyuanNovelResolver
     DateTime? deadline,
     bool openBrowsers = false,
   }) async {
-    // RJ02：按脚本调用顺序**分段**结算（ajax / webview 互序）。基准里
-    // `java.ajax` / `java.webView` 是同步桥，脚本先 webView 后 ajax 时请求
-    // 也按这个顺序发出；旧实现固定「先 ajax 全量、再 webview 全量」，
-    // 跨类别重排会打乱会话/风控握手。段内仍是原有批量语义，纯 ajax 源
-    // 只有一段，行为与改造前完全一致。
-    final fetched = await ShuyuanSourceContext.settleNetworkSegments(
-      ctx,
-      bookSource,
-      deadline: deadline,
-    );
-    // 交互式等待（浏览器/验证码）不计预算：其耗时已通过 waited 反补给调用方，
-    // 用户操作时长不可控，这里不能按 deadline 掐断。
-    // 顺序上仍排在所有网络待办之后（需要用户操作，不参与分段）。
-    final interactive = await settleShuyuanInteractive(
+    // 按脚本调用顺序**分段**结算（ajax / webview / 交互式互序）。基准里
+    // `java.ajax` / `java.webView` / `startBrowserAwait` 都是同步桥，脚本
+    // 先 webView 后 ajax 时请求也按这个顺序发出；旧实现固定「先 ajax 全量、
+    // 再 webview 全量、最后交互」，跨类别重排会打乱会话/风控握手。
+    // 段内仍是原有批量语义，纯 ajax 源只有一段，行为与改造前完全一致。
+    // 交互式等待（浏览器/验证码）的耗时通过 waited 反补给调用方，不按
+    // deadline 掐断——用户操作时长不可控。
+    return settleShuyuanReplay(
       ctx,
       bookSource,
       pluginSource: source,
       openBrowsers: openBrowsers,
+      deadline: deadline,
     );
-    // 预算只按「用户交互等待」延长：ajax/webview 抓取本身有各自的 45s 超时，
-    // 若把它们耗时也算作返回的 waited，等于每轮免费续期，总预算形同虚设。
-    return ShuyuanInteractiveSettleResult(
-      fetched + interactive.fetched,
-      interactive.waited,
-    );
+  }
+
+  /// 重放占位符的形态（与 `java_extensions.dart` 的 `java.ajax` /
+  /// `java.webView` 生成口径一致）。
+  static final RegExp _replayPlaceholderRe =
+      RegExp(r'__(?:AJAX|WEBVIEW)(?:_SRC|_OVR)?_\d+__');
+
+  /// 轮次/预算耗尽后，结果里仍残留未回填占位符时记一条可定位的告警。
+  ///
+  /// 只记日志、不改返回值：把「没抓到」升级成显式失败会改变现有源的失败
+  /// 表现，属于语义变更，需单独拍板。
+  void _reportUnresolvedReplay(
+    dynamic out,
+    String apiName,
+    String sourceName,
+  ) {
+    final hit = _findReplayPlaceholder(out);
+    if (hit == null) return;
+    AppLog.instance.w('[书源重放] 结果含未回填占位符 $hit：'
+        'api=$apiName 源=$sourceName 已到轮次/预算上限，脚本未收敛');
+  }
+
+  /// 深度受限地在结果（字符串/列表/映射）里找重放占位符。
+  String? _findReplayPlaceholder(Object? v, [int depth = 0]) {
+    if (v == null || depth > 4) return null;
+    if (v is String) return _replayPlaceholderRe.firstMatch(v)?.group(0);
+    if (v is Iterable) {
+      for (final e in v) {
+        final r = _findReplayPlaceholder(e, depth + 1);
+        if (r != null) return r;
+      }
+      return null;
+    }
+    if (v is Map) {
+      for (final e in v.entries) {
+        final r = _findReplayPlaceholder(e.value, depth + 1);
+        if (r != null) return r;
+      }
+    }
+    return null;
   }
 
   /// 渲染后 HTML 回灌：WebView 过验证后拿回的整页 HTML 直接走 WebBook 规则解析，

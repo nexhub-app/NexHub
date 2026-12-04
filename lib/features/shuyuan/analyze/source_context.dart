@@ -235,8 +235,8 @@ class ShuyuanSourceContext {
   /// 本轮 eval 中脚本发起、尚未满足的 ajax 请求（settle 循环抓取队列）。
   final List<String> ajaxPending = <String>[];
 
-  /// 本轮重放的调用顺序（RJ02）：按 JS 侧 op 的跨类别单调序号登记，
-  /// 只收 ajax / webview 两类（交互式要等用户操作，见 [_markReplayOrder]）。
+  /// 本轮重放的调用顺序：按 JS 侧 op 的跨类别单调序号登记，
+  /// 收 ajax / webview / interactive（浏览器 await 与验证码）三类。
   /// settle 据此**分段**结算，避免「脚本先 webView 后 ajax、宿主却先抓
   /// ajax」的跨类别重排；段内仍是原有批量语义（同批并发、逐条串行）。
   final List<ShuyuanReplayStep> replayOrder = <ShuyuanReplayStep>[];
@@ -244,9 +244,8 @@ class ShuyuanSourceContext {
   /// 登记一次重放待办：同一 [kind]+[key] 只保留首次出现位置（ajax 与
   /// ajaxBytes 同键按并集抓一次），并按 [seq] 保持有序（缺序号时追加）。
   ///
-  /// 交互式（browserAwait / verificationCode / browserOpen）**不登记**：
-  /// 它们需要用户操作、时长不可控，统一放在所有网络待办之后处理，
-  /// 与改造前一致（有意保留的顺序差异，见对等余量文档 RJ02 段）。
+  /// `startBrowser`（`kindBrowserOpens`）不登记：它只在事件回调阶段执行、
+  /// 且没有稳定的键，仍统一放在最后处理（见 [replaySegments]）。
   void _markReplayOrder(int? seq, String kind, String key) {
     if (key.isEmpty) return;
     for (final e in replayOrder) {
@@ -272,23 +271,29 @@ class ShuyuanSourceContext {
     return int.tryParse(n?.toString() ?? '');
   }
 
-  /// 把本轮待办按「脚本调用顺序」切成同类相邻段（RJ02）。
+  /// 把本轮待办按「脚本调用顺序」切成同类相邻段。
   ///
   /// 顺序来源是 [replayOrder]；同一 key 的 ajax / ajaxBytes 已合并。
-  /// 序列里没有的待办键按「ajax → webview」追加在末尾，等价于改造前
-  /// 行为，保证任何情况下都不会漏抓。
+  /// 序列里没有的待办键按「ajax → webview → interactive」追加在末尾，
+  /// 等价于改造前行为，保证任何情况下都不会漏抓。
   List<ShuyuanReplaySegment> replaySegments() {
     final ajaxKeys = <String>{
       ...ajaxPending,
       ...ajaxBytesPending,
     };
     final webviewKeys = webviewPending.toSet();
+    final interactiveKeys = <String>{
+      ...browserAwaitPending,
+      ...verificationPending,
+    };
     final segs = <ShuyuanReplaySegment>[];
     final covered = <String>{};
     for (final step in replayOrder) {
-      final live = step.kind == 'webview'
-          ? webviewKeys.contains(step.key)
-          : ajaxKeys.contains(step.key);
+      final live = switch (step.kind) {
+        'webview' => webviewKeys.contains(step.key),
+        'interactive' => interactiveKeys.contains(step.key),
+        _ => ajaxKeys.contains(step.key),
+      };
       if (!live) continue;
       final id = '${step.kind}\u0000${step.key}';
       if (!covered.add(id)) continue;
@@ -311,6 +316,13 @@ class ShuyuanSourceContext {
     ];
     if (restWebview.isNotEmpty) {
       segs.add(ShuyuanReplaySegment('webview', restWebview.toSet()));
+    }
+    final restInteractive = [
+      for (final k in interactiveKeys)
+        if (!covered.contains('interactive\u0000$k')) k,
+    ];
+    if (restInteractive.isNotEmpty) {
+      segs.add(ShuyuanReplaySegment('interactive', restInteractive.toSet()));
     }
     return segs;
   }
@@ -1113,12 +1125,14 @@ class ShuyuanSourceContext {
               }
             } catch (_) {}
           }
+          _markReplayOrder(_opSeqOf(op), 'interactive', a);
         case 'verificationCode':
           // getVerificationCode：a=键，b=图片 URL。
           if (!verificationPending.contains(a)) {
             verificationPending.add(a);
             verificationArgs[a] = b;
           }
+          _markReplayOrder(_opSeqOf(op), 'interactive', a);
         case 'fileOp':
           // 文件/归档族本地运算（unzipFile / getZipStringContent /
           // readTxtFile 文本解码）：a=运算键，b=JSON 载荷，settle 同步执行。
@@ -2385,33 +2399,6 @@ class ShuyuanSourceContext {
     // 文件/归档族本地运算（解压/取包内条目/文本解码）：纯本地同步，
     // 不占网络预算；计入 fetched 让调用方的重放循环继续一轮。
     fetched += await _settleFileOps(ctx);
-    return fetched;
-  }
-
-  /// 按脚本调用顺序结算本轮的 ajax / webview 待办（RJ02，不含交互式）。
-  ///
-  /// 基准里 `java.ajax` / `java.webView` 是同步桥，请求顺序与脚本一致；
-  /// 旧实现固定「先 ajax 全量、再 webview 全量」，脚本先取渲染页再发请求
-  /// 时会重排（影响会话/风控握手）。这里按 [replaySegments] 逐段结算，
-  /// 段内保持原有批量语义（普通 ajax 逐条串行、ajaxAll 同批并发）。
-  ///
-  /// 返回本次真正发起的请求数（口径同 [settleAjax]）。
-  static Future<int> settleNetworkSegments(
-    ShuyuanSourceContext ctx,
-    XiaoshuoBookSource source, {
-    DateTime? deadline,
-  }) async {
-    var fetched = 0;
-    for (final seg in ctx.replaySegments()) {
-      if (seg.kind == 'webview') {
-        fetched +=
-            await settleWebview(ctx, deadline: deadline, onlyKeys: seg.keys);
-      } else {
-        fetched += await settleAjax(ctx, source,
-            deadline: deadline, onlyKeys: seg.keys);
-      }
-    }
-    ctx.replayOrder.clear();
     return fetched;
   }
 

@@ -142,12 +142,20 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
   XiaoshuoBookSource bookSource, {
   required PluginConfig pluginSource,
   bool openBrowsers = false,
+  Set<String>? onlyKeys,
 }) async {
   final started = DateTime.now();
   var fetched = 0;
 
-  final awaitKeys = List<String>.from(ctx.browserAwaitPending);
-  ctx.browserAwaitPending.clear();
+  // [onlyKeys] 非空时只处理这一段（分段结算），其余留在队列给其它段。
+  final awaitKeys = ctx.browserAwaitPending
+      .where((k) => onlyKeys == null || onlyKeys.contains(k))
+      .toList();
+  if (onlyKeys == null) {
+    ctx.browserAwaitPending.clear();
+  } else {
+    ctx.browserAwaitPending.removeWhere(onlyKeys.contains);
+  }
   for (final key in awaitKeys) {
     final args = ctx.browserAwaitArgs[key] ?? const <String>[];
     final url = args.isNotEmpty ? args[0] : '';
@@ -209,7 +217,7 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
     fetched++;
   }
 
-  if (openBrowsers) {
+  if (openBrowsers && onlyKeys == null) {
     final opens = List<Map<String, String>>.from(ctx.kindBrowserOpens);
     ctx.kindBrowserOpens.clear();
     for (final open in opens) {
@@ -234,8 +242,14 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
     }
   }
 
-  final codeKeys = List<String>.from(ctx.verificationPending);
-  ctx.verificationPending.clear();
+  final codeKeys = ctx.verificationPending
+      .where((k) => onlyKeys == null || onlyKeys.contains(k))
+      .toList();
+  if (onlyKeys == null) {
+    ctx.verificationPending.clear();
+  } else {
+    ctx.verificationPending.removeWhere(onlyKeys.contains);
+  }
   for (final key in codeKeys) {
     final imageUrl = ctx.verificationArgs[key] ?? '';
     if (imageUrl.isEmpty) {
@@ -283,4 +297,63 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
     fetched,
     DateTime.now().difference(started),
   );
+}
+
+/// 按脚本调用顺序结算本轮全部重放待办（ajax / webview / 交互式）。
+///
+/// 基准里 `java.ajax`、`java.webView`、`startBrowserAwait`、
+/// `getVerificationCode` 都是同步桥：调用点就是执行点，脚本先取渲染页
+/// 再发请求时顺序也如此。这里按 `ctx.replaySegments()` 的同类相邻段逐段
+/// 结算，段内保持原批量语义（普通 ajax 逐条串行、ajaxAll 同批并发）。
+///
+/// `startBrowser`（事件回调阶段）没有稳定键、顺序不敏感，仍排在最后。
+Future<ShuyuanInteractiveSettleResult> settleShuyuanReplay(
+  ShuyuanSourceContext ctx,
+  XiaoshuoBookSource bookSource, {
+  required PluginConfig pluginSource,
+  bool openBrowsers = false,
+  DateTime? deadline,
+}) async {
+  var fetched = 0;
+  var waited = Duration.zero;
+  for (final seg in ctx.replaySegments()) {
+    switch (seg.kind) {
+      case 'webview':
+        fetched += await ShuyuanSourceContext.settleWebview(
+          ctx,
+          deadline: deadline,
+          onlyKeys: seg.keys,
+        );
+      case 'interactive':
+        final r = await settleShuyuanInteractive(
+          ctx,
+          bookSource,
+          pluginSource: pluginSource,
+          onlyKeys: seg.keys,
+        );
+        fetched += r.fetched;
+        waited += r.waited;
+      default:
+        fetched += await ShuyuanSourceContext.settleAjax(
+          ctx,
+          bookSource,
+          deadline: deadline,
+          onlyKeys: seg.keys,
+        );
+    }
+  }
+  if (openBrowsers) {
+    // 只剩 startBrowser：await / 验证码已由上面的段消费完（残留键也会被
+    // 这里兜底处理，不会漏）。
+    final r = await settleShuyuanInteractive(
+      ctx,
+      bookSource,
+      pluginSource: pluginSource,
+      openBrowsers: true,
+    );
+    fetched += r.fetched;
+    waited += r.waited;
+  }
+  ctx.replayOrder.clear();
+  return ShuyuanInteractiveSettleResult(fetched, waited);
 }

@@ -55,6 +55,19 @@ void main() {
     expect(segs.last.keys, <String>{'wv:1'});
   });
 
+  test('交互式调用按脚本顺序参与分段', () {
+    final ctx = ShuyuanSourceContext('src_order_5');
+    ShuyuanSourceContext.run(ctx, () {
+      final e = JsEngine();
+      e.eval("java.startBrowserAwait('https://e.invalid/ba', 't', false);"
+          "java.ajax('https://e.invalid/a');");
+      expect(ctx.replaySegments().map((s) => s.kind).toList(),
+          <String>['interactive', 'ajax']);
+      expect(ctx.browserAwaitPending, isNotEmpty);
+      expect(ctx.ajaxPending, <String>['https://e.invalid/a']);
+    });
+  });
+
   test('阶段清理会一并清空顺序表', () {
     final ctx = ShuyuanSourceContext('src_order_4');
     ShuyuanSourceContext.run(ctx, () {

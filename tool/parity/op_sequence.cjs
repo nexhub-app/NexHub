@@ -49,6 +49,14 @@ const cases = [
     `,
     expectOps: ['ajax', 'cachePut', 'ajax'],
   },
+  {
+    name: 'startBrowserAwait 后再 ajax',
+    src: `
+      java.startBrowserAwait('https://e.invalid/ba', 't', false);
+      java.ajax('https://e.invalid/a');
+    `,
+    expectOps: ['browserAwait', 'ajax'],
+  },
 ];
 
 function drainOps() {

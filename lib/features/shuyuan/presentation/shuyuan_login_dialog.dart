@@ -525,17 +525,14 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
       if (!DateTime.now().isBefore(deadline)) {
         return _loginOutcome(false, lastError);
       }
-      final interactive = await settleShuyuanInteractive(
+      final interactive = await settleShuyuanReplay(
         ctx,
         bookSource,
         pluginSource: pluginSource,
         openBrowsers: true,
       );
       deadline = deadline.add(interactive.waited);
-      // 登录脚本同样按脚本顺序结算 ajax / webview（RJ02），避免「先取渲染
-      // 页、后发请求」的登录流程被重排成相反顺序。
-      final fetched = interactive.fetched +
-          await ShuyuanSourceContext.settleNetworkSegments(ctx, bookSource);
+      final fetched = interactive.fetched;
       // 本轮没有任何新进展：不再空转到预算耗尽。
       if (fetched == 0) {
         return _loginOutcome(pass > 0 || out.isNotEmpty, lastError);
