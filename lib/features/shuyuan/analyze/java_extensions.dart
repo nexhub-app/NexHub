@@ -1110,6 +1110,7 @@ const String sourceContextJsPrelude = r'''
     var isFailure = !!(meta && meta.e);
     var code = meta && meta.code != null ? Number(meta.code)
       : (bodyText ? 200 : 0);
+    var finalUrl = meta && meta.url ? String(meta.url) : '';
     // legado `JsExtensions.connect` 的 catch 分支返回 `StrResponse(url, e)`：
     // headers 为空 → `code()` 恒 200、`message()` 恒 "OK"，正文是异常栈文本。
     // 旧实现保留宿主诊断码 0，脚本按 code()==200 判断连接状态时与基准分叉
@@ -1123,7 +1124,18 @@ const String sourceContextJsPrelude = r'''
       }
       code = 200;
     }
-    var finalUrl = meta && meta.url ? String(meta.url) : '';
+    // 基准 `Jsoup.execute()` 默认不忽略 HTTP 错误：≥400 抛 HttpStatusException
+    // （`get/post/head` 共用这条路径）。旧实现只对传输失败抛错，站点返回
+    // 403/404 时脚本仍拿到 code()==403 的假响应，`isSuccessful()` 判定与基准
+    // 分叉（审计 38.4.3 残余）。
+    if (throwOnFailure && code >= 400) {
+      var herr = new Error('HTTP error fetching URL. Status=' + code +
+          ', URL=' + finalUrl);
+      herr.name = 'org.jsoup.HttpStatusException';
+      herr.status = code;
+      herr.url = finalUrl;
+      throw herr;
+    }
     var headers = (meta && meta.headers) || {};
     // legado StrResponse：`callTime` 既是公开字段也是同名方法。用一个可调用值
     // 同时满足两种写法（`res.callTime()` 返回数字，`res.callTime > 0` 经
