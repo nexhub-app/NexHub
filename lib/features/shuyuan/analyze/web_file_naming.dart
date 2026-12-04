@@ -73,29 +73,50 @@ String? webFileNameFromPath(String url) {
 }
 
 /// 解析 `Content-Disposition`：支持 `filename="x"` 与
-/// `filename*=UTF-8''x`（多段时取首个命中）。
+/// `filename*=UTF-8''x`（收集全部 `filename` 段后取首个非空值，与基准
+/// `UrlUtil.getFileName` 一致）。
 String? webFileNameFromContentDisposition(String? raw) {
   if (raw == null || raw.trim().isEmpty) return null;
+  // 旧实现在 `filename*` 命中后立刻 return：该段为空值时会吞掉后续的
+  // `filename="x.txt"`，落到兜底命名。
+  final String? primary = _contentDispositionValue(raw, extended: true);
+  if (primary != null && primary.isNotEmpty) return primary;
+  final String? plain = _contentDispositionValue(raw, extended: false);
+  if (plain != null && plain.isNotEmpty) return plain;
+  return null;
+}
+
+/// 取 `filename*=`（[extended] 为真）或 `filename=` 段的文件名。
+String? _contentDispositionValue(String raw, {required bool extended}) {
   for (final String part in raw.split(';')) {
-    if (!part.contains('filename')) continue;
+    if (extended) {
+      if (!part.contains('filename*')) continue;
+    } else if (!part.contains('filename') || part.contains('filename*')) {
+      continue;
+    }
     final int eq = part.indexOf('=');
     final String value =
         (eq >= 0 ? part.substring(eq + 1) : part.substring('filename'.length))
             .trim()
             .replaceAll(RegExp('^"'), '')
             .replaceAll(RegExp(r'"$'), '');
-    if (part.contains('filename*')) {
-      // RFC 5987/6266：`charset'lang'percent-encoded`，字符集由参数声明，
-      // 不能固定按 UTF-8 解码（legado `UrlUtil.getFileName` 用参数 charset）。
-      final int firstQuote = value.indexOf("'");
-      final int secondQuote =
-          firstQuote < 0 ? -1 : value.indexOf("'", firstQuote + 1);
-      if (firstQuote < 0 || secondQuote < 0) return value;
-      final String cs = value.substring(0, firstQuote).trim().toLowerCase();
-      final String encoded = value.substring(secondQuote + 1);
-      return _decodeRfc5987(encoded, cs);
+    if (!extended) {
+      if (value.isNotEmpty) return value;
+      continue;
     }
-    if (value.isNotEmpty) return value;
+    // RFC 5987/6266：`charset'lang'percent-encoded`，字符集由参数声明，
+    // 不能固定按 UTF-8 解码（legado `UrlUtil.getFileName` 用参数 charset）。
+    final int firstQuote = value.indexOf("'");
+    final int secondQuote =
+        firstQuote < 0 ? -1 : value.indexOf("'", firstQuote + 1);
+    if (firstQuote < 0 || secondQuote < 0) {
+      if (value.isNotEmpty) return value;
+      continue;
+    }
+    final String cs = value.substring(0, firstQuote).trim().toLowerCase();
+    final String encoded = value.substring(secondQuote + 1);
+    if (encoded.isEmpty) continue;
+    return _decodeRfc5987(encoded, cs);
   }
   return null;
 }
