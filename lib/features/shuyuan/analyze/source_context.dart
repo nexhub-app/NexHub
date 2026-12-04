@@ -915,6 +915,7 @@ class ShuyuanSourceContext {
               cacheDeadlines.remove(a);
             }
             cacheDirty = true;
+            _trimCache();
           }
         case 'cachePutBytes':
           // cache.put(key, byte[])：legado CacheManager 的二进制分支。
@@ -932,6 +933,7 @@ class ShuyuanSourceContext {
               cacheDeadlines.remove(a);
             }
             cacheDirty = true;
+            _trimCache();
           }
         case 'cacheDel':
           cache.remove(a);
@@ -1503,6 +1505,70 @@ class ShuyuanSourceContext {
     final victims = cookies.keys.take(overflow).toList();
     for (final name in victims) {
       cookies.remove(name);
+    }
+  }
+
+  /// 单源脚本缓存的上界：legado 侧由 ACache 的磁盘配额（50MB）+ LRU 兜底，
+  /// 本实现把缓存写进 SharedPreferences，必须给确定性的小上界，否则某些源
+  /// （逐章把正文/图片塞进 cache.put）会让偏好文件无限膨胀、启动读写变慢。
+  /// 超出时先清过期项，再按插入顺序淘汰最旧条目（与 cookie 裁剪同口径）。
+  static const int _maxCacheEntriesPerSource = 256;
+  static const int _maxCacheBytesPerSource = 1024 * 1024;
+
+  void _trimCache() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final expired = <String>[];
+    for (final k in cache.keys) {
+      final d = cacheDeadlines[k];
+      if (d != null && d <= now) expired.add(k);
+    }
+    for (final k in cacheBytes.keys) {
+      final d = cacheDeadlines[k];
+      if (d != null && d <= now) expired.add(k);
+    }
+    if (expired.isNotEmpty) {
+      for (final k in expired) {
+        cache.remove(k);
+        cacheBytes.remove(k);
+        cacheDeadlines.remove(k);
+      }
+      cacheDirty = true;
+    }
+
+    int sizeOf(String k) {
+      final text = cache[k];
+      if (text != null) return text.length;
+      final b64 = cacheBytes[k];
+      // base64 字符串与实际字节数约 4:3。
+      return b64 == null ? 0 : b64.length * 3 ~/ 4;
+    }
+
+    var total = 0;
+    for (final k in cache.keys) {
+      total += sizeOf(k);
+    }
+    for (final k in cacheBytes.keys) {
+      total += sizeOf(k);
+    }
+    var count = cache.length + cacheBytes.length;
+    if (count <= _maxCacheEntriesPerSource && total <= _maxCacheBytesPerSource) {
+      return;
+    }
+    // 插入顺序即写入先后（Dart Map 保序，覆盖写不改变位置）。
+    for (final k in <String>[...cache.keys, ...cacheBytes.keys]) {
+      // 单条就超预算时保留它：删掉唯一一条会让刚写入的值立刻消失，
+      // 与「容量上界」的本意（防膨胀）冲突。
+      if (count <= 1) break;
+      if (count <= _maxCacheEntriesPerSource && total <= _maxCacheBytesPerSource) {
+        break;
+      }
+      final size = sizeOf(k);
+      cache.remove(k);
+      cacheBytes.remove(k);
+      cacheDeadlines.remove(k);
+      total -= size;
+      count--;
+      cacheDirty = true;
     }
   }
 
