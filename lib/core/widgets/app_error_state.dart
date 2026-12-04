@@ -9,6 +9,9 @@ class AppErrorState extends StatelessWidget {
   final String? retryLabel; // 来自 l10n（onRetry 不为空时应传入）
   final String? secondaryActionLabel; // 来自 l10n（可选次按钮，如"去验证"）
   final VoidCallback? onSecondaryAction;
+
+  /// 次按钮图标；默认「去验证」的盾牌，失败详情入口传信息图标。
+  final IconData secondaryIcon;
   const AppErrorState({
     super.key,
     required this.message,
@@ -16,6 +19,7 @@ class AppErrorState extends StatelessWidget {
     this.retryLabel,
     this.secondaryActionLabel,
     this.onSecondaryAction,
+    this.secondaryIcon = Icons.verified_user_rounded,
   });
 
   @override
@@ -59,7 +63,7 @@ class AppErrorState extends StatelessWidget {
                     if (onSecondaryAction != null)
                       OutlinedButton.icon(
                         onPressed: onSecondaryAction,
-                        icon: const Icon(Icons.verified_user_rounded),
+                        icon: Icon(secondaryIcon),
                         label: Text(secondaryActionLabel ?? ''),
                       ),
                   ],

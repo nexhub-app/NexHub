@@ -32,6 +32,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/source_failure_report.dart';
 import '../../features/media_server/media_server_search_section.dart';
 import '../../../core/comic/comic_progress_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
@@ -130,8 +131,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 单个源失败一直是静默跳过；但全部源都失败时列表也是空的，界面上就和
   /// 「真的没有这本书」完全一样。留痕后空态与结果页都能说明「是源挂了」，
   /// 点开提示条还能看到每个源的完整原因。
-  final List<({String id, String name, String reason})> _failedSources =
-      <({String id, String name, String reason})>[];
+  final List<SourceFailure> _failedSources = <SourceFailure>[];
 
   @override
   void initState() {
@@ -369,23 +369,14 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 记录一个失败源（同源只记首条原因；过期搜索按代际丢弃）。
   void _recordFailure(PluginConfig source, Object error, int gen) {
     if (!mounted || gen != _searchGen) return;
-    final String reason = _shortErrorMessage(error);
+    final String reason = shortErrorMessage(error);
     setState(() {
       if (!_failedSources.any((f) => f.id == source.id)) {
         _failedSources.add(
-          (id: source.id, name: source.name, reason: reason),
+          SourceFailure(id: source.id, name: source.name, reason: reason),
         );
       }
     });
-  }
-
-  /// 把异常压成单段可读原因：压平换行、剥掉 Dart 前缀；上限 300 字符
-  /// （提示条会自动省略号截断，详情弹层用完整段落）。
-  static String _shortErrorMessage(Object error) {
-    String text = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
-    const String prefix = 'Exception: ';
-    if (text.startsWith(prefix)) text = text.substring(prefix.length);
-    return text.length <= 300 ? text : '${text.substring(0, 300)}…';
   }
 
   /// 该源是否支持搜索翻页（判定规则见 [sourceSupportsSearchPaging]）。
@@ -922,61 +913,13 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   }
 
   /// 部分源失败时的顶部提示条：结果照常展示，只提醒「还有源没搜成」；
-  /// 点开可查看每个失败源的完整原因。
-  Widget _buildFailedSourcesBar(BuildContext context, AppLocalizations l10n) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: () => _showFailedSourcesSheet(),
-      child: Container(
-        width: double.infinity,
-        margin: const EdgeInsets.fromLTRB(
-            AppTokens.spaceLg, AppTokens.spaceSm, AppTokens.spaceLg, 0),
-        padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd, vertical: AppTokens.spaceSm),
-        decoration: BoxDecoration(
-          color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        ),
-        child: Row(
-          children: <Widget>[
-            Icon(Icons.cloud_off_rounded,
-                size: 16, color: scheme.onErrorContainer),
-            const SizedBox(width: AppTokens.spaceXs),
-            Expanded(
-              child: Text(
-                '${l10n.searchSourcesFailedSummary(_failedSources.length)} · '
-                '${l10n.searchSourcesFailedFirst(_failedSummaryText(_failedSources.first))}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: scheme.onErrorContainer),
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded,
-                size: 16, color: scheme.onErrorContainer),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 一条失败记录的展示文本（"源名 · 原因"）。
-  String _failedSummaryText(({String id, String name, String reason}) e) =>
-      '${e.name} · ${e.reason}';
+  /// 点开可查看每个失败源的完整原因（与发现页共用同一组件）。
+  Widget _buildFailedSourcesBar(BuildContext context, AppLocalizations l10n) =>
+      SourceFailureBar(failures: _failedSources);
 
   /// 失败源详情弹层：逐源列出完整原因（可长按选择复制）。
-  void _showFailedSourcesSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext ctx) => _FailedSourcesSheet(
-        entries: List<({String id, String name, String reason})>.of(
-            _failedSources),
-      ),
-    );
-  }
+  void _showFailedSourcesSheet() =>
+      showSourceFailureSheet(context, List<SourceFailure>.of(_failedSources));
 
   Widget _buildResults(BuildContext context, AppLocalizations l10n) {
     if (_needSource) {
@@ -997,7 +940,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         mainBody = AppEmptyState(
           icon: Icons.cloud_off_rounded,
           message: '${l10n.searchAllSourcesFailed(_failedSources.length)}\n'
-              '${l10n.searchSourcesFailedFirst(_failedSummaryText(_failedSources.first))}',
+              '${l10n.searchSourcesFailedFirst(_failedSources.first.summary)}',
           actionLabel: l10n.retry,
           onAction: () => _doSearch(_controller.text),
           secondaryActionLabel: l10n.searchFailedDetail,
@@ -1235,78 +1178,5 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       } on Object {/* 忽略 */}
     }
     return null;
-  }
-}
-
-/// 失败源详情弹层：逐源列出完整原因，长按可选择复制。
-class _FailedSourcesSheet extends StatelessWidget {
-  const _FailedSourcesSheet({
-    required this.entries,
-  });
-
-  final List<({String id, String name, String reason})> entries;
-
-  @override
-  Widget build(BuildContext context) {
-    final AppLocalizations l10n = AppLocalizations.of(context);
-    final ThemeData theme = Theme.of(context);
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceLg,
-                AppTokens.spaceLg,
-                AppTokens.spaceLg,
-                AppTokens.spaceSm,
-              ),
-              child: Text(
-                l10n.searchSourcesFailedSummary(entries.length),
-                style: theme.textTheme.titleMedium,
-              ),
-            ),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.only(bottom: AppTokens.spaceLg),
-                itemCount: entries.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (BuildContext ctx, int i) {
-                  final ({String id, String name, String reason}) e =
-                      entries[i];
-                  return ListTile(
-                    dense: true,
-                    title: Text(
-                      e.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    subtitle: e.reason.isEmpty
-                        ? null
-                        : Padding(
-                            padding:
-                                const EdgeInsets.only(top: AppTokens.spaceXs),
-                            child: SelectableText(
-                              e.reason,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

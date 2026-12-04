@@ -33,6 +33,7 @@ import 'detail_action_utils.dart';
 import 'desktop_horizontal_scroll.dart';
 import 'online_filter_sheet.dart';
 import 'online_home_section.dart';
+import 'source_failure_report.dart';
 import 'online_schedule_section.dart';
 import 'layout_picker_button.dart';
 import 'source_image.dart';
@@ -182,6 +183,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   bool _homeLoading = false;
   String? _homeError;
 
+  /// 首页失败的首因（「源名 · 原因」摘要 + 详情弹层；与搜索侧同一错误契约）。
+  SourceFailure? _homeFailure;
+
   // 首屏冷启动保护：主页解析完成（JS 引擎已热）后自动预载第一个分类，
   // 这样用户首次点分类不再撞冷启动首调失败，也不会弹出错误提示。
   bool _firstCategoryPreloaded = false;
@@ -230,6 +234,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   List<MediaItem> _rankItems = <MediaItem>[];
   bool _rankLoading = false;
   String? _rankError;
+
+  /// 榜单失败的首因（同 [_homeFailure]）。
+  SourceFailure? _rankFailure;
 
   // 是否已显示过 TabBar（避免 Tab 数变化时 index 越界）
   int _lastTabCount = 3;
@@ -499,6 +506,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     setState(() {
       _homeLoading = true;
       _homeError = null;
+      _homeFailure = null;
     });
     final source = _source!;
     try {
@@ -548,12 +556,22 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       if (!handled && mounted) {
         setState(() {
           _homeError = AppLocalizations.of(context).loadFailed;
+          _homeFailure = SourceFailure(
+            id: source.id,
+            name: source.name,
+            reason: shortErrorMessage(e),
+          );
           _homeLoading = false;
         });
       } else if (handled && retryError != null && mounted) {
         // 验证完成但重试仍失败：展示加载失败，避免被空列表掩盖。
         setState(() {
           _homeError = AppLocalizations.of(context).loadFailed;
+          _homeFailure = SourceFailure(
+            id: source.id,
+            name: source.name,
+            reason: shortErrorMessage(retryError),
+          );
           _homeLoading = false;
         });
       }
@@ -778,6 +796,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     setState(() {
       _rankLoading = true;
       _rankError = null;
+      _rankFailure = null;
     });
     try {
       final items = await widget.fetchItems(
@@ -821,11 +840,21 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       if (!handled && mounted) {
         setState(() {
           _rankError = AppLocalizations.of(context).loadFailed;
+          _rankFailure = SourceFailure(
+            id: _source?.id ?? '',
+            name: _source?.name ?? '',
+            reason: shortErrorMessage(e),
+          );
           _rankLoading = false;
         });
       } else if (handled && retryError != null && mounted) {
         setState(() {
           _rankError = AppLocalizations.of(context).loadFailed;
+          _rankFailure = SourceFailure(
+            id: _source?.id ?? '',
+            name: _source?.name ?? '',
+            reason: shortErrorMessage(retryError),
+          );
           _rankLoading = false;
         });
       }
@@ -1050,9 +1079,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         },
       );
       if (!handled && mounted) {
+        // 原因压成单段可读文本（与搜索侧同一口径）：裸 `e.toString()` 常带
+        // 多行堆栈与 `Exception:` 前缀，直接铺在错误页上既占屏又看不清主因。
         final errText = VerificationNavigator.isVerificationError(e)
             ? AppLocalizations.of(context).errorVerification
-            : e.toString();
+            : shortErrorMessage(e);
         state.error = errText;
         // 同时写入诊断本，即使不是脚本源也能看到错误原因
         final sid = _source?.id ?? 'unknown';
@@ -1681,10 +1712,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return const Center(child: AppLoadingIndicator());
     }
     if (_homeError != null) {
-      return AppErrorState(
+      return _buildDiscoverError(
+        l10n,
         message: _homeError!,
+        failure: _homeFailure,
         onRetry: () => _loadHome(),
-        retryLabel: l10n.retry,
       );
     }
     if (_homeSections.isEmpty || _homeHasNoExploreData) {
@@ -2320,8 +2352,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return _buildErrorWithDiagnostics(
         l10n,
         errorMessage: l10n.loadFailed,
-        detailError: state.error,
-        sourceId: _source?.id,
+        failure: SourceFailure(
+          id: _source?.id ?? '',
+          name: _source?.name ?? '',
+          reason: state.error ?? '',
+        ),
         onRetry: () => _loadCategoryPage(state, reset: true),
         retryLabel: l10n.retry,
       );
@@ -2336,12 +2371,30 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     return _buildCategoryGrid(l10n, state);
   }
 
-  /// 带调试信息的错误状态：当加载失败且属于脚本源时，显示错误详情 + 解析诊断记录。
+  /// 发现页整页失败：通用标题 + 「源名 · 首因」摘要 + 详情弹层 + 重试。
+  ///
+  /// 与搜索侧同一错误契约（[SourceFailure] / [showSourceFailureSheet]）：
+  /// 同一个异常在「搜索」与「发现」两个入口给出同一种读法，不再是
+  /// 一边「加载失败」另一边一长串 `Exception: ...`。
+  Widget _buildDiscoverError(
+    AppLocalizations l10n, {
+    required String message,
+    required SourceFailure? failure,
+    required VoidCallback onRetry,
+  }) =>
+      _buildErrorWithDiagnostics(
+        l10n,
+        errorMessage: message,
+        failure: failure,
+        onRetry: onRetry,
+        retryLabel: l10n.retry,
+      );
+
+  /// 带调试信息的错误状态：当加载失败且属于脚本源时，显示失败首因 + 解析诊断记录。
   Widget _buildErrorWithDiagnostics(
     AppLocalizations l10n, {
     required String errorMessage,
-    String? detailError,
-    String? sourceId,
+    SourceFailure? failure,
     VoidCallback? onRetry,
     String? retryLabel,
   }) {
@@ -2349,33 +2402,22 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     return ListView(
       padding: context.pageInset(AppTokens.spaceLg),
       children: <Widget>[
+        if (failure != null) ...<Widget>[
+          const SizedBox(height: AppTokens.spaceLg),
+          SourceFailureSummary(failure: failure),
+        ],
         AppErrorState(
           message: errorMessage,
           onRetry: onRetry,
           retryLabel: retryLabel,
+          secondaryActionLabel:
+              failure == null ? null : l10n.searchFailedDetail,
+          secondaryIcon: Icons.info_outline_rounded,
+          onSecondaryAction: failure == null
+              ? null
+              : () =>
+                  showSourceFailureSheet(context, <SourceFailure>[failure]),
         ),
-        if (detailError != null && detailError!.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppTokens.spaceMd),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(AppTokens.spaceSm),
-            decoration: BoxDecoration(
-              color: Theme.of(context)
-                  .colorScheme
-                  .errorContainer
-                  .withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            ),
-            child: Text(
-              '详情: $detailError',
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 12,
-                fontFamily: 'monospace',
-              ),
-            ),
-          ),
-        ],
         if (showDiag) ...<Widget>[
           const SizedBox(height: AppTokens.spaceMd),
           Container(
@@ -2723,10 +2765,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return const Center(child: AppLoadingIndicator());
     }
     if (_rankError != null) {
-      return AppErrorState(
+      return _buildDiscoverError(
+        l10n,
         message: _rankError!,
+        failure: _rankFailure,
         onRetry: () => _loadRank(),
-        retryLabel: l10n.retry,
       );
     }
     if (_rankItems.isEmpty) {
