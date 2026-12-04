@@ -919,10 +919,18 @@ class ShuyuanSourceContext {
         case 'cachePutBytes':
           // cache.put(key, byte[])：legado CacheManager 的二进制分支。
           // 与文本条目同键空间（后写覆盖），存取走 cacheBytes 表。
+          // TTL 与文本分支一致：saveTime 秒；缺省/0 表示永久，此时清掉同键
+          // 可能残留的旧 deadline。
           if (!_hasReplayPlaceholderValue(b)) {
             cacheBytes[a] = b;
             cache.remove(a);
-            cacheDeadlines.remove(a);
+            final saveTime = int.tryParse(op['c']?.toString() ?? '') ?? 0;
+            if (saveTime > 0) {
+              cacheDeadlines[a] =
+                  DateTime.now().millisecondsSinceEpoch + saveTime * 1000;
+            } else {
+              cacheDeadlines.remove(a);
+            }
             cacheDirty = true;
           }
         case 'cacheDel':
@@ -1165,29 +1173,80 @@ class ShuyuanSourceContext {
   static bool _hostMatch(String cookieHost, String requestHost) =>
       hostMatches(cookieHost, requestHost);
 
+  /// Set-Cookie `Domain` 是否可被请求 host 接受（OkHttp `Cookie.parseAll`
+  /// 的 domain-match 口径）：完全相等，或是请求 host 的父域；请求 host 为
+  /// IP 字面量时只接受完全相同。
+  @visibleForTesting
+  static bool domainMatchesRequestHost(String domain, String requestHost) {
+    final d = domain.toLowerCase().trim();
+    final h = requestHost.toLowerCase().trim();
+    if (d.isEmpty || h.isEmpty) return false;
+    if (d == h) return true;
+    if (_ipv4Pattern.hasMatch(h) || h.contains(':')) return false;
+    return h.endsWith('.$d');
+  }
+
+  static final RegExp _ipv4Pattern = RegExp(r'^\d{1,3}(\.\d{1,3}){3}$');
+
+  /// 公共后缀 / 单标签域黑名单（只覆盖常见注册后缀，够拦住「响应下发
+  /// `Domain=.com` 就把 cookie 撒到整个顶级域」这类构造）。
+  static const Set<String> _publicSuffixes = <String>{
+    'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz', 'name',
+    'io', 'co', 'me', 'tv', 'cc', 'xyz', 'top', 'site', 'online', 'club',
+    'vip', 'shop', 'app', 'dev', 'pro', 'mobi', 'asia', 'link', 'live',
+    'cn', 'hk', 'tw', 'mo', 'jp', 'kr', 'sg', 'my', 'th', 'vn', 'ph', 'id',
+    'in', 'pk', 'bd', 'ru', 'ua', 'de', 'fr', 'uk', 'eu', 'nl', 'se', 'no',
+    'fi', 'dk', 'pl', 'it', 'es', 'pt', 'ch', 'at', 'be', 'cz', 'gr', 'tr',
+    'us', 'ca', 'mx', 'br', 'ar', 'cl', 'au', 'nz', 'za', 'eg', 'ir', 'il',
+    'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+    'com.hk', 'org.hk', 'net.hk', 'edu.hk', 'gov.hk', 'com.tw', 'org.tw',
+    'net.tw', 'edu.tw', 'gov.tw', 'com.mo', 'co.jp', 'ne.jp', 'or.jp',
+    'ac.jp', 'go.jp', 'co.kr', 'or.kr', 'co.uk', 'org.uk', 'ac.uk',
+    'gov.uk', 'co.nz', 'org.nz', 'com.au', 'net.au', 'org.au', 'com.br',
+    'com.mx', 'com.ar', 'co.in', 'com.sg', 'com.my', 'co.id', 'com.tr',
+    'com.ru', 'co.za',
+  };
+
+  static bool _isPublicSuffixDomain(String domain) {
+    if (!domain.contains('.')) return true; // 单标签：必然是 TLD
+    return _publicSuffixes.contains(domain);
+  }
+
   /// 取 host 匹配的 cookie 覆盖层（后缀匹配：cookie host 或请求 host 任一
   /// 为对方后缀即命中，兼容登录域与站点域不同的情况）。
   ///
-  /// 登录头里的 Cookie 整段替换覆盖层（legado `BaseSource.putLoginHeader`
-  /// → `CookieStore.replaceCookie(key, cookie)`）。
+  /// 登录头里的 Cookie 合并进覆盖层（legado `BaseSource.putLoginHeader`
+  /// → `CookieStore.replaceCookie` 实际是 `cookieMap.putAll`：同名覆盖、
+  /// 其余旧键保留）。
   ///
-  /// 只在登录头显式带 Cookie 时触发：Cookie 归本源所有，替换而不是合并，
-  /// 避免旧会话残留把新登录态顶掉。
+  /// 旧实现先清光同 host 全部键再写入，源先 `setCookie(a=1)` 再
+  /// `putLoginHeader(Cookie: b=2)` 时只剩 `b=2`。
   void replaceCookiesFromHeader(String cookieHeader) {
     final host = _sourceCookieHost();
     if (host.isEmpty || cookieHeader.trim().isEmpty) return;
-    cookies.removeWhere((_, meta) => hostMatches(meta['host'] ?? '', host));
+    var changed = false;
     for (final part in cookieHeader.split(';')) {
       final idx = part.indexOf('=');
       if (idx <= 0) continue;
       final name = part.substring(0, idx).trim();
       if (name.isEmpty) continue;
-      cookies[name] = <String, String>{
-        'value': part.substring(idx + 1).trim(),
-        'host': host,
-      };
+      final value = part.substring(idx + 1).trim();
+      final prev = cookies[name];
+      if (prev != null && prev['value'] == value && prev['host'] == host) {
+        continue;
+      }
+      // 同名键沿用原有 Path/Secure/Expires：登录头只给出 name=value，
+      // 不能把带属性的持久条目退化成会话条目。
+      final next = <String, String>{...?prev};
+      next['value'] = value;
+      next['host'] = host;
+      cookies[name] = next;
+      changed = true;
     }
-    cookiesDirty = true;
+    if (changed) {
+      cookiesDirty = true;
+      _trimCookies();
+    }
   }
 
   /// legado `BaseSource.removeLoginHeader`：清登录头并同步清本源 Cookie
@@ -1305,6 +1364,7 @@ class ShuyuanSourceContext {
       var maxAge = 0;
       var hasMaxAge = false;
       var expiresMs = 0;
+      var domainRejected = false;
       for (var i = 1; i < segments.length; i++) {
         final seg = segments[i];
         final sep = seg.indexOf('=');
@@ -1312,7 +1372,19 @@ class ShuyuanSourceContext {
             (sep >= 0 ? seg.substring(0, sep) : seg).trim().toLowerCase();
         final val = sep >= 0 ? seg.substring(sep + 1).trim() : '';
         if (key == 'domain' && val.isNotEmpty) {
-          host = val.toLowerCase().replaceFirst(RegExp(r'^\.+'), '');
+          final declared = val
+              .toLowerCase()
+              .replaceFirst(RegExp(r'^\.+'), '')
+              .replaceFirst(RegExp(r'\.+$'), '');
+          // OkHttp `Cookie.parseAll` 口径：Domain 必须与请求
+          // host 域匹配（只能下发给自己或父域），且不得是公共后缀/单标签域。
+          // 不满足时整条 Set-Cookie 丢弃，不能采信响应声明的任意域。
+          if (!domainMatchesRequestHost(declared, reqHost) ||
+              _isPublicSuffixDomain(declared)) {
+            domainRejected = true;
+          } else {
+            host = declared;
+          }
         } else if (key == 'path' && val.isNotEmpty) {
           path = val.startsWith('/') ? val : '/$val';
         } else if (key == 'secure') {
@@ -1328,6 +1400,8 @@ class ShuyuanSourceContext {
           if (parsed != null) expiresMs = parsed;
         }
       }
+
+      if (domainRejected) continue;
 
       if (hasMaxAge) {
         if (maxAge <= 0) {
@@ -1474,6 +1548,11 @@ class ShuyuanSourceContext {
       if (raw == null || raw.isEmpty) return;
       _cookieCache = _decodeCookieStore(raw);
       final mine = _cookieCache![sourceId];
+      // 以 store 为权威做全量对齐：旧实现只增改，登录窗删除
+      // 的 Cookie 仍留在本实例内存里继续发送。会话条目（`s=1`）不落盘，
+      // 本地可能存在盘上永远没有的会话，故不参与删除判定。
+      cookies.removeWhere(
+          (name, meta) => meta['s'] != '1' && !(mine?.containsKey(name) ?? false));
       if (mine == null) return;
       for (final e in mine.entries) {
         final prev = cookies[e.key];
@@ -1631,6 +1710,7 @@ class ShuyuanSourceContext {
             final b64 = meta['b']?.toString();
             if (b64 != null && b64.isNotEmpty) {
               ctx.cacheBytes[k] = b64;
+              if (d > 0) ctx.cacheDeadlines[k] = d;
               return;
             }
             ctx.cache[k] = meta['v']?.toString() ?? '';
@@ -1750,8 +1830,14 @@ class ShuyuanSourceContext {
               'd': cacheDeadlines[e.key] ?? 0,
             },
         // 二进制条目：`b` 字段标记（base64），与文本条目同键空间。
+        // deadline 同样落库（旧实现固定写 0，字节缓存的 TTL 重启即永久）。
         for (final e in cacheBytes.entries)
-          e.key: <String, dynamic>{'v': '', 'd': 0, 'b': e.value},
+          if (!_cacheExpired(e.key))
+            e.key: <String, dynamic>{
+              'v': '',
+              'd': cacheDeadlines[e.key] ?? 0,
+              'b': e.value,
+            },
       };
       await prefs.setString(_cacheStoreKey, jsonEncode(_cacheStore));
     } catch (e) {
@@ -1834,9 +1920,14 @@ class ShuyuanSourceContext {
           final m = <String, Map<String, dynamic>>{};
           entries.forEach((k, meta) {
             if (meta is Map) {
+              // `b`（base64 字节）必须原样保留：旧实现只重建 v/d，重启后
+              // `forSource` 的 `meta['b']` 分支永不可达，字节缓存退化成空文本
+              // 。
+              final b64 = meta['b']?.toString() ?? '';
               m[k.toString()] = <String, dynamic>{
                 'v': meta['v']?.toString() ?? '',
                 'd': int.tryParse('${meta['d'] ?? 0}') ?? 0,
+                if (b64.isNotEmpty) 'b': b64,
               };
             }
           });
