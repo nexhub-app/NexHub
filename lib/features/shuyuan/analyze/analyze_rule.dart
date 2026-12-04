@@ -388,27 +388,28 @@ class AnalyzeRule {
         final sourceRule = ruleList.first;
         _putAll(sourceRule.putMap);
         final st = _makeUpRule(sourceRule, result);
-        // 对照 legado `getStringList`：`if (rule.isNotEmpty)` —— 空规则段
-        // 直接跳过解析器（保留上一步结果），有无 `##` 替换都一样。
-        if (st.rule.isNotEmpty) {
-          if (st.templateMode) {
-            result = st.rule;
-          } else if (sourceRule.mode == Mode.js && st.rule.isNotEmpty) {
-            final js = _evalJs(st.rule, result, structured: true);
-            if (js is List) {
-              // 基准 `as? List<String>`：数组项逐项转字符串但**不过空串**
-              //（空项占位可能与后续按索引对齐的字段相关）。
-              result = js.map((e) => e == null ? '' : e.toString()).toList();
-            } else {
-              result = js ?? '';
-            }
-          } else if (sourceRule.mode == Mode.webJs && st.rule.isNotEmpty) {
-            final raw = _evalWebJs(st.rule, result);
-            result = _parseWebJsStringList(raw) ?? raw;
+        // 对照 legado `getStringList` 的 NativeObject 快捷路径：**没有**
+        // `rule.isNotEmpty` 守卫（该守卫只在通用 else 分支）。空选择器头
+        // （如 `##regex##`）在基准里走 `result[""]` 得 null，旧实现在这里
+        // 直接跳过解析器、把整个 Map `toString()` 下去产出伪结果
+        //。
+        if (st.templateMode) {
+          result = st.rule;
+        } else if (sourceRule.mode == Mode.js && st.rule.isNotEmpty) {
+          final js = _evalJs(st.rule, result, structured: true);
+          if (js is List) {
+            // 基准 `as? List<String>`：数组项逐项转字符串但**不过空串**
+            //（空项占位可能与后续按索引对齐的字段相关）。
+            result = js.map((e) => e == null ? '' : e.toString()).toList();
           } else {
-            result = _executeRule(result, sourceRule.mode, st.rule,
-                isUrl: isUrl, single: false, keepDuplicate: keepDuplicate);
+            result = js ?? '';
           }
+        } else if (sourceRule.mode == Mode.webJs && st.rule.isNotEmpty) {
+          final raw = _evalWebJs(st.rule, result);
+          result = _parseWebJsStringList(raw) ?? raw;
+        } else {
+          result = _executeRule(result, sourceRule.mode, st.rule,
+              isUrl: isUrl, single: false, keepDuplicate: keepDuplicate);
         }
         if (result != null && st.replaceRegex.isNotEmpty) {
           if (result is List) {

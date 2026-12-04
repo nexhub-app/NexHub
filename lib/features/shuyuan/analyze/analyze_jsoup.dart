@@ -354,15 +354,56 @@ class AnalyzeByJsoup {
     return changed ? repaired : null;
   }
 
-  /// 提取选择器中第一个 `:has(...)` 的三段（宿主 / inner / 后续组合器）。
+  /// 提取选择器中第一个**顶层** `:has(...)` 的三段（宿主 / inner / 后续原文）。
   ///
   /// inner 可能嵌套 `:contains(...)` 等带括号的选择器（如
   /// `p:has(strong font:contains(小说简介)) + p`），须按括号平衡扫描
   /// 而非正则 `[^)]*`（后者会在 inner 内层的 `)` 处提前截断）。
+  ///
+  /// 只认括号外（depth==0）的 `:has(`：嵌在 `:not(...)` 里的 `:has` 是
+  /// 排除条件，不能当作拆分点把选择器截成 `div:not(`。
+  /// 尾段保留原始空白：`div:has(a).x` 与 `div:has(a) .x` 语义不同，
+  /// 由 [_applyAfterCombinator] 区分同元素条件与后代组合器。
   static (String, String, String)? _splitHas(String selector) {
-    final start = selector.indexOf(':has(');
-    if (start < 0) return null;
     var depth = 0;
+    var bracket = 0;
+    var quote = '';
+    var start = -1;
+    for (var i = 0; i < selector.length; i++) {
+      final c = selector[i];
+      if (quote.isNotEmpty) {
+        if (c == quote) quote = '';
+        continue;
+      }
+      if (c == '"' || c == "'") {
+        quote = c;
+        continue;
+      }
+      if (c == '[') {
+        bracket++;
+        continue;
+      }
+      if (c == ']') {
+        if (bracket > 0) bracket--;
+        continue;
+      }
+      if (c == '(') {
+        depth++;
+        continue;
+      }
+      if (c == ')') {
+        if (depth > 0) depth--;
+        continue;
+      }
+      if (depth == 0 &&
+          bracket == 0 &&
+          selector.startsWith(':has(', i)) {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) return null;
+    var innerDepth = 0;
     var inQuote = false;
     for (var i = start + 5; i < selector.length; i++) {
       final c = selector[i];
@@ -372,16 +413,16 @@ class AnalyzeByJsoup {
       }
       if (inQuote) continue;
       if (c == '(') {
-        depth++;
+        innerDepth++;
       } else if (c == ')') {
-        if (depth == 0) {
+        if (innerDepth == 0) {
           return (
             selector.substring(0, start).trim(),
             selector.substring(start + 5, i).trim(),
-            selector.substring(i + 1).trim(),
+            selector.substring(i + 1),
           );
         }
-        depth--;
+        innerDepth--;
       }
     }
     return null;
@@ -401,7 +442,10 @@ class AnalyzeByJsoup {
       if (g.isEmpty) continue;
       final parts = _splitHas(g);
       if (parts == null) {
-        result.addAll(_safeQuery(root, g));
+        // 没有顶层 `:has`：只可能是 `:not(:has(...))` 这类嵌套写法，交给
+        // 扩展伪类路径（`:has`/`:not` 作为条件求值）。不能回到 _safeQuery，
+        // 否则会重新进本函数形成死循环。
+        result.addAll(_queryExtended(root, g));
         continue;
       }
       final (before, inner, after) = parts;
@@ -425,9 +469,28 @@ class AnalyzeByJsoup {
 
   /// 对 `:has(...)` 宿主应用其后的组合器（` + p` / ` > p` / ` ~ p` / ` p`），
   /// 无组合器（after 为空）时原样返回宿主。
+  ///
+  /// 紧贴的复合条件（`div:has(a).active`、`div:has(a):not(.x)`）没有组合符，
+  /// 是**同元素**条件而不是后代选择器：先按该条件过滤宿主，剩余组合器再展开
+  /// 。[after] 保留原始空白与 [_splitHas] 的切分点对齐。
   static List<Element> _applyAfterCombinator(
       List<Element> hosts, String after) {
     if (after.isEmpty) return hosts;
+    final leftTrimmed = after.trimLeft();
+    if (leftTrimmed.isEmpty) return hosts;
+    final hasLeadingSpace = leftTrimmed.length != after.length;
+    final head = leftTrimmed[0];
+    final explicitComb = head == '>' || head == '+' || head == '~';
+    if (!hasLeadingSpace && !explicitComb) {
+      final segs = _splitCombinators(leftTrimmed);
+      if (segs.isEmpty) return hosts;
+      final headSel = segs.first.$2.trim();
+      final filtered = headSel.isEmpty
+          ? hosts
+          : hosts.where((h) => _matchesSelector(h, headSel)).toList();
+      if (segs.length <= 1) return filtered;
+      return _advance(filtered, segs, 1);
+    }
     final m = RegExp(r'^([\s]*)([>+~]?)([\s]*)(.+)$').firstMatch(after);
     if (m == null) return hosts;
     final comb = m.group(2) ?? '';
@@ -509,8 +572,8 @@ class AnalyzeByJsoup {
         final els =
             base.isEmpty ? parent.querySelectorAll('*') : parent.querySelectorAll(base);
         if (!els.contains(el)) return false;
-        final text = _jsoupText(el);
-        return texts.every(text.contains);
+        final text = _jsoupText(el).toLowerCase();
+        return texts.every((t) => text.contains(t.toLowerCase()));
       } catch (_) {
         return false;
       }
@@ -546,8 +609,12 @@ class AnalyzeByJsoup {
         }
       }
       for (final el in base) {
-        final text = _jsoupText(el);
-        if (texts.every(text.contains) && !result.contains(el)) {
+        final text = _jsoupText(el).toLowerCase();
+        // jsoup 的 `:contains` 是大小写不敏感；扩展路径（_matchConds）已是
+        // 小写比较，这里必须同口径，否则 `p:contains(作者)` 与
+        // `p:contains(作者):eq(0)` 结果会随分支漂移。
+        if (texts.every((t) => text.contains(t.toLowerCase())) &&
+            !result.contains(el)) {
           result.add(el);
         }
       }
@@ -1099,7 +1166,10 @@ class AnalyzeByJsoup {
             i = end;
             break;
           case 'not':
-            if (_needsExtended(arg)) {
+            // `:not(:has(...))` 也必须作为条件求值：`:has` 不在
+            // _needsExtended 的名单里，漏判会把它写进基础 CSS 交给原生查询
+            // 从而恒不命中。
+            if (_needsExtended(arg) || arg.contains(':has(')) {
               conds.add(_PseudoCond('not', arg));
               i = end;
             } else {
