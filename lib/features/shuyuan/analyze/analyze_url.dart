@@ -269,6 +269,69 @@ class AnalyzeUrl {
     _initUrl();
   }
 
+  /// `UrlUtil.getFileName(analyzeUrl)` 的 HEAD 探测实例。
+  ///
+  /// 基准直接 `url.openConnection()`，把**已解析的** `analyzeUrl.headerMap`
+  /// 逐个 `setRequestProperty`，只覆盖 `requestMethod=HEAD` 与
+  /// `instanceFollowRedirects=false`（`UrlUtil.getFileNameFromResponseHeader`），
+  /// 鉴权头/Cookie/Referer/retry/charset/type 全部沿用原请求身份。
+  ///
+  /// 旧实现拿已剥掉 URL 选项的 `analyzeUrl.url` 重新构造 AnalyzeUrl：源 header
+  /// 还要再求值一遍（`@js` 副作用叠加），URL 选项里的鉴权头、method、retry、
+  /// charset、type 全部丢失，需要鉴权的下载链接连 HEAD 都过不了（审计
+  /// N29-03 / F29-07）。
+  AnalyzeUrl headProbe() => AnalyzeUrl._headProbe(this);
+
+  /// 复制已解析的请求身份，不重跑模板与选项求值（见 [headProbe]）。
+  AnalyzeUrl._headProbe(AnalyzeUrl origin)
+      : url = origin.url,
+        baseUrl = origin.baseUrl,
+        source = origin.source,
+        ruleData = origin.ruleData,
+        itemContext = origin.itemContext,
+        chapter = origin.chapter,
+        page = origin.page,
+        key = origin.key,
+        speakText = origin.speakText,
+        speakSpeed = origin.speakSpeed,
+        currentToneID = origin.currentToneID,
+        currentSpeakerName = origin.currentSpeakerName,
+        currentEmotionName = origin.currentEmotionName,
+        currentEmotionTag = origin.currentEmotionTag,
+        ruleUrl = origin.ruleUrl,
+        method = 'HEAD',
+        // 基准 HEAD 不跟随 30x（Location 头才是真实地址）。
+        followRedirects = false,
+        retry = origin.retry,
+        charset = origin.charset,
+        requestType = origin.requestType,
+        proxy = origin.proxy,
+        dnsIp = origin.dnsIp,
+        serverID = origin.serverID,
+        // 复用已算好的 query 编码：url 已是展开后的形态，重算会二次编码。
+        urlNoQuery = origin.urlNoQuery,
+        encodedQuery = origin.encodedQuery,
+        // 基准 HEAD 是独立连接、不进阶段缓存；若复用阶段键，HEAD 的空正文会被
+        // 后续同地址 GET 命中（键里没有 method）。
+        skipPageCache = true,
+        skipRateLimit = origin.skipRateLimit {
+    _rawUrl = origin.url;
+    // 基准 `headerMap` = 源 header（含 loginHeader）+ URL 选项 headers
+    //（`AnalyzeUrl.init` 里 `source.getHeaderMap(...)` 一次求值后合并）。
+    // 这里复用源 header 的已求值结果，不再重跑 `@js`/`<js>`（否则副作用叠加）；
+    // Cookie 不在此层，克隆实例的请求路径会按同一上下文重新合并。
+    if (!origin._headerMapReplaced) {
+      origin._sourceHeaders().forEach((k, v) => _putHeader(headerMap, k, v));
+      ShuyuanSourceContext.current?.loginHeader.forEach((k, v) {
+        if (k.isNotEmpty && v.isNotEmpty) _putHeader(headerMap, k, v);
+      });
+    }
+    headerMap.addAll(origin.headerMap);
+    // 置替换位：后续请求不再叠加一遍源 header / 登录头。
+    _headerMapReplaced = true;
+    _sourceHeaderCache = const <String, String>{};
+  }
+
   /// 当前实例的源 header（含 `@js:`/`<js>` 表达式求值）。
   ///
   /// 只读语义：返回的 Map 不可被调用方修改（需要剔除/改写首部时先 copy）。

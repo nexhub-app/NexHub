@@ -168,16 +168,9 @@ Future<String?> resolveWebFileName(AnalyzeUrl analyzeUrl) async {
   final String? fromPath = webFileNameFromPath(analyzeUrl.url);
   if (fromPath != null) return fromPath;
   try {
-    final AnalyzeUrl head = AnalyzeUrl(
-      url: analyzeUrl.url,
-      baseUrl: analyzeUrl.baseUrl,
-      source: analyzeUrl.source,
-      ruleData: analyzeUrl.ruleData,
-      itemContext: analyzeUrl.itemContext,
-    )
-      ..method = 'HEAD'
-      // md3 禁止跟随重定向，Location 头才是真实文件地址。
-      ..followRedirects = false;
+    // legado `getFileName(analyzeUrl)` 直接把已解析的 headerMap 交给 HEAD
+    // （`UrlUtil.getFileNameFromResponseHeader`），只覆盖方法与重定向策略。
+    final AnalyzeUrl head = analyzeUrl.headProbe();
     await head.getStrResponse();
     final String? disposition =
         _headerValue(head.lastResponseHeaders, 'content-disposition');
