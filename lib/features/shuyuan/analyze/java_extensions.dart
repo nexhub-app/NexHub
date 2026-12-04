@@ -3048,20 +3048,41 @@ const String javaExtensionsJsPrelude = r'''
     var ri = o.r || 0;
     var key = ri + ':' + o.p.join('.');
     if (ctx.nodes[key] !== undefined) return ctx.nodes[key];
-    var n = __elDoc(ctx, ri);
-    if (n) {
-      for (var i = 0; i < o.p.length; i++) {
-        var kids = n.children();
-        n = kids.get ? kids.get(o.p[i]) : kids[o.p[i]];
-        if (!n) break;
+    var doc = __elDoc(ctx, ri);
+    var n = null;
+    if (doc) {
+      var tag = String(o.g == null ? '' : o.g).toLowerCase();
+      n = __walkPath(doc, o.p);
+      // 文档已归一为 html/head/body：宿主路径若以「内容根」起算（首段落在
+      // html 外壳上、标签不匹配），改从 body 下潜再走一遍。
+      if (n && tag && String(n.tagName()).toLowerCase() !== tag) n = null;
+      if (!n) {
+        var kids = doc.children();
+        var first = kids && kids.length ? kids.get(0) : null;
+        if (first && String(first.tagName()).toLowerCase() === 'html') {
+          var body = first.select ? first.select('body').first() : null;
+          if (body) {
+            var alt = __walkPath(body, o.p);
+            if (alt && (!tag || String(alt.tagName()).toLowerCase() === tag)) {
+              n = alt;
+            }
+          }
+        }
       }
-      // 双端解析器结构不一致时按标签名兜底校验，不一致视为无上下文，
-      // 避免把兄弟/父级错认成别的元素。
-      if (n && o.g && String(n.tagName()).toLowerCase() !==
-          String(o.g).toLowerCase()) n = null;
     }
     ctx.nodes[key] = n || null;
     return n || null;
+  }
+
+  function __walkPath(start, path) {
+    var n = start;
+    for (var i = 0; i < path.length; i++) {
+      if (!n) return null;
+      var kids = n.children();
+      n = kids.get ? kids.get(path[i]) : kids[path[i]];
+      if (!n) return null;
+    }
+    return n;
   }
 
   function __nodePath(n) {
@@ -3419,8 +3440,7 @@ const String javaExtensionsJsPrelude = r'''
         var n = nav();
         if (n) return many(n.children());
         var doc = __wrapElDoc(o);
-        var roots = doc ? doc.children() : null;
-        var root = (roots && roots.length) ? roots.get(0) : null;
+        var root = __docElementRoot(doc);
         return root ? __wrapNodes(root.children(), o.u) : __javaElements([]);
       },
       child: function (i) { return el.children().get(i); },
@@ -3540,6 +3560,22 @@ const String javaExtensionsJsPrelude = r'''
   // 用外层 HTML 重新解析出文档（select/children 的 jsoup 语义载体：
   // doc 的唯一元素子节点即原元素，doc.select 因此包含根自身，与 jsoup
   // Element.select 一致）。
+  // 文档里的「内容根」：归一后文档是 html > head/body，片段内容在 body 里；
+  // 旧实现直接取 doc.children().get(0)，补外壳后会拿到 html 本身。
+  function __docElementRoot(doc) {
+    if (!doc) return null;
+    var kids = doc.children();
+    if (!kids || !kids.length) return null;
+    var first = kids.get(0);
+    if (first && String(first.tagName()).toLowerCase() === 'html') {
+      var body = first.select ? first.select('body').first() : null;
+      var container = body || first;
+      var inner = container.children();
+      return inner && inner.length ? inner.get(0) : container;
+    }
+    return first;
+  }
+
   function __wrapElDoc(o) {
     var html = o.o != null ? o.o : (o.h || '');
     if (!html) return null;
@@ -3576,7 +3612,7 @@ const String javaExtensionsJsPrelude = r'''
       var o = litOf(el);
       if (!o) return false;
       var doc = __wrapElDoc(o);
-      var root = doc ? doc.children().get(0) : null;
+      var root = __docElementRoot(doc);
       return root ? root.is(String(sel)) : false;
     }
     function siblingsWalk(next, all, query) {

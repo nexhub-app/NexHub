@@ -450,6 +450,132 @@ final String _jsoupDomBody = r'''
     return doc;
   }
 
+  // jsoup `Jsoup.parse` 的文档归一：补齐 html/head/body 外壳，并丢弃 body
+  // 上下文里没有 table 祖先的表格片段标签（jsoup 在 in-body 模式按解析错误
+  // 忽略 td/tr/th…，内容保留、标签丢弃）。
+  // 只作用于完整解析入口；`parseFragmentNodes` 仍走原始平铺结果，写操作
+  // （html/append/prepend）不会被动包上外壳。
+  var TABLE_PARTS = {td: 1, th: 1, tr: 1, thead: 1, tbody: 1, tfoot: 1,
+    caption: 1, col: 1, colgroup: 1};
+  var HEAD_TAGS = {title: 1, meta: 1, link: 1, base: 1, style: 1};
+
+  function hasAncestorTag(el, tag) {
+    var p = el.__parent;
+    while (p) {
+      if (p.__tag === tag) return true;
+      p = p.__parent;
+    }
+    return false;
+  }
+
+  function unwrapNode(el) {
+    var p = el.__parent;
+    if (!p) return;
+    var idx = p.__children.indexOf(el);
+    if (idx < 0) return;
+    var kids = el.__children.slice();
+    el.__children = [];
+    el.__parent = null;
+    // 先摘掉自身再插入子节点，否则标签本身会留在原位（旧实现漏了这步，
+    // 游离 `<td>x</td>` 会变成「x + 空 td」）。
+    p.__children.splice(idx, 1);
+    for (var i = 0; i < kids.length; i++) {
+      kids[i].__parent = p;
+      p.__children.splice(idx + i, 0, kids[i]);
+    }
+  }
+
+  function unwrapStray(el) {
+    if (!hasAncestorTag(el, "table")) unwrapNode(el);
+  }
+
+  function dropStrayTableCells(root) {
+    (function walk(n) {
+      var kids = n.__children || [];
+      for (var i = kids.length - 1; i >= 0; i--) {
+        var c = kids[i];
+        if (c.__kind !== "el") continue;
+        if (TABLE_PARTS[c.__tag] && !hasAncestorTag(c, "table")) {
+          unwrapNode(c);
+          continue;
+        }
+        walk(c);
+      }
+    })(root);
+  }
+
+  function newEl(tag, parent) {
+    var el = new SyNode("el", tag, {}, parent);
+    el.__order = ++orderSeq;
+    attachProto(el);
+    return el;
+  }
+
+  function normalizeDoc(doc) {
+    var kids = doc.__children.slice();
+    var htmlEl = null;
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].__kind === "el" && kids[i].__tag === "html") {
+        htmlEl = kids[i];
+        break;
+      }
+    }
+    if (!htmlEl) {
+      htmlEl = newEl("html", doc);
+      var head = newEl("head", htmlEl);
+      var body = newEl("body", htmlEl);
+      htmlEl.__children = [head, body];
+      doc.__children = [htmlEl];
+      var seenBody = false;
+      for (var j = 0; j < kids.length; j++) {
+        var n = kids[j];
+        // 纯空白文本节点丢弃（与 jsoup 一样不进入 body 文本）
+        if (n.__kind === "text" && !/\S/.test(n.__text)) continue;
+        var isHead = !seenBody && n.__kind === "el" && HEAD_TAGS[n.__tag];
+        if (!isHead) seenBody = true;
+        var target = isHead ? head : body;
+        n.__parent = target;
+        target.__children.push(n);
+      }
+    } else {
+      var htmlBody = null;
+      for (var k = 0; k < htmlEl.__children.length; k++) {
+        var hc = htmlEl.__children[k];
+        if (hc.__kind === "el" && hc.__tag === "body") {
+          htmlBody = hc;
+          break;
+        }
+      }
+      if (!htmlBody) {
+        var nb = newEl("body", htmlEl);
+        var hasHead = false;
+        for (var h = 0; h < htmlEl.__children.length; h++) {
+          if (htmlEl.__children[h].__kind === "el" &&
+              htmlEl.__children[h].__tag === "head") {
+            hasHead = true;
+            break;
+          }
+        }
+        if (!hasHead) {
+          var nh = newEl("head", htmlEl);
+          htmlEl.__children.unshift(nh);
+        }
+        var movers = htmlEl.__children.filter(function (c) {
+          return c.__kind === "el" && c.__tag !== "head" && c.__tag !== "body";
+        });
+        for (var m = 0; m < movers.length; m++) {
+          var idx = htmlEl.__children.indexOf(movers[m]);
+          if (idx >= 0) htmlEl.__children.splice(idx, 1);
+          movers[m].__parent = nb;
+          nb.__children.push(movers[m]);
+        }
+        htmlEl.__children.push(nb);
+      }
+    }
+    dropStrayTableCells(doc);
+    return doc;
+  }
+
   function parseFragmentNodes(html) {
     var doc = parseHtml(html);
     var out = doc.__children.slice();
@@ -1480,7 +1606,7 @@ final String _jsoupDomBody = r'''
   Jsoup.parse = function (html, baseUri) {
     var doc = attachProto(parseHtml(html, baseUri));
     doc.__baseUri = String(baseUri == null ? "" : baseUri);
-    return doc;
+    return normalizeDoc(doc);
   };
   Jsoup.parseBodyFragment = function (html, baseUri) {
     return Jsoup.parse(html, baseUri);
