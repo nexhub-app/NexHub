@@ -510,6 +510,8 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
     for (var pass = 0; pass < 10; pass++) {
       ctx.ajaxPending.clear();
       ctx.webviewPending.clear();
+      // 顺序表与本轮待办同生命周期（RJ02）。
+      ctx.replayOrder.clear();
       final outcome = engine.evalChecked(loginScript, bindings: bindings);
       final out = outcome.value;
       lastError = outcome.error;
@@ -530,9 +532,10 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
         openBrowsers: true,
       );
       deadline = deadline.add(interactive.waited);
+      // 登录脚本同样按脚本顺序结算 ajax / webview（RJ02），避免「先取渲染
+      // 页、后发请求」的登录流程被重排成相反顺序。
       final fetched = interactive.fetched +
-          await ShuyuanSourceContext.settleAjax(ctx, bookSource) +
-          await ShuyuanSourceContext.settleWebview(ctx);
+          await ShuyuanSourceContext.settleNetworkSegments(ctx, bookSource);
       // 本轮没有任何新进展：不再空转到预算耗尽。
       if (fetched == 0) {
         return _loginOutcome(pass > 0 || out.isNotEmpty, lastError);

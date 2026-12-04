@@ -353,6 +353,9 @@ class ShuyuanNovelResolver
         for (var pass = 0; pass < _maxReplayPasses; pass++) {
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
+          // 顺序表与本轮待办同生命周期：上一轮的键在 settle 后已清空，
+          // 这里再清一次防异常路径残留（RJ02）。
+          ctx.replayOrder.clear();
           ctx.deferFeedback = true;
           ctx.deferredToasts.clear();
           AppLog.instance.i('[书源重放] 轮次=$pass 派发前 '
@@ -471,18 +474,6 @@ class ShuyuanNovelResolver
     }
   }
 
-  /// 抓取脚本 ajax 记录的未满足请求，写入重放缓存；返回真正发起的请求数。
-  ///
-  /// 实现统一收在 [ShuyuanSourceContext.settleAjax]：此前 resolver 与
-  /// source_context 各有一份（POST 选项合并的容错写法已经漂移），
-  /// 登录脚本与阶段流程走的是两条不同路径，容易改一处漏一处。
-  Future<int> _fetchAjaxPending(
-    ShuyuanSourceContext ctx,
-    XiaoshuoBookSource bookSource, {
-    DateTime? deadline,
-  }) =>
-      ShuyuanSourceContext.settleAjax(ctx, bookSource, deadline: deadline);
-
   /// 本轮是否还有等待宿主处理的请求（ajax 走 HTTP，webview 走无头渲染，
   /// 交互式 await/验证码走冻结缓存）。发现阶段不弹 startBrowser；
   /// [openBrowsers] 为 true（事件回调）时 startBrowser 也计入待办。
@@ -505,11 +496,19 @@ class ShuyuanNovelResolver
     DateTime? deadline,
     bool openBrowsers = false,
   }) async {
-    var fetched = await _fetchAjaxPending(ctx, bookSource, deadline: deadline);
-    fetched +=
-        await ShuyuanSourceContext.settleWebview(ctx, deadline: deadline);
+    // RJ02：按脚本调用顺序**分段**结算（ajax / webview 互序）。基准里
+    // `java.ajax` / `java.webView` 是同步桥，脚本先 webView 后 ajax 时请求
+    // 也按这个顺序发出；旧实现固定「先 ajax 全量、再 webview 全量」，
+    // 跨类别重排会打乱会话/风控握手。段内仍是原有批量语义，纯 ajax 源
+    // 只有一段，行为与改造前完全一致。
+    final fetched = await ShuyuanSourceContext.settleNetworkSegments(
+      ctx,
+      bookSource,
+      deadline: deadline,
+    );
     // 交互式等待（浏览器/验证码）不计预算：其耗时已通过 waited 反补给调用方，
     // 用户操作时长不可控，这里不能按 deadline 掐断。
+    // 顺序上仍排在所有网络待办之后（需要用户操作，不参与分段）。
     final interactive = await settleShuyuanInteractive(
       ctx,
       bookSource,

@@ -33,6 +33,25 @@ import 'webview_fetcher.dart';
 import '../model/book_source.dart';
 import '../shuyuan_variable_store.dart';
 
+/// 一次待结算的重放调用（RJ02）：脚本里第 [seq] 次宿主调用，属于
+/// [kind]（`ajax` / `webview`），键为 [key]（与对应 pending 队列同一口径）。
+class ShuyuanReplayStep {
+  const ShuyuanReplayStep(this.seq, this.kind, this.key);
+
+  final int seq;
+  final String kind;
+  final String key;
+}
+
+/// 一段同类重放待办（RJ02）：[kind] 为 `ajax` 或 `webview`，[keys] 是本段
+/// 要结算的键，交给对应的 settle 一次性处理（段内保留原有批量语义）。
+class ShuyuanReplaySegment {
+  ShuyuanReplaySegment(this.kind, this.keys);
+
+  final String kind;
+  final Set<String> keys;
+}
+
 class ShuyuanSourceContext {
   ShuyuanSourceContext(this.sourceId) {
     // 宿主实时阅读/主题配置：由阅读器写入 [ReaderConfigBridge]，新建上下文
@@ -215,6 +234,86 @@ class ShuyuanSourceContext {
 
   /// 本轮 eval 中脚本发起、尚未满足的 ajax 请求（settle 循环抓取队列）。
   final List<String> ajaxPending = <String>[];
+
+  /// 本轮重放的调用顺序（RJ02）：按 JS 侧 op 的跨类别单调序号登记，
+  /// 只收 ajax / webview 两类（交互式要等用户操作，见 [_markReplayOrder]）。
+  /// settle 据此**分段**结算，避免「脚本先 webView 后 ajax、宿主却先抓
+  /// ajax」的跨类别重排；段内仍是原有批量语义（同批并发、逐条串行）。
+  final List<ShuyuanReplayStep> replayOrder = <ShuyuanReplayStep>[];
+
+  /// 登记一次重放待办：同一 [kind]+[key] 只保留首次出现位置（ajax 与
+  /// ajaxBytes 同键按并集抓一次），并按 [seq] 保持有序（缺序号时追加）。
+  ///
+  /// 交互式（browserAwait / verificationCode / browserOpen）**不登记**：
+  /// 它们需要用户操作、时长不可控，统一放在所有网络待办之后处理，
+  /// 与改造前一致（有意保留的顺序差异，见对等余量文档 RJ02 段）。
+  void _markReplayOrder(int? seq, String kind, String key) {
+    if (key.isEmpty) return;
+    for (final e in replayOrder) {
+      if (e.kind == kind && e.key == key) return;
+    }
+    final step = ShuyuanReplayStep(seq ?? 0, kind, key);
+    if (seq == null || replayOrder.isEmpty || replayOrder.last.seq <= step.seq) {
+      replayOrder.add(step);
+      return;
+    }
+    var i = replayOrder.length;
+    while (i > 0 && replayOrder[i - 1].seq > step.seq) {
+      i--;
+    }
+    replayOrder.insert(i, step);
+  }
+
+  /// op 记录里的跨类别单调序号（JS 预置脚本写入，见 `syNextOpSeq`）。
+  static int? _opSeqOf(Map<dynamic, dynamic> op) {
+    final n = op['n'];
+    if (n is int) return n;
+    if (n is num) return n.toInt();
+    return int.tryParse(n?.toString() ?? '');
+  }
+
+  /// 把本轮待办按「脚本调用顺序」切成同类相邻段（RJ02）。
+  ///
+  /// 顺序来源是 [replayOrder]；同一 key 的 ajax / ajaxBytes 已合并。
+  /// 序列里没有的待办键按「ajax → webview」追加在末尾，等价于改造前
+  /// 行为，保证任何情况下都不会漏抓。
+  List<ShuyuanReplaySegment> replaySegments() {
+    final ajaxKeys = <String>{
+      ...ajaxPending,
+      ...ajaxBytesPending,
+    };
+    final webviewKeys = webviewPending.toSet();
+    final segs = <ShuyuanReplaySegment>[];
+    final covered = <String>{};
+    for (final step in replayOrder) {
+      final live = step.kind == 'webview'
+          ? webviewKeys.contains(step.key)
+          : ajaxKeys.contains(step.key);
+      if (!live) continue;
+      final id = '${step.kind}\u0000${step.key}';
+      if (!covered.add(id)) continue;
+      if (segs.isNotEmpty && segs.last.kind == step.kind) {
+        segs.last.keys.add(step.key);
+      } else {
+        segs.add(ShuyuanReplaySegment(step.kind, <String>{step.key}));
+      }
+    }
+    final restAjax = [
+      for (final k in ajaxKeys)
+        if (!covered.contains('ajax\u0000$k')) k,
+    ];
+    if (restAjax.isNotEmpty) {
+      segs.add(ShuyuanReplaySegment('ajax', restAjax.toSet()));
+    }
+    final restWebview = [
+      for (final k in webviewKeys)
+        if (!covered.contains('webview\u0000$k')) k,
+    ];
+    if (restWebview.isNotEmpty) {
+      segs.add(ShuyuanReplaySegment('webview', restWebview.toSet()));
+    }
+    return segs;
+  }
 
   /// `java.ajax/connect/get/post/head` 的显式超时（毫秒）：请求键 → ms。
   /// settle 对该键发起真实请求时优先用脚本传入的 callTimeout/timeout；
@@ -439,6 +538,7 @@ class ShuyuanSourceContext {
     _pageCacheChars = 0;
     ajaxCache.clear();
     ajaxPending.clear();
+    replayOrder.clear();
     ajaxTimeouts.clear();
     ajaxDelays.clear();
     ajaxSkipRateLimit.clear();
@@ -491,10 +591,19 @@ class ShuyuanSourceContext {
   static Future<int> settleWebview(
     ShuyuanSourceContext ctx, {
     DateTime? deadline,
+    Set<String>? onlyKeys,
   }) async {
     if (ctx.webviewPending.isEmpty) return 0;
-    final keys = List<String>.from(ctx.webviewPending);
-    ctx.webviewPending.clear();
+    // [onlyKeys] 非空时只处理这一段（RJ02 分段结算），其余留在队列。
+    final keys = ctx.webviewPending
+        .where((k) => onlyKeys == null || onlyKeys.contains(k))
+        .toList();
+    if (keys.isEmpty) return 0;
+    if (onlyKeys == null) {
+      ctx.webviewPending.clear();
+    } else {
+      ctx.webviewPending.removeWhere(onlyKeys.contains);
+    }
     var fetched = 0;
     for (final key in keys) {
       if (deadline != null && !DateTime.now().isBefore(deadline)) {
@@ -945,6 +1054,7 @@ class ShuyuanSourceContext {
         case 'ajax':
           // 脚本发起的网络请求记录（settle 循环抓取）。按 URL 去重。
           if (!ajaxPending.contains(a)) ajaxPending.add(a);
+          _markReplayOrder(_opSeqOf(op), 'ajax', a);
           final timeoutMs = int.tryParse(b);
           if (timeoutMs != null && timeoutMs > 0) {
             ajaxTimeouts[a] = timeoutMs;
@@ -974,6 +1084,7 @@ class ShuyuanSourceContext {
           // bodyAsBytes 的二进制重放请求（同一 URL 可能同时被记录为
           // 'ajax'，settle 按并集抓取一次、双缓存填充）。
           if (!ajaxBytesPending.contains(a)) ajaxBytesPending.add(a);
+          _markReplayOrder(_opSeqOf(op), 'ajax', a);
         case 'browserOpen':
           var title = b;
           var html = '';
@@ -1078,6 +1189,7 @@ class ShuyuanSourceContext {
               }
             } catch (_) {}
           }
+          _markReplayOrder(_opSeqOf(op), 'webview', a);
         case 'loginInfo':
           try {
             var decoded = jsonDecode(a);
@@ -2102,20 +2214,24 @@ class ShuyuanSourceContext {
     ShuyuanSourceContext ctx,
     XiaoshuoBookSource source, {
     DateTime? deadline,
+    Set<String>? onlyKeys,
   }) async {
     // `Thread.sleep` 在基准是**阻塞脚本线程**：同一轮里后续所有请求都被
     // 推后，且多次 sleep 串行叠加。沙箱把等待挪到宿主后按整批处理：
     // 先按本轮 sleep 总和等一次，再并发/串行发请求。
     // 没有任何网络待办时也照等——脚本 sleep 后的副作用时序不变。
+    // 分段结算（RJ02）会多次调用本方法：`_drainScriptSleep` 取后即清，
+    // 第二次起 total=0，天然幂等。
     await _drainScriptSleep(ctx);
     var fetched = 0;
     // bodyAsBytes 与 java.ajax 可能记录同一 URL：按并集各抓一次，
     // 依各自的待办标志分别填充文本/二进制缓存。
+    // [onlyKeys] 非空时只抓这一批（分段结算用），其余留在队列等下一段。
     final keys = <String>[
       ...ctx.ajaxPending,
       for (final k in ctx.ajaxBytesPending)
         if (!ctx.ajaxPending.contains(k)) k,
-    ];
+    ].where((k) => onlyKeys == null || onlyKeys.contains(k)).toList();
     // 含未回填占位符的请求键（如签名/请求头里嵌着 `__WEBVIEW_n__`）本轮
     // 一律不发：字面占位符打到站点只会拿到错误响应并写进缓存。直接丢弃
     // 待办，让下一轮用已回填的依赖重新构造真实 URL。
@@ -2128,10 +2244,18 @@ class ShuyuanSourceContext {
     final skipRateLimit = Set<String>.from(ctx.ajaxSkipRateLimit);
     final batchIds = Map<String, String>.from(ctx.ajaxBatchIds);
     final testKeys = Set<String>.from(ctx.ajaxTestKeys);
-    ctx.ajaxSkipRateLimit.clear();
-    ctx.ajaxBatch.clear();
-    ctx.ajaxBatchIds.clear();
-    ctx.ajaxTestKeys.clear();
+    if (onlyKeys == null) {
+      ctx.ajaxSkipRateLimit.clear();
+      ctx.ajaxBatch.clear();
+      ctx.ajaxBatchIds.clear();
+      ctx.ajaxTestKeys.clear();
+    } else {
+      // 分段结算：只消费本段键的标记，剩余段的批/限流标记保留。
+      ctx.ajaxSkipRateLimit.removeWhere(onlyKeys.contains);
+      ctx.ajaxBatch.removeWhere(onlyKeys.contains);
+      ctx.ajaxBatchIds.removeWhere((k, _) => onlyKeys.contains(k));
+      ctx.ajaxTestKeys.removeWhere(onlyKeys.contains);
+    }
 
     Future<void> fetch(String key) async {
       final wantBody = ctx.ajaxPending.contains(key);
@@ -2251,11 +2375,43 @@ class ShuyuanSourceContext {
         for (var i = 0; i < threadCount && i < group.length; i++) worker(),
       ]);
     }
-    ctx.ajaxPending.clear();
-    ctx.ajaxBytesPending.clear();
+    if (onlyKeys == null) {
+      ctx.ajaxPending.clear();
+      ctx.ajaxBytesPending.clear();
+    } else {
+      ctx.ajaxPending.removeWhere(onlyKeys.contains);
+      ctx.ajaxBytesPending.removeWhere(onlyKeys.contains);
+    }
     // 文件/归档族本地运算（解压/取包内条目/文本解码）：纯本地同步，
     // 不占网络预算；计入 fetched 让调用方的重放循环继续一轮。
     fetched += await _settleFileOps(ctx);
+    return fetched;
+  }
+
+  /// 按脚本调用顺序结算本轮的 ajax / webview 待办（RJ02，不含交互式）。
+  ///
+  /// 基准里 `java.ajax` / `java.webView` 是同步桥，请求顺序与脚本一致；
+  /// 旧实现固定「先 ajax 全量、再 webview 全量」，脚本先取渲染页再发请求
+  /// 时会重排（影响会话/风控握手）。这里按 [replaySegments] 逐段结算，
+  /// 段内保持原有批量语义（普通 ajax 逐条串行、ajaxAll 同批并发）。
+  ///
+  /// 返回本次真正发起的请求数（口径同 [settleAjax]）。
+  static Future<int> settleNetworkSegments(
+    ShuyuanSourceContext ctx,
+    XiaoshuoBookSource source, {
+    DateTime? deadline,
+  }) async {
+    var fetched = 0;
+    for (final seg in ctx.replaySegments()) {
+      if (seg.kind == 'webview') {
+        fetched +=
+            await settleWebview(ctx, deadline: deadline, onlyKeys: seg.keys);
+      } else {
+        fetched += await settleAjax(ctx, source,
+            deadline: deadline, onlyKeys: seg.keys);
+      }
+    }
+    ctx.replayOrder.clear();
     return fetched;
   }
 

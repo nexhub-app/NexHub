@@ -116,7 +116,14 @@ const String sourceContextJsPrelude = r'''
       throw err;
     }
   };
-  var __syopN = 0;
+  // 跨类别单调序号（RJ02）：同一 runtime 内全局递增，键名与记录里的 `n`
+  // 都用它。宿主据此还原「脚本调用顺序」，不再依赖各 `__*CallSeq`（那只
+  // 解决同 URL 拆键）或排空遍历的键序。
+  function syNextOpSeq() {
+    var n = (globalThis.__syopSeq || 0) + 1;
+    globalThis.__syopSeq = n;
+    return n;
+  }
   function syOp(op, a, b, c) {
     // 求值截止检查（审计 R29-12）：flutter_js 没有 JS_SetInterruptHandler，
     // 宿主调用点是唯一的协作中断点——脚本里每次网络/文件/加密/交互调用都会
@@ -127,10 +134,10 @@ const String sourceContextJsPrelude = r'''
       v = {};
       global.__javaVars = v;
     }
-    __syopN++;
-    var rec = { op: op, a: a == null ? '' : a, b: b == null ? '' : b };
+    var n = syNextOpSeq();
+    var rec = { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n };
     if (c != null) rec.c = c;
-    v['__syop_' + __syopN] = JSON.stringify(rec);
+    v['__syop_' + n] = JSON.stringify(rec);
   }
 
   var cookie = {
@@ -4349,17 +4356,18 @@ const String javaExtensionsJsPrelude = r'''
   // 下一轮重放命中再解析。
   //
   // 本 IIFE 先于注入对象预置脚本执行，syOp 尚不存在；按同一排空协议
-  // （__javaVars 的 __syop_* 键）自行登记。
-  var __syopJN = 0;
+  // （__javaVars 的 __syop_* 键）自行登记，序号与 syOp 共用同一个全局
+  // 计数器（RJ02：跨类别顺序由宿主统一还原）。
   function syJavaOp(op, a, b) {
     var v = global.__javaVars;
     if (!v || typeof v !== 'object') {
       v = {};
       global.__javaVars = v;
     }
-    __syopJN++;
-    v['__syop_j' + __syopJN] = JSON.stringify(
-        { op: op, a: a == null ? '' : a, b: b == null ? '' : b });
+    var n = (globalThis.__syopSeq || 0) + 1;
+    globalThis.__syopSeq = n;
+    v['__syop_j' + n] = JSON.stringify(
+        { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n });
   }
   var __ttfCache = {};
 
