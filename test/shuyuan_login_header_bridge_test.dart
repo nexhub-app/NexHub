@@ -70,4 +70,32 @@ void main() {
       expect(engine.eval('source.getLoginInfoMap().get("t")'), '2');
     });
   });
+
+  test('getLoginInfoMap 补齐 MutableMap 查询/清空面', () async {
+    final (ctx, engine) = await ctxEngine('login-info-map-api');
+    await ShuyuanSourceContext.run(ctx, () async {
+      engine.eval('source.putLoginInfo(JSON.stringify({a: "1"}))');
+      expect(engine.eval('source.getLoginInfoMap().size()'), '1');
+      expect(engine.eval('source.getLoginInfoMap().containsValue("1")'),
+          'true');
+      expect(
+          engine.eval('source.getLoginInfoMap().getOrDefault("zz", "D")'), 'D');
+      expect(engine.eval('JSON.stringify(source.getLoginInfoMap().keySet())'),
+          '["a"]');
+      // putAll 写回宿主 + 触发 loginInfo op
+      engine.eval('source.getLoginInfoMap().putAll({b: "2", c: "3"})');
+      expect(ctx.loginInfo['b'], '2');
+      expect(ctx.loginInfo['c'], '3');
+      expect(engine.eval('source.getLoginInfoMap().size()'), '3');
+      expect(
+          engine.eval(
+              'source.getLoginInfoMap().entrySet().map(function (e) {'
+              ' return e.getKey() + ":" + e.getValue(); }).join(",")'),
+          'a:1,b:2,c:3');
+      // clear 清空对象表与宿主表
+      engine.eval('source.getLoginInfoMap().clear()');
+      expect(engine.eval('source.getLoginInfoMap().isEmpty()'), 'true');
+      expect(ctx.loginInfo, isEmpty);
+    });
+  });
 }

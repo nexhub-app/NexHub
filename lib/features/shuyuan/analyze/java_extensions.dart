@@ -365,6 +365,78 @@ const String sourceContextJsPrelude = r'''
         for (var x in m) return false;
         return true;
       });
+      // MutableMap 查询/清空面（java.util.HashMap 的常用方法）：脚本里
+      // `map.size()` / `map.clear()` / `map.putAll(...)` / `map.keySet()` 都
+      // 有实际使用，缺方法会直接 TypeError（`java.getLoginInfoMap()` 之前
+      // 只挂了 get/put/containsKey/remove/isEmpty）。写操作统一走 emit()，
+      // 保证登录信息按 op 回传宿主落表。
+      def('size', function () {
+        var n = 0;
+        for (var x in m) n++;
+        return n;
+      });
+      def('clear', function () {
+        for (var x in m) delete m[x];
+        for (var y in c.loginInfo) delete c.loginInfo[y];
+        emit();
+        return null;
+      });
+      def('putAll', function (src) {
+        if (src && typeof src === 'object') {
+          for (var x in src) {
+            var s = String(src[x] == null ? '' : src[x]);
+            m[x] = s;
+            c.loginInfo[x] = s;
+          }
+          emit();
+        }
+        return null;
+      });
+      def('keySet', function () {
+        var ks = [];
+        for (var x in m) ks.push(x);
+        return ks;
+      });
+      def('values', function () {
+        var vs = [];
+        for (var x in m) vs.push(m[x]);
+        return vs;
+      });
+      def('containsValue', function (v) {
+        var s = String(v == null ? '' : v);
+        for (var x in m) {
+          if (String(m[x]) === s) return true;
+        }
+        return false;
+      });
+      def('getOrDefault', function (k, d) {
+        var v = m[String(k)];
+        return v === undefined ? d : v;
+      });
+      def('forEach', function (fn) {
+        for (var x in m) fn(x, m[x]);
+        return null;
+      });
+      def('entrySet', function () {
+        var out = [];
+        for (var x in m) {
+          (function (key, val) {
+            out.push({
+              getKey: function () { return key; },
+              getValue: function () { return val; },
+              setValue: function (nv) {
+                var s = String(nv == null ? '' : nv);
+                m[key] = s;
+                c.loginInfo[key] = s;
+                emit();
+                return val;
+              },
+              toString: function () { return key + '=' + val; },
+            });
+          })(x, m[x]);
+        }
+        return out;
+      });
       return m;
     },
     // legado BaseSource.getLoginInfo：登录信息整段 JSON 字符串（无信息 null）。
