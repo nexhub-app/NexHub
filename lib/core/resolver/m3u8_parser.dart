@@ -187,13 +187,18 @@ class M3u8Parser {
       final flattened = <M3u8Segment>[];
       if (maxRecursion > 0) {
         for (final variant in variants) {
-          if (_isM3u8Url(variant.url)) {
-            final nested = parse(
-              variant.url,
-              baseUrl: baseUrl,
-              maxRecursion: maxRecursion - 1,
+          // 只有 `data:` 变体能在无网络的情况下就地展开。远程变体的地址
+          // 不是 playlist 文本（`parse` 的形参是正文），旧实现把 URL 当正文
+          // 递归，两个内容判定恒 false、扁平化恒空。
+          // 远程嵌套由调用方抓取后再解析（`_resolveM3u8` 直接取最高带宽）。
+          if (variant.url.startsWith('data:')) {
+            flattened.addAll(
+              _parseMediaInternal(
+                variant.url,
+                baseUrl: baseUrl,
+                maxRecursion: maxRecursion - 1,
+              ),
             );
-            flattened.addAll(nested.segments);
           }
         }
       }
