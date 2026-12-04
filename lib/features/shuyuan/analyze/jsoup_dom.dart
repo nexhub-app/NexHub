@@ -637,6 +637,25 @@ final String _jsoupDomBody = r'''
     return normText(out.join(""));
   }
 
+  // jsoup `Element.wholeText()`：保留原始空白与换行（不折叠、不 trim），
+  // 供 `:containsWholeText` / `:matchText` 使用。
+  function wholeTextOf(el) {
+    var out = [];
+    (function walk(n) {
+      if (n.__kind === "text") {
+        if (!n.__data) out.push(n.__text);
+        return;
+      }
+      if (n.__kind === "el") {
+        if (n.__tag === "script" || n.__tag === "style") return;
+        for (var i = 0; i < n.__children.length; i++) walk(n.__children[i]);
+        return;
+      }
+      for (var j = 0; j < (n.__children || []).length; j++) walk(n.__children[j]);
+    })(el);
+    return out.join("");
+  }
+
   function serialize(node) {
     if (node.__kind === "text") {
       var ptag = node.__parent ? node.__parent.__tag : "";
@@ -950,15 +969,29 @@ final String _jsoupDomBody = r'''
       return nthMatch(elemIndex(el, true, true), arg);
     }
     if (name === "empty") {
-      for (var i = 0; i < el.__children.length; i++) {
-        var c = el.__children[i];
-        if (c.__kind === "el") return false;
-        if (c.__kind === "text" && !c.__data && normText(c.__text)) return false;
-      }
-      return true;
+      // jsoup `Evaluator.IsEmpty`：没有任何子节点才算空——空白文本节点也
+      // 算有内容（旧实现跳过纯空白，`<div> </div>` 被误判为空）。
+      return el.__children.length === 0;
     }
     if (name === "contains") {
       return textOf(el).toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "containsown") {
+      return ownTextOf(el).toLowerCase()
+        .indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "containswholetext") {
+      var whole = wholeTextOf(el);
+      return whole.toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "containswholenormalizedtext") {
+      var norm = normText(wholeTextOf(el));
+      return norm.toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "hastext") return normText(textOf(el)).length > 0;
+    if (name === "matchtext") {
+      try { return new RegExp(unquote(arg)).test(wholeTextOf(el)); }
+      catch (_) { return false; }
     }
     if (name === "eq" || name === "lt" || name === "gt") {
       var pos = siblingPos(el);
@@ -976,6 +1009,10 @@ final String _jsoupDomBody = r'''
     }
     if (name === "matches") {
       try { return new RegExp(unquote(arg)).test(textOf(el)); }
+      catch (_) { return false; }
+    }
+    if (name === "matchesown") {
+      try { return new RegExp(unquote(arg)).test(ownTextOf(el)); }
       catch (_) { return false; }
     }
     if (name === "root") return !parentEl(el) || el.__parent.__kind === "doc";

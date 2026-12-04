@@ -1,0 +1,35 @@
+[
+  {
+    "html": "<div id='r'><p class='a'>A</p><p class='b'>B<span>x</span></p><p>C</p><ul><li>1</li><li>2</li><li>3</li></ul><div class='e'></div><div class='w'> </div><p lang='zh-CN' data-x='1'>D</p></div>",
+    "cases": [
+      { "sel": "p:containsOwn(B)", "count": 1, "texts": "Bx" },
+      { "sel": "p:containsOwn(x)", "count": 0, "texts": "" },
+      { "sel": "p:matchesOwn(^B$)", "count": 1, "texts": "Bx" },
+      { "sel": "div:empty", "count": 1, "texts": "" },
+      { "sel": "[data-x=1]", "count": 1, "texts": "D" },
+      { "sel": "[DATA-X]", "count": 1, "texts": "D" },
+      { "sel": "p:not(:has(span))", "count": 3, "texts": "A|C|D" },
+      { "sel": "ul li:eq(1)", "count": 1, "texts": "2" },
+      { "sel": "li:gt(0)", "count": 2, "texts": "2|3" },
+      { "sel": "p:contains(a)", "count": 1, "texts": "A" },
+      { "sel": "[class~=b]", "count": 1, "texts": "Bx" },
+      { "sel": "p:nth-child(2)", "count": 1, "texts": "Bx" },
+      { "sel": "p:nth-child(7)", "count": 1, "texts": "D" },
+      { "sel": "#r > p", "count": 4, "texts": "A|Bx|C|D" },
+      { "sel": "p:last", "count": 1, "texts": "D" },
+      { "sel": "p:has(span) + p", "count": 1, "texts": "C" },
+      { "sel": "p:containsWholeText(B)", "count": 1, "texts": "Bx" }
+    ]
+  },
+  {
+    "html": "<div id='t'><a href='https://e.invalid/x' rel='nofollow noopener' lang='zh-CN'>l</a><span></span></div>",
+    "cases": [
+      { "sel": "[href^=https]", "count": 1, "texts": "l" },
+      { "sel": "[href$='x']", "count": 1, "texts": "l" },
+      { "sel": "[rel~=noopener]", "count": 1, "texts": "l" },
+      { "sel": "[lang|=zh]", "count": 1, "texts": "l" },
+      { "sel": "span:empty", "count": 1, "texts": "" },
+      { "sel": "div:hasText", "count": 1, "texts": "l" }
+    ]
+  }
+]
