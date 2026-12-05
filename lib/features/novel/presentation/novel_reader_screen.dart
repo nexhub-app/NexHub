@@ -128,6 +128,8 @@ import '../../../core/ai/translation_options_store.dart';
 import '../../../core/novel/novel_prescan_manager.dart';
 import '../../settings/presentation/settings_ai_screen.dart';
 import '../../settings/presentation/translation_glossary_screen.dart';
+import '../../settings/presentation/widgets/settings_widgets.dart'
+    show SettingsScopeNote;
 // 内容编辑：正文编辑持久化管理器（Hive `novel_content_edits`）。
 
 /// 小说阅读器（Phase 4 — Task 19/20）。
@@ -10500,6 +10502,8 @@ class _NovelInlineSettings extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  // 作用域提示：本面板的条目全部写入当前作品的偏好，不改全局默认。
+                  SettingsScopeNote(message: l10n.novelSettingsScopeHint),
                   // 常用置顶：最常改的快捷项（搜索时隐藏，避免与过滤重叠）
                   if (searchController.text.trim().isEmpty)
                     _buildCommonCard(context, l10n),

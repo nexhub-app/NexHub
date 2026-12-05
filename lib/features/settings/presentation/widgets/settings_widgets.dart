@@ -768,3 +768,52 @@ class SettingsTile extends StatelessWidget {
     return InkWell(onTap: onTap, child: row);
   }
 }
+
+/// 作用域提示条：说明本面板的设置只作用于「当前作品」，全局默认在设置页。
+///
+/// 阅读器（漫画 / 小说）内联设置面板的条目全部落在作品层偏好，而设置页里的
+/// 同名条目是全局默认值——用户在阅读器中改完容易误以为改了全局。此条在面板
+/// 顶部把边界讲清楚，并给出全局入口路径（弱底色 + 信息图标，不抢视觉焦点）。
+class SettingsScopeNote extends StatelessWidget {
+  final String message;
+
+  const SettingsScopeNote({super.key, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.16)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceMd),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              Expanded(
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.5,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -960,6 +960,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  // 作用域提示：本面板的条目全部写入作品层偏好，不改变全局默认。
+                  SettingsScopeNote(message: l10n.readerScopeHintComic),
                   // 常用置顶：最常改的快捷项（搜索时隐藏，避免与过滤重叠）
                   if (q.isEmpty) _buildCommonCard(l10n),
 

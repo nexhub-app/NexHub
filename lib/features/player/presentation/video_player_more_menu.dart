@@ -434,6 +434,9 @@ extension _VideoMoreMenu on _VideoPlayerScreenState {
         builder: (BuildContext ctx) => ListTile(
           leading: const Icon(Icons.settings_backup_restore_rounded),
           title: Text(l10n.playerResetEpisodeSettings),
+          // 作用域说明：菜单里改动的音画参数属于本视频覆盖，全局默认在设置页。
+          subtitle: Text(l10n.playerEpisodeScopeHint),
+          isThreeLine: true,
           onTap: () {
             Navigator.pop(ctx);
             unawaited(_resetEpisodeSettings());
