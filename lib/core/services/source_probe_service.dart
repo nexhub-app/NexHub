@@ -194,15 +194,18 @@ class SourceProbeService {
     }
   }
 
-  /// 批量检测。[onResult] 逐源回调（先到达先回调），[shouldStop] 返回 true
-  /// 时不再启动新任务（已在跑的让其自然结束）。
+  /// 批量检测。[onResult] 逐源回调（先到达先回调）。
+  ///
+  /// [cancellation] 取消后：**已在跑的探测立即作废**（结果丢弃、不阻塞队列），
+  /// 未开始的任务直接跳过。旧实现只在任务开始前查停止标志，点「停止」要等
+  /// 当前并发批次（最多 4 个 × 25s 超时）自然结束，表现为点了没反应。
   Future<SourceProbeSummary> probeAll(
     List<PluginConfig> sources, {
     int concurrency = defaultConcurrency,
     String keyword = defaultKeyword,
     void Function(PluginConfig source, SourceProbeResult result)? onResult,
     void Function(int done, int total)? onProgress,
-    bool Function()? shouldStop,
+    SourceProbeCancellation? cancellation,
   }) async {
     final SourceProbeSummary summary = SourceProbeSummary();
     if (sources.isEmpty) return summary;
@@ -211,8 +214,14 @@ class SourceProbeService {
     await Future.wait(<Future<void>>[
       for (final PluginConfig source in sources)
         limiter.run<void>(() async {
-          if (shouldStop?.call() ?? false) return;
-          final SourceProbeResult result = await probe(source, keyword: keyword);
+          if (cancellation?.isCancelled ?? false) return;
+          final SourceProbeResult? result = await _probeOrCancelled(
+            source,
+            keyword: keyword,
+            cancellation: cancellation,
+          );
+          // null = 已被取消：不进汇总、不推进进度。
+          if (result == null) return;
           summary.add(result);
           try {
             onResult?.call(source, result);
@@ -227,9 +236,55 @@ class SourceProbeService {
     ]);
     AppLog.instance.i(
       '[Probe] 批量检测完成：可用 ${summary.ok} / 空结果 ${summary.empty} / '
-      '失败 ${summary.failed}（共 ${sources.length}）',
+      '失败 ${summary.failed}（完成 $done / ${sources.length}）',
     );
     return summary;
+  }
+
+  /// 让一次探测可被取消：与取消信号赛跑，取消先到则立即返回 null。
+  ///
+  /// 底层请求无法真正 abort（HTTP 客户端不支持），这里只保证**界面立刻停**
+  /// 且结果作废；探测自身的异常在 race 里被消费，不会变成未处理错误。
+  Future<SourceProbeResult?> _probeOrCancelled(
+    PluginConfig source, {
+    required String keyword,
+    SourceProbeCancellation? cancellation,
+  }) {
+    final Future<SourceProbeResult> probeFuture =
+        probe(source, keyword: keyword);
+    if (cancellation == null) return probeFuture;
+    final Completer<SourceProbeResult?> completer =
+        Completer<SourceProbeResult?>();
+    probeFuture.then<void>(
+      (SourceProbeResult result) {
+        if (!completer.isCompleted) completer.complete(result);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!completer.isCompleted) {
+          completer.completeError(error, stackTrace);
+        }
+      },
+    );
+    cancellation.signal.then((_) {
+      if (!completer.isCompleted) completer.complete(null);
+    });
+    return completer.future;
+  }
+}
+
+/// 批量检测的取消句柄。
+///
+/// 一次运行一个实例：`cancel()` 后所有在跑/待跑的探测立即作废。
+class SourceProbeCancellation {
+  final Completer<void> _completer = Completer<void>();
+
+  /// 取消信号（完成即表示已取消）。
+  Future<void> get signal => _completer.future;
+
+  bool get isCancelled => _completer.isCompleted;
+
+  void cancel() {
+    if (!_completer.isCompleted) _completer.complete();
   }
 }
 

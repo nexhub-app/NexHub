@@ -202,9 +202,11 @@ class _SourceProbeReportSheetState extends State<SourceProbeReportSheet> {
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.labelLarge,
       ),
-      onChanged: (bool? v) => setState(() {
-        // 点 indeterminate 视为全选：点一下只想交给用户「全选」这一个结局。
-        if (v == false) {
+      // 按当前状态反转，忽略回调值：整组已全选时点击一定清空，其余
+      // （含部分选中）一律补齐整组。旧实现用回调值判断，全选态点击传的
+      // 值不可靠时会出现「点不掉全选」。
+      onChanged: (_) => setState(() {
+        if (allSelected) {
           _selected.removeAll(
             group.items.map(
                 (({PluginConfig source, SourceProbeResult result}) e) =>
@@ -249,11 +251,12 @@ class _SourceProbeReportSheetState extends State<SourceProbeReportSheet> {
           color: theme.colorScheme.onSurfaceVariant,
         ),
       ),
-      onChanged: (bool? v) => setState(() {
-        if (v == true) {
-          _selected.add(entry.source.id);
-        } else {
+      onChanged: (_) => setState(() {
+        // 同上：以当前勾选态为准，点了就是反转，不依赖回调值。
+        if (_selected.contains(entry.source.id)) {
           _selected.remove(entry.source.id);
+        } else {
+          _selected.add(entry.source.id);
         }
       }),
     );

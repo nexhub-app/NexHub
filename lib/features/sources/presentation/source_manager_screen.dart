@@ -126,7 +126,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   bool _probing = false;
   int _probeTotal = 0;
   final ValueNotifier<int> _probeDone = ValueNotifier<int>(0);
-  bool _probeCancelled = false;
+  // 取消句柄：点「停止」后已在跑的探测立即作废（不再等当前批次跑完）。
+  SourceProbeCancellation? _probeCancel;
 
   /// 源列表搜索（仅「源列表」页签）：按名称 / id / 站点地址过滤。
   /// 搜索进行中禁用长按拖拽排序——排序回调把**当前可见子集**的 id 顺序
@@ -172,6 +173,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     _modeTabCtrl.dispose();
     _dragGap.dispose();
     _probeDone.dispose();
+    // 离开页面即取消：在跑的探测结果已无处置，别让它们继续占网络。
+    _probeCancel?.cancel();
     _sourceSearchController.dispose();
     _urlController.dispose();
     _libraryUrlController.dispose();
@@ -302,18 +305,19 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       );
       if (ok != true || !mounted) return;
     }
+    final SourceProbeCancellation cancellation = SourceProbeCancellation();
     setState(() {
       _probing = true;
       _probeDone.value = 0;
       _probeTotal = targets.length;
-      _probeCancelled = false;
+      _probeCancel = cancellation;
     });
     // 本轮结果单独留一份：取消后没测的源不应拿历史结论去禁用。
     final Map<String, SourceProbeResult> fresh =
         <String, SourceProbeResult>{};
     final SourceProbeSummary summary = await SourceProbeService(api).probeAll(
       targets,
-      shouldStop: () => _probeCancelled || !mounted,
+      cancellation: cancellation,
       onResult: (PluginConfig source, SourceProbeResult result) {
         fresh[source.id] = result;
         store.record(source.id, result, silent: true);
@@ -335,7 +339,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         if (fresh[s.id]?.isFailed ?? false)
           (source: s, result: fresh[s.id]!),
     ];
-    if (failures.isEmpty) {
+    // 用户中途停止：只回汇总，不再弹报告面板（他没打算处理这一轮）。
+    if (failures.isEmpty || cancellation.isCancelled) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -537,7 +542,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                 ),
               ),
               TextButton(
-                onPressed: () => setState(() => _probeCancelled = true),
+                onPressed: () => _probeCancel?.cancel(),
                 child: Text(l10n.sourceProbeStop),
               ),
             ],
