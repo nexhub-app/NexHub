@@ -342,28 +342,16 @@ class _LocalBookshelf extends StatelessWidget {
 
 // ── 历史记录书架 ────────────────────────────────────────
 
-/// 历史条目展示层过滤：
-/// - 年龄限制：开启时隐藏 R18（mature）源的历史条目，与浏览/搜索入口同一套
-///   判定（[SourceRepository.isAgeBlocked]）；
-/// - 隐藏源：源在源管理中被隐藏（[PluginConfig.isHidden]）时，其历史条目
-///   一并从书架历史隐藏——取消隐藏后条目自动恢复。
+/// 历史条目展示层过滤：源被隐藏或被年龄限制拦截（R18 / mature）的历史条目
+/// 不显示——判定统一在 [SourceRepository.isSourceContentHidden]（桌面卡片共用
+/// 同一处）。取消隐藏 / 关闭年龄限制后条目自动恢复。
 ///
-/// sourceId 为空（本地/导入内容）或源已卸载、无法判定的条目保持可见。
 /// 过滤只在展示层生效，不改动持久化数据。
 List<HistoryEntry> _visibleHistory(
   SourceRepository repo,
   Iterable<HistoryEntry> entries,
-) {
-  return entries.where((e) {
-    final sid = e.sourceId;
-    if (sid == null || sid.isEmpty) return true;
-    final cfg = repo.getById(sid);
-    if (cfg == null) return true;
-    if (cfg.isHidden) return false;
-    if (repo.ageRestrictionEnabled && repo.isAgeBlocked(cfg)) return false;
-    return true;
-  }).toList();
-}
+) =>
+    entries.where((e) => !repo.isSourceContentHidden(e.sourceId)).toList();
 
 class _HistoryBookshelf extends StatelessWidget {
   final SourceType sourceType;

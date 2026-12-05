@@ -307,6 +307,33 @@ class SourceRepository extends ChangeNotifier {
   bool isAgeBlocked(PluginConfig config) =>
       _ageRestrictionEnabled && config.ageRating.isRestricted;
 
+  /// 该源名下的内容当前是否应从展示层隐藏：源被隐藏（[PluginConfig.isHidden]）
+  /// 或被年龄限制拦截（[isAgeBlocked]）。
+  ///
+  /// 书架历史、桌面卡片等「按源过滤历史 / 收藏」的展示层共用这一处判定，
+  /// 保证各入口同一口径——桌面卡片钉在系统桌面上，年龄限制开启时成人源的
+  /// 作品不能经它露出。[sourceId] 为空（本地 / 导入内容）或源已卸载、无法
+  /// 判定分级时按不隐藏处理。逐条判定很多条目时用 [contentHiddenPredicate]。
+  bool isSourceContentHidden(String? sourceId) =>
+      contentHiddenPredicate()(sourceId);
+
+  /// 取一个语义同 [isSourceContentHidden] 的判定函数，供逐条判定批量使用。
+  ///
+  /// [isSourceContentHidden] 每次调用都会把 [all] 重算一遍（覆盖 / 去重 /
+  /// 排序，源多时毫秒级）；要对成百上千条历史 / 收藏逐条判定时（桌面卡片
+  /// 每次刷新），用这里返回的函数——它把 [all] 只取一次做成查询表，之后
+  /// 每条都是 O(1)。
+  bool Function(String? sourceId) contentHiddenPredicate() {
+    final Map<String, PluginConfig> byId = <String, PluginConfig>{
+      for (final PluginConfig c in all) c.id: c,
+    };
+    return (String? sourceId) {
+      if (sourceId == null || sourceId.isEmpty) return false;
+      final PluginConfig? cfg = byId[sourceId];
+      return cfg != null && (cfg.isHidden || isAgeBlocked(cfg));
+    };
+  }
+
   /// 因年龄限制被隐藏的源（用于在源管理页提示数量）。
   List<PluginConfig> get ageBlockedSources =>
       all.where(isAgeBlocked).toList(growable: false);

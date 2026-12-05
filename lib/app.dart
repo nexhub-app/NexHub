@@ -18,6 +18,7 @@ import 'core/history/history_manager.dart';
 import 'core/history/media_playback_position_manager.dart';
 import 'core/home_widget/home_widget_launcher.dart';
 import 'core/home_widget/home_widget_service.dart';
+import 'core/services/source_repository.dart';
 import 'core/settings/general_settings.dart';
 import 'core/services/software_announcement_service.dart';
 import 'core/widgets/software_announcement_dialog.dart';
@@ -158,6 +159,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
         favorites: context.read<FavoritesManager>(),
         downloads: context.read<DownloadManager>(),
         positions: context.read<MediaPlaybackPositionManager>(),
+        sources: context.read<SourceRepository>(),
         localizations: () {
           try {
             return AppLocalizations.of(context);
@@ -175,7 +177,12 @@ class _AppBootstrapState extends State<_AppBootstrap> {
           );
         },
       );
-      unawaited(HomeWidgetLauncher.consumePending(history: history));
+      unawaited(
+        HomeWidgetLauncher.consumePending(
+          history: history,
+          sources: context.read<SourceRepository>(),
+        ),
+      );
     });
   }
 

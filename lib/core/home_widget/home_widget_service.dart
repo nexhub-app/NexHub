@@ -25,6 +25,7 @@ import '../history/history_manager.dart';
 import '../history/media_playback_position_manager.dart';
 import '../models/plugin_config.dart';
 import '../novel/novel_progress_manager.dart';
+import '../services/source_repository.dart';
 import '../stats/stats_models.dart';
 import '../stats/stats_repository.dart';
 import '../theme/app_theme.dart';
@@ -32,6 +33,7 @@ import '../utils/app_log.dart';
 import 'home_widget_background.dart';
 import 'home_widget_bridge.dart';
 import 'home_widget_data.dart';
+import 'home_widget_entries.dart';
 import 'home_widget_heatmap.dart';
 import 'home_widget_launcher.dart';
 import 'home_widget_settings.dart';
@@ -46,6 +48,9 @@ class HomeWidgetService with WidgetsBindingObserver {
   FavoritesManager? _favorites;
   DownloadManager? _downloads;
   MediaPlaybackPositionManager? _positions;
+
+  /// 源仓库：判定「某源的内容当前能不能上卡片」（源被隐藏 / 被年龄限制拦截）。
+  SourceRepository? _sources;
 
   /// 文案提供者。页面销毁后取不到 l10n 时返回 null，本次刷新直接跳过。
   AppLocalizations? Function()? _localizations;
@@ -74,6 +79,7 @@ class HomeWidgetService with WidgetsBindingObserver {
     required FavoritesManager favorites,
     required DownloadManager downloads,
     required MediaPlaybackPositionManager positions,
+    required SourceRepository sources,
     required AppLocalizations? Function() localizations,
     required ({bool isDark, ColorScheme scheme}) Function() theme,
   }) {
@@ -81,6 +87,7 @@ class HomeWidgetService with WidgetsBindingObserver {
     _favorites = favorites;
     _downloads = downloads;
     _positions = positions;
+    _sources = sources;
     _localizations = localizations;
     _theme = theme;
     if (_started) {
@@ -94,6 +101,8 @@ class HomeWidgetService with WidgetsBindingObserver {
     // 播放器换集 / 拖动进度会写位置。任一变化都在 3 秒后重算一次卡片。
     _history?.addListener(_onProgressChanged);
     _positions?.addListener(_onProgressChanged);
+    // 源可见性（年龄限制开关、源隐藏）一变就立刻重算，见 [_onSourcesChanged]。
+    _sources?.addListener(_onSourcesChanged);
     // 外观设置变化（背景/模糊/透明度/条数）要立刻反映到卡片。
     HomeWidgetSettingsStore.instance.addListener(_onProgressChanged);
     unawaited(refresh());
@@ -114,10 +123,20 @@ class HomeWidgetService with WidgetsBindingObserver {
     // 取走即清空，与首帧的消费不会重复跳转。
     if (state == AppLifecycleState.resumed) {
       final HistoryManager? history = _history;
-      if (history != null) {
-        unawaited(HomeWidgetLauncher.consumePending(history: history));
+      final SourceRepository? sources = _sources;
+      if (history != null && sources != null) {
+        unawaited(
+          HomeWidgetLauncher.consumePending(history: history, sources: sources),
+        );
       }
     }
+  }
+
+  void _onSourcesChanged() {
+    // 年龄限制 / 源隐藏状态一变就立刻重算，不走 3 秒防抖：重新开启年龄限制后，
+    // 桌面上的成人内容多留一秒都不应该。短时间内连续通知由 refresh 自身的
+    // 并发保护合并。
+    unawaited(refresh());
   }
 
   void _onDownloadsChanged() {
@@ -338,23 +357,19 @@ class HomeWidgetService with WidgetsBindingObserver {
   ///
   /// 历史只在进入详情页时写入，播放器内换集不会更新它；进度管理器才是「看到哪」
   /// 的唯一真相，所以副标题优先按进度拼装，取不到时回退历史记录。
-  /// 媒体服务器（Emby/Jellyfin）条目跳过：其详情页需要服务器登录态。
+  /// 上哪些作品见 [HomeWidgetEntries.continueCandidates]（隐藏源 / 成人源 /
+  /// 媒体服务器条目都不上卡片）。
   Future<List<ContinueItem>> _pickContinues(
     AppLocalizations l10n,
     int limit,
   ) async {
     final HistoryManager? history = _history;
-    if (history == null) return const <ContinueItem>[];
-    final List<HistoryEntry> entries = <HistoryEntry>[];
-    for (final SourceType type in SourceType.values) {
-      for (final HistoryEntry e in history.historyFor(type)) {
-        if (e.hidden) continue;
-        if (e.kind == 'mediaServer') continue;
-        entries.add(e);
-      }
-    }
-    entries.sort((HistoryEntry a, HistoryEntry b) => b.viewedAt - a.viewedAt);
-    final List<HistoryEntry> picked = entries.take(limit).toList();
+    final SourceRepository? sources = _sources;
+    if (history == null || sources == null) return const <ContinueItem>[];
+    final List<HistoryEntry> picked =
+        HomeWidgetEntries.continueCandidates(history, sources)
+            .take(limit)
+            .toList();
     return Future.wait(picked.map((HistoryEntry e) async {
       return ContinueItem(
         title: e.title,
@@ -403,30 +418,29 @@ class HomeWidgetService with WidgetsBindingObserver {
     }
   }
 
-  int _favoriteCount() {
-    final FavoritesManager? favorites = _favorites;
-    if (favorites == null) return 0;
-    var total = 0;
-    for (final SourceType type in SourceType.values) {
-      total += favorites.visibleFavoritesFor(type).length;
-    }
-    return total;
-  }
+  /// 收藏总数（追更卡主文案用）。隐藏源 / 成人源的收藏不计，与继续观看同口径。
+  int _favoriteCount() => _visibleFavorites().length;
 
   /// 最近收藏的 N 个标题（追更卡列表用；收藏列表本身按收藏时间倒序）。
   List<String> _recentFavoriteTitles(int limit) {
+    final List<FavoriteEntry> visible = _visibleFavorites();
+    return <String>[
+      for (final FavoriteEntry e in visible) e.title,
+    ].take(limit).toList();
+  }
+
+  /// 可以上卡片的可见收藏（各模块去重 + 跳过隐藏源 / 成人源）。
+  List<FavoriteEntry> _visibleFavorites() {
     final FavoritesManager? favorites = _favorites;
-    if (favorites == null) return const <String>[];
-    final List<String> titles = <String>[];
-    for (final SourceType type in SourceType.values) {
-      for (final FavoriteEntry e in favorites.visibleFavoritesFor(type)) {
-        titles.add(e.title);
-      }
-    }
-    return titles.take(limit).toList();
+    final SourceRepository? sources = _sources;
+    if (favorites == null || sources == null) return const <FavoriteEntry>[];
+    return HomeWidgetEntries.visibleFavorites(favorites, sources);
   }
 
   /// 返回（活跃任务数, 整体完成百分比, 首个活跃任务标题）。
+  ///
+  /// 标题只取允许上卡片的任务（隐藏源 / 成人源的任务标题不上桌面）；任务数
+  /// 与进度是不含内容的汇总值，照常统计。
   (int, int, String) _downloadSummary() {
     final DownloadManager? downloads = _downloads;
     if (downloads == null) return (0, 0, '');
@@ -439,7 +453,11 @@ class HomeWidgetService with WidgetsBindingObserver {
       done += task.downloadedChapters;
     }
     final int percent = total > 0 ? ((done * 100) / total).round() : 0;
-    return (active.length, percent, active.first.title);
+    final SourceRepository? sources = _sources;
+    final String title = sources == null
+        ? active.first.title
+        : HomeWidgetEntries.downloadTitle(active, sources);
+    return (active.length, percent, title);
   }
 
   /// 近 7 天与今天（含）的阅读 + 观看分钟数。

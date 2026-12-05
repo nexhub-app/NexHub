@@ -15,15 +15,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/downloads/presentation/download_list_screen.dart';
 import '../../features/stats/presentation/stats_overview_screen.dart';
 import '../history/history_manager.dart';
-import '../models/plugin_config.dart';
 import '../navigation/app_navigator.dart';
+import '../services/source_repository.dart';
 import 'home_widget_bridge.dart';
+import 'home_widget_entries.dart';
 
 class HomeWidgetLauncher {
   HomeWidgetLauncher._();
 
   /// 取走卡片点击标记并跳转；无标记时直接返回。
-  static Future<void> consumePending({required HistoryManager history}) async {
+  static Future<void> consumePending({
+    required HistoryManager history,
+    required SourceRepository sources,
+  }) async {
     if (!HomeWidgetBridge.isSupported) return;
     final String? route = await HomeWidgetBridge.takeLaunchRoute();
     if (route == null || route.isEmpty) return;
@@ -31,7 +35,7 @@ class HomeWidgetLauncher {
     if (navigator == null) return;
     switch (route) {
       case 'continue':
-        await _openContinue(navigator, history);
+        await _openContinue(navigator, history, sources);
       case 'updates':
         _popToHome(navigator);
       case 'downloads':
@@ -47,8 +51,9 @@ class HomeWidgetLauncher {
   static Future<void> _openContinue(
     NavigatorState navigator,
     HistoryManager history,
+    SourceRepository sources,
   ) async {
-    final HistoryEntry? entry = _latestEntry(history);
+    final HistoryEntry? entry = _latestEntry(history, sources);
     if (entry == null) return;
     // 统一详情入口：窄窗口整页路由；宽屏（平板横屏 / 宽窗口）在右侧详情栏打开。
     AppNavigator.openContentDetailViaNavigator(
@@ -68,17 +73,15 @@ class HomeWidgetLauncher {
     );
   }
 
-  /// 与卡片数据同口径：三类历史里取最近一条（跳过隐藏与媒体服务器条目）。
-  static HistoryEntry? _latestEntry(HistoryManager history) {
-    HistoryEntry? best;
-    for (final SourceType type in SourceType.values) {
-      for (final HistoryEntry e in history.historyFor(type)) {
-        if (e.hidden) continue;
-        if (e.kind == 'mediaServer') continue;
-        if (best == null || e.viewedAt > best.viewedAt) best = e;
-      }
-    }
-    return best;
+  /// 与卡片数据同口径：卡片「继续观看」的第一条。隐藏源 / 成人源 / 媒体服务器
+  /// 条目卡片上不显示，点卡也不该把它们直接打开。
+  static HistoryEntry? _latestEntry(
+    HistoryManager history,
+    SourceRepository sources,
+  ) {
+    final List<HistoryEntry> candidates =
+        HomeWidgetEntries.continueCandidates(history, sources);
+    return candidates.isEmpty ? null : candidates.first;
   }
 
   /// 首帧刚触发时 Navigator 可能还未挂载，短轮询最多 1 秒（同接续恢复的做法）。
