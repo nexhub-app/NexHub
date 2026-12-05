@@ -30,6 +30,7 @@ import '../../../core/widgets/app_error_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import '../../../core/widgets/app_tab_bar.dart';
+import '../../../core/widgets/source_age_dot.dart';
 
 /// 源库查看页：列出库内全部源供用户勾选导入。
 class LibrarySourcesScreen extends StatefulWidget {
@@ -614,6 +615,7 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
     final selected = _selectedIndices.contains(index);
     final installed = _installedVersions[entry.id];
     final updateAvailable = installed != null && installed < entry.version;
+    final SourceAgeRating rating = _ratingOf(entry);
     final versionText = installed == null
         ? '库 v${entry.version} · ${l10n.libraryNotInstalled}'
         : l10n.libraryVersion(entry.version, installed);
@@ -653,6 +655,11 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
       ),
       title: Row(
         children: <Widget>[
+          SourceAgeDot(
+            rating: rating,
+            label: _ageRatingLabel(l10n, rating),
+          ),
+          const SizedBox(width: AppTokens.spaceSm),
           Expanded(
             child: Text(
               entry.name,
@@ -661,8 +668,6 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
               style: Theme.of(context).textTheme.bodyLarge,
             ),
           ),
-          const SizedBox(width: AppTokens.spaceXs),
-          _ageChip(context, scheme, _ratingOf(entry)),
         ],
       ),
       subtitle: Column(
@@ -693,35 +698,13 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
     );
   }
 
-  /// 年龄分级徽章：general=中性灰 / teen=琥珀 / mature=红（与设置页一致）。
-  Widget _ageChip(
-      BuildContext context, ColorScheme scheme, SourceAgeRating rating) {
-    final l10n = AppLocalizations.of(context);
-    final (Color bg, Color fg, String label) = switch (rating) {
-      SourceAgeRating.general => (
-          scheme.surfaceContainerHighest,
-          scheme.onSurfaceVariant,
-          l10n.ageRatingGeneral,
-        ),
-      SourceAgeRating.teen => (
-          scheme.tertiaryContainer,
-          scheme.onTertiaryContainer,
-          l10n.ageRatingTeen,
-        ),
-      SourceAgeRating.mature => (
-          scheme.errorContainer,
-          scheme.onErrorContainer,
-          l10n.ageRatingMature,
-        ),
+  /// 年龄分级的无障碍文案（名称前色点本身不显示文字）。
+  String _ageRatingLabel(AppLocalizations l10n, SourceAgeRating rating) {
+    return switch (rating) {
+      SourceAgeRating.general => l10n.ageRatingGeneral,
+      SourceAgeRating.teen => l10n.ageRatingTeen,
+      SourceAgeRating.mature => l10n.ageRatingMature,
     };
-    return Chip(
-      label: Text(label, style: Theme.of(context).textTheme.labelMedium),
-      backgroundColor: bg,
-      labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(color: fg),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      side: BorderSide.none,
-    );
   }
 
   String _groupLabel(String type, AppLocalizations l10n) {

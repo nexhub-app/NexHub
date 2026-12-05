@@ -26,6 +26,7 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/explore_kinds_panel.dart';
+import '../../../core/widgets/source_age_dot.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/services/source_group_store.dart';
 
@@ -505,7 +506,7 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
           ),
           title: Row(
             children: <Widget>[
-              _buildAgeDot(source, scheme, l10n),
+              _buildAgeDot(source, l10n),
               const SizedBox(width: AppTokens.spaceSm),
               Expanded(
                 child: Text(
@@ -683,21 +684,13 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
   }
 
   /// 年龄分级色点（替代原分级徽章）：general=中性灰 / teen=琥珀 / mature=红。
-  Widget _buildAgeDot(
-      PluginConfig source, ColorScheme scheme, AppLocalizations l10n) {
-    final (Color color, String label) = switch (source.ageRating) {
-      SourceAgeRating.general => (scheme.outline, l10n.ageRatingGeneral),
-      SourceAgeRating.teen => (scheme.tertiary, l10n.ageRatingTeen),
-      SourceAgeRating.mature => (scheme.error, l10n.ageRatingMature),
+  Widget _buildAgeDot(PluginConfig source, AppLocalizations l10n) {
+    final String label = switch (source.ageRating) {
+      SourceAgeRating.general => l10n.ageRatingGeneral,
+      SourceAgeRating.teen => l10n.ageRatingTeen,
+      SourceAgeRating.mature => l10n.ageRatingMature,
     };
-    return Semantics(
-      label: label,
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      ),
-    );
+    return SourceAgeDot(rating: source.ageRating, label: label);
   }
 
   static Color _sourceColor(SourceType type, ColorScheme scheme) {

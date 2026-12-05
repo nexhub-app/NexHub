@@ -4,6 +4,7 @@ import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
 import 'app_icon_button.dart';
+import 'source_age_dot.dart';
 
 /// 源列表统一项（源管理页复用）。所有可见字符串来自 l10n。
 class UnifiedSourceTile extends StatelessWidget {
@@ -91,25 +92,38 @@ class UnifiedSourceTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    // 标题独占一行（窄屏不再被 age/未登录 徽章挤压而截断）；徽章换行到标题下方。
+    // 分级改为名称前的色点（与在线列表一致）；未登录 / 检测结果等徽章
+    // 仍换行到标题下方，窄屏标题不再被 badge 挤压而截断。
     final Widget titleWidget = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(
-          name,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: isHidden ? scheme.onSurfaceVariant : null,
+        Row(
+          children: <Widget>[
+            if (ageRating != null) ...<Widget>[
+              SourceAgeDot(
+                rating: ageRating!,
+                label: _ageRatingLabel(context),
               ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+              const SizedBox(width: AppTokens.spaceSm),
+            ],
+            Expanded(
+              child: Text(
+                name,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: isHidden ? scheme.onSurfaceVariant : null,
+                    ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
-        if (ageRating != null || showNotLoggedIn || extraBadge != null) ...<Widget>[
+        if (showNotLoggedIn || extraBadge != null) ...<Widget>[
           const SizedBox(height: AppTokens.spaceXxs),
           Wrap(
             spacing: AppTokens.spaceXs,
             runSpacing: AppTokens.spaceXxs,
             children: <Widget>[
-              if (ageRating != null) _ageChip(context, scheme),
               if (showNotLoggedIn) _notLoggedInChip(context, scheme),
               if (extraBadge != null) extraBadge!,
             ],
@@ -142,34 +156,14 @@ class UnifiedSourceTile extends StatelessWidget {
     );
   }
 
-  /// 年龄分级徽章：general=中性灰 / teen=琥珀 / mature=红（与设置页一致）。
-  Widget _ageChip(BuildContext context, ColorScheme scheme) {
+  /// 年龄分级的无障碍文案（色点本身不显示文字）。
+  String _ageRatingLabel(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final (Color bg, Color fg, String label) = switch (ageRating!) {
-      SourceAgeRating.general => (
-        scheme.surfaceContainerHighest,
-        scheme.onSurfaceVariant,
-        l10n.ageRatingGeneral,
-      ),
-      SourceAgeRating.teen => (
-        scheme.tertiaryContainer,
-        scheme.onTertiaryContainer,
-        l10n.ageRatingTeen,
-      ),
-      SourceAgeRating.mature => (
-        scheme.errorContainer,
-        scheme.onErrorContainer,
-        l10n.ageRatingMature,
-      ),
+    return switch (ageRating!) {
+      SourceAgeRating.general => l10n.ageRatingGeneral,
+      SourceAgeRating.teen => l10n.ageRatingTeen,
+      SourceAgeRating.mature => l10n.ageRatingMature,
     };
-    return Chip(
-      label: Text(label),
-      backgroundColor: bg,
-      labelStyle: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      side: BorderSide.none,
-    );
   }
 
   /// 未登录徽章（项 2）：源声明了登录入口但当前未登录时显示。
