@@ -111,6 +111,28 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
             .toList(growable: false);
     final bool noMatch = q.isNotEmpty && filtered.isEmpty;
 
+    // 搜索框单独抽成一个 sliver，两个分支共用同一父链位置：
+    // 输入首字符会把下方内容从「分组卡」切成「拍平列表」，若搜索框跟着
+    // 分支整体重建，TextField 的 element 被销毁 → 焦点丢失、键盘自动
+    // 收起（用户侧表现：输入任何内容后输入法立刻隐藏）。父链类型一致
+    // 时框架按位置复用 element，焦点与输入法连接都能保住。
+    final Widget searchSliver = SliverPadding(
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.spaceMd,
+        AppTokens.spaceXs,
+        AppTokens.spaceMd,
+        AppTokens.spaceXs,
+      ),
+      sliver: SliverToBoxAdapter(
+        child: AppSearchField(
+          controller: _searchController,
+          hint: l10n.searchSourceHint,
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          onChanged: (String v) => setState(() => _query = v),
+        ),
+      ),
+    );
+
     final Widget body;
     if (sources.isEmpty && tiles.isEmpty) {
       body = AppEmptyState(
@@ -131,22 +153,7 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       final List<Widget> slivers = <Widget>[
         // 搜索框并入同一条滚动流（不吸顶）：SliverToBoxAdapter 的子级
         // 常驻挂载、不随滚动销毁，输入状态不丢。
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            AppTokens.spaceXs,
-            AppTokens.spaceMd,
-            AppTokens.spaceXs,
-          ),
-          sliver: SliverToBoxAdapter(
-            child: AppSearchField(
-              controller: _searchController,
-              hint: l10n.searchSourceHint,
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              onChanged: (String v) => setState(() => _query = v),
-            ),
-          ),
-        ),
+        searchSliver,
         // 媒体服务器入口行前置（每台服务器一个；未配置时不占位）。
         if (tiles.isNotEmpty)
           SliverPadding(
@@ -243,27 +250,19 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
           sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
         ),
       );
-      body = AppNarrowContent(child: CustomScrollView(slivers: slivers));
+      // 与搜索中分支保持同一父链类型（ClipRRect > CustomScrollView），
+      // 首字符切换分支时搜索框 element 原地复用，输入法不被断开。
+      body = AppNarrowContent(
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          child: CustomScrollView(slivers: slivers),
+        ),
+      );
     } else {
       // 搜索进行中：跨组拍平的单卡连体列表（原行为，禁用分组卡头）。
       final Widget list = CustomScrollView(
         slivers: <Widget>[
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-            ),
-            sliver: SliverToBoxAdapter(
-              child: AppSearchField(
-                controller: _searchController,
-                hint: l10n.searchSourceHint,
-                prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                onChanged: (String v) => setState(() => _query = v),
-              ),
-            ),
-          ),
+          searchSliver,
           SliverPadding(
             // 行首图标可点：移动端避让玻璃底栏。
             padding:
