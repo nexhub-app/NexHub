@@ -524,6 +524,18 @@ abstract class AppLocalizations {
   /// **'{count} sources disabled'**
   String sourceProbeDisableDone(int count);
 
+  /// Marker shown in the probe report when the user stopped the run early
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get sourceProbeStopped;
+
+  /// Empty state of the probe report when no source failed
+  ///
+  /// In en, this message translates to:
+  /// **'No unavailable source in this run'**
+  String get sourceProbeNoFailure;
+
   /// Tooltip line showing when a source was last probed
   ///
   /// In en, this message translates to:

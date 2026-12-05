@@ -224,6 +224,14 @@
       }
     }
   },
+  "sourceProbeStopped": "已停止",
+  "@sourceProbeStopped": {
+    "description": "Marker shown in the probe report when the user stopped the run early"
+  },
+  "sourceProbeNoFailure": "本轮没有不可用的源",
+  "@sourceProbeNoFailure": {
+    "description": "Empty state of the probe report when no source failed"
+  },
   "sourceProbeCheckedAt": "检测时间：{time}",
   "@sourceProbeCheckedAt": {
     "description": "Tooltip line showing when a source was last probed",

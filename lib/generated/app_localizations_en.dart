@@ -250,6 +250,12 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get sourceProbeStopped => 'Stopped';
+
+  @override
+  String get sourceProbeNoFailure => 'No unavailable source in this run';
+
+  @override
   String sourceProbeCheckedAt(String time) {
     return 'Last checked: $time';
   }

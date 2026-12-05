@@ -339,8 +339,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         if (fresh[s.id]?.isFailed ?? false)
           (source: s, result: fresh[s.id]!),
     ];
-    // 用户中途停止：只回汇总，不再弹报告面板（他没打算处理这一轮）。
-    if (failures.isEmpty || cancellation.isCancelled) {
+    // 一个源都没测完（极端：刚开跑就停止）→ 只回汇总，没有可看的明细。
+    if (fresh.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -350,11 +350,13 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       );
       return;
     }
-    // 有失败源 → 按原因分组的报告面板：勾选后可批量禁用或删除。
+    // 其余情况一律弹报告面板：失败源可批量禁用/删除；没有失败源时面板
+    // 只显示汇总（用户点检测就是要看结果，不该被静默吞掉）。
     final SourceProbeReportAction? action = await showSourceProbeReportSheet(
       context,
       summary: summary,
       failures: failures,
+      cancelled: cancellation.isCancelled,
     );
     if (action == null || action.ids.isEmpty || !mounted) return;
     if (action.action == SourceProbeAction.delete) {

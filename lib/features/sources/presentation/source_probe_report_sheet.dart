@@ -28,6 +28,7 @@ Future<SourceProbeReportAction?> showSourceProbeReportSheet(
   BuildContext context, {
   required SourceProbeSummary summary,
   required List<({PluginConfig source, SourceProbeResult result})> failures,
+  bool cancelled = false,
 }) {
   return showModalBottomSheet<SourceProbeReportAction>(
     context: context,
@@ -35,6 +36,7 @@ Future<SourceProbeReportAction?> showSourceProbeReportSheet(
     builder: (BuildContext ctx) => SourceProbeReportSheet(
       summary: summary,
       failures: failures,
+      cancelled: cancelled,
     ),
   );
 }
@@ -44,10 +46,14 @@ class SourceProbeReportSheet extends StatefulWidget {
     super.key,
     required this.summary,
     required this.failures,
+    this.cancelled = false,
   });
 
   final SourceProbeSummary summary;
   final List<({PluginConfig source, SourceProbeResult result})> failures;
+
+  /// 本轮被用户中途停止：汇总行标注「已停止」（数字只代表已完成部分）。
+  final bool cancelled;
 
   @override
   State<SourceProbeReportSheet> createState() => _SourceProbeReportSheetState();
@@ -106,11 +112,17 @@ class _SourceProbeReportSheetState extends State<SourceProbeReportSheet> {
                 AppTokens.spaceSm,
               ),
               child: Text(
-                l10n.sourceProbeReportSummary(
-                  widget.summary.ok,
-                  widget.summary.empty,
-                  widget.summary.failed,
-                ),
+                widget.cancelled
+                    ? '${l10n.sourceProbeReportSummary(
+                        widget.summary.ok,
+                        widget.summary.empty,
+                        widget.summary.failed,
+                      )} · ${l10n.sourceProbeStopped}'
+                    : l10n.sourceProbeReportSummary(
+                        widget.summary.ok,
+                        widget.summary.empty,
+                        widget.summary.failed,
+                      ),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -118,18 +130,36 @@ class _SourceProbeReportSheetState extends State<SourceProbeReportSheet> {
             ),
             const Divider(height: 1),
             Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-                children: <Widget>[
-                  for (final _ReasonGroup group in groups) ...<Widget>[
-                    _buildGroupHeader(group),
-                    for (final ({PluginConfig source, SourceProbeResult result})
-                        entry in group.items)
-                      _buildEntryTile(theme, group, entry),
-                  ],
-                ],
-              ),
+              child: groups.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.spaceLg,
+                        vertical: AppTokens.spaceLg,
+                      ),
+                      child: Text(
+                        l10n.sourceProbeNoFailure,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      shrinkWrap: true,
+                      padding:
+                          const EdgeInsets.only(bottom: AppTokens.spaceSm),
+                      children: <Widget>[
+                        for (final _ReasonGroup group in groups) ...<Widget>[
+                          _buildGroupHeader(group),
+                          for (final ({
+                            PluginConfig source,
+                            SourceProbeResult result
+                          })
+                              entry in group.items)
+                            _buildEntryTile(theme, group, entry),
+                        ],
+                      ],
+                    ),
             ),
             const Divider(height: 1),
             Padding(

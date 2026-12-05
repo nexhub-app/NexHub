@@ -227,6 +227,14 @@
       }
     }
   },
+  "sourceProbeStopped": "Stopped",
+  "@sourceProbeStopped": {
+    "description": "Marker shown in the probe report when the user stopped the run early"
+  },
+  "sourceProbeNoFailure": "No unavailable source in this run",
+  "@sourceProbeNoFailure": {
+    "description": "Empty state of the probe report when no source failed"
+  },
   "sourceProbeCheckedAt": "Last checked: {time}",
   "@sourceProbeCheckedAt": {
     "description": "Tooltip line showing when a source was last probed",

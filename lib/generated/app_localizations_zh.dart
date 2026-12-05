@@ -246,6 +246,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get sourceProbeStopped => '已停止';
+
+  @override
+  String get sourceProbeNoFailure => '本轮没有不可用的源';
+
+  @override
   String sourceProbeCheckedAt(String time) {
     return '检测时间：$time';
   }
