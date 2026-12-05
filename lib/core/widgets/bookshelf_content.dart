@@ -31,6 +31,7 @@ import '../models/plugin_config.dart';
 import '../services/source_repository.dart';
 import '../settings/layout_settings.dart';
 import '../utils/chinese_collation.dart';
+import '../utils/utf16_sanitizer.dart';
 import '../history/media_watched_manager.dart';
 import '../novel/novel_progress_manager.dart';
 import '../novel/novel_toc_cache.dart';
@@ -258,7 +259,7 @@ class _LocalBookshelf extends StatelessWidget {
     // 与「已下载」页统一：封面 / 标题取最新批次，章节为各批次并集。
     MediaItem itemForTask(DownloadTask t) => MediaItem(
           id: t.contentId,
-          title: t.title,
+          title: Utf16Sanitizer.sanitize(t.title),
           coverUrl: t.localCoverPath ?? t.coverUrl,
           sourceId: t.sourceId,
           sourceType: sourceType,
@@ -294,7 +295,7 @@ class _LocalBookshelf extends StatelessWidget {
       }
       items.add(_BookshelfItem(
         id: lead.contentId,
-        title: lead.title,
+        title: Utf16Sanitizer.sanitize(lead.title),
         sourceType: sourceType,
         coverUrl: groupCover,
         source: lead.sourceId != null ? repo.getById(lead.sourceId!) : null,
@@ -312,13 +313,13 @@ class _LocalBookshelf extends StatelessWidget {
     // 导入的本地内容（修复：书架入口补 path 字段）。
     items.addAll(imported.map((e) => _BookshelfItem(
           id: e.id,
-          title: e.title,
+          title: Utf16Sanitizer.sanitize(e.title),
           sourceType: sourceType,
           coverUrl: e.coverUrl,
           author: e.author,
           onTap: () => onItemTap?.call(MediaItem(
             id: e.id,
-            title: e.title,
+            title: Utf16Sanitizer.sanitize(e.title),
             author: e.author,
             sourceId: '',
             sourceType: sourceType,
@@ -412,7 +413,7 @@ class _HistoryBookshelf extends StatelessWidget {
       items: entries
           .map((e) => _BookshelfItem(
                 id: e.id,
-                title: e.title,
+                title: Utf16Sanitizer.sanitize(e.title),
                 sourceType: sourceType,
                 coverUrl: e.localCoverPath ?? e.coverUrl,
                 source: e.sourceId != null ? repo.getById(e.sourceId!) : null,
@@ -509,7 +510,7 @@ class _FavoriteBookshelf extends StatelessWidget {
       items: entries
           .map((e) => _BookshelfItem(
                 id: e.id,
-                title: e.title,
+                title: Utf16Sanitizer.sanitize(e.title),
                 sourceType: sourceType,
                 coverUrl: e.coverUrl,
                 source: e.sourceId != null ? repo.getById(e.sourceId!) : null,

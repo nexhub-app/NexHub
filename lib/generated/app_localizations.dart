@@ -20816,6 +20816,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'When the detail page has no related modules, search by the author once so the recommendation block does not disappear'**
   String get relatedBooksAuthorFallbackHint;
+
+  /// No description provided for @chapterYieldEveryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Source parsing'**
+  String get chapterYieldEveryTitle;
+
+  /// No description provided for @chapterYieldEvery.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter list yield batch'**
+  String get chapterYieldEvery;
+
+  /// No description provided for @chapterYieldEveryDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Yield once every N chapters while parsing the chapter list to avoid detail-page freezes'**
+  String get chapterYieldEveryDesc;
+
+  /// No description provided for @chapterYieldEveryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an integer from 1 to 1000'**
+  String get chapterYieldEveryHint;
+
+  /// No description provided for @chapterYieldEverySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter parse yield batch updated'**
+  String get chapterYieldEverySaved;
 }
 
 class _AppLocalizationsDelegate

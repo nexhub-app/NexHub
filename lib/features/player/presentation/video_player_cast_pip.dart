@@ -209,9 +209,7 @@ extension _VideoCastPip on _VideoPlayerScreenState {
         _pipActionSub ??=
             PipActionsBridge.instance.actionStream.listen(_onPipEvent);
       }
-      // 官方 floating 的参数类型为 ImmediatePiP；鸿蒙适配 fork 改名为 EnableManual，
-      // 由 tool/ohos/ohos_src.patch 在鸿蒙构建前替换。
-      await floating.enable(ImmediatePiP());
+      await floating.enable(EnableManual());
     } on Object {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

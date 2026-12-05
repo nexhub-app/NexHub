@@ -12,6 +12,12 @@ import '../../../core/scraper/verification_detector.dart'
 import '../../../core/utils/app_log.dart';
 
 class BookInfo {
+  /// 重放占位符形态（与 `java_extensions.dart` 的 java.ajax/webView 生成口径
+  /// 一致）。详情 init 规则在首轮拿到的是占位符而非真实内容，此时不能继续
+  /// 解析（会把占位符当 JSON 产出空书名/空简介），直接失败交给外层 settle 重放。
+  static final RegExp _replayPlaceholderRe =
+      RegExp(r'__(?:AJAX|WEBVIEW)(?:_SRC|_OVR)?_\d+__');
+
   static void analyzeBookInfo({
     required XiaoshuoBookSource bookSource,
     required XiaoshuoBook book,
@@ -45,9 +51,24 @@ class BookInfo {
           message: '详情 init 规则未命中：${bookInfoRule.init}',
         );
       }
+      final initText = initContent.toString();
+      // 首轮 java.ajax/java.webView 返回 `__AJAX_n__` 占位符：此时内容不是
+      // 真实数据，继续解析只会产出空书名/空简介并污染 UI，直接失败让外层
+      // settle 重放（重放轮次命中缓存后 init 才拿到真实响应）。
+      if (_replayPlaceholderRe.hasMatch(initText)) {
+        throw SourceResolveException(
+          sourceId: bookSource.bookSourceUrl,
+          apiName: 'bookInfo.init',
+          message: '详情 init 规则返回占位符（等待重放）：${initText.length}字符',
+        );
+      }
+      AppLog.instance.i('[书源详情] 阶段 init 命中内容 ${initText.length}字符');
       analyzeRule.setContent(initContent);
       AppLog.instance
           .d('[书源详情] init规则命中: ${initContent.toString().length}字符');
+      // 阶段面包屑：init 到 name/author/kind 之间若发生同步卡死，
+      // 「阶段 X 完成」日志能给出最后执行到的位置（镜像可能滞后 32 条）。
+      AppLog.instance.i('[书源详情] 阶段 init 完成');
     }
 
     // 对照 legado BookInfo：仅当书源声明了 ruleBookInfo.canReName 时才允许
@@ -64,6 +85,7 @@ class BookInfo {
       if (name.isNotEmpty && (canReNameFlag || book.name.isEmpty)) {
         book.name = name;
       }
+      AppLog.instance.i('[书源详情] 阶段 name 完成');
     }
 
     if (bookInfoRule.author != null && bookInfoRule.author!.isNotEmpty) {
@@ -73,6 +95,7 @@ class BookInfo {
       if (author.isNotEmpty && (canReNameFlag || book.author.isEmpty)) {
         book.author = author;
       }
+      AppLog.instance.i('[书源详情] 阶段 author 完成');
     }
 
     if (bookInfoRule.kind != null && bookInfoRule.kind!.isNotEmpty) {
@@ -84,6 +107,7 @@ class BookInfo {
         }
       } catch (_) {}
     }
+    AppLog.instance.i('[书源详情] 阶段 kind 完成');
 
     // 求值顺序对齐 legado BookInfo：分类 → 字数 → 最新章节 → 简介 → 封面。
     // 详情规则常以 @put/@get 串联字段，先后顺序决定谁能读到谁的中间变量。
@@ -99,6 +123,9 @@ class BookInfo {
     }
 
     if (bookInfoRule.lastChapter != null && bookInfoRule.lastChapter!.isNotEmpty) {
+      // 面包屑：轮次=1 解析曾在 98 规则求值完成后、58 规则求值开始前
+      // 出现长时间无日志，需区分「getString 入口未执行」与「入口内卡住」。
+      AppLog.instance.i('[书源详情] 阶段 lastChapter 求值开始');
       try {
         final lastChapter = analyzeRule.getString(bookInfoRule.lastChapter!);
         if (lastChapter.isNotEmpty) {
@@ -110,6 +137,9 @@ class BookInfo {
         }
       } catch (_) {}
     }
+    // 面包屑：lastChapter 规则（含 java.timeFormat 等脚本）完成到 intro
+    // 大脚本求值之间若发生卡死，这条日志能把它与「阶段 intro」区分开。
+    AppLog.instance.i('[书源详情] 阶段 lastChapter 完成');
 
     if (bookInfoRule.intro != null && bookInfoRule.intro!.isNotEmpty) {
       try {
@@ -128,6 +158,7 @@ class BookInfo {
         }
       } catch (_) {}
     }
+    AppLog.instance.i('[书源详情] 阶段 intro 完成');
 
     if (bookInfoRule.coverUrl != null && bookInfoRule.coverUrl!.isNotEmpty) {
       try {
@@ -140,6 +171,7 @@ class BookInfo {
         }
       } catch (_) {}
     }
+    AppLog.instance.i('[书源详情] 阶段 cover 完成');
 
     // 对照 legado BookInfo：文件类书源没有目录，详情阶段解析下载地址列表；
     // 为空直接失败（md3 抛「下载链接为空」），否则用户会看到一个没有任何
@@ -192,6 +224,7 @@ class BookInfo {
         book.tocHtml = null;
       }
     }
+    AppLog.instance.i('[书源详情] 阶段 tocUrl 完成');
 
     // 超集字段（legado BookInfo 无此项）排在 tocUrl/downloadUrls 之后求值：
     // 与基准的求值顺序一致，@put 变量链在目录地址求值完成后再消费。
@@ -244,6 +277,7 @@ class BookInfo {
         '简介=${(book.intro ?? '').length}字符 '
         '封面=${(book.coverUrl ?? '').isEmpty ? '(空)' : book.coverUrl} '
         'toc=${(book.tocUrl ?? '').isEmpty ? '(空)' : book.tocUrl}');
+    AppLog.instance.i('[书源详情] 阶段 全部完成');
   }
 
 }

@@ -2,6 +2,8 @@
 /// 同一结构承载播放地址与所属播放线路。
 library;
 
+import '../utils/utf16_sanitizer.dart';
+
 class Episode {
   final String id;
   final String title;
@@ -80,9 +82,13 @@ class Episode {
 
   factory Episode.fromJson(Map<String, dynamic> json) => Episode(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        // 旧缓存可能存有带孤立代理项的标题（书源数据历史残留），反序列化时
+        // 净化，避免详情页章节列表等 Text 渲染直接抛 UTF-16 异常。
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         url: json['url'] as String? ?? '',
-        lineName: json['lineName'] as String?,
+        lineName: json['lineName'] == null
+            ? null
+            : Utf16Sanitizer.sanitize(json['lineName'] as String?),
         dandanplayEpisodeId: (json['dandanplayEpisodeId'] as num?)?.toInt(),
         bilibiliCid: (json['bilibiliCid'] as num?)?.toInt(),
         bangumiId: (json['bangumiId'] as num?)?.toInt(),

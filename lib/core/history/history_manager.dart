@@ -20,6 +20,11 @@ import '../scraper/http_fetcher.dart';
 import '../services/config_loader.dart';
 import '../storage/file_prefs_backend.dart';
 import '../utils/app_log.dart';
+import '../utils/utf16_sanitizer.dart';
+
+/// 可空字符串的 UTF-16 净化（保持 null 语义）。
+String? _cleanUtf16(String? value) =>
+    value == null ? null : Utf16Sanitizer.sanitize(value);
 
 /// 历史条目——记录最近浏览的内容。
 class HistoryEntry {
@@ -138,18 +143,18 @@ class HistoryEntry {
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         coverUrl: json['coverUrl'] as String?,
         sourceId: json['sourceId'] as String?,
         sourceType:
             SourceType.parse(json['sourceType'] as String?) ?? SourceType.animeSource,
         detailUrl: json['detailUrl'] as String?,
         viewedAt: json['viewedAt'] as int? ?? 0,
-        lastChapter: json['lastChapter'] as String?,
-        category: json['category'] as String?,
-        status: json['status'] as String?,
-        director: json['director'] as String?,
-        actors: json['actors'] as String?,
+        lastChapter: _cleanUtf16(json['lastChapter'] as String?),
+        category: _cleanUtf16(json['category'] as String?),
+        status: _cleanUtf16(json['status'] as String?),
+        director: _cleanUtf16(json['director'] as String?),
+        actors: _cleanUtf16(json['actors'] as String?),
         localCoverPath: json['localCoverPath'] as String?,
         // 旧数据无 hidden 字段时按 false（可见）解析，保证向后兼容。
         hidden: json['hidden'] as bool? ?? false,

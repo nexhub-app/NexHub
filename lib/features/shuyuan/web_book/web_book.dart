@@ -14,6 +14,7 @@ import '../../../core/download/download_settings.dart';
 import '../../../core/models/explore_kind.dart';
 import '../../../core/models/novel_block.dart';
 import '../../../core/novel/novel_chinese_converter.dart';
+import '../../../core/scraper/verification_detector.dart';
 import '../../../core/utils/app_log.dart';
 import '../analyze/analyze_rule.dart';
 import '../analyze/analyze_url.dart';
@@ -295,8 +296,8 @@ class WebBook {
       page: page,
     );
 
-    var body = await analyzeUrl.getStrResponse();
-    body = await analyzeUrl.applyLoginCheck(body);
+    final (responseBody, authFailure) = await _exploreBody(analyzeUrl, source);
+    var body = await analyzeUrl.applyLoginCheck(responseBody);
     // 同搜索：空 body 不提前判空，交给列表规则求值（legado
     // `BookList.analyzeBookList` 只对 null body 抛错）。
     final searchBooks = BookList.analyzeBookList(
@@ -309,8 +310,39 @@ class WebBook {
       ruleData: analyzeUrl.urlVariables,
       detailBookUrl: _detailBookUrl(analyzeUrl),
     );
+    if (searchBooks.isEmpty && authFailure != null) throw authFailure;
 
     return searchBooks.map(_fromSearchBook).toList();
+  }
+
+  /// 发现列表阶段的响应正文，以及被暂时压下的鉴权失败。
+  ///
+  /// legado `OkHttpUtils` 不按状态码抛错：401/403 的响应体照样交给列表
+  /// 规则。本实现的 HTTP 层把 401/403 升级为 [VerificationRequiredException]
+  /// （登录墙 / 反爬要走验证流程）。签名 API 源是例外：发现筛选页拼出的
+  /// 分类地址只是给规则拼参数用的相对路径，直连不带签名必 401，而它的
+  /// 列表规则是 JS 且自带取数，页面正文没有解析价值。这类源按空正文交给
+  /// 规则；规则仍解析不出书时由调用方抛回原异常，验证流程不变。
+  Future<(String, VerificationRequiredException?)> _exploreBody(
+    AnalyzeUrl analyzeUrl,
+    XiaoshuoBookSource source,
+  ) async {
+    try {
+      return (await analyzeUrl.getStrResponse(), null);
+    } on VerificationRequiredException catch (e) {
+      final status = e.statusCode;
+      if ((status != 401 && status != 403) || !_listRuleFetchesItself(source)) {
+        rethrow;
+      }
+      return ('', e);
+    }
+  }
+
+  /// 发现列表规则是否为 JS 且自带取数（`<js>` / `@js:` 开头）。
+  static bool _listRuleFetchesItself(XiaoshuoBookSource source) {
+    final rule = source.getExploreRule().bookList?.trim() ?? '';
+    final lower = rule.toLowerCase();
+    return lower.startsWith('<js>') || lower.startsWith('@js:');
   }
 
   /// 抓取任意发现页 URL，返回「最终响应地址 + 书籍列表」。
@@ -332,8 +364,8 @@ class WebBook {
       page: page,
       ruleData: ruleData,
     );
-    var body = await analyzeUrl.getStrResponse();
-    body = await analyzeUrl.applyLoginCheck(body);
+    final (responseBody, authFailure) = await _exploreBody(analyzeUrl, source);
+    var body = await analyzeUrl.applyLoginCheck(responseBody);
     final resolvedUrl = analyzeUrl.lastFinalUrl ?? analyzeUrl.url;
     final searchBooks = BookList.analyzeBookList(
       bookSource: source,
@@ -346,6 +378,7 @@ class WebBook {
       ruleData: const <String, String>{},
       detailBookUrl: _detailBookUrl(analyzeUrl),
     );
+    if (searchBooks.isEmpty && authFailure != null) throw authFailure;
     return (resolvedUrl, searchBooks.map(_fromSearchBook).toList());
   }
 
@@ -419,8 +452,11 @@ class WebBook {
       itemContext: _bookItemContext(bookUrl),
     );
 
+    AppLog.instance.i('[书源详情] 网络请求开始 url=$bookUrl');
     var body = await analyzeUrl.getStrResponse();
     body = await analyzeUrl.applyLoginCheck(body);
+    AppLog.instance.i('[书源详情] 网络请求完成 状态=${analyzeUrl.lastStatusCode} '
+        '长度=${body.length}');
 
     BookInfo.analyzeBookInfo(
       bookSource: source,
@@ -462,6 +498,7 @@ class WebBook {
     bool runPerJs = false,
   }) async {
     lastTocTruncated = false;
+    AppLog.instance.i('[书源目录] getChapterList 开始 bookUrl=${book.bookUrl}');
     // 变量贯通：注入搜索/发现阶段暂存的本书变量（书可能来自详情缓存或
     // 上层裸建，统一按 bookUrl 兜底补齐，供 @get/java.get 求值）。
     final stagedVars = ShuyuanSourceContext.current?.bookItemVars[book.bookUrl];
@@ -480,6 +517,7 @@ class WebBook {
     // （resolver/阅读器刷新）等价于前者，传 runPerJs=true。
     final preUpdateJs = tocRule.preUpdateJs;
     if (runPerJs && preUpdateJs != null && preUpdateJs.isNotEmpty) {
+      AppLog.instance.i('[书源目录] preUpdateJs 开始');
       final ctx = ShuyuanSourceContext.current;
       ctx?.bookInfoRefreshRequested = false;
       // legado WebBook.getChapterListAwait：`runPerJs` 失败经 getOrThrow()
@@ -534,6 +572,7 @@ class WebBook {
           seedBook: book,
         );
       }
+      AppLog.instance.i('[书源目录] preUpdateJs 完成');
     }
     // legado：`-` 前缀表示 `reverse` 标记，控制"去重前是否反转"与
     // "去重后是否再反转"，由本方法在合并后统一处理，分页解析本身不再翻转。
@@ -548,6 +587,7 @@ class WebBook {
     // （「无法解析到章节目录」的主因之一：detail 已解析出 tocUrl 但未随
     // MediaItem 传给目录请求，book 是新建的，tocUrl 丢失）。
     if (book.tocUrl == null || book.tocUrl!.isEmpty) {
+      AppLog.instance.i('[书源目录] 详情兜底 开始');
       try {
         final detailBook = await getBookInfo(
           source: source,
@@ -584,6 +624,7 @@ class WebBook {
         // 详情页解析失败时维持原行为（用 bookUrl 当 tocUrl），
         // 不因兜底失败阻断目录请求。
       }
+      AppLog.instance.i('[书源目录] 详情兜底 完成');
     }
 
     // 对照 legado WebBook.getChapterListAwait：详情阶段目录地址回落到
@@ -609,8 +650,10 @@ class WebBook {
         ruleData: book,
         itemContext: _bookItemContext(book.bookUrl),
       );
+      AppLog.instance.i('[书源目录] 网络请求开始 url=$tocUrl');
       body = await analyzeUrl.applyLoginCheck(
           await analyzeUrl.getStrResponse());
+      AppLog.instance.i('[书源目录] 网络请求完成 长度=${body.length}');
       tocBaseUrl = analyzeUrl.lastFinalUrl ?? analyzeUrl.url;
     }
     // legado getChapterListAwait：只有 null body 视为抓取失败；空串仍先
@@ -620,7 +663,8 @@ class WebBook {
     // 对齐 legado WebBook.getChapterListAwait：整页解析的 baseUrl 是请求
     // 时的 tocUrl（未跟随重定向），redirectUrl 才是最终 URL。
     final firstNextUrls = <String>[];
-    final allChapters = BookChapterList.analyzeChapterList(
+    AppLog.instance.i('[书源目录] 章节解析 开始');
+    final allChapters = await BookChapterList.analyzeChapterList(
       bookSource: source,
       book: book,
       baseUrl: tocUrl,
@@ -629,6 +673,7 @@ class WebBook {
       nextUrlsOut: firstNextUrls,
       applyReverse: false,
     );
+    AppLog.instance.i('[书源目录] 章节解析 完成 章节数=${allChapters.length}');
 
     void appendBatch(List<XiaoshuoBookChapter> pageChapters) {
       if (pageChapters.isEmpty) return;
@@ -684,7 +729,7 @@ class WebBook {
         final pageBody = await pageAnalyze.getStrResponse();
 
         final pageNextUrls = <String>[];
-        final pageChapters = BookChapterList.analyzeChapterList(
+        final pageChapters = await BookChapterList.analyzeChapterList(
           bookSource: source,
           book: book,
           baseUrl: nextUrl,
@@ -726,7 +771,7 @@ class WebBook {
           final pageBody = await pageAnalyze.getStrResponse();
           // 审计 TC04：空响应体与串行分页同口径——仍进入规则层，由规则
           // 命中情况与最终空目录判定决定失败形态，不在并发分支提前丢弃页面。
-          return BookChapterList.analyzeChapterList(
+          return await BookChapterList.analyzeChapterList(
             bookSource: source,
             book: book,
             baseUrl: url,

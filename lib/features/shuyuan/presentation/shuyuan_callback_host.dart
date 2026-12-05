@@ -32,6 +32,36 @@ import 'shuyuan_login_dialog.dart';
 /// 已打开的登录路由（源 id）：`java.open('login')` 的重复调用去重依据。
 final Set<String> _openLoginRoutes = <String>{};
 
+/// 发现页选项 action / 源内嵌页面桥登记的界面跳转请求的执行器。
+///
+/// 这两类脚本没有 [SourceCallbackResult] 那样的调用方界面，`java.open` /
+/// `java.searchBook` 请求由引擎在求值结束后经此钩子落地；默认复用事件回调
+/// 的效果消费，测试可替换。
+Future<void> Function(
+  PluginConfig source,
+  List<Map<String, String>> openRequests,
+) shuyuanOpenRequestsHandler = defaultShuyuanOpenRequestsHandler;
+
+Future<void> defaultShuyuanOpenRequestsHandler(
+  PluginConfig source,
+  List<Map<String, String>> openRequests,
+) async {
+  if (openRequests.isEmpty) return;
+  // 导航器位于 Provider 之下：与验证码弹窗同一取法。
+  final navigator = AppNavigator.navigator;
+  final context = navigator?.overlay?.context ?? navigator?.context;
+  if (context == null || !context.mounted) {
+    AppLog.instance.w('[书源回调] 无可用界面上下文，丢弃 open 请求：'
+        '${openRequests.map((r) => r['name'] ?? '').join(',')}');
+    return;
+  }
+  await drainShuyuanCallbackEffects(
+    context,
+    source,
+    SourceCallbackResult(runDefault: true, openRequests: openRequests),
+  );
+}
+
 /// 消费一次回调产生的界面效果（剪贴板 + 打开的页面）。
 Future<void> drainShuyuanCallbackEffects(
   BuildContext context,
@@ -82,7 +112,11 @@ Future<void> drainShuyuanCallbackEffects(
       case 'search':
         // md3：title 为空时 search 分支不执行。
         if (title.isEmpty) continue;
-        _openSearch(context, repo, source, origin, title);
+        // `java.searchBook(key, searchTitle)` 没有 origin：按 searchTitle
+        // 解析搜索范围。
+        final String scope =
+            origin.isNotEmpty ? origin : originOfSearchTitle(repo, url);
+        _openSearch(context, repo, source, scope, title);
       case 'explore':
         final PluginConfig target = _findTarget(repo, source, origin);
         _openExplore(context, target, url, title);
@@ -110,6 +144,27 @@ PluginConfig _findTarget(
 
 bool _sameBaseUrl(String a, String b) =>
     a.replaceAll(RegExp(r'/+$'), '') == b.replaceAll(RegExp(r'/+$'), '');
+
+/// legado `SourceHelp.searchBookSource`：`java.searchBook` 的 searchTitle 形如
+/// `书源名::bookSourceUrl`，也可只有书源名或只有 `::bookSourceUrl`。返回
+/// 命中源的 bookSourceUrl；解析不出返回空串（搜索页让用户自选源）。
+@visibleForTesting
+String originOfSearchTitle(SourceRepository repo, String searchTitle) {
+  final raw = searchTitle.trim();
+  if (raw.isEmpty) return '';
+  final sep = raw.indexOf('::');
+  final name = (sep < 0 ? raw : raw.substring(0, sep)).trim();
+  final origin = sep < 0 ? '' : raw.substring(sep + 2).trim();
+  if (origin.isNotEmpty) return origin;
+  if (name.isEmpty) return '';
+  for (final PluginConfig c in repo.all) {
+    final Object? xiaoshuo = c.selectors?['xiaoshuo'];
+    if (xiaoshuo is Map && '${xiaoshuo['bookSourceName'] ?? ''}' == name) {
+      return c.site.baseUrl;
+    }
+  }
+  return '';
+}
 
 /// 搜索页：origin 命中时只勾选该源（md3 searchScope），否则交给用户选择。
 void _openSearch(

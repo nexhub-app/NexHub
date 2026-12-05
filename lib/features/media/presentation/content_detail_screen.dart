@@ -325,6 +325,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   void _load() {
+    // 重试按钮/验证返回可能在页面已销毁后回调：此时 `context.read` 会抛
+    // 「defunct element」，表现为点「重新加载」直接闪退。
+    if (!mounted) return;
     // 重新加载（重试/换源）时清掉上一轮排队中的批次，避免旧书的章节以
     // 迟到批次的形式混进新列表。
     _discardPendingChapterBatch();
@@ -597,6 +600,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   void _retryAfterVerification() {
+    if (!mounted) return;
     setState(() => _verificationError = null);
     _load();
   }

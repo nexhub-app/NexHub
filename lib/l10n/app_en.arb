@@ -6543,5 +6543,10 @@
   "sourceImportActionUpdated": "Update",
   "sourceImportActionSkipped": "Exists (skipped)",
   "relatedBooksAuthorFallback": "Search by author when no related books",
-  "relatedBooksAuthorFallbackHint": "When the detail page has no related modules, search by the author once so the recommendation block does not disappear"
+  "relatedBooksAuthorFallbackHint": "When the detail page has no related modules, search by the author once so the recommendation block does not disappear",
+  "chapterYieldEveryTitle": "Source parsing",
+  "chapterYieldEvery": "Chapter list yield batch",
+  "chapterYieldEveryDesc": "Yield once every N chapters while parsing the chapter list to avoid detail-page freezes",
+  "chapterYieldEveryHint": "Enter an integer from 1 to 1000",
+  "chapterYieldEverySaved": "Chapter parse yield batch updated"
 }

@@ -4,8 +4,13 @@ import 'package:hive/hive.dart';
 import 'package:nexhub/core/models/episode.dart';
 import 'package:nexhub/core/models/media_item.dart';
 import 'package:nexhub/core/models/plugin_config.dart';
+import 'package:nexhub/core/utils/utf16_sanitizer.dart';
 
 part 'hive_adapters.g.dart';
+
+/// 可空字符串的 UTF-16 净化（保持 null 语义）。
+String? _cleanUtf16(String? value) =>
+    value == null ? null : Utf16Sanitizer.sanitize(value);
 
 @HiveType(typeId: 0)
 class HiveMediaItem {
@@ -90,23 +95,23 @@ class HiveMediaItem {
 
   MediaItem toMediaItem() => MediaItem(
         id: id,
-        title: title,
+        title: Utf16Sanitizer.sanitize(title),
         coverUrl: coverUrl,
         detailUrl: detailUrl,
         sourceId: sourceId,
         sourceType: SourceType.parse(sourceType),
-        description: description,
-        author: author,
-        director: director,
-        actors: actors,
-        year: year,
-        tags: tags,
-        status: status,
+        description: _cleanUtf16(description),
+        author: _cleanUtf16(author),
+        director: _cleanUtf16(director),
+        actors: _cleanUtf16(actors),
+        year: _cleanUtf16(year),
+        tags: tags == null ? null : Utf16Sanitizer.sanitizeList(tags!),
+        status: _cleanUtf16(status),
         updatedAt: updatedAt != null ? DateTime.fromMillisecondsSinceEpoch(updatedAt!) : null,
         extra: extra,
-        wordCount: wordCount,
-        authorUrl: authorUrl,
-        tagUrls: tagUrls,
+        wordCount: _cleanUtf16(wordCount),
+        authorUrl: _cleanUtf16(authorUrl),
+        tagUrls: tagUrls == null ? null : Utf16Sanitizer.sanitizeList(tagUrls!),
       );
 }
 
@@ -137,9 +142,9 @@ class HiveEpisode {
 
   Episode toEpisode() => Episode(
         id: id,
-        title: title,
+        title: Utf16Sanitizer.sanitize(title),
         url: url,
-        lineName: lineName,
+        lineName: _cleanUtf16(lineName),
       );
 }
 

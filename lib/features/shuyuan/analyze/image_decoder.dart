@@ -89,6 +89,10 @@ class ShuyuanImageDecoder {
     return '${book.bookUrl}\u0000$chapter';
   }
 
+  /// 供源页面桥接绑定 `book`：与图片解码共用同一份「当前书」快照。
+  static Map<String, dynamic>? bookBindingFor(PluginConfig config) =>
+      _bookBinding(config);
+
   /// `book` 绑定值：字段镜像对齐 legado Book 实体常用面；无记录返回 null。
   static Map<String, dynamic>? _bookBinding(PluginConfig config) {
     final book = _activeBooks[config.id];

@@ -65,8 +65,8 @@ void main() {
       'updateTime': '@data-time',
     });
 
-    test('字段映射 / URL 绝对化 / 卷占位 / 空标题跳过', () {
-      final chapters = BookChapterList.analyzeChapterList(
+    test('字段映射 / URL 绝对化 / 卷占位 / 空标题跳过', () async {
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: _book('https://toc.test/book/'),
         baseUrl: 'https://toc.test/book/',
@@ -88,8 +88,8 @@ void main() {
       expect(chapters[2].index, 2);
     });
 
-    test('非卷条目 URL 缺失时回落 baseUrl（不丢章）', () {
-      final chapters = BookChapterList.analyzeChapterList(
+    test('非卷条目 URL 缺失时回落 baseUrl（不丢章）', () async {
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: _book('https://toc.test/book/'),
         baseUrl: 'https://toc.test/book/',
@@ -100,8 +100,8 @@ void main() {
       expect(chapters.single.url, 'https://toc.test/book/');
     });
 
-    test('章节 baseUrl 取 redirectUrl，相对 URL 按最终地址绝对化', () {
-      final chapters = BookChapterList.analyzeChapterList(
+    test('章节 baseUrl 取 redirectUrl，相对 URL 按最终地址绝对化', () async {
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: _book('https://toc.test/book/'),
         baseUrl: 'https://toc.test/dir/',
@@ -158,9 +158,9 @@ void main() {
       'chapterUrl': '@href',
     });
 
-    List<XiaoshuoBookChapter> parse(XiaoshuoBookSource s,
-        {bool applyReverse = true}) {
-      return BookChapterList.analyzeChapterList(
+    Future<List<XiaoshuoBookChapter>> parse(XiaoshuoBookSource s,
+        {bool applyReverse = true}) async {
+      return await BookChapterList.analyzeChapterList(
         bookSource: s,
         book: _book('https://toc.test/'),
         baseUrl: 'https://toc.test/',
@@ -170,25 +170,25 @@ void main() {
       );
     }
 
-    test('默认（单页/直调）保持 legado 翻转语义', () {
-      expect(parse(base).map((c) => c.title), ['甲', '乙', '丙']);
-      expect(parse(reversed).map((c) => c.title), ['丙', '乙', '甲']);
+    test('默认（单页/直调）保持 legado 翻转语义', () async {
+      expect((await parse(base)).map((c) => c.title), ['甲', '乙', '丙']);
+      expect((await parse(reversed)).map((c) => c.title), ['丙', '乙', '甲']);
     });
 
-    test('分页调用方传 applyReverse=false 时保持解析顺序', () {
-      expect(parse(reversed, applyReverse: false).map((c) => c.title),
+    test('分页调用方传 applyReverse=false 时保持解析顺序', () async {
+      expect((await parse(reversed, applyReverse: false)).map((c) => c.title),
           ['甲', '乙', '丙']);
     });
   });
 
-  test('formatJs 在合并后单次执行：绑定 chapter.title 与 1 起 index', () {
+  test('formatJs 在合并后单次执行：绑定 chapter.title 与 1 起 index', () async {
     final source = _source(<String, dynamic>{
       'chapterList': '#list a',
       'chapterName': 'text',
       'chapterUrl': '@href',
       'formatJs': "chapter.title + '#' + index",
     });
-    final chapters = BookChapterList.analyzeChapterList(
+    final chapters = await BookChapterList.analyzeChapterList(
       bookSource: source,
       book: _book('https://toc.test/'),
       baseUrl: 'https://toc.test/',

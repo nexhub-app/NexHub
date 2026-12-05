@@ -74,8 +74,8 @@ void main() {
   <a href="/b/3.html" data-vip="vip">第3章</a>
 </div>''';
 
-    test('yes/带空白/是/vip 为真，no/0.0 为假', () {
-      final chapters = BookChapterList.analyzeChapterList(
+    test('yes/带空白/是/vip 为真，no/0.0 为假', () async {
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: _book('https://p2.test/book/'),
         baseUrl: 'https://p2.test/book/',
@@ -483,7 +483,7 @@ void main() {
           body: ShuyuanLoginForm(
             rows: rows,
             values: values,
-            onAction: (row) async => acted.add(row.name),
+            onAction: (row, _) async => acted.add(row.name),
           ),
         ),
       ));

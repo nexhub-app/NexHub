@@ -24,10 +24,14 @@ class TocEmptyException implements Exception {
 }
 
 class BookChapterList {
+  /// 章节解析分批让出的批量：每解析 N 章 `await` 一次，让出事件循环。
+  /// 设置页（高级 → 书源解析）可覆盖；默认 16。
+  static int chapterYieldEvery = 16;
+
   /// [nextUrlsOut] 非空时回填本页 `ruleToc.nextTocUrl` 解析出的后续目录页
   /// 绝对 URL（对齐 legado：先取下一页列表，再解析章节；首页/串行跟随页
   /// 会继续提取，并发模式传 [getNextUrl]=false 不提取）。
-  static List<XiaoshuoBookChapter> analyzeChapterList({
+  static Future<List<XiaoshuoBookChapter>> analyzeChapterList({
     required XiaoshuoBookSource bookSource,
     required XiaoshuoBook book,
     required String baseUrl,
@@ -36,7 +40,7 @@ class BookChapterList {
     List<String>? nextUrlsOut,
     bool getNextUrl = true,
     bool applyReverse = true,
-  }) {
+  }) async {
     final tocRule = bookSource.getTocRule();
     final analyzeRule = AnalyzeRule(book: book)
       ..setContent(body, redirectUrl ?? baseUrl)
@@ -132,6 +136,14 @@ class BookChapterList {
       final ruleUpdateTime = analyzeRule.splitSourceRule(tocRule.updateTime ?? '');
 
       for (int i = 0; i < elements.length; i++) {
+        // 章节多时（数百章，每章 chapterUrl 规则约 8–12ms JS 求值）同步循环会
+        // 连续占用 UI 主线程，触发系统 THREAD_BLOCK_3S/6S 强杀（hilog 实证：
+        // 20:09:27 连续 20+ 条 185 规则求值后主线程 3 秒无事件 →
+        // THREAD_BLOCK_6S → signal:9）。每 [chapterYieldEvery] 章让出事件
+        // 循环一次（默认 16，可在设置页调整），保持单段连续执行 < 3 秒。
+        if (chapterYieldEvery > 0 && i > 0 && i % chapterYieldEvery == 0) {
+          await Future<void>.delayed(Duration.zero);
+        }
         // 逐条隔离：源规则对个别条目抛异常（典型是 @js 空值）时跳过该条，
         // 不吞掉后续章节——否则一条坏数据会让整页目录解析为 0 章。
         try {

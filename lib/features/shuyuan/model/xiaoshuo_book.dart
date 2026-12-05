@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 import 'json_lenient.dart';
+import '../../../core/utils/utf16_sanitizer.dart';
 
 class XiaoshuoBook {
   String bookUrl;
@@ -150,6 +151,28 @@ class XiaoshuoBook {
     // 只有 `variable` 串的旧存档：回填变量表，目录/正文期的 @get 才命中。
     // 只有 `variableMap` 的早期存档同样接受（variable 缺省时才用）。
     book._ensureVariableMap(json['variableMap']);
+    // 旧存档中的显示字段可能带孤立代理项（书源数据历史残留），进入 Flutter
+    // Text 会抛 `string is not well-formed UTF-16`，反序列化时统一净化。
+    String? clean(String? value) =>
+        value == null ? null : Utf16Sanitizer.sanitize(value);
+    book.name = clean(book.name) ?? '';
+    book.author = clean(book.author) ?? '';
+    book.intro = clean(book.intro);
+    book.kind = clean(book.kind);
+    book.lastChapter = clean(book.lastChapter);
+    book.latestChapterTitle = clean(book.latestChapterTitle);
+    book.durChapterTitle = clean(book.durChapterTitle) ?? '';
+    book.bookStatus = clean(book.bookStatus);
+    book.group = clean(book.group);
+    book.customTag = clean(book.customTag);
+    book.customIntro = clean(book.customIntro);
+    book.originName = clean(book.originName);
+    if (book.recommendations != null) {
+      book.recommendations = Utf16Sanitizer.sanitizeList(book.recommendations!);
+    }
+    if (book.downloadUrls != null) {
+      book.downloadUrls = Utf16Sanitizer.sanitizeList(book.downloadUrls!);
+    }
     return book;
   }
 

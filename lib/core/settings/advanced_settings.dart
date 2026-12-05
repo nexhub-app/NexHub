@@ -29,12 +29,18 @@ class AdvancedSettings {
   /// 范围 128–10240，默认 1024（1GB）。
   final int cacheMaxTotalMb;
 
+  /// 书源章节列表解析时每解析多少章让出一次事件循环，避免详情页加载时
+  /// 主线程被章节解析长时间占用（鸿蒙 THREAD_BLOCK_6S 强杀）。
+  /// 范围 1–1000，默认 16。
+  final int chapterYieldEvery;
+
   const AdvancedSettings({
     this.detailedLogging = false,
     this.defaultUserAgent = '',
     this.autoCacheCleanEnabled = true,
     this.cacheMaxAgeDays = 30,
     this.cacheMaxTotalMb = 1024,
+    this.chapterYieldEvery = 16,
   });
 
   /// 缓存总容量上限（字节）。
@@ -46,6 +52,7 @@ class AdvancedSettings {
     bool? autoCacheCleanEnabled,
     int? cacheMaxAgeDays,
     int? cacheMaxTotalMb,
+    int? chapterYieldEvery,
   }) =>
       AdvancedSettings(
         detailedLogging: detailedLogging ?? this.detailedLogging,
@@ -54,6 +61,7 @@ class AdvancedSettings {
             autoCacheCleanEnabled ?? this.autoCacheCleanEnabled,
         cacheMaxAgeDays: cacheMaxAgeDays ?? this.cacheMaxAgeDays,
         cacheMaxTotalMb: cacheMaxTotalMb ?? this.cacheMaxTotalMb,
+        chapterYieldEvery: chapterYieldEvery ?? this.chapterYieldEvery,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -62,6 +70,7 @@ class AdvancedSettings {
         'autoCacheCleanEnabled': autoCacheCleanEnabled,
         'cacheMaxAgeDays': cacheMaxAgeDays,
         'cacheMaxTotalMb': cacheMaxTotalMb,
+        'chapterYieldEvery': chapterYieldEvery,
       };
 
   factory AdvancedSettings.fromJson(Map<String, dynamic> json) =>
@@ -75,6 +84,9 @@ class AdvancedSettings {
         cacheMaxTotalMb:
             ((json['cacheMaxTotalMb'] as num?)?.toInt() ?? 1024)
                 .clamp(128, 10240),
+        chapterYieldEvery:
+            ((json['chapterYieldEvery'] as num?)?.toInt() ?? 16)
+                .clamp(1, 1000),
       );
 }
 
@@ -113,6 +125,9 @@ class AdvancedSettingsStore extends ChangeNotifier {
 
   /// 缓存总容量上限（MB）。
   int get cacheMaxTotalMb => _settings.cacheMaxTotalMb;
+
+  /// 书源章节列表解析的分批让出批量（每 N 章让出一次）。
+  int get chapterYieldEvery => _settings.chapterYieldEvery;
 
   /// 是否应使用固定默认 UA（非空即启用）。
   bool get hasCustomUserAgent => _settings.defaultUserAgent.isNotEmpty;
@@ -154,5 +169,11 @@ class AdvancedSettingsStore extends ChangeNotifier {
     final value = v.trim();
     if (value == _settings.defaultUserAgent) return;
     await save(_settings.copyWith(defaultUserAgent: value));
+  }
+
+  Future<void> setChapterYieldEvery(int v) async {
+    final value = v.clamp(1, 1000);
+    if (value == _settings.chapterYieldEvery) return;
+    await save(_settings.copyWith(chapterYieldEvery: value));
   }
 }

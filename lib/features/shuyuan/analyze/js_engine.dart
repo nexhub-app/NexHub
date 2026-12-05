@@ -13,6 +13,7 @@ import '../../../core/js/js_runtime_factory.dart';
 
 import '../../../core/novel/novel_chinese_converter.dart';
 import '../../../core/utils/app_log.dart';
+import '../../../core/utils/utf16_sanitizer.dart';
 import 'asymmetric_crypto_host.dart';
 import 'charset_codec_host.dart';
 import 'java_extensions.dart';
@@ -137,6 +138,11 @@ class JsEngine {
 
   /// 当前求值的截止时间（重建运行时的场景需要重新登记原生中断）。
   DateTime? _activeEvalDeadline;
+
+  /// 当前同步求值的进入深度：QuickJS 同步求值不能重入（同一次求值内
+  /// 再调 evaluate 会让原生桥的状态互踩）。正常恒为 0/1；>1 说明有
+  /// 异步桥回调或重放路径重入了求值，记日志便于定位卡死现场。
+  int _evalDepth = 0;
 
   /// 已推送进 JS 全局的重放缓存键（增量同步用，避免整表重灌）。
   final Set<String> _syncedAjaxKeys = <String>{};
@@ -537,7 +543,12 @@ class JsEngine {
   /// 中间轮累积，脚本同时用到加密/编码重放时每轮都弹一次浏览器
   /// 。`browserAwait` 是同步返回结果的桥，走独立的
   /// pending/args 通道，不在此列。
-  static const Set<String> _oneShotOps = {'open', 'copyText', 'browserOpen'};
+  static const Set<String> _oneShotOps = {
+    'open',
+    'copyText',
+    'browserOpen',
+    'searchBook',
+  };
 
   /// 取走本轮脚本登记的 createAsymmetricCrypto 待办（按调用顺序）。
   List<Map<String, dynamic>> _takeAsymOps() {
@@ -584,7 +595,7 @@ class JsEngine {
     try {
       final result = _evaluatePrepared(jsStr, bindings);
       if (result.isError) {
-        final msg = result.stringResult;
+        final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 执行失败: ${_brief(jsStr)} → $msg');
         return JsEvalOutcome('', error: msg.isEmpty ? '脚本执行失败' : msg);
       }
@@ -596,10 +607,12 @@ class JsEngine {
       if (s.length > 2 && RegExp(r'^-?\d+\.0+$').hasMatch(s)) {
         s = s.substring(0, s.indexOf('.'));
       }
-      return JsEvalOutcome(s);
+      // JS 字符串截断 emoji 等会留下孤立代理项，进入 Flutter Text 会抛
+      // `string is not well-formed UTF-16`；所有脚本结果在出口处净化。
+      return JsEvalOutcome(Utf16Sanitizer.sanitize(s));
     } catch (e) {
       AppLog.instance.w('[书源JS] 执行异常: ${_brief(jsStr)} → $e');
-      return JsEvalOutcome('', error: '$e');
+      return JsEvalOutcome('', error: Utf16Sanitizer.sanitize('$e'));
     }
   }
 
@@ -639,10 +652,9 @@ class JsEngine {
           'globalThis.__syStructOut';
       final result = _evaluatePrepared(wrapped, bindings);
       if (result.isError) {
-        AppLog.instance.w(
-            '[书源JS] 结构化求值失败: ${_brief(jsStr)} → ${result.stringResult}');
-        return JsStructuredOutcome(null,
-            failed: true, error: result.stringResult);
+        final msg = Utf16Sanitizer.sanitize(result.stringResult);
+        AppLog.instance.w('[书源JS] 结构化求值失败: ${_brief(jsStr)} → $msg');
+        return JsStructuredOutcome(null, failed: true, error: msg);
       }
       final s = result.stringResult;
       if (s.isEmpty || s == 'null' || s == 'undefined') {
@@ -651,14 +663,16 @@ class JsEngine {
       final decoded = jsonDecode(s);
       if (decoded is Map) {
         if (decoded['k'] == 's') {
-          return JsStructuredOutcome(decoded['v']?.toString() ?? '');
+          return JsStructuredOutcome(
+              Utf16Sanitizer.sanitize(decoded['v']?.toString() ?? ''));
         }
-        return JsStructuredOutcome(decoded['v']);
+        return JsStructuredOutcome(Utf16Sanitizer.sanitizeDeep(decoded['v']));
       }
-      return JsStructuredOutcome(decoded);
+      return JsStructuredOutcome(Utf16Sanitizer.sanitizeDeep(decoded));
     } catch (e) {
       AppLog.instance.w('[书源JS] 结构化求值异常: ${_brief(jsStr)} → $e');
-      return JsStructuredOutcome(null, failed: true, error: '$e');
+      return JsStructuredOutcome(null,
+          failed: true, error: Utf16Sanitizer.sanitize('$e'));
     }
   }
 
@@ -674,7 +688,7 @@ class JsEngine {
       if (r.isError) return null;
       final s = r.stringResult;
       if (s.isEmpty || s == 'null' || s == 'undefined') return null;
-      return jsonDecode(s);
+      return Utf16Sanitizer.sanitizeDeep(jsonDecode(s));
     } catch (e) {
       AppLog.instance.w('[书源JS] 读取绑定失败: $name → $e');
       return null;
@@ -699,7 +713,7 @@ class JsEngine {
           '})()})';
       final result = _evaluatePrepared(wrapped, bindings);
       if (result.isError) {
-        final msg = result.stringResult;
+        final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 执行失败: ${_brief(jsStr)} → $msg');
         return JsNullableOutcome.failure(msg.isEmpty ? '脚本执行失败' : msg);
       }
@@ -711,10 +725,10 @@ class JsEngine {
       if (decoded is! Map) return JsNullableOutcome.absent;
       final v = decoded['v'];
       if (v == null) return JsNullableOutcome.absent;
-      return JsNullableOutcome(value: v.toString());
+      return JsNullableOutcome(value: Utf16Sanitizer.sanitize(v.toString()));
     } catch (e) {
       AppLog.instance.w('[书源JS] 执行异常: ${_brief(jsStr)} → $e');
-      return JsNullableOutcome.failure('$e');
+      return JsNullableOutcome.failure(Utf16Sanitizer.sanitize('$e'));
     }
   }
 
@@ -739,10 +753,20 @@ class JsEngine {
   /// 中断句柄与 JS 侧截止清掉，否则后续求值会被残留截止直接打断。
   NexJsEvalResult _evaluatePrepared(
       String jsStr, Map<String, dynamic>? bindings) {
+    final depth = ++_evalDepth;
+    if (depth > 1) {
+      AppLog.instance.w('[书源JS] 检测到重入求值 depth=$depth（上一轮尚未退出）'
+          ' 片段=${_brief(jsStr)}');
+    }
     final deadline = _resolveEvalDeadline();
     _activeEvalDeadline = deadline;
     runtime.setEvaluationDeadline(deadline);
     _pushEvalDeadline(deadline);
+    if (jsStr.length >= 800) {
+      AppLog.instance.i('[书源JS] 求值登记 depth=$depth '
+          '截止=${deadline?.toIso8601String() ?? '不限'}'
+          ' 阶段截止=${ShuyuanSourceContext.current?.phaseDeadline?.toIso8601String() ?? '无'}');
+    }
     try {
       final result = _evaluatePreparedInner(jsStr, bindings);
       if (result.isError && _isInterrupted(result.stringResult)) {
@@ -754,6 +778,7 @@ class JsEngine {
       }
       return result;
     } finally {
+      _evalDepth--;
       _activeEvalDeadline = null;
       runtime.setEvaluationDeadline(null);
       _pushEvalDeadline(null);
@@ -964,13 +989,25 @@ class JsEngine {
   /// 重放轮（asym/规则/网络排空）共享同一份 ajax 缓存，同一脚本每轮按
   /// 相同顺序拼出的第 n 个重复请求必须得到相同缓存键，才能逐轮收敛；
   /// genkey 的调用序号同理（同一调用点跨轮必须命中同一把生成密钥）。
+  ///
+  /// 大脚本（≥800 字符）在原生 `JS_Eval` 前后各留一条面包屑：卡死时
+  /// 「有进入无退出」即定位到原生求值内部，「有退出无完成」则卡在
+  /// 求值之后的桥接排空。
   NexJsEvalResult _evalTopLevel(String jsStr) {
+    final trace = jsStr.length >= 800;
+    if (trace) {
+      AppLog.instance.i('[书源JS] evalTopLevel 进入 长度=${jsStr.length}');
+    }
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
           'globalThis.__asymGenSeq = 0;'
           'globalThis.__sySleepMs = 0;');
-    } catch (_) {}
-    return runtime.evaluate('eval(${jsonEncode(jsStr)})');
+      return runtime.evaluate('eval(${jsonEncode(jsStr)})');
+    } finally {
+      if (trace) {
+        AppLog.instance.i('[书源JS] evalTopLevel 退出 长度=${jsStr.length}');
+      }
+    }
   }
 
   /// 书源脚本的随机源在重放轮之间必须可复现。

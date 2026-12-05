@@ -22,7 +22,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  test('JS 返回 JSON 字符串 + 尾随 JSONPath：字符串透传给下一段规则', () {
+  test('JS 返回 JSON 字符串 + 尾随 JSONPath：字符串透传给下一段规则', () async {
     final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
       'bookSourceUrl': 'https://toc-js-jsonpath.test',
       'bookSourceName': 'toc-js-jsonpath-test',
@@ -44,7 +44,7 @@ void main() {
     });
 
     final List<XiaoshuoBookChapter> chapters =
-        BookChapterList.analyzeChapterList(
+        await BookChapterList.analyzeChapterList(
       bookSource: source,
       book: XiaoshuoBook(
           bookUrl: 'https://toc-js-jsonpath.test/book/1/', name: '接口书'),
@@ -60,7 +60,7 @@ void main() {
     ]);
   });
 
-  test('nextTocUrl 的 JS 返回空数组：不产出分页 URL', () {
+  test('nextTocUrl 的 JS 返回空数组：不产出分页 URL', () async {
     final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
       'bookSourceUrl': 'https://toc-next-empty.test',
       'bookSourceName': 'toc-next-empty-test',
@@ -74,7 +74,7 @@ void main() {
     });
 
     final nextUrls = <String>[];
-    final chapters = BookChapterList.analyzeChapterList(
+    final chapters = await BookChapterList.analyzeChapterList(
       bookSource: source,
       book: XiaoshuoBook(
           bookUrl: 'https://toc-next-empty.test/book/1', name: '空分页书'),

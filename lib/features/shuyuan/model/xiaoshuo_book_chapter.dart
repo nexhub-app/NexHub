@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'json_lenient.dart';
 
 import 'package:crypto/crypto.dart';
+import '../../../core/utils/utf16_sanitizer.dart';
 
 class XiaoshuoBookChapter {
   String bookUrl;
@@ -80,7 +81,8 @@ class XiaoshuoBookChapter {
     final chapter = XiaoshuoBookChapter(
       bookUrl: lenientString(json['bookUrl']) ?? '',
       url: lenientString(json['url']) ?? '',
-      title: lenientString(json['title']) ?? '',
+      // 旧存档的章节标题可能带孤立代理项，进入章节列表 Text 会抛 UTF-16 异常。
+      title: Utf16Sanitizer.sanitize(lenientString(json['title']) ?? ''),
       index: lenientIntOr(json['index']),
       isVolume: lenientBool(json['isVolume']),
       isVip: lenientBool(json['isVip']),

@@ -281,13 +281,13 @@ void main() {
   });
 
   group('C1 目录单页内不提前去重', () {
-    test('同一页重复链接全部入列（合并层再去重）', () {
+    test('同一页重复链接全部入列（合并层再去重）', () async {
       final source = _source(toc: <String, dynamic>{
         'chapterList': '#list a',
         'chapterName': 'text',
         'chapterUrl': '@href',
       });
-      final chapters = BookChapterList.analyzeChapterList(
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: _book('https://src.test/book/1.html'),
         baseUrl: 'https://src.test/book/1.html',

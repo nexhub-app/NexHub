@@ -11260,4 +11260,20 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get relatedBooksAuthorFallbackHint =>
       'When the detail page has no related modules, search by the author once so the recommendation block does not disappear';
+
+  @override
+  String get chapterYieldEveryTitle => 'Source parsing';
+
+  @override
+  String get chapterYieldEvery => 'Chapter list yield batch';
+
+  @override
+  String get chapterYieldEveryDesc =>
+      'Yield once every N chapters while parsing the chapter list to avoid detail-page freezes';
+
+  @override
+  String get chapterYieldEveryHint => 'Enter an integer from 1 to 1000';
+
+  @override
+  String get chapterYieldEverySaved => 'Chapter parse yield batch updated';
 }

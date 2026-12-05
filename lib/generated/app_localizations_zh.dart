@@ -10943,4 +10943,19 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get relatedBooksAuthorFallbackHint =>
       '详情页没有可用的推荐模块时，用作者名再搜一次，避免「猜你喜欢」整块消失';
+
+  @override
+  String get chapterYieldEveryTitle => '书源解析';
+
+  @override
+  String get chapterYieldEvery => '章节列表分批让出';
+
+  @override
+  String get chapterYieldEveryDesc => '解析目录时每 N 章让出一次界面刷新，避免加载详情页卡顿';
+
+  @override
+  String get chapterYieldEveryHint => '输入 1–1000 的整数';
+
+  @override
+  String get chapterYieldEverySaved => '章节解析让出批量已更新';
 }

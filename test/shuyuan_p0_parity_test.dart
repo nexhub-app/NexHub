@@ -59,7 +59,7 @@ void main() {
   });
 
   group('P0-1 章变量归属', () {
-    test('目录逐章 @put 落到本章 variableMap，不跨章串扰', () {
+    test('目录逐章 @put 落到本章 variableMap，不跨章串扰', () async {
       final source = _tocSource('https://toc.test', <String, dynamic>{
         'chapterList': '#list a',
         'chapterName': '@text',
@@ -68,7 +68,7 @@ void main() {
             'java.put("seen", chapter.title); '
             'java.put("prior", prior); result',
       });
-      final chapters = BookChapterList.analyzeChapterList(
+      final chapters = await BookChapterList.analyzeChapterList(
         bookSource: source,
         book: XiaoshuoBook(bookUrl: 'https://toc.test/book/', name: '书'),
         baseUrl: 'https://toc.test/book/',

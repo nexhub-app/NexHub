@@ -13,7 +13,12 @@ import '../models/media_item.dart';
 import '../models/plugin_config.dart';
 import '../storage/file_prefs_backend.dart';
 import '../utils/app_log.dart';
+import '../utils/utf16_sanitizer.dart';
 import 'favorite_group.dart';
+
+/// 可空字符串的 UTF-16 净化（保持 null 语义）。
+String? _cleanUtf16(String? value) =>
+    value == null ? null : Utf16Sanitizer.sanitize(value);
 
 /// 收藏条目——精简版 MediaItem，只保留书架展示所需字段。
 class FavoriteEntry {
@@ -308,26 +313,26 @@ class FavoriteEntry {
 
   factory FavoriteEntry.fromJson(Map<String, dynamic> json) => FavoriteEntry(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         coverUrl: json['coverUrl'] as String?,
         sourceId: json['sourceId'] as String?,
         sourceType:
             SourceType.parse(json['sourceType'] as String?) ?? SourceType.animeSource,
-        author: json['author'] as String?,
-        titleZh: json['titleZh'] as String?,
-        director: json['director'] as String?,
-        actors: json['actors'] as String?,
+        author: _cleanUtf16(json['author'] as String?),
+        titleZh: _cleanUtf16(json['titleZh'] as String?),
+        director: _cleanUtf16(json['director'] as String?),
+        actors: _cleanUtf16(json['actors'] as String?),
         detailUrl: json['detailUrl'] as String?,
         favoritedAt: json['favoritedAt'] as int? ?? 0,
         lastRead: json['lastRead'] as int? ?? 0,
         updatedAt: json['updatedAt'] as int? ?? 0,
         lastSeenChapterCount: json['lastSeenChapterCount'] as int? ?? 0,
-        category: json['category'] as String?,
-        status: json['status'] as String?,
+        category: _cleanUtf16(json['category'] as String?),
+        status: _cleanUtf16(json['status'] as String?),
         groupIds:
             (json['groupIds'] as List?)?.cast<String>() ?? const <String>[],
         myRating: json['myRating'] as int? ?? 0,
-        myComment: json['myComment'] as String?,
+        myComment: _cleanUtf16(json['myComment'] as String?),
       );
 }
 

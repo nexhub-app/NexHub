@@ -13,6 +13,7 @@
 /// - `content`：WebBook.getContent(chapterUrl=vars['url'])
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import '../../../core/settings/general_settings.dart';
 import 'dart:typed_data';
@@ -63,6 +64,7 @@ import '../shuyuan_explore_kinds_store.dart';
 import '../web_book/related_books.dart';
 import '../web_book/web_book.dart';
 import 'shuyuan_interactive.dart';
+import 'shuyuan_callback_host.dart';
 
 class ShuyuanNovelResolver
     implements
@@ -78,6 +80,30 @@ class ShuyuanNovelResolver
   /// 每源运行时上下文（cookie 覆盖层/源变量/登录信息/缓存），注入对象
   /// （cookie/source/book/cache）的宿主侧。按源 id 缓存。
   final Map<String, ShuyuanSourceContext> _contexts = {};
+
+  /// 同源串行队列：详情/目录/正文/搜索等阶段共享同一 per-source
+  /// [ShuyuanSourceContext] 与池化 [JsEngine]（QuickJS 全局状态、规则桥
+  /// 重放缓存、阶段缓存都是单实例）。两个 resolve 并发时会互相
+  /// `clearStageCaches` / `resetRuleReplay` / 覆盖 `__syStructRaw` 等全局，
+  /// 实测造成详情页解析链在 JS 求值后突然中断（真机闪退）。
+  /// 同源所有 resolve 排队执行，保证任一时刻只有一个阶段操作引擎。
+  static final Map<String, Future<void>> _sourceQueues = {};
+
+  /// 在 [sourceId] 的串行队列内执行 [body]；不同源互不阻塞。
+  Future<T> _serialized<T>(String sourceId, Future<T> Function() body) async {
+    final prev = _sourceQueues[sourceId] ?? Future<void>.value();
+    final gate = Completer<void>();
+    _sourceQueues[sourceId] = gate.future;
+    await prev;
+    try {
+      return await body();
+    } finally {
+      gate.complete();
+      if (identical(_sourceQueues[sourceId], gate.future)) {
+        _sourceQueues.remove(sourceId);
+      }
+    }
+  }
 
   /// 详情阶段解析出的书籍对象（含 ruleBookInfo.tocUrl），供随后打开的目录
   /// 阶段复用——legado 的书对象在详情/加入书架时就已持有 tocUrl，目录请求
@@ -315,6 +341,18 @@ class ShuyuanNovelResolver
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+  }) {
+    return _serialized(
+      source.id,
+      () => _resolveNow(source, apiName, vars: vars, onProgress: onProgress),
+    );
+  }
+
+  Future<dynamic> _resolveNow(
+    PluginConfig source,
+    String apiName, {
+    Map<String, String> vars = const {},
+    void Function(List<dynamic>)? onProgress,
   }) async {
     final shuyuanSource = ShuyuanAdapter.fromPluginConfig(source);
     if (shuyuanSource == null) {
@@ -376,6 +414,11 @@ class ShuyuanNovelResolver
             }
             rethrow;
           }
+          // 派发（同步规则求值 + 网络解析）返回即打印，与「派发完成」区分：
+          // 卡在 dispatch 内时最后一条日志即为「轮次=N 派发前」，据此判断
+          // 是同步 JS/正则卡死还是 dispatch 内的 await 网络等待。
+          AppLog.instance.i('[书源重放] 轮次=$pass dispatch 返回 '
+              '耗时=${dispatchWatch.elapsedMilliseconds}ms');
           if (!_hasPendingReplay(ctx, openBrowsers: isCallback)) return out;
           AppLog.instance.i('[书源重放] 轮次=$pass 派发完成 '
               '耗时=${dispatchWatch.elapsedMilliseconds}ms '
@@ -431,15 +474,25 @@ class ShuyuanNovelResolver
   /// `java.ajax` 首轮只登记占位符：复用与 [resolve] 相同的确定性重放
   /// （抓取未满足请求 → 重跑脚本），直到无待办或预算耗尽。返回值按字符串
   /// 交给页面——多数源站的桥接函数都以 `JSON.stringify(...)` 收尾。
+  ///
+  /// 页面里的 `java.open("explore", url, title)`（筛选面板「查看书籍列表」）
+  /// / `java.searchBook` / `java.open("login")` 没有回调调用方替它排空：
+  /// 求值结束后在此交给回调宿主执行，否则页面点了没有任何反应。
   @override
-  Future<String> evalSourceScript(PluginConfig source, String jsCode) async {
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) =>
+      // 不共享 resolve 的串行锁：浏览器页/回调可能在 resolve 等待
+      // 交互式结果期间调用本方法，若排队等锁会和 resolve 互相等待
+      // 形成死锁。
+      _evalSourceScriptNow(source, jsCode);
+
+  Future<String> _evalSourceScriptNow(PluginConfig source, String jsCode) async {
     if (jsCode.trim().isEmpty) return '';
     final shuyuanSource = ShuyuanAdapter.fromPluginConfig(source);
     if (shuyuanSource == null) return '';
     final bookSource = shuyuanSource.toBookSource();
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
-    return ShuyuanSourceContext.run(ctx, () async {
+    final evaluated = await ShuyuanSourceContext.run(ctx, () async {
       // 刻意**不**清阶段缓存：页面桥接是高频重复调用（滚动分页、表情、回复），
       // 清缓存会让远端 jsLib 每次重新下载、同 URL 反复抓取。legado 的
       // `WebJsExtensions.run` 同样复用 AnalyzeRule 的缓存语义。
@@ -453,10 +506,22 @@ class ShuyuanNovelResolver
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
           ctx.replayOrder.clear();
+          // 界面跳转请求只保留最终轮的（中间轮重放会重新登记）。
+          ctx.openRequests.clear();
+          ctx.searchRequests.clear();
           ctx.deferFeedback = true;
           ctx.deferredToasts.clear();
           try {
-            out = JsEngine.forSource(source.id).eval(jsCode);
+            // 与 legado `AnalyzeRule.evalJS` 对齐：`book` 绑定当前书快照
+            //（页面里的 `qmOpenBookReview` 等入口会读 `book.coverUrl/name`）。
+            final Map<String, dynamic>? bookBinding =
+                ShuyuanImageDecoder.bookBindingFor(source);
+            out = JsEngine.forSource(source.id).eval(
+              jsCode,
+              bindings: <String, dynamic>{
+                if (bookBinding != null) 'book': bookBinding,
+              },
+            );
           } on Object {
             if (_hasPendingReplay(ctx) && _replayAllowed(pass, deadline)) {
               final settled = await _settleReplay(ctx, bookSource, source,
@@ -479,6 +544,8 @@ class ShuyuanNovelResolver
         ctx.flushDeferredToasts();
       }
     });
+    await _runOpenRequests(source, takeSourceOpenRequests(ctx));
+    return evaluated;
   }
 
   /// 分发到各阶段处理（settle 循环体）。
@@ -692,7 +759,7 @@ class ShuyuanNovelResolver
           final book = _seedFor(id, bookSource.bookSourceUrl) ??
               _bookInfoFor(id, bookSource.bookSourceUrl) ??
               XiaoshuoBook(bookUrl: id, name: '');
-          final pageChapters = BookChapterList.analyzeChapterList(
+          final pageChapters = await BookChapterList.analyzeChapterList(
             bookSource: bookSource,
             book: book,
             baseUrl: id,
@@ -1363,6 +1430,10 @@ class ShuyuanNovelResolver
             ctx.ajaxPending.clear();
             ctx.webviewPending.clear();
             ctx.kindBrowserOpens.clear();
+            // 界面跳转请求与选项栏待办同生命周期：中间轮重放会重新登记，
+            // 只保留最终轮的，避免同一动作重复打开页面。
+            ctx.openRequests.clear();
+            ctx.searchRequests.clear();
             ctx.kindRefreshRequested = false;
             ctx.copiedTexts.clear();
             ctx.deferFeedback = true;
@@ -1376,9 +1447,38 @@ class ShuyuanNovelResolver
             deadline = deadline.add(settled.waited);
             if (settled.fetched == 0) break;
           }
+          // `java.open` / `java.searchBook`（登录、搜索、发现跳转）：选项栏
+          // 界面没有对应分支，交给回调宿主执行。先于源页面浏览器落地——浏览器
+          // 打开期间页面桥会复用同一上下文求值，不能让本轮请求留到那之后。
+          await _runOpenRequests(source, takeSourceOpenRequests(ctx));
+          // `java.showBrowser(url, html, js)`（源自带的筛选/段评页）必须连同
+          // HTML 进源页面浏览器，页面里的 `java.open(...)` 才有桥可走。旧实现
+          // 只把 url 交给界面开内置浏览器，等于打开站点根地址——交互式发现页
+          // （分类全是按钮、点了先弹筛选面板）因此整排白屏。纯 URL 的
+          // startBrowser/openUrl 行为不变，仍交给界面开内置浏览器。
+          final urlOnly = <Map<String, String>>[];
+          ctx.kindBrowserOpens.removeWhere((open) {
+            if ((open['html'] ?? '').trim().isEmpty) {
+              urlOnly.add(open);
+              return true;
+            }
+            return false;
+          });
+          if (ctx.kindBrowserOpens.isNotEmpty) {
+            try {
+              await settleShuyuanInteractive(
+                ctx,
+                bookSource,
+                pluginSource: source,
+                openBrowsers: true,
+              );
+            } on Object catch (e) {
+              AppLog.instance.w('[发现页] 源页面浏览器打开失败: $e');
+            }
+          }
           return ExploreKindActionResult(
             openRequests: <ExploreKindOpenRequest>[
-              for (final open in ctx.kindBrowserOpens)
+              for (final open in urlOnly)
                 if ((open['url'] ?? '').isNotEmpty)
                   ExploreKindOpenRequest(
                     url: open['url']!,
@@ -1395,6 +1495,20 @@ class ShuyuanNovelResolver
     } finally {
       engine.takeJavaVars();
       await ShuyuanExploreInfoStore.save(infoKey, infoMap);
+    }
+  }
+
+  /// 执行脚本登记的界面跳转请求。请求已从上下文取走，执行失败只记日志——
+  /// 不能让跳转异常盖掉脚本的其余结果。
+  Future<void> _runOpenRequests(
+    PluginConfig source,
+    List<Map<String, String>> openRequests,
+  ) async {
+    if (openRequests.isEmpty) return;
+    try {
+      await shuyuanOpenRequestsHandler(source, openRequests);
+    } on Object catch (e) {
+      AppLog.instance.w('[书源回调] open 请求执行失败: $e');
     }
   }
 
@@ -1635,12 +1749,15 @@ class ShuyuanNovelResolver
     if (id.isEmpty) {
       throw ArgumentError('detail requires vars["id"]');
     }
+    AppLog.instance.i('[书源详情] _handleDetail 开始 id=$id');
     final book = await _webBook.getBookInfo(
       source: bookSource,
       bookUrl: id,
       seedBook: _seedForSource(id, bookSource),
     );
+    AppLog.instance.i('[书源详情] getBookInfo 返回 书名=${book.name}');
     _rememberBookInfo(book, bookSource.bookSourceUrl);
+    AppLog.instance.i('[书源详情] _handleDetail 完成 书名=${book.name}');
     return _xiaoshuoBookToMediaItem(book, source);
   }
 
@@ -1729,23 +1846,37 @@ class ShuyuanNovelResolver
     if (id.isEmpty) {
       throw ArgumentError('chapters requires vars["id"]');
     }
+    AppLog.instance.i('[书源目录] _handleChapterList 开始 id=$id');
     // getChapterList 依赖 XiaoshuoBook.tocUrl 定位目录（legado 书对象在详情/
     // 加入书架时即已持有）。详情阶段缓存命中则直接用；未命中且源声明了
     // ruleBookInfo.tocUrl（目录是独立接口，如宜搜/百度）时先解析一次详情，
     // 否则目录请求会落到详情页 URL，章节恒为空。tocUrl 为空/详情失败时退回
     // 仅 bookUrl（getChapterList 内部按 bookUrl 解析目录，历史行为）。
     var book = _bookInfoFor(id, bookSource.bookSourceUrl);
-    if (book == null &&
+    // 对照 legado WebBook.getChapterListAwait：legado 的书对象在详情/加入
+    // 书架时已持有解析好的 tocUrl，目录阶段直接用。这里若缓存命中但 tocUrl
+    // 仍为空（详情阶段 init 占位符失败、变量随书传递但地址未解析），需要先
+    // 补抓一次详情把 tocUrl 解析出来——否则会走 getChapterList 内部的
+    // 「把详情页当目录请求」兜底，浪费一轮网络且必然 0 章节。
+    final bookTocUrl = book?.tocUrl ?? '';
+    final needsTocUrlRefetch = book == null || bookTocUrl.isEmpty;
+    if (needsTocUrlRefetch &&
         (bookSource.ruleBookInfo?.tocUrl ?? '').trim().isNotEmpty) {
       try {
-        book = await _webBook.getBookInfo(
+        final refetched = await _webBook.getBookInfo(
           source: bookSource,
           bookUrl: id,
-          seedBook: _seedForSource(id, bookSource),
+          // 用已缓存的 book 作 seed，保留详情阶段 @put 的变量。
+          seedBook: book ?? _seedForSource(id, bookSource),
         );
-        _rememberBookInfo(book, bookSource.bookSourceUrl);
-      } on Object {
+        book = refetched;
+        _rememberBookInfo(refetched, bookSource.bookSourceUrl);
+        AppLog.instance.i(
+            '[书源目录] 补抓详情解析 tocUrl 完成：'
+            '${refetched.tocUrl ?? '（空）'}');
+      } on Object catch (e) {
         book = null;
+        AppLog.instance.w('[书源目录] 补抓详情解析 tocUrl 失败，回退 seed：$e');
       }
     }
     book ??= _seedForSource(id, bookSource) ?? XiaoshuoBook(bookUrl: id, name: '');
@@ -1768,6 +1899,7 @@ class ShuyuanNovelResolver
     );
     // 正文阶段按章节 URL 复用目录对象（index / variableMap 跨阶段贯通）。
     _rememberChapters(id, chapters, bookSource.bookSourceUrl);
+    AppLog.instance.i('[书源目录] _handleChapterList 完成 章节数=${chapters.length}');
     if (_webBook.lastTocTruncated) {
       // 截断不是「读完了」：显式留痕，避免用户以为后面没有章节。
       AppLog.instance
@@ -2287,6 +2419,7 @@ class ShuyuanNovelResolver
     }
     final ctx = ShuyuanSourceContext.current;
     ctx?.openRequests.clear();
+    ctx?.searchRequests.clear();
     ctx?.copiedTexts.clear();
 
     final bookUrl = vars['bookUrl'] ?? vars['id'] ?? '';
@@ -2362,11 +2495,11 @@ class ShuyuanNovelResolver
       error = raw.trim().isEmpty ? 'callback eval failed' : null;
       if (error == null) value = raw;
     }
-    final openRequests =
-        ctx == null ? const <Map<String, String>>[] : List.of(ctx.openRequests);
+    final openRequests = ctx == null
+        ? const <Map<String, String>>[]
+        : takeSourceOpenRequests(ctx);
     final copiedTexts =
         ctx == null ? const <String>[] : List.of(ctx.copiedTexts);
-    ctx?.openRequests.clear();
     ctx?.copiedTexts.clear();
     return SourceCallbackResult(
       runDefault: error == null && !_isLegadoTrue(value),

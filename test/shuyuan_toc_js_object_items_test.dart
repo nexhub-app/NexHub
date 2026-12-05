@@ -18,7 +18,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  test('HTML 页面上 JS 目录返回对象数组，chapterName/Url 按字段名直读', () {
+  test('HTML 页面上 JS 目录返回对象数组，chapterName/Url 按字段名直读', () async {
     final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
       'bookSourceUrl': 'https://toc-js-object.test',
       'bookSourceName': 'toc-js-object-test',
@@ -40,7 +40,7 @@ void main() {
     });
 
     final List<XiaoshuoBookChapter> chapters =
-        BookChapterList.analyzeChapterList(
+        await BookChapterList.analyzeChapterList(
       bookSource: source,
       book: XiaoshuoBook(bookUrl: 'https://toc-js-object.test/book/1/',
           name: '对象数组书'),

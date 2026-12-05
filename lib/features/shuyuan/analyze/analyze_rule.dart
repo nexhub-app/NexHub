@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:html/dom.dart';
 import '../../../core/utils/app_log.dart';
+import '../../../core/utils/utf16_sanitizer.dart';
 import 'html4_entities.dart';
 import 'source_rule.dart';
 import 'analyze_jsoup.dart';
@@ -367,11 +368,14 @@ class AnalyzeRule {
     if (unescape && resultStr.contains('&')) {
       resultStr = _unescapeHtml(resultStr);
     }
+    // 上游拼接（JS 截断 emoji）与 HTML 实体反转义（`&#xD83D;`）都可能留下
+    // 孤立代理项，进入 Flutter Text 会抛 `string is not well-formed UTF-16`。
+    resultStr = Utf16Sanitizer.sanitize(resultStr);
     if (isUrl) {
       if (resultStr.trim().isEmpty) {
         return baseUrl ?? '';
       }
-      return _getAbsoluteUrl(resultStr);
+      return Utf16Sanitizer.sanitize(_getAbsoluteUrl(resultStr));
     }
     return resultStr;
   }
@@ -469,6 +473,8 @@ class AnalyzeRule {
     } else {
       out = [result.toString()];
     }
+    // 逐项净化：任何一项带孤立代理项都会在 UI 渲染时崩溃。
+    out = Utf16Sanitizer.sanitizeList(out);
     if (isUrl) {
       // legado AnalyzeRule.getStringList(isUrl)：逐项绝对化并按出现顺序去重
       // （nextTocUrl 多选器/并集规则常重复命中同一页）。
@@ -659,6 +665,15 @@ class AnalyzeRule {
 
   dynamic _evalJs(String jsStr, dynamic result,
       {Map<String, dynamic>? extraBindings, bool structured = false}) {
+    // 定位「规则求值」面包屑没有出现时的卡点：_evalJs 入口先落一条，
+    // 若某条规则只有「准备」没有「规则求值」，卡点就在 bindings 构建/
+    // 引擎获取阶段（纯 Dart）；两者都有但无「完成」，则卡在 QuickJS。
+    // 过滤短脚本，控制日志量（98/58/149/213 等业务规则均 >= 40）。
+    if (jsStr.length >= 40) {
+      final preview = jsStr.replaceAll(RegExp(r'\s+'), ' ').trim();
+      AppLog.instance.i('[书源JS] _evalJs 开始 长度=${jsStr.length} 结构化=$structured '
+          '片段=${preview.length > 60 ? '${preview.substring(0, 60)}…' : preview}');
+    }
     try {
       // 按源复用引擎：同一书源的列表/详情/目录/正文共用一套运行时与
       // jsLib 全局，避免逐章重建 QuickJS。无活动上下文（如离线单测）
@@ -1023,6 +1038,15 @@ class AnalyzeRule {
     _jsReplayDepth++;
     try {
       if (topLevel) engine.resetRuleReplay();
+      // 诊断：每次顶层 JS 规则求值都记录长度与片段。短 JS（<800 字符）
+      // 没有 js_engine 的大脚本面包屑，卡死时无现场可查；这里补上，
+      // 重放卡死时最后一条「规则求值」日志即肇事规则。
+      if (topLevel) {
+        final String preview =
+            jsStr.length > 120 ? jsStr.substring(0, 120) : jsStr;
+        AppLog.instance.i('[书源JS] 规则求值 长度=${jsStr.length} '
+            '结构化=$structured 片段=$preview');
+      }
       dynamic out;
       var pendingRounds = 0;
       for (var round = 0; round <= _jsRuleReplayRounds; round++) {
@@ -1041,6 +1065,10 @@ class AnalyzeRule {
             ? engine.evalStructured(jsStr, bindings: bindings)
             : engine.eval(jsStr, bindings: bindings);
         final ops = engine.takeRuleOps();
+        if (topLevel) {
+          AppLog.instance.i('[书源JS] 规则求值完成 轮次=$round '
+              '长度=${jsStr.length} ops=${ops.length}');
+        }
         if (ops.isEmpty) break;
         pendingRounds = round + 1;
         _applyJavaRuleOps(ops, engine);

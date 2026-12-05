@@ -51,6 +51,7 @@ import '../../core/services/cloud_sync_service.dart';
 import '../../core/services/source_library_bookmarks.dart';
 import '../../core/services/source_library_subscription.dart';
 import '../../core/settings/general_settings.dart';
+import '../../core/settings/advanced_settings.dart';
 import '../../core/storage/cache_auto_clean.dart';
 import '../../core/storage/platform_path_compat.dart';
 import '../../core/storage/storage_boxes.dart';
@@ -67,6 +68,7 @@ import '../shuyuan/presentation/shuyuan_novel_resolver.dart';
 import '../shuyuan/analyze/image_decoder.dart';
 import '../shuyuan/analyze/image_request_headers.dart';
 import '../shuyuan/analyze/source_context.dart';
+import '../shuyuan/web_book/book_chapter_list.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 
@@ -378,6 +380,10 @@ class _SplashScreenState extends State<SplashScreen> {
     mediaServerAuth.startHealthCheck();
     // 通用设置（启动界面 / 日期格式 / 年龄限制）需在首页构建前就绪。
     await GeneralSettingsStore.instance.load();
+    // 高级设置：书源章节解析分批让出批量需在首章节目录解析前就绪
+    // （设置页修改时同样会即时覆盖 BookChapterList.chapterYieldEvery）。
+    final advancedSettings = await AdvancedSettingsStore.instance.load();
+    BookChapterList.chapterYieldEvery = advancedSettings.chapterYieldEvery;
     // 年龄限制开关注入源仓库：开启时成人分级源不参与任何内容入口。
     sourceRepo.setAgeRestrictionEnabled(
       GeneralSettingsStore.instance.settings.ageRestrictionEnabled,

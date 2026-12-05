@@ -8,6 +8,7 @@ import '../models/category_entry.dart';
 import '../models/episode.dart';
 import '../models/media_item.dart';
 import '../models/plugin_config.dart';
+import '../utils/utf16_sanitizer.dart';
 
 class CollectApiParser {
   CollectApiParser._();
@@ -73,14 +74,14 @@ class CollectApiParser {
       for (final p in parts) {
         final seg = p.split('\$');
         if (seg.length >= 2 && seg[1].isNotEmpty) {
-          final title = seg[0];
+          final title = Utf16Sanitizer.sanitize(seg[0]);
           // 同一集标题已在之前线路出现过 → 跳过（不重复计入总集数）。
           if (seen.containsKey(title)) continue;
           seen[title] = Episode(
             id: title,
             title: title,
             url: seg[1],
-            lineName: line,
+            lineName: Utf16Sanitizer.sanitize(line),
           );
         }
       }
@@ -101,7 +102,10 @@ class CollectApiParser {
     ];
   }
 
-  static String _s(dynamic v) => v?.toString() ?? '';
+  /// 采集 API 字段统一转字符串：JSON 里的 `\ud83d` 孤立转义会解出非法
+  /// UTF-16，进入 Flutter Text 会抛 `string is not well-formed UTF-16`。
+  static String _s(dynamic v) =>
+      v == null ? '' : Utf16Sanitizer.sanitize(v.toString());
   static List<String>? _splitTags(dynamic v) {
     final s = _s(v);
     if (s.isEmpty) return null;

@@ -37,8 +37,11 @@ class PreCrashLog {
   /// 避免详细日志开启时高频 I/O（400 行 × 5s 对闪存的压力可忽略）。
   /// 崩溃记录时会无视节流立即刷一次，所以这里的间隔只影响
   /// 「原生崩溃 / 进程被杀」场景里最后几秒日志的完整度。
-  static const int minNewEntries = 32;
-  static const Duration minInterval = Duration(seconds: 5);
+  // 卡死（进程被杀）时最后不足 [minNewEntries] 条或不满 [minInterval] 的
+  // 日志会丢失；面包屑调查需要尽量完整的现场，这里压到 8 条/2 秒
+  // （400 行小文件、只在有新增日志时触发，写入开销可忽略）。
+  static const int minNewEntries = 8;
+  static const Duration minInterval = Duration(seconds: 2);
 
   static Directory? _cachedDir;
   static Future<void>? _sessionInit;

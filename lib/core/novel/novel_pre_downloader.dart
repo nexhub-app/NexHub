@@ -9,7 +9,9 @@
 /// 由调用方按当前源回填防盗链 headers）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:hive/hive.dart';
 
@@ -29,9 +31,61 @@ class NovelPreDownloader {
   /// 正在预下载的章节键集合（防止重复请求）。
   final Set<String> _inFlight = <String>{};
 
-  Future<Box<dynamic>> _openBox() async {
-    if (Hive.isBoxOpen(boxName)) return Hive.box(boxName);
-    return Hive.openBox(boxName);
+  /// 进行中的开盒（并发调用共用一次，避免重复打开/重复自愈）。
+  static Future<Box<dynamic>>? _opening;
+
+  Future<Box<dynamic>> _openBox() {
+    if (Hive.isBoxOpen(boxName)) return Future<Box<dynamic>>.value(Hive.box(boxName));
+    return _opening ??= _openAndHeal().whenComplete(() => _opening = null);
+  }
+
+  /// 打开缓存盒；读不出记录时删盒重建。
+  ///
+  /// 盒里可能残留本版本读不出的记录（别的版本按对象写入、或写坏的帧），
+  /// Hive 打开时整盒读取失败：此后每次开盒都抛 HiveError，预下载永久失效
+  /// 并反复产生未捕获异常。它只是预下载缓存，删掉重建即可；非读盘类错误
+  /// 原样上抛。
+  static Future<Box<dynamic>> _openAndHeal() async {
+    try {
+      return await _tryOpen();
+    } on HiveError catch (e) {
+      if (!e.message.contains('unknown typeId')) rethrow;
+      AppLog.instance.w('[预下载] 缓存盒无法读取（$e），删除后重建');
+      // Hive 关闭失败盒的句柄不等待；等它放完再删，免得撞上新盒的锁文件。
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      for (int attempt = 0; ; attempt++) {
+        try {
+          await Hive.deleteBoxFromDisk(boxName);
+          return await _tryOpen();
+        } on FileSystemException {
+          // 文件仍被占用（Windows 删不掉正在打开的文件），稍等重试。
+          if (attempt >= 4) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+      }
+    }
+  }
+
+  /// 打开缓存盒，并收掉 Hive 对同一次失败的重复上报。
+  ///
+  /// Hive 开盒失败时，除了让返回的 Future 抛错，还会把同一个异常再上报
+  /// 一次到未捕获异常处理器（内部用来通知并发开盒者的 Completer 没有监听
+  /// 者），被全局兜底记成一次崩溃。带异常处理器的 zone 是错误边界——里面
+  /// 的错误交给处理器而不交给外面的 await——所以把结果以值带出、在这里重抛。
+  static Future<Box<dynamic>> _tryOpen() async {
+    final Future<(Object, StackTrace)?> opened = runZonedGuarded(
+          () => Hive.openBox<dynamic>(boxName).then<(Object, StackTrace)?>(
+                (Box<dynamic> _) => null,
+                onError: (Object e, StackTrace s) => (e, s),
+              ),
+          (Object _, StackTrace __) {},
+        ) ??
+        Future<(Object, StackTrace)?>.value();
+    final (Object, StackTrace)? failure = await opened;
+    if (failure != null) {
+      Error.throwWithStackTrace(failure.$1, failure.$2);
+    }
+    return Hive.box<dynamic>(boxName);
   }
 
   static String _key(String novelId, String chapterId) =>
