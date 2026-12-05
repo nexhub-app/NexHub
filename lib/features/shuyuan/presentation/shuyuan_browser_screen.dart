@@ -102,6 +102,9 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
   /// 收尾只做一次（pageFinished 与超时兜底可能同时到达）。
   bool _completed = false;
 
+  /// 面板尺寸只记一次（embedded 面板 build 会随 setState 重跑）。
+  bool _loggedPanelSize = false;
+
   /// 页面已销毁：面板下滑关闭时可能还有 prompt 求值在途，回调里访问
   /// controller/求值结果会触发平台通道异常（表现为「加载崩溃」）。
   bool _disposed = false;
@@ -464,8 +467,13 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                     _controller = controller;
                     _installSourceBridge(controller);
                     final inline = _inlineHtml;
+                    // 形态与 UA 决定「ArkWeb 要不要认页面 viewport 声明」，
+                    // 排查「页面被排成桌面版」时先看这两个值。
+                    final String ua = _userAgent ?? '(default)';
                     AppLog.instance.i('[源页面桥接] 载入 url=${widget.url} '
                         'html=${widget.html.length} inline=${inline?.length ?? -1} '
+                        'desktop=$_desktopForm '
+                        'ua=${ua.length > 120 ? '${ua.substring(0, 120)}…' : ua} '
                         'head=${(inline ?? '').length > 80 ? inline!.substring(0, 80) : (inline ?? '')}');
                   },
                   onJsAlert: (controller, request) async =>
@@ -558,6 +566,10 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                       // 桥容器是否就绪是「页面取不到数据」的第一嫌疑：
                       // 没有 `window.flutter_inappwebview` 时 `call()` 只能
                       // 轮询超时返回空串，页面表现为「暂无评论」。
+                      // 视口字段用于定位「页面被排成桌面版」：vw 是页面逻辑
+                      // 宽度（≈组件宽才说明 meta viewport 生效），dpr 是像素
+                      // 比，mq6 是紧凑断点是否命中，ua 里的 ArkWeb/Mobile 可
+                      // 判断内核与设备形态。
                       try {
                         final Object? probe = await controller
                             .evaluateJavascript(
@@ -567,7 +579,14 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                                     ' && window.flutter_inappwebview.callHandler),'
                                     'run: typeof window.run,'
                                     'qmRun: typeof window.qmRun,'
-                                    'fqRun: typeof window.fqRun})');
+                                    'fqRun: typeof window.fqRun,'
+                                    'vw: window.innerWidth,'
+                                    'vh: window.innerHeight,'
+                                    'cw: document.documentElement.clientWidth,'
+                                    'dpr: window.devicePixelRatio,'
+                                    'mq6: window.matchMedia'
+                                    '("(max-width:620px)").matches,'
+                                    'ua: navigator.userAgent})');
                         AppLog.instance.i('[源页面桥接] 探针 $probe url=$url');
                       } catch (e) {
                         AppLog.instance.w('[源页面桥接] 探针失败: $e');
@@ -594,10 +613,22 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                 );
 
     if (widget.embedded) {
+      // 面板逻辑尺寸决定 WebView 可用宽度，是「页面排成桌面版」的另一半
+      // 证据：宽度正常但页面视口仍 980，说明 viewport 声明没被内核采纳。
+      if (!_loggedPanelSize) {
+        _loggedPanelSize = true;
+        final Size panel = MediaQuery.sizeOf(context);
+        AppLog.instance.i('[源页面面板] 逻辑尺寸 '
+            '${panel.width.toStringAsFixed(1)}x${panel.height.toStringAsFixed(1)} '
+            'dpr=${MediaQuery.devicePixelRatioOf(context).toStringAsFixed(2)}');
+      }
       // legado `BottomWebViewDialog`：段评/话题页在阅读器内以底部面板弹出，
       // 不跳整页路由。面板内只留拖拽条 + 标题，关闭靠下滑/点遮罩。
+      // 背景用 MD3 `surfaceContainerLow`（BottomSheet 默认容器色），与
+      // 页面自带的浅色底、标题栏形成正确的层次；旧值 surface 与页面底色
+      // 过近，看起来像「一整块没有边界的网页」。
       return Material(
-        color: Theme.of(context).colorScheme.surface,
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
         child: Column(
           children: <Widget>[
             _buildSheetHeader(context, l10n),

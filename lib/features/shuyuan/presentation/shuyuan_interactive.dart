@@ -85,6 +85,25 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
     }
   }
 
+  /// 解析面板顶部圆角（legado `expandedCornersRadius`）。缺省 16，上限 50；
+  /// 与底部面板的圆角观感（MD3 `BottomSheet` large shape）保持一致。
+  static double _panelCornerRadius(String options) {
+    const double fallback = 16;
+    final String raw = options.trim();
+    if (raw.isEmpty) return fallback;
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return fallback;
+      final String v = '${decoded['expandedCornersRadius'] ?? ''}'.trim();
+      if (v.isEmpty) return fallback;
+      final double? rv = double.tryParse(v.replaceAll(RegExp(r'[^\d.]'), ''));
+      if (rv == null || rv < 0) return fallback;
+      return rv > 50 ? 50 : rv;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   @override
   Future<ShuyuanBrowserOutcome?> openBrowser({
     required String url,
@@ -107,6 +126,8 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
       // 书源可用第 4 参数声明面板高度比例（legado `heightPercentage`）：
       // 部分源筛选弹窗声明 0.6、段评声明 0.88。不声明或越界时回退 0.88。
       final double heightFraction = _panelHeightFraction(options);
+      // 顶部圆角同样读源声明（legado `expandedCornersRadius`）。
+      final double cornerRadius = _panelCornerRadius(options);
       final BuildContext sheetContext = navigator.context;
       return showModalBottomSheet<ShuyuanBrowserOutcome>(
         context: sheetContext,
@@ -122,8 +143,9 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
           return ConstrainedBox(
             constraints: BoxConstraints(maxHeight: height),
             child: ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(16)),
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(cornerRadius),
+              ),
               child: ShuyuanBrowserScreen(
                 url: url,
                 html: html,
