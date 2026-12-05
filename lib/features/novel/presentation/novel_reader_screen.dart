@@ -514,6 +514,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 双页模式两页间的中缝宽度（逻辑像素）。
   static const double _kTwoPageGutter = 16;
 
+  /// 选区工具条单按钮宽度（逻辑像素）：56 让 360dp 窄屏首屏能露出 6 个按钮，
+  /// 段评（排在「复制」之后）无需横滑即可看见。
+  static const double _kSelToolbarItemWidth = 56;
+
   /// 计算整本页码文案：
   /// - 全部章节数已知 → `第 X 页 / 共 Y 页`（精确校准）；
   /// - 部分已知 → `全书第 X+ 页`（`+` 表示后续章节尚未校准，估算值）；
@@ -4498,11 +4502,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _selectionController.setPersistedHighlights(list);
   }
 
-  /// 选区工具条：复制 / 整段 / 划线色板 / 问AI / 分享。
+  /// 选区工具条：复制 / 段评 / 整段 / 划线 / 下划线 / 批注 / 翻译 / 问AI / 分享。
   ///
-  /// 宽屏放得下时按钮等宽均分；窄屏改横向滑动（固定按钮宽 + 回弹物理，
-  /// 滑动有「灵动」回弹手感）。Material 铺满到屏幕底（SafeArea 在其内），
-  /// 避免系统导航栏区域露出未着色的空白条。
+  /// 宽屏放得下时按钮等宽均分；窄屏改横向滑动（固定按钮宽 + 钳位物理）。
+  /// 横滑只重绘工具条自身：条内内容单独成层（见 [_SelectionToolbarStrip]），
+  /// 页体也已各自成层，滑动时不再连带栅格化整页文本。
   Widget _buildSelectionToolbar() {
     final l10n = AppLocalizations.of(context);
     final cs = Theme.of(context).colorScheme;
@@ -4512,6 +4516,16 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         label: l10n.selectionCopy,
         onPressed: _selCopy,
       ),
+      // 段评（段落锚点）：选区起点所在段 → 打开只看本段的段评面板。
+      // 仅对声明了 ruleReview 的书源出现，其它源工具栏保持不变。
+      // 排在「复制」之后：窄屏首屏只看得到前几个按钮，旧位置（第 6 个）
+      // 需要横滑才露出，等同于「没有段评入口」。
+      if (_source != null && shuyuanHasReviewRule(_source!))
+        _selToolbarButton(
+          icon: Icons.forum_outlined,
+          label: l10n.novelReview,
+          onPressed: _selReview,
+        ),
       _selToolbarButton(
         icon: Icons.subject_rounded,
         label: l10n.selectionParagraph,
@@ -4532,14 +4546,6 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         label: l10n.selectionNote,
         onPressed: () => _selHighlightWithNote(),
       ),
-      // 段评（段落锚点）：选区起点所在段 → 打开只看本段的段评面板。
-      // 仅对声明了 ruleReview 的书源出现，其它源工具栏保持不变。
-      if (_source != null && shuyuanHasReviewRule(_source!))
-        _selToolbarButton(
-          icon: Icons.forum_outlined,
-          label: l10n.novelReview,
-          onPressed: _selReview,
-        ),
       _selToolbarButton(
         icon: Icons.translate_rounded,
         label: l10n.selectionTranslate,
@@ -4571,7 +4577,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             builder: (context, constraints) {
               // 全部按钮按固定宽排开的总宽 ≤ 可用宽 → 等宽均分；否则滑动。
               final canFit = constraints.maxWidth >=
-                  buttons.length * 64.0 + hPad * 2;
+                  buttons.length * _kSelToolbarItemWidth + hPad * 2;
               if (canFit) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(
@@ -4585,26 +4591,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                   ),
                 );
               }
-              return ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  // 鼠标/触控笔也可拖动滑动（默认仅触摸），回弹物理带灵动手感。
-                  dragDevices: const <PointerDeviceKind>{
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.stylus,
-                    PointerDeviceKind.trackpad,
-                  },
-                  physics: const BouncingScrollPhysics(),
+              return _SelectionToolbarStrip(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: hPad,
+                  vertical: AppTokens.spaceXs,
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: hPad,
-                    vertical: AppTokens.spaceXs,
-                  ),
-                  child: Row(children: buttons),
-                ),
+                children: buttons,
               );
             },
           ),
@@ -4833,7 +4825,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final cs = Theme.of(context).colorScheme;
     // 固定宽度：横向滑动工具条下不再互相挤压（窄屏超出部分可滑动）。
     return SizedBox(
-      width: 64,
+      width: _kSelToolbarItemWidth,
       child: TextButton(
         onPressed: onPressed,
         style: TextButton.styleFrom(
@@ -14150,6 +14142,66 @@ class _NovelContentEditDialogState extends State<_NovelContentEditDialog> {
           child: Text(l10n.confirm),
         ),
       ],
+    );
+  }
+}
+
+/// 选区工具条的窄屏横滑条。
+///
+/// 独立持有 [ScrollController]：父级 setState（选区变化 / 工具条显隐 / 时钟
+/// 刷新）重建时滚动位置不丢；内容再包一层 [RepaintBoundary]，横滑重绘不外溢
+/// 到正文，越界指示器关闭（逐帧拉伸整条按钮的 saveLayer 是横滑顿挫的来源）。
+class _SelectionToolbarStrip extends StatefulWidget {
+  const _SelectionToolbarStrip({
+    required this.children,
+    required this.padding,
+  });
+
+  final List<Widget> children;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<_SelectionToolbarStrip> createState() => _SelectionToolbarStripState();
+}
+
+class _SelectionToolbarStripState extends State<_SelectionToolbarStrip> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 重绘隔离必须包在**滚动视图外层**：包在里面只能隔离 Row 内部，
+    // 滚动偏移仍会弄脏父级 Material（阴影 + 裁剪 + 背景）同层重绘，
+    // 那正是拖动时整屏掉帧的来源。
+    return RepaintBoundary(
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          // 鼠标/触控笔也可拖动滑动（默认仅触摸）。
+          dragDevices: const <PointerDeviceKind>{
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.stylus,
+            PointerDeviceKind.trackpad,
+          },
+          // 工具条是贴底的一行固定高度按钮：滚动条无意义，越界拉伸更只是
+          // 额外一层 saveLayer 变换（每帧重绘整条文字），一律关掉。
+          scrollbars: false,
+          overscroll: false,
+        ),
+        child: SingleChildScrollView(
+          controller: _controller,
+          scrollDirection: Axis.horizontal,
+          // 钳位物理：不产生越界位移，松手即停，不再有回弹二次重排。
+          physics: const ClampingScrollPhysics(),
+          padding: widget.padding,
+          child: Row(children: widget.children),
+        ),
+      ),
     );
   }
 }
