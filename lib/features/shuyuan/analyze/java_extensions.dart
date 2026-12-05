@@ -2394,6 +2394,18 @@ const String sourceContextJsPrelude = r'''
       ]), '');
       return null;
     };
+    // legado SourceLoginJsExtensions.searchBook(key, searchTitle)：按关键字
+    // 搜索，searchTitle 限定范围（`书源名::bookSourceUrl`，缺省让用户选源）。
+    // 发现页选项 action 的「搜索」按钮用它；同步沙箱只登记，宿主求值结束后
+    // 打开搜索页。载荷为 JSON 数组。
+    global.java.searchBook = function (key, searchTitle) {
+      syOp('searchBook',
+          JSON.stringify([
+            key == null ? '' : String(key),
+            searchTitle == null ? '' : String(searchTitle)
+          ]), '');
+      return null;
+    };
     global.java.refreshExplore = function () {
       syOp(global.__syInLoginScript ? 'loginViewReload' : 'refreshKinds', '', '');
       return true;
@@ -9483,8 +9495,9 @@ const String javaExtensionsJsPrelude = r'''
     // legado showBrowser(url, html, js?, options?)：在内置浏览器打开页面；
     // html 非空时按「注入内容 + url 作基址」加载（源用它渲染自带的段评/话题页）。
     // 第 3 个参数是页面内注入脚本（七猫系源写 `window.qmpcRun = run;` 这类
-    // 桥接），这里把它并进 html 尾部一起注入；第 4 个参数是页面状态 JSON，
-    // 当前浏览器没有状态通道，忽略。与 startBrowser 共用宿主动作通道。
+    // 桥接），这里把它并进 html 尾部一起注入；第 4 个参数是面板选项 JSON
+    // （legado `BottomWebViewDialog`，部分源用它声明 heightPercentage），
+    // 原样透传给宿主，由浏览器面板解析。
     showBrowser: function (url, html, js, options) {
       var u = String(url == null ? '' : url);
       var h = String(html == null ? '' : html);
@@ -9500,7 +9513,8 @@ const String javaExtensionsJsPrelude = r'''
       if (!u && !h) return null;
       // 本 IIFE 在注入对象预置脚本之前执行，syOp 尚未定义（直调会
       // ReferenceError 让点击静默失败）；按同一排空协议用本段的 syJavaOp。
-      syJavaOp('browserOpen', u, JSON.stringify(['', h]));
+      syJavaOp('browserOpen', u,
+          JSON.stringify(['', h, String(options == null ? '' : options)]));
       return null;
     },
     // ── java.net 包（URL 值语义，不触网）──

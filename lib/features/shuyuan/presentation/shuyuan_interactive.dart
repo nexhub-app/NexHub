@@ -6,6 +6,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:material_ui/material_ui.dart';
+
 import '../../../core/models/plugin_config.dart';
 import '../../../core/navigation/app_navigator.dart';
 import '../../../core/navigation/app_page_route.dart';
@@ -22,6 +24,7 @@ abstract class ShuyuanInteractiveHost {
     required String title,
     required bool refetchAfterSuccess,
     String html = '',
+    String options = '',
     PluginConfig? source,
   });
 
@@ -59,12 +62,36 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
     }
   }
 
+  /// 解析 `showBrowser` 第 4 参数（legado `BottomWebViewDialog` 选项 JSON）
+  /// 里的面板高度比例。`heightPercentage` ∈ (0,1] 直接采用；>1 视为百分数
+  /// （/100）；缺失或越界回退 0.88。其余选项（isHideable / dismissOnTouchOutside
+  /// 等）面板行为已覆盖，不解析。
+  static double _panelHeightFraction(String options) {
+    const double fallback = 0.88;
+    final String raw = options.trim();
+    if (raw.isEmpty) return fallback;
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is! Map) return fallback;
+      final String v = '${decoded['heightPercentage'] ?? ''}'.trim();
+      if (v.isEmpty) return fallback;
+      final double? hv = double.tryParse(v.replaceAll(RegExp(r'[^\d.]'), ''));
+      if (hv == null || hv <= 0) return fallback;
+      final double pct = hv > 1 ? hv / 100 : hv;
+      if (pct <= 0.1 || pct > 1) return fallback;
+      return pct;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   @override
   Future<ShuyuanBrowserOutcome?> openBrowser({
     required String url,
     required String title,
     required bool refetchAfterSuccess,
     String html = '',
+    String options = '',
     PluginConfig? source,
   }) async {
     final navigator = AppNavigator.navigator;
@@ -73,6 +100,43 @@ class _DefaultShuyuanInteractiveHost implements ShuyuanInteractiveHost {
     // UA）：验证页/登录页按会话渲染，缺头时表现为「验证通过但请求仍是未登录
     // 状态」（审计 UN25）。
     final headers = _authHeadersFor(source, url);
+    // legado `java.showBrowser(url, html, …)` 用 `BottomWebViewDialog`：源自带
+    // 页面（段评/话题）在**当前阅读器内**以底部面板弹出，不跳整页。只有登录
+    // /验证这类真实站点页面才走整页路由（需要 AppBar 与「完成」按钮收 Cookie）。
+    if (html.trim().isNotEmpty) {
+      // 书源可用第 4 参数声明面板高度比例（legado `heightPercentage`）：
+      // 部分源筛选弹窗声明 0.6、段评声明 0.88。不声明或越界时回退 0.88。
+      final double heightFraction = _panelHeightFraction(options);
+      final BuildContext sheetContext = navigator.context;
+      return showModalBottomSheet<ShuyuanBrowserOutcome>(
+        context: sheetContext,
+        isScrollControlled: true,
+        useSafeArea: true,
+        // 面板内是网页，垂直拖动必须交给 WebView 滚动；`enableDrag: true`
+        // 会把下滑手势截走，表现为「页面无法翻动」。关闭走标题栏按钮/遮罩。
+        enableDrag: false,
+        backgroundColor: Colors.transparent,
+        barrierColor: Colors.black54,
+        builder: (BuildContext ctx) {
+          final double height = MediaQuery.sizeOf(ctx).height * heightFraction;
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: height),
+            child: ClipRRect(
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(16)),
+              child: ShuyuanBrowserScreen(
+                url: url,
+                html: html,
+                title: title,
+                source: source,
+                requestHeaders: headers,
+                embedded: true,
+              ),
+            ),
+          );
+        },
+      );
+    }
     return navigator.push<ShuyuanBrowserOutcome>(
       AppPageRoute<ShuyuanBrowserOutcome>(
         builder: (_) => ShuyuanBrowserScreen(
@@ -111,6 +175,28 @@ ShuyuanInteractiveHost shuyuanInteractiveHost = defaultShuyuanInteractiveHost;
 
 String shuyuanBrowserOpenKey(String url, String title, String html) =>
     '$url\u0001$title\u0001$html';
+
+/// 取走脚本登记的界面跳转请求并清空队列（`java.open` / `java.searchBook`）。
+///
+/// `searchBook` 归一成 `open(search)` 形态：`title` 为关键字，`url` 为原始
+/// 搜索范围串（`书源名::bookSourceUrl`），由回调宿主解析成搜索页的源范围。
+/// 调用方在求值结束、界面动作落地之前调用，避免上一轮的请求迟到重放。
+List<Map<String, String>> takeSourceOpenRequests(ShuyuanSourceContext ctx) {
+  final out = <Map<String, String>>[
+    ...ctx.openRequests,
+    for (final r in ctx.searchRequests)
+      <String, String>{
+        'name': 'search',
+        'url': r['title'] ?? '',
+        'title': r['key'] ?? '',
+        'origin': '',
+      },
+  ];
+  ctx
+    ..openRequests.clear()
+    ..searchRequests.clear();
+  return out;
+}
 
 bool hasPendingInteractive(
   ShuyuanSourceContext ctx, {
@@ -231,6 +317,7 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
         title: title,
         refetchAfterSuccess: false,
         html: html,
+        options: open['options'] ?? '',
         source: pluginSource,
       );
       if (outcome != null) {

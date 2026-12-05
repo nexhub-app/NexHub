@@ -388,6 +388,11 @@ class ShuyuanSourceContext {
   /// 入口）。由回调执行方在求值结束后排空并交给对应 UI 宿主。
   final List<Map<String, String>> openRequests = <Map<String, String>>[];
 
+  /// `java.searchBook(key, searchTitle)` 请求（legado SourceLoginJsExtensions）：
+  /// `key` = 关键字，`title` = 搜索范围（`书源名::bookSourceUrl`）。与
+  /// [openRequests] 同生命周期，由调用方在求值结束后一并排空。
+  final List<Map<String, String>> searchRequests = <Map<String, String>>[];
+
   /// `java.startBrowserAwait` 的确定性重放：键 → [url,title,refetch,html]；
   /// 宿主 settle 弹浏览器后把响应写入 [browserAwaitCache]（JSON 载荷）。
   final Map<String, List<String>> browserAwaitArgs = <String, List<String>>{};
@@ -1038,6 +1043,17 @@ class ShuyuanSourceContext {
               });
             }
           } catch (_) {}
+        case 'searchBook':
+          // java.searchBook(key, title)：载荷为 JSON 数组 [key, title]。
+          try {
+            final decoded = jsonDecode(a);
+            if (decoded is List && decoded.isNotEmpty) {
+              searchRequests.add(<String, String>{
+                'key': decoded[0]?.toString() ?? '',
+                'title': decoded.length > 1 ? decoded[1]?.toString() ?? '' : '',
+              });
+            }
+          } catch (_) {}
         case 'cachePut':
           // 占位符值（本轮未回填的 ajax/webview 结果）不能落持久缓存：
           // 脚本常把取数结果拼进 headers 再 cache.put，一旦把带
@@ -1118,17 +1134,22 @@ class ShuyuanSourceContext {
         case 'browserOpen':
           var title = b;
           var html = '';
+          var openOptions = '';
           try {
             final decoded = jsonDecode(b);
             if (decoded is List) {
               title = decoded.isNotEmpty ? '${decoded[0] ?? ''}' : '';
               html = decoded.length > 1 ? '${decoded[1] ?? ''}' : '';
+              // showBrowser 第 4 参数（legado 面板选项 JSON，含
+              // heightPercentage 等），原样存给宿主解析。
+              openOptions = decoded.length > 2 ? '${decoded[2] ?? ''}' : '';
             }
           } catch (_) {}
           kindBrowserOpens.add(<String, String>{
             'url': a,
             'title': title,
             'html': html,
+            'options': openOptions,
           });
         case 'browserAwait':
           // startBrowserAwait：a=键，b=[url, title, refetch, html]。
