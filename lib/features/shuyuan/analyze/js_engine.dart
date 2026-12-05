@@ -1001,6 +1001,41 @@ class JsEngine {
     } catch (_) {
       // 注入失败保持原生随机：脚本照常执行，只是重放可能不收敛。
     }
+    _freezeReplayTime();
+  }
+
+  /// 把 `Date.now()` 冻结到本轮重放的锚点。
+  ///
+  /// 与 [Math.random] 同理：请求头/签名里带时间戳的源每轮都会算出新请求键，
+  /// 缓存永不命中 → 重放跑到轮次上限仍留着待办（实测正文多轮反复请求，
+  /// 段评列表永远拿不到）。
+  /// legado 的 `java.ajax` 同步执行，天然只有一次时间取值，不存在该问题。
+  ///
+  /// 锚点由 [ShuyuanSourceContext.beginReplayAnchor] 每阶段登记一次：同阶段
+  /// 各轮同值（可收敛），跨阶段回到真实时间（token 过期等语义不变）。无活动
+  /// 上下文（离线单测）时不冻结，保持原生行为。
+  void _freezeReplayTime() {
+    final int? anchor = ShuyuanSourceContext.current?.replayAnchorMs;
+    if (anchor == null || anchor <= 0) {
+      // 无活动上下文（离线单测/脱离阶段的求值）：恢复原生时间，避免沿用
+      // 上一阶段冻结的时刻。
+      try {
+        runtime.evaluate('if (globalThis.__syNativeDateNow)'
+            ' Date.now = globalThis.__syNativeDateNow;');
+      } catch (_) {}
+      return;
+    }
+    try {
+      runtime.evaluate(
+        'globalThis.__syFixedNow = $anchor;'
+        // 只捕获一次原生实现，重复求值不会把补丁函数当成原生。
+        'if (!globalThis.__syNativeDateNow)'
+        ' globalThis.__syNativeDateNow = Date.now;'
+        'Date.now = function () { return globalThis.__syFixedNow; };',
+      );
+    } catch (_) {
+      // 注入失败保持原生时间：脚本照常执行，只是重放可能不收敛。
+    }
   }
 
   /// 执行 jsLib 源码；整段脚本解析失败（Rhino 专有语法）时按兼容写法

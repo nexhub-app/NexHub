@@ -178,10 +178,12 @@ class WebBook {
   List<ExploreCategory> getExploreCategories(
     XiaoshuoBookSource source, {
     Map<String, String>? infoMap,
+    void Function(String error)? onScriptError,
   }) {
     final seen = <(String, String)>{};
     return <ExploreCategory>[
-      for (final k in getExploreKinds(source, infoMap: infoMap))
+      for (final k in getExploreKinds(source,
+          infoMap: infoMap, onScriptError: onScriptError))
         if (k.isBrowsable && seen.add((k.title, k.url!)))
           ExploreCategory(
             name: k.title.isNotEmpty ? k.title : k.url!,

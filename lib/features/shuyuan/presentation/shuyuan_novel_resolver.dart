@@ -69,7 +69,8 @@ class ShuyuanNovelResolver
         SourceResolver,
         RenderedHtmlCapable,
         ExploreCategoriesCapable,
-        ExploreKindsCapable {
+        ExploreKindsCapable,
+        SourceScriptEvalCapable {
   ShuyuanNovelResolver();
 
   final WebBook _webBook = WebBook();
@@ -416,6 +417,65 @@ class ShuyuanNovelResolver
         // 中间轮的提示已在下一轮开始前清掉；此处放行最终轮的真实反馈。
         AppLog.instance.i('[书源重放] 退出 api=$apiName '
             '耗时=${replayWatch.elapsedMilliseconds}ms');
+        ctx.flushDeferredToasts();
+      }
+    });
+  }
+
+  /// 源作用域 JS 求值（源内嵌页面桥接：`window.qmRun` / `window.fqRun`）。
+  ///
+  /// 与规则求值共用同一 [ShuyuanSourceContext] 与 [JsEngine]（jsLib 已执行、
+  /// `java`/`source` 已绑定），因此页面里的
+  /// `qmCommentPageData.call(this,{...})` 这类片段能直接命中源内定义的函数。
+  ///
+  /// `java.ajax` 首轮只登记占位符：复用与 [resolve] 相同的确定性重放
+  /// （抓取未满足请求 → 重跑脚本），直到无待办或预算耗尽。返回值按字符串
+  /// 交给页面——多数源站的桥接函数都以 `JSON.stringify(...)` 收尾。
+  @override
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) async {
+    if (jsCode.trim().isEmpty) return '';
+    final shuyuanSource = ShuyuanAdapter.fromPluginConfig(source);
+    if (shuyuanSource == null) return '';
+    final bookSource = shuyuanSource.toBookSource();
+    final ctx = await _contextFor(source);
+    ctx.bindSource(bookSource);
+    return ShuyuanSourceContext.run(ctx, () async {
+      // 刻意**不**清阶段缓存：页面桥接是高频重复调用（滚动分页、表情、回复），
+      // 清缓存会让远端 jsLib 每次重新下载、同 URL 反复抓取。legado 的
+      // `WebJsExtensions.run` 同样复用 AnalyzeRule 的缓存语义。
+      // 时间锚点仍要登记：单次桥接内部也可能多轮重放（token → 列表）。
+      ctx.beginReplayAnchor();
+      var deadline = DateTime.now().add(_replayBudget);
+      ctx.phaseDeadline = deadline;
+      var out = '';
+      try {
+        for (var pass = 0; pass < _maxReplayPasses; pass++) {
+          ctx.ajaxPending.clear();
+          ctx.webviewPending.clear();
+          ctx.replayOrder.clear();
+          ctx.deferFeedback = true;
+          ctx.deferredToasts.clear();
+          try {
+            out = JsEngine.forSource(source.id).eval(jsCode);
+          } on Object {
+            if (_hasPendingReplay(ctx) && _replayAllowed(pass, deadline)) {
+              final settled = await _settleReplay(ctx, bookSource, source,
+                  deadline: deadline);
+              deadline = deadline.add(settled.waited);
+              if (settled.fetched > 0) continue;
+            }
+            rethrow;
+          }
+          if (!_hasPendingReplay(ctx)) return out;
+          if (!_replayAllowed(pass, deadline)) break;
+          final settled = await _settleReplay(ctx, bookSource, source,
+              deadline: deadline);
+          deadline = deadline.add(settled.waited);
+          if (settled.fetched == 0) break;
+        }
+        _reportUnresolvedReplay(out, 'evalScript', bookSource.bookSourceName);
+        return out;
+      } finally {
         ctx.flushDeferredToasts();
       }
     });
@@ -875,8 +935,7 @@ class ShuyuanNovelResolver
     // 静态声明（文本 / JSON）不需要 JS 运行时，直接同步解析。
     if (!_exploreNeedsJs(exploreUrl)) {
       try {
-        return _toCategoryEntries(
-            _webBook.getExploreCategories(bookSource, infoMap: infoMap));
+        return _exploreCategories(bookSource, infoMap);
       } finally {
         // legado InfoMap：分类脚本对 text/toggle/select 的写入随源持久化。
         // 首页 fallback 与完整选项栏必须共用同一份落盘策略，否则脚本改了
@@ -894,8 +953,7 @@ class ShuyuanNovelResolver
       ctx.deferredToasts.clear();
       ctx.deferFeedback = true;
       try {
-        var entries = _toCategoryEntries(
-            _webBook.getExploreCategories(bookSource, infoMap: infoMap));
+        var entries = _exploreCategories(bookSource, infoMap);
         for (var pass = 0; pass < _maxReplayPasses; pass++) {
           if (!_hasPendingReplay(ctx)) break;
           if (!_replayAllowed(pass, deadline)) break;
@@ -903,8 +961,7 @@ class ShuyuanNovelResolver
               await _settleReplay(ctx, bookSource, source, deadline: deadline);
           deadline = deadline.add(settled.waited);
           if (settled.fetched == 0) break;
-          entries = _toCategoryEntries(
-              _webBook.getExploreCategories(bookSource, infoMap: infoMap));
+          entries = _exploreCategories(bookSource, infoMap);
         }
         return entries
             .where((e) =>
@@ -915,6 +972,42 @@ class ShuyuanNovelResolver
         await _saveInfoIfChanged(infoKey, beforeInfo, infoMap);
       }
     });
+  }
+
+  /// 发现分类解析 + 空结果诊断。
+  ///
+  /// 分类为 0 时页面只剩「暂无内容」，用户无法判断是源没写 exploreUrl、
+  /// 脚本报错，还是脚本产出的全是 `text/button/select`（没有 url）——
+  /// 部分源站的发现页就属于最后一种：脚本跑通但列表接口被拒，产出 0 个可浏览项。
+  List<CategoryEntry> _exploreCategories(
+    XiaoshuoBookSource bookSource,
+    Map<String, String> infoMap,
+  ) {
+    final kinds = _webBook.getExploreKinds(
+      bookSource,
+      infoMap: infoMap,
+      onScriptError: (error) => AppLog.instance.w(
+          '[书源发现] 分类脚本异常：$error @${bookSource.bookSourceUrl}'),
+    );
+    final seen = <(String, String)>{};
+    final categories = <ExploreCategory>[
+      for (final k in kinds)
+        if (k.isBrowsable && seen.add((k.title, k.url!)))
+          ExploreCategory(
+            name: k.title.isNotEmpty ? k.title : k.url!,
+            url: k.url!,
+          ),
+    ];
+    if (categories.isEmpty) {
+      final types = <String, int>{};
+      for (final k in kinds) {
+        types[k.type] = (types[k.type] ?? 0) + 1;
+      }
+      AppLog.instance.w('[书源发现] 无可浏览分类 kinds=${kinds.length} '
+          '类型=$types 示例=${kinds.take(6).map((k) => k.title).join('|')} '
+          '@${bookSource.bookSourceUrl}');
+    }
+    return _toCategoryEntries(categories);
   }
 
   /// infoMap 有净变化时才落盘（legado `InfoMap.save` 只标脏，写盘发生在

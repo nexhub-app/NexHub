@@ -151,6 +151,22 @@ class ShuyuanSourceContext {
   /// 预算」共享同一截止语义，而不是各自拍一个独立超时（审计 U29-18/R29-12）。
   DateTime? phaseDeadline;
 
+  /// 确定性重放的时间锚点（毫秒时间戳）。
+  ///
+  /// 同一阶段的重放轮里，脚本里的 `Date.now()` 必须返回同一个值：否则
+  /// 以时间戳拼请求头/签名的源每轮都会生成新请求键，缓存永不命中，
+  /// 重放跑到轮次上限也收敛不了（实测正文反复发起同类请求）。
+  /// legado 的 `java.ajax` 是同步桥，一次求值只发一次请求，不存在这个问题。
+  ///
+  /// 由 [beginReplayAnchor] 在每阶段开头登记；[clearStageCaches] 会清空，
+  /// 保证跨阶段仍用真实时间（token 过期等判断不受影响）。
+  int? replayAnchorMs;
+
+  /// 阶段开始：登记本轮重放的时间锚点（取真实当前时间）。
+  void beginReplayAnchor() {
+    replayAnchorMs = DateTime.now().millisecondsSinceEpoch;
+  }
+
   /// 本轮 `book.putVariable(k, null)` / `book.variable = {...}` 删除的键
   /// （宿主回写时按此集合真删，不能只按现存键补写）。
   final Set<String> bookVarsDeleted = <String>{};
@@ -537,6 +553,8 @@ class ShuyuanSourceContext {
 
   /// 阶段开始：清空重放相关的全部瞬态缓存（页面 / ajax / webview / 待抓取队列）。
   void clearStageCaches() {
+    // 新阶段用新的时间锚点：上一阶段冻结的时刻不再适用。
+    beginReplayAnchor();
     // 登录界面回传通道随阶段清理（一次登录流程的瞬态状态）。
     pendingLoginData.clear();
     loginViewReloadRequested = false;

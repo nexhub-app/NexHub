@@ -9,6 +9,7 @@ library;
 import '../models/category_entry.dart';
 import '../models/explore_kind.dart';
 import '../models/plugin_config.dart';
+import '../utils/app_log.dart';
 import 'builtin_resolver.dart';
 import 'script_resolver.dart';
 import 'source_resolver.dart';
@@ -175,6 +176,27 @@ class ResolverRegistry {
     }
   }
 
+  /// 在源作用域执行一段 JS（源内嵌页面桥接用）。
+  ///
+  /// 源可以在正文里放内嵌图标（`<img src="...,{click:'...'}">`），点击后
+  /// `java.showBrowser(url, html, preloadJs)` 打开自带的 HTML 页面；页面里的
+  /// `window.qmRun` / `window.fqRun` / `run` 需要回到源 JS 作用域取数（legado
+  /// `WebJsExtensions.run` 等价）。只有书源引擎能提供同一份作用域（jsLib 已
+  /// 执行、`java`/`source` 已绑定、`java.ajax` 走确定性重放），故经本接口分派。
+  ///
+  /// 非书源或执行失败返回空串（页面侧按「无数据」处理，不抛给 WebView）。
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) async {
+    if (!_isShuyuanSource(source)) return '';
+    try {
+      return await _shuyuanResolver.evalSourceScript(source, jsCode);
+    } on Object catch (e) {
+      // 桥接失败只记日志：页面自己会显示「加载失败」，不能把异常抛回
+      // WebView 的 handler（会变成未捕获的 Promise rejection）。
+      AppLog.instance.w('[源页面桥接] 执行失败: $e');
+      return '';
+    }
+  }
+
   /// 持久化发现页选项栏的单个值（text/toggle/select）。
   Future<void> setExploreKindValue(
     PluginConfig source,
@@ -207,8 +229,20 @@ class _LazyShuyuanResolver
         SourceResolver,
         RenderedHtmlCapable,
         ExploreCategoriesCapable,
-        ExploreKindsCapable {
+        ExploreKindsCapable,
+        SourceScriptEvalCapable {
   RenderedHtmlCapable? _inner;
+
+  /// 源内嵌页面桥接转发（`window.qmRun` / `window.fqRun` / `run`）。
+  @override
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) {
+    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    if (inner is SourceScriptEvalCapable) {
+      return (inner as SourceScriptEvalCapable)
+          .evalSourceScript(source, jsCode);
+    }
+    return Future<String>.value('');
+  }
 
   @override
   Future<dynamic> resolve(
@@ -368,4 +402,16 @@ abstract class ExploreKindsCapable {
     PluginConfig source,
     ExploreKind kind,
   );
+}
+
+/// 源作用域 JS 求值能力（源内嵌页面桥接）。
+///
+/// 书源的正文可以带内嵌图标（`<img src="...,{click:'...'}">`），点击后用
+/// `java.showBrowser(url, html, preloadJs)` 打开自带的 HTML 页面。页面里的
+/// `window.qmRun` / `window.fqRun` / `run` 必须回到**同一个源 JS 作用域**
+/// 执行（jsLib 已加载、`java`/`source` 已绑定、`java.ajax` 走确定性重放），
+/// 才能取到评论数据；legado 对应 `WebJsExtensions.run`。
+abstract class SourceScriptEvalCapable {
+  /// 返回脚本结果的字符串形式（页面侧按 JSON 解析）。
+  Future<String> evalSourceScript(PluginConfig source, String jsCode);
 }
