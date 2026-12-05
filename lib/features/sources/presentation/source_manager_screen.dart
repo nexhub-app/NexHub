@@ -20,7 +20,10 @@ import '../../../core/settings/general_settings.dart';
 import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_group_store.dart';
 import '../../../core/services/source_library_subscription.dart';
+import '../../../core/services/source_probe_service.dart';
+import '../../../core/services/source_probe_store.dart';
 import '../../../core/services/source_repository.dart';
+import '../../../core/scraper/media_api_service.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/local/folder_import.dart';
 import '../../../core/local/local_content_manager.dart' show isAndroidSafUri;
@@ -40,6 +43,7 @@ import '../../../core/widgets/app_url_input_bar.dart';
 import '../../../core/widgets/unified_source_tile.dart';
 import 'source_import_preview_screen.dart';
 import 'source_export_sheet.dart';
+import 'source_probe_report_sheet.dart';
 import 'source_mirror_screen.dart';
 import 'source_network_override_screen.dart';
 import 'source_login_screen.dart';
@@ -115,6 +119,15 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   // 是否显示隐藏源
   bool _showHidden = false;
 
+  // ── 源可用性检测 ──
+  // 批量检测进行中：进度条 + 计数文本（停止按钮可中止后续任务）。
+  // 已完成数走 ValueNotifier：逐源推进只重建进度条，不触发整页重建
+  // （大库里 20 次整页重建会明显掉帧）。
+  bool _probing = false;
+  int _probeTotal = 0;
+  final ValueNotifier<int> _probeDone = ValueNotifier<int>(0);
+  bool _probeCancelled = false;
+
   /// 源列表搜索（仅「源列表」页签）：按名称 / id / 站点地址过滤。
   /// 搜索进行中禁用长按拖拽排序——排序回调把**当前可见子集**的 id 顺序
   /// 写回全量排序，过滤状态下拖动会把未显示源的顺序冲掉。
@@ -158,6 +171,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   void dispose() {
     _modeTabCtrl.dispose();
     _dragGap.dispose();
+    _probeDone.dispose();
     _sourceSearchController.dispose();
     _urlController.dispose();
     _libraryUrlController.dispose();
@@ -242,6 +256,294 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
           child: Text(l10n.sourceSortRespond),
         ),
       ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 源可用性检测
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// 批量检测当前可见（已启用）的源：每源发一次真实搜索，按结果标记
+  /// 可用 / 无结果 / 不可用。只出结论不改状态，是否禁用由用户决定。
+  Future<void> _probeVisibleSources(
+    AppLocalizations l10n,
+    List<PluginConfig> sources,
+  ) async {
+    if (_probing) return;
+    final List<PluginConfig> targets =
+        sources.where((PluginConfig s) => s.isEnabled).toList(growable: false);
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sourceProbeNoTarget)),
+      );
+      return;
+    }
+    final MediaApiService api = context.read<MediaApiService>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    // 大库先确认：每个源都会真的发一次搜索，几百上千个源是分钟级操作。
+    if (targets.length >= 20) {
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogCtx) => AppAlertDialog(
+          icon: const Icon(Icons.network_check_rounded),
+          title: Text(l10n.sourceProbe),
+          content: Text(l10n.sourceProbeConfirmBody(targets.length)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(l10n.sourceProbeConfirmStart),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    setState(() {
+      _probing = true;
+      _probeDone.value = 0;
+      _probeTotal = targets.length;
+      _probeCancelled = false;
+    });
+    // 本轮结果单独留一份：取消后没测的源不应拿历史结论去禁用。
+    final Map<String, SourceProbeResult> fresh =
+        <String, SourceProbeResult>{};
+    final SourceProbeSummary summary = await SourceProbeService(api).probeAll(
+      targets,
+      shouldStop: () => _probeCancelled || !mounted,
+      onResult: (PluginConfig source, SourceProbeResult result) {
+        fresh[source.id] = result;
+        store.record(source.id, result, silent: true);
+      },
+      onProgress: (int done, int total) {
+        if (!mounted) return;
+        // 每 5 个刷一次行徽章：逐源刷新会让整个列表重建，得不偿失。
+        if (done % 5 == 0 || done == total) store.notifyChanged();
+        _probeDone.value = done;
+      },
+    );
+    if (!mounted) return;
+    store.notifyChanged();
+    setState(() => _probing = false);
+    // 失败源按目标顺序整理（与源列表顺序一致，用户好对号入座）。
+    final List<({PluginConfig source, SourceProbeResult result})> failures =
+        <({PluginConfig source, SourceProbeResult result})>[
+      for (final PluginConfig s in targets)
+        if (fresh[s.id]?.isFailed ?? false)
+          (source: s, result: fresh[s.id]!),
+    ];
+    if (failures.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.sourceProbeSummary(summary.ok, summary.empty, summary.failed),
+          ),
+        ),
+      );
+      return;
+    }
+    // 有失败源 → 按原因分组的报告面板：勾选后可批量禁用或删除。
+    final SourceProbeReportAction? action = await showSourceProbeReportSheet(
+      context,
+      summary: summary,
+      failures: failures,
+    );
+    if (action == null || action.ids.isEmpty || !mounted) return;
+    if (action.action == SourceProbeAction.delete) {
+      await _deleteSourcesConfirmed(l10n, action.ids);
+    } else {
+      await _disableSources(action.ids);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sourceProbeDisableDone(action.ids.length))),
+      );
+    }
+  }
+
+  /// 单源检测（源行「更多」菜单入口）。
+  Future<void> _probeSingleSource(
+    AppLocalizations l10n,
+    PluginConfig source,
+  ) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final MediaApiService api = context.read<MediaApiService>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('${source.name} · ${l10n.sourceProbeChecking}'),
+        duration: const Duration(seconds: 25),
+      ),
+    );
+    final SourceProbeResult result = await SourceProbeService(api).probe(source);
+    if (!mounted) return;
+    store.record(source.id, result);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(content: Text(_probeResultText(l10n, result))),
+    );
+  }
+
+  /// 批量禁用失败源（报告面板动作）。
+  Future<void> _disableSources(List<String> ids) async {
+    final SourceRepository repo = context.read<SourceRepository>();
+    for (final String id in ids) {
+      await repo.setEnabled(id, false);
+    }
+  }
+
+  /// 批量删除失败源（报告面板动作）：不可恢复，先二次确认。
+  Future<void> _deleteSourcesConfirmed(
+    AppLocalizations l10n,
+    List<String> ids,
+  ) async {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogCtx) => AppAlertDialog(
+        icon: Icon(Icons.delete_forever_rounded, color: scheme.error),
+        title: Text(l10n.deleteConfirmTitle),
+        content: Text(l10n.sourceProbeDeleteConfirm(ids.length)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final SourceRepository repo = context.read<SourceRepository>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    for (final String id in ids) {
+      repo.removeSource(id);
+      store.forget(id);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.sourceProbeDeleteDone(ids.length))),
+    );
+  }
+
+  String _probeResultText(AppLocalizations l10n, SourceProbeResult result) {
+    switch (result.status) {
+      case SourceProbeStatus.ok:
+        return l10n.sourceProbeSingleOk(result.latencyMs, result.sampleCount);
+      case SourceProbeStatus.empty:
+        return l10n.sourceProbeSingleEmpty;
+      case SourceProbeStatus.failed:
+        return l10n.sourceProbeSingleFailed(_probeReasonText(l10n, result));
+    }
+  }
+
+  String _probeReasonText(AppLocalizations l10n, SourceProbeResult result) {
+    switch (result.message) {
+      case 'timeout':
+        return l10n.sourceProbeReasonTimeout;
+      case 'verification':
+        return l10n.sourceProbeReasonVerification;
+      default:
+        final String? msg = result.message;
+        return (msg == null || msg.isEmpty) ? l10n.sourceProbeFailed : msg;
+    }
+  }
+
+  /// 检测结果徽章（标题下方，与年龄分级/未登录徽章同排）。
+  Widget _probeBadge(AppLocalizations l10n, SourceProbeResult result) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final (Color tone, String label) = switch (result.status) {
+      SourceProbeStatus.ok => (
+          AppStatusColors.ok(scheme),
+          l10n.sourceProbeMs(result.latencyMs),
+        ),
+      SourceProbeStatus.empty => (
+          AppStatusColors.warn(scheme),
+          l10n.sourceProbeEmpty,
+        ),
+      SourceProbeStatus.failed => (
+          AppStatusColors.fail(scheme),
+          l10n.sourceProbeFailed,
+        ),
+    };
+    final String time = _formatProbeTime(result.checkedAt);
+    final String detail = result.status == SourceProbeStatus.failed
+        ? '${_probeReasonText(l10n, result)}\n${l10n.sourceProbeCheckedAt(time)}'
+        : l10n.sourceProbeCheckedAt(time);
+    return Tooltip(
+      message: detail,
+      child: Chip(
+        label: Text(label),
+        backgroundColor: AppStatusColors.containerOf(tone),
+        labelStyle:
+            Theme.of(context).textTheme.labelSmall?.copyWith(color: tone),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: BorderSide.none,
+      ),
+    );
+  }
+
+  static String _formatProbeTime(DateTime time) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(time.month)}-${two(time.day)} ${two(time.hour)}:'
+        '${two(time.minute)}';
+  }
+
+  /// 批量检测进度行（分组视图顶部，检测中才出现）。
+  Widget _buildProbeProgress(AppLocalizations l10n) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<int>(
+      valueListenable: _probeDone,
+      builder: (BuildContext context, int done, Widget? _) {
+        final double? value =
+            _probeTotal == 0 ? null : (done / _probeTotal).clamp(0.0, 1.0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            0,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusSm),
+                      child: LinearProgressIndicator(value: value),
+                    ),
+                    const SizedBox(height: AppTokens.spaceXxs),
+                    Text(
+                      l10n.sourceProbeRunning(done, _probeTotal),
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _probeCancelled = true),
+                child: Text(l10n.sourceProbeStop),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -703,7 +1005,34 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       appBar: AppBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
-          _buildSourceSortMenu(l10n),
+          // 可用性检测只在总源管理页出现（模块内的源页签没有 AppBar）：
+          // 目标 = 当前分类的启用源；只在「源列表」页签露出（其余页签看不到
+          // 被检测的列表）。
+          if (widget.filterType == null && _tab == _SourceTab.list)
+            _probing
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: AppTokens.spaceMd,
+                    ),
+                    child: Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.4),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(Icons.network_check_rounded),
+                    tooltip: l10n.sourceProbe,
+                    onPressed: () => _probeVisibleSources(
+                      l10n,
+                      _getCategorySources(
+                        _getFilteredSources(context.read<SourceRepository>()),
+                        _category,
+                      ),
+                    ),
+                  ),
           IconButton(
             icon: const Icon(Icons.ios_share_rounded),
             tooltip: l10n.sourceExport,
@@ -758,41 +1087,34 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               horizontal: AppTokens.spaceLg,
               vertical: AppTokens.spaceSm,
             ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: AppSegmentedTabs<_SourceTab>(
-                    selected: <_SourceTab>{_tab},
-                    onSelectionChanged: (sel) {
-                      if (sel.isNotEmpty) {
-                        setState(() => _tab = sel.first);
-                      }
-                    },
-                    segments: <ButtonSegment<_SourceTab>>[
-                      ButtonSegment<_SourceTab>(
-                        value: _SourceTab.list,
-                        icon: const Icon(Icons.list_rounded),
-                        label: Text(l10n.sourceListTab),
-                      ),
-                      ButtonSegment<_SourceTab>(
-                        value: _SourceTab.library,
-                        icon: const Icon(Icons.cloud_rounded),
-                        label: Text(l10n.libraryBookmarks),
-                      ),
-                      ButtonSegment<_SourceTab>(
-                        value: _SourceTab.network,
-                        icon: const Icon(Icons.cloud_download_rounded),
-                        label: Text(l10n.networkImportTab),
-                      ),
-                      ButtonSegment<_SourceTab>(
-                        value: _SourceTab.local,
-                        icon: const Icon(Icons.file_present_rounded),
-                        label: Text(l10n.localImportTab),
-                      ),
-                    ],
-                  ),
+            child: AppSegmentedTabs<_SourceTab>(
+              selected: <_SourceTab>{_tab},
+              onSelectionChanged: (sel) {
+                if (sel.isNotEmpty) {
+                  setState(() => _tab = sel.first);
+                }
+              },
+              segments: <ButtonSegment<_SourceTab>>[
+                ButtonSegment<_SourceTab>(
+                  value: _SourceTab.list,
+                  icon: const Icon(Icons.list_rounded),
+                  label: Text(l10n.sourceListTab),
                 ),
-                _buildSourceSortMenu(l10n),
+                ButtonSegment<_SourceTab>(
+                  value: _SourceTab.library,
+                  icon: const Icon(Icons.cloud_rounded),
+                  label: Text(l10n.libraryBookmarks),
+                ),
+                ButtonSegment<_SourceTab>(
+                  value: _SourceTab.network,
+                  icon: const Icon(Icons.cloud_download_rounded),
+                  label: Text(l10n.networkImportTab),
+                ),
+                ButtonSegment<_SourceTab>(
+                  value: _SourceTab.local,
+                  icon: const Icon(Icons.file_present_rounded),
+                  label: Text(l10n.localImportTab),
+                ),
               ],
             ),
           ),
@@ -1166,6 +1488,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                     ),
                   SliverToBoxAdapter(
                       child: _buildGroupHeaderBar(l10n, scope)),
+                  if (_probing)
+                    SliverToBoxAdapter(child: _buildProbeProgress(l10n)),
                   SliverPadding(
                     // 卡间横向 12px 与前置区块对齐；底栏避让量留在卡外。
                     padding: const EdgeInsets.fromLTRB(
@@ -1213,12 +1537,16 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  /// 分组视图顶栏：搜索框（自带左右 12px 留白）+ 右侧「管理分组」入口，
-  /// 按钮右缘与分组卡对齐。分组管理面板只操作 [scope] 模块内的分组。
+  /// 分组视图顶栏：搜索框（自带左右 12px 留白）+ 右侧「源排序」菜单与
+  /// 「管理分组」入口（两者并排），按钮右缘与分组卡对齐。分组管理面板只
+  /// 操作 [scope] 模块内的分组。
+  ///
+  /// 可用性检测入口不在这里：它是总源管理页的操作，挂在 AppBar「导出源」旁。
   Widget _buildGroupHeaderBar(AppLocalizations l10n, SourceType scope) {
     return Row(
       children: <Widget>[
         Expanded(child: _buildSourceSearchField(l10n)),
+        _buildSourceSortMenu(l10n),
         Padding(
           padding: const EdgeInsets.only(right: AppTokens.spaceMd),
           child: AppIconButton(
@@ -1797,10 +2125,27 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   }
 
   /// 源行内容（列表行与拖拽浮卡共用）：无自带卡底，底色由外层提供。
+  ///
+  /// 外包一层按单源订阅的 [_ProbeAware]：只有该源检测结果变化才重建这一行
+  /// （批量检测逐源落地，不触发整页重建）。
   Widget _sourceTile(
     AppLocalizations l10n,
     SourceAuthManager auth,
     PluginConfig s,
+  ) {
+    return _ProbeAware(
+      id: s.id,
+      builder: (SourceProbeResult? probe) =>
+          _buildSourceTile(l10n, auth, s, probe),
+    );
+  }
+
+  /// 源行内容本体（[probe] 为该源最近一次检测结果，null = 未检测过）。
+  Widget _buildSourceTile(
+    AppLocalizations l10n,
+    SourceAuthManager auth,
+    PluginConfig s,
+    SourceProbeResult? probe,
   ) {
     return UnifiedSourceTile(
       name: s.name,
@@ -1873,6 +2218,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       onDelete: () => _showDeleteConfirm(s),
       onMigrate:
           s.migrationMessage != null ? () => _showMigrateDialog(s) : null,
+      extraBadge: probe == null ? null : _probeBadge(l10n, probe),
+      onProbe: () => _probeSingleSource(l10n, s),
+      probeTooltip: l10n.sourceProbe,
     );
   }
 
@@ -2548,6 +2896,24 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         ],
       ),
     );
+  }
+}
+
+/// 源行检测结果的按源订阅槽：`select` 落到本组件，单个源的结果变化只重建
+/// 这一行（批量检测逐源落地不引起整页重建）。
+class _ProbeAware extends StatelessWidget {
+  const _ProbeAware({required this.id, required this.builder});
+
+  final String id;
+  final Widget Function(SourceProbeResult? probe) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final SourceProbeResult? probe =
+        context.select<SourceProbeStore, SourceProbeResult?>(
+      (SourceProbeStore store) => store.resultFor(id),
+    );
+    return builder(probe);
   }
 }
 

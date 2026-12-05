@@ -374,6 +374,162 @@ abstract class AppLocalizations {
   /// **'By response time'**
   String get sourceSortRespond;
 
+  /// Menu item / button tooltip: probe whether a source responds and returns results
+  ///
+  /// In en, this message translates to:
+  /// **'Check availability'**
+  String get sourceProbe;
+
+  /// Progress text while probing sources
+  ///
+  /// In en, this message translates to:
+  /// **'Checking {done}/{total}'**
+  String sourceProbeRunning(int done, int total);
+
+  /// Stop button label for the running source probe
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get sourceProbeStop;
+
+  /// Badge text for a source currently being probed
+  ///
+  /// In en, this message translates to:
+  /// **'Checking'**
+  String get sourceProbeChecking;
+
+  /// Latency badge for a healthy source
+  ///
+  /// In en, this message translates to:
+  /// **'{ms}ms'**
+  String sourceProbeMs(int ms);
+
+  /// Badge text: source reachable but search returned nothing
+  ///
+  /// In en, this message translates to:
+  /// **'No results'**
+  String get sourceProbeEmpty;
+
+  /// Badge text: source probe failed
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get sourceProbeFailed;
+
+  /// Probe failure reason: request timed out
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out'**
+  String get sourceProbeReasonTimeout;
+
+  /// Probe failure reason: source site requires captcha/login verification
+  ///
+  /// In en, this message translates to:
+  /// **'Source site needs verification'**
+  String get sourceProbeReasonVerification;
+
+  /// Summary toast after a batch source probe
+  ///
+  /// In en, this message translates to:
+  /// **'Check finished: available {ok} · no results {empty} · failed {failed}'**
+  String sourceProbeSummary(int ok, int empty, int failed);
+
+  /// Toast after probing a single source successfully
+  ///
+  /// In en, this message translates to:
+  /// **'Available · {ms}ms · {count} results'**
+  String sourceProbeSingleOk(int ms, int count);
+
+  /// Toast after probing a single source with empty results
+  ///
+  /// In en, this message translates to:
+  /// **'Reachable, but this keyword returned nothing'**
+  String get sourceProbeSingleEmpty;
+
+  /// Toast after probing a single source that failed
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable: {reason}'**
+  String sourceProbeSingleFailed(String reason);
+
+  /// SnackBar action: disable all sources that failed the probe
+  ///
+  /// In en, this message translates to:
+  /// **'Disable failed sources'**
+  String get sourceProbeDisableFailed;
+
+  /// Toast when there is nothing to probe (empty list)
+  ///
+  /// In en, this message translates to:
+  /// **'No source to check'**
+  String get sourceProbeNoTarget;
+
+  /// Confirmation body before probing a large batch of sources
+  ///
+  /// In en, this message translates to:
+  /// **'One search request will be sent to each of the {count} sources. It may take a while; you can stop at any time.'**
+  String sourceProbeConfirmBody(int count);
+
+  /// Confirmation dialog action: start probing sources
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get sourceProbeConfirmStart;
+
+  /// Title of the probe failure report sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Check results'**
+  String get sourceProbeReportTitle;
+
+  /// Summary line at the top of the probe report sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Available {ok} · no results {empty} · unavailable {failed}'**
+  String sourceProbeReportSummary(int ok, int empty, int failed);
+
+  /// Group label for probe failures whose reason has no dedicated label
+  ///
+  /// In en, this message translates to:
+  /// **'Other errors'**
+  String get sourceProbeGroupOther;
+
+  /// Report sheet action: disable the selected failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'Disable selected ({count})'**
+  String sourceProbeDisableSelected(int count);
+
+  /// Report sheet action: delete the selected failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'Delete selected ({count})'**
+  String sourceProbeDeleteSelected(int count);
+
+  /// Confirmation before deleting probed-failed sources in bulk
+  ///
+  /// In en, this message translates to:
+  /// **'Delete the {count} selected sources? This cannot be undone.'**
+  String sourceProbeDeleteConfirm(int count);
+
+  /// Toast after deleting probed-failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources deleted'**
+  String sourceProbeDeleteDone(int count);
+
+  /// Toast after disabling probed-failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources disabled'**
+  String sourceProbeDisableDone(int count);
+
+  /// Tooltip line showing when a source was last probed
+  ///
+  /// In en, this message translates to:
+  /// **'Last checked: {time}'**
+  String sourceProbeCheckedAt(String time);
+
   /// No description provided for @sortDirector.
   ///
   /// In en, this message translates to:
@@ -5153,7 +5309,7 @@ abstract class AppLocalizations {
   /// Player settings description
   ///
   /// In en, this message translates to:
-  /// **'Decode mode, aspect ratio, playback speed, etc.'**
+  /// **'Global player defaults: decode mode, aspect ratio, playback speed, etc.'**
   String get playerSettingsDesc;
 
   /// Default decode mode
@@ -5441,7 +5597,7 @@ abstract class AppLocalizations {
   /// Comic reader default settings description
   ///
   /// In en, this message translates to:
-  /// **'Direction, tap zone, filter, zoom & gesture'**
+  /// **'Global comic reader defaults: direction, tap zone, filter, zoom & gesture'**
   String get comicReaderSettingsDesc;
 
   /// Novel default: typography
@@ -8515,6 +8671,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Restored this video to global defaults'**
   String get playerResetEpisodeSettingsDone;
+
+  /// No description provided for @playerEpisodeScopeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio/video changes here apply to this video only; global defaults are in Settings → Player'**
+  String get playerEpisodeScopeHint;
 
   /// Player settings group: core playback
   ///
@@ -11828,6 +11990,12 @@ abstract class AppLocalizations {
   /// **'Search settings'**
   String get novelSettingsSearch;
 
+  /// No description provided for @novelSettingsScopeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'These settings apply to this novel only. For global defaults, go to Settings → Novel Reader.'**
+  String get novelSettingsScopeHint;
+
   /// No description provided for @novelSettingsCommon.
   ///
   /// In en, this message translates to:
@@ -12859,6 +13027,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Common'**
   String get readerCommonSettings;
+
+  /// No description provided for @readerScopeHintComic.
+  ///
+  /// In en, this message translates to:
+  /// **'These settings apply to this comic only. For global defaults, go to Settings → Comic Reader.'**
+  String get readerScopeHintComic;
 
   /// No description provided for @readerGroupPageTapDesc.
   ///

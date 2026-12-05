@@ -42,6 +42,10 @@ class UnifiedSourceTile extends StatelessWidget {
   final VoidCallback? onGroup; // 移动到分组（仅源管理页传入）
   final ValueChanged<bool>? onIncognitoToggle; // 切换无痕模式
   final ValueChanged<bool>? onToggle;
+  /// 标题下方的额外徽章（由调用方构造，如源可用性检测结果），null 不显示。
+  final Widget? extraBadge;
+  final VoidCallback? onProbe; // 检测可用性（仅源管理页传入）
+  final String probeTooltip; // 来自 l10n（「检测可用性」）
   const UnifiedSourceTile({
     super.key,
     required this.name,
@@ -79,6 +83,9 @@ class UnifiedSourceTile extends StatelessWidget {
     this.onGroup,
     this.onIncognitoToggle,
     this.onToggle,
+    this.extraBadge,
+    this.onProbe,
+    this.probeTooltip = '',
   });
 
   @override
@@ -96,7 +103,7 @@ class UnifiedSourceTile extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        if (ageRating != null || showNotLoggedIn) ...<Widget>[
+        if (ageRating != null || showNotLoggedIn || extraBadge != null) ...<Widget>[
           const SizedBox(height: AppTokens.spaceXxs),
           Wrap(
             spacing: AppTokens.spaceXs,
@@ -104,6 +111,7 @@ class UnifiedSourceTile extends StatelessWidget {
             children: <Widget>[
               if (ageRating != null) _ageChip(context, scheme),
               if (showNotLoggedIn) _notLoggedInChip(context, scheme),
+              if (extraBadge != null) extraBadge!,
             ],
           ),
         ],
@@ -205,6 +213,7 @@ class UnifiedSourceTile extends StatelessWidget {
       onNetworkOverride != null ||
       onLogin != null ||
       onGroup != null ||
+      onProbe != null ||
       onIncognitoToggle != null;
 
   PopupMenuEntry<String> _menuItem(
@@ -225,6 +234,8 @@ class UnifiedSourceTile extends StatelessWidget {
 
   List<PopupMenuEntry<String>> _buildMenuItems(BuildContext context) =>
       <PopupMenuEntry<String>>[
+        if (onProbe != null)
+          _menuItem('probe', Icons.network_check_rounded, probeTooltip),
         if (onMirrorSettings != null)
           _menuItem('mirror', Icons.settings_ethernet_rounded, mirrorSettingsTooltip),
         if (onNetworkOverride != null)
@@ -251,6 +262,9 @@ class UnifiedSourceTile extends StatelessWidget {
 
   void _onMenuSelected(String value) {
     switch (value) {
+      case 'probe':
+        onProbe?.call();
+        break;
       case 'mirror':
         onMirrorSettings?.call();
         break;

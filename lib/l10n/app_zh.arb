@@ -46,6 +46,193 @@
   "sourceSortWeight": "按权重",
   "sourceSortUpdated": "按更新时间",
   "sourceSortRespond": "按响应时间",
+  "sourceProbe": "检测可用性",
+  "@sourceProbe": {
+    "description": "Menu item / button tooltip: probe whether a source responds and returns results"
+  },
+  "sourceProbeRunning": "检测中 {done}/{total}",
+  "@sourceProbeRunning": {
+    "description": "Progress text while probing sources",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeStop": "停止",
+  "@sourceProbeStop": {
+    "description": "Stop button label for the running source probe"
+  },
+  "sourceProbeChecking": "检测中",
+  "@sourceProbeChecking": {
+    "description": "Badge text for a source currently being probed"
+  },
+  "sourceProbeMs": "{ms}ms",
+  "@sourceProbeMs": {
+    "description": "Latency badge for a healthy source",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeEmpty": "无结果",
+  "@sourceProbeEmpty": {
+    "description": "Badge text: source reachable but search returned nothing"
+  },
+  "sourceProbeFailed": "不可用",
+  "@sourceProbeFailed": {
+    "description": "Badge text: source probe failed"
+  },
+  "sourceProbeReasonTimeout": "超时",
+  "@sourceProbeReasonTimeout": {
+    "description": "Probe failure reason: request timed out"
+  },
+  "sourceProbeReasonVerification": "需源站验证",
+  "@sourceProbeReasonVerification": {
+    "description": "Probe failure reason: source site requires captcha/login verification"
+  },
+  "sourceProbeSummary": "检测完成：可用 {ok} · 无结果 {empty} · 失败 {failed}",
+  "@sourceProbeSummary": {
+    "description": "Summary toast after a batch source probe",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleOk": "可用 · {ms}ms · {count} 条结果",
+  "@sourceProbeSingleOk": {
+    "description": "Toast after probing a single source successfully",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleEmpty": "可达，但该关键词没有结果",
+  "@sourceProbeSingleEmpty": {
+    "description": "Toast after probing a single source with empty results"
+  },
+  "sourceProbeSingleFailed": "不可用：{reason}",
+  "@sourceProbeSingleFailed": {
+    "description": "Toast after probing a single source that failed",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceProbeDisableFailed": "禁用失败源",
+  "@sourceProbeDisableFailed": {
+    "description": "SnackBar action: disable all sources that failed the probe"
+  },
+  "sourceProbeNoTarget": "没有可检测的源",
+  "@sourceProbeNoTarget": {
+    "description": "Toast when there is nothing to probe (empty list)"
+  },
+  "sourceProbeConfirmBody": "将对 {count} 个源各发起一次搜索，源多时需要较长时间，期间可随时停止。",
+  "@sourceProbeConfirmBody": {
+    "description": "Confirmation body before probing a large batch of sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeConfirmStart": "开始检测",
+  "@sourceProbeConfirmStart": {
+    "description": "Confirmation dialog action: start probing sources"
+  },
+  "sourceProbeReportTitle": "检测结果",
+  "@sourceProbeReportTitle": {
+    "description": "Title of the probe failure report sheet"
+  },
+  "sourceProbeReportSummary": "可用 {ok} · 无结果 {empty} · 不可用 {failed}",
+  "@sourceProbeReportSummary": {
+    "description": "Summary line at the top of the probe report sheet",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeGroupOther": "其他错误",
+  "@sourceProbeGroupOther": {
+    "description": "Group label for probe failures whose reason has no dedicated label"
+  },
+  "sourceProbeDisableSelected": "禁用选中（{count}）",
+  "@sourceProbeDisableSelected": {
+    "description": "Report sheet action: disable the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteSelected": "删除选中（{count}）",
+  "@sourceProbeDeleteSelected": {
+    "description": "Report sheet action: delete the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteConfirm": "确定删除选中的 {count} 个源？此操作不可撤销。",
+  "@sourceProbeDeleteConfirm": {
+    "description": "Confirmation before deleting probed-failed sources in bulk",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteDone": "已删除 {count} 个源",
+  "@sourceProbeDeleteDone": {
+    "description": "Toast after deleting probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDisableDone": "已禁用 {count} 个源",
+  "@sourceProbeDisableDone": {
+    "description": "Toast after disabling probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeCheckedAt": "检测时间：{time}",
+  "@sourceProbeCheckedAt": {
+    "description": "Tooltip line showing when a source was last probed",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "sortDirector": "导演",
   "sortActors": "主演",
   "sortLatestUpdate": "最新",
@@ -1274,7 +1461,7 @@
   "@playerSettingsTitle": {
     "description": "Player settings title"
   },
-  "playerSettingsDesc": "解码模式、画面比例、播放速度等",
+  "playerSettingsDesc": "播放器全局默认：解码模式、画面比例、播放速度等",
   "@playerSettingsDesc": {
     "description": "Player settings description"
   },
@@ -1400,7 +1587,7 @@
   "@comicReaderSettingsTitle": {
     "description": "Comic reader default settings title"
   },
-  "comicReaderSettingsDesc": "方向、点击区、滤镜、缩放手势等",
+  "comicReaderSettingsDesc": "漫画阅读全局默认：方向、点击区、滤镜、缩放手势等",
   "@comicReaderSettingsDesc": {
     "description": "Comic reader default settings description"
   },
@@ -2487,6 +2674,7 @@
   "playerDefaultVolume": "默认音量",
   "playerResetEpisodeSettings": "重置该视频设置",
   "playerResetEpisodeSettingsDone": "已恢复该视频的全局默认设置",
+  "playerEpisodeScopeHint": "此处的音画参数只对本视频生效；全局默认请到「设置 → 播放器」",
   "playerCoreGroup": "播放核心",
   "@playerCoreGroup": {
     "description": "Player settings group: core playback"
@@ -3365,6 +3553,7 @@
   "novelTitleFontFile": "标题字体文件",
   "novelResetConfirm": "确定要将所有小说阅读设置恢复为默认吗？此操作不可恢复。",
   "novelSettingsSearch": "搜索设置",
+  "novelSettingsScopeHint": "以下设置只对当前这本小说生效；想改全局默认，请到「设置 → 小说阅读器」。",
   "novelSettingsCommon": "常用",
   "novelSettingsNoResult": "无匹配的设置项",
   "novelFontFileCurrent": "已选：{name}",
@@ -3545,6 +3734,7 @@
   "readerGroupMulti": "多图与间距",
   "readerGroupMultiDesc": "每屏多图、首屏单图与条漫页间距设置。",
   "readerCommonSettings": "常用设置",
+  "readerScopeHintComic": "以下设置只对当前这部漫画生效；想改全局默认，请到「设置 → 漫画阅读器」。",
   "readerGroupPageTapDesc": "调整翻页方式、屏幕方向、点击区域与缩放等基础阅读操作。",
   "readerGroupViewFilterDesc": "调节亮度、对比度、色温与灰度等画面效果。",
   "readerGroupProgressDesc": "控制页码、进度条、全屏、常亮与页面旋转等显示选项。",

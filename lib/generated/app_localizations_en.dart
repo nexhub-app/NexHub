@@ -150,6 +150,111 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sourceSortRespond => 'By response time';
 
   @override
+  String get sourceProbe => 'Check availability';
+
+  @override
+  String sourceProbeRunning(int done, int total) {
+    return 'Checking $done/$total';
+  }
+
+  @override
+  String get sourceProbeStop => 'Stop';
+
+  @override
+  String get sourceProbeChecking => 'Checking';
+
+  @override
+  String sourceProbeMs(int ms) {
+    return '${ms}ms';
+  }
+
+  @override
+  String get sourceProbeEmpty => 'No results';
+
+  @override
+  String get sourceProbeFailed => 'Unavailable';
+
+  @override
+  String get sourceProbeReasonTimeout => 'Timed out';
+
+  @override
+  String get sourceProbeReasonVerification => 'Source site needs verification';
+
+  @override
+  String sourceProbeSummary(int ok, int empty, int failed) {
+    return 'Check finished: available $ok · no results $empty · failed $failed';
+  }
+
+  @override
+  String sourceProbeSingleOk(int ms, int count) {
+    return 'Available · ${ms}ms · $count results';
+  }
+
+  @override
+  String get sourceProbeSingleEmpty =>
+      'Reachable, but this keyword returned nothing';
+
+  @override
+  String sourceProbeSingleFailed(String reason) {
+    return 'Unavailable: $reason';
+  }
+
+  @override
+  String get sourceProbeDisableFailed => 'Disable failed sources';
+
+  @override
+  String get sourceProbeNoTarget => 'No source to check';
+
+  @override
+  String sourceProbeConfirmBody(int count) {
+    return 'One search request will be sent to each of the $count sources. It may take a while; you can stop at any time.';
+  }
+
+  @override
+  String get sourceProbeConfirmStart => 'Start';
+
+  @override
+  String get sourceProbeReportTitle => 'Check results';
+
+  @override
+  String sourceProbeReportSummary(int ok, int empty, int failed) {
+    return 'Available $ok · no results $empty · unavailable $failed';
+  }
+
+  @override
+  String get sourceProbeGroupOther => 'Other errors';
+
+  @override
+  String sourceProbeDisableSelected(int count) {
+    return 'Disable selected ($count)';
+  }
+
+  @override
+  String sourceProbeDeleteSelected(int count) {
+    return 'Delete selected ($count)';
+  }
+
+  @override
+  String sourceProbeDeleteConfirm(int count) {
+    return 'Delete the $count selected sources? This cannot be undone.';
+  }
+
+  @override
+  String sourceProbeDeleteDone(int count) {
+    return '$count sources deleted';
+  }
+
+  @override
+  String sourceProbeDisableDone(int count) {
+    return '$count sources disabled';
+  }
+
+  @override
+  String sourceProbeCheckedAt(String time) {
+    return 'Last checked: $time';
+  }
+
+  @override
   String get sortDirector => 'Director';
 
   @override
@@ -2690,7 +2795,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerSettingsDesc =>
-      'Decode mode, aspect ratio, playback speed, etc.';
+      'Global player defaults: decode mode, aspect ratio, playback speed, etc.';
 
   @override
   String get playerDefaultDecodeMode => 'Default Decode Mode';
@@ -2839,7 +2944,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get comicReaderSettingsDesc =>
-      'Direction, tap zone, filter, zoom & gesture';
+      'Global comic reader defaults: direction, tap zone, filter, zoom & gesture';
 
   @override
   String get novelTypographyGroup => 'Novel Typography';
@@ -4510,6 +4615,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get playerResetEpisodeSettingsDone =>
       'Restored this video to global defaults';
+
+  @override
+  String get playerEpisodeScopeHint =>
+      'Audio/video changes here apply to this video only; global defaults are in Settings → Player';
 
   @override
   String get playerCoreGroup => 'Playback Core';
@@ -6303,6 +6412,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get novelSettingsSearch => 'Search settings';
 
   @override
+  String get novelSettingsScopeHint =>
+      'These settings apply to this novel only. For global defaults, go to Settings → Novel Reader.';
+
+  @override
   String get novelSettingsCommon => 'Common';
 
   @override
@@ -6843,6 +6956,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get readerCommonSettings => 'Common';
+
+  @override
+  String get readerScopeHintComic =>
+      'These settings apply to this comic only. For global defaults, go to Settings → Comic Reader.';
 
   @override
   String get readerGroupPageTapDesc =>

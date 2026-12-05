@@ -147,6 +147,110 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourceSortRespond => '按响应时间';
 
   @override
+  String get sourceProbe => '检测可用性';
+
+  @override
+  String sourceProbeRunning(int done, int total) {
+    return '检测中 $done/$total';
+  }
+
+  @override
+  String get sourceProbeStop => '停止';
+
+  @override
+  String get sourceProbeChecking => '检测中';
+
+  @override
+  String sourceProbeMs(int ms) {
+    return '${ms}ms';
+  }
+
+  @override
+  String get sourceProbeEmpty => '无结果';
+
+  @override
+  String get sourceProbeFailed => '不可用';
+
+  @override
+  String get sourceProbeReasonTimeout => '超时';
+
+  @override
+  String get sourceProbeReasonVerification => '需源站验证';
+
+  @override
+  String sourceProbeSummary(int ok, int empty, int failed) {
+    return '检测完成：可用 $ok · 无结果 $empty · 失败 $failed';
+  }
+
+  @override
+  String sourceProbeSingleOk(int ms, int count) {
+    return '可用 · ${ms}ms · $count 条结果';
+  }
+
+  @override
+  String get sourceProbeSingleEmpty => '可达，但该关键词没有结果';
+
+  @override
+  String sourceProbeSingleFailed(String reason) {
+    return '不可用：$reason';
+  }
+
+  @override
+  String get sourceProbeDisableFailed => '禁用失败源';
+
+  @override
+  String get sourceProbeNoTarget => '没有可检测的源';
+
+  @override
+  String sourceProbeConfirmBody(int count) {
+    return '将对 $count 个源各发起一次搜索，源多时需要较长时间，期间可随时停止。';
+  }
+
+  @override
+  String get sourceProbeConfirmStart => '开始检测';
+
+  @override
+  String get sourceProbeReportTitle => '检测结果';
+
+  @override
+  String sourceProbeReportSummary(int ok, int empty, int failed) {
+    return '可用 $ok · 无结果 $empty · 不可用 $failed';
+  }
+
+  @override
+  String get sourceProbeGroupOther => '其他错误';
+
+  @override
+  String sourceProbeDisableSelected(int count) {
+    return '禁用选中（$count）';
+  }
+
+  @override
+  String sourceProbeDeleteSelected(int count) {
+    return '删除选中（$count）';
+  }
+
+  @override
+  String sourceProbeDeleteConfirm(int count) {
+    return '确定删除选中的 $count 个源？此操作不可撤销。';
+  }
+
+  @override
+  String sourceProbeDeleteDone(int count) {
+    return '已删除 $count 个源';
+  }
+
+  @override
+  String sourceProbeDisableDone(int count) {
+    return '已禁用 $count 个源';
+  }
+
+  @override
+  String sourceProbeCheckedAt(String time) {
+    return '检测时间：$time';
+  }
+
+  @override
   String get sortDirector => '导演';
 
   @override
@@ -2628,7 +2732,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerSettingsTitle => '播放器设置';
 
   @override
-  String get playerSettingsDesc => '解码模式、画面比例、播放速度等';
+  String get playerSettingsDesc => '播放器全局默认：解码模式、画面比例、播放速度等';
 
   @override
   String get playerDefaultDecodeMode => '默认解码模式';
@@ -2774,7 +2878,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get comicReaderSettingsTitle => '漫画阅读器设置';
 
   @override
-  String get comicReaderSettingsDesc => '方向、点击区、滤镜、缩放手势等';
+  String get comicReaderSettingsDesc => '漫画阅读全局默认：方向、点击区、滤镜、缩放手势等';
 
   @override
   String get novelTypographyGroup => '小说排版';
@@ -4397,6 +4501,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playerResetEpisodeSettingsDone => '已恢复该视频的全局默认设置';
+
+  @override
+  String get playerEpisodeScopeHint => '此处的音画参数只对本视频生效；全局默认请到「设置 → 播放器」';
 
   @override
   String get playerCoreGroup => '播放核心';
@@ -6150,6 +6257,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get novelSettingsSearch => '搜索设置';
 
   @override
+  String get novelSettingsScopeHint => '以下设置只对当前这本小说生效；想改全局默认，请到「设置 → 小说阅读器」。';
+
+  @override
   String get novelSettingsCommon => '常用';
 
   @override
@@ -6667,6 +6777,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readerCommonSettings => '常用设置';
+
+  @override
+  String get readerScopeHintComic => '以下设置只对当前这部漫画生效；想改全局默认，请到「设置 → 漫画阅读器」。';
 
   @override
   String get readerGroupPageTapDesc => '调整翻页方式、屏幕方向、点击区域与缩放等基础阅读操作。';
