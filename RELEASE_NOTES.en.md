@@ -52,6 +52,7 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 - **Embedded pages and UI**: embedded-page JS bridge (`evalSourceScript` + `window.run/qmRun` + `java/source/cache` proxies, preferring the synchronous `prompt` bridge); HarmonyOS embedded pages use `layoutMode=NONE` plus a `metaViewport` patch, with panel height and corner radius read from the source; scope hints in settings panels; the selection toolbar repaint boundary moved outside the scroll view and the comment entry moved forward; unified failure display (`SourceFailure` components); age ratings as colour dots; home widget dedupe and age filtering.
 - **Other fixes**: the source-list search box no longer dismisses the keyboard; probe stop is immediate; local deletion distinguishes record vs file; progressive TOC batches merge by chapter URL; the main playlist no longer treats variant URLs as body; crash logs include the preceding runtime log.
 - **Tests**: new tests for search merging, concurrency gate, probing, replay order, charsets, parser parity and JS semantic assertions (`tool/parity/` corpus and scripts are committed); `dart analyze lib` reports 0 errors.
+- **Internal**: official SDK builds work again — HarmonyOS-only APIs in notification initialisation, picture-in-picture calls and embedded-page layout moved into the HarmonyOS build patch, leaving mainline code dependent on the official SDK only; `dart analyze lib` reports 0 errors against official dependencies.
 
 ### 📝 Changelog (v4.0.0-beta.4 → v4.0.0-beta.5)
 
