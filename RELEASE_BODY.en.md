@@ -1,16 +1,16 @@
-# NexHub v4.0.0-beta.5 (pre-release)
+# NexHub v4.0.0-beta.6 (pre-release)
 
 > All-in-one media aggregator (anime / manga / novels / video) — Source-as-Plugin · co-created community.
 
 ---
 
-## The fifth 4.0 test build
+## The sixth 4.0 test build
 
-beta.5 focuses on **source management** and further book-source engine alignment: sources can be grouped, collapsed, dragged and moved; import / export / search failures are far more visible; login credentials moved to platform secure storage; and a large batch of rule, charset and networking details are aligned with the reference semantics. Also: smoother live playback, a support page and a gentle Star reminder. 29 commits since v4.0.0-beta.4.
+beta.6 builds on beta.5: a **search overhaul** (multi-source result merging, ranking, paging and stall control) plus **source availability probing** (batch probe with failed-source cleanup), while the book-source engine tightens charsets, jsoup, ECDSA, replay ordering and variable semantics. 60 commits since v4.0.0-beta.5.
 
-> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.5.
-> - **Compatibility**: existing sources, bookshelves / favorites / reading progress are unaffected; book-source changes are semantic alignment, so old sources need no edits.
-> - **Beta reminder**: when parsing fails, use Runtime Log → Export log file to report.
+> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.6.
+> - **Compatibility**: existing sources, bookshelves / favorites / reading progress are unaffected; engine changes are semantic alignment, so old sources need no edits.
+> - **Beta note**: when reporting, attach Runtime Log → Export log file.
 
 > ⚠️ **This app ships with no content sources.** It is empty on first launch. Import at least one source JSON before you can see anything. Sources are shared by the community; assess their compliance and legality yourself.
 
@@ -18,52 +18,53 @@ beta.5 focuses on **source management** and further book-source engine alignment
 
 ## ✨ What's new
 
-### 🗂 Source management: groups, ordering, import and export
+### 🔎 Search overhaul
 
-- **Source groups**: the management page and online list show one rounded card per group, collapsible with remembered state; long-press reorder inside a group, and groups with more than 100 rows are truncated behind "show all" to avoid freezing large libraries.
-- **Move to group**: a new "Move to group" action on source tiles, with a group manager plus naming / assignment dialogs. Searching flattens the list into the ordinary layout (no dragging) to avoid misplacement.
-- **Safer drag ordering**: only visible sources are reordered within their original slots — hidden sources no longer get pushed to the end; a source-declared custom order is merged into the initial order on load.
-- **No more silent import drops**: structural errors and missing URL / name are collected into a problem list and cancel the whole batch; the import preview labels new / updated / already-present (skipped), and updates keep enabled and hidden states.
-- **Flexible export**: export from either the source manager or the plugin manager — all / enabled only / selected sources. The picker supports search and select-all scoped to the current filter.
-- **Visible search failures**: a failing source no longer masquerades as "no results" — a tappable banner lists each source and its failure reason (selectable text); sources that failed verification are recorded too.
+- **No more stalls**: multi-source search now uses a concurrency gate (4 lanes on mobile, 6 on desktop) plus 120 ms result-merge throttling, so a large source list no longer spikes CPU or memory and the list is not re-sorted for every arriving source.
+- **Result merging**: entries are deduplicated across pages and sources, duplicates merge their origins (traceable to which sources returned them); ranking is tiered by work > author > tag, a hit on the selected field pins results to the top, ties fall back to origin count and merge order; a 1000-entry cap evicts by score / origin count / recency, and local entries are never evicted.
+- **Book-source search paging**: book sources now take part in paging via `{{page}}` templates (previously judged non-pageable and only page 1 was fetched); when an appended page is non-empty but entirely duplicates, that source leaves the pageable set so it cannot loop on the same page.
+- **Visible failures**: a failing source no longer masquerades as "no results" — the banner opens a list of source names and reasons (selectable text), and a distinct empty state covers the all-failed case.
 
-### 🔐 Credentials and configuration
+### 🩺 Source availability probe (new)
 
-- **Login credentials in secure storage**: book-source login info and headers moved to platform secure storage; old plaintext is migrated and removed, with a logged plaintext fallback if secure storage is unavailable.
-- **Saving no longer drops fields**: toggling enabled / hidden or editing a source preserves `cdn`, image transforms, media host rewrites and extra UA instead of silently clearing them; saving invalidates JS runtimes, discovery state and rate-limit windows according to what changed.
-- **Lenient scalar parsing**: books, chapters, search items and rule models use Gson-like conversions for strings / numbers / booleans / lists / maps, so a type drift in one field no longer kills the whole source.
-- **Readable crypto errors**: empty or invalid ciphertext, empty transformation, bad padding or wrong key now throw with a readable JCE-style message.
+- The source manager gained "Probe availability": enabled sources in the current category each run one real search, 4 concurrent, stoppable at any time; verdicts stay as badges on source rows and survive restarts.
+- Three states: **available** (with latency) / **reachable but empty** / **unavailable** (timeout, site verification required, parse error).
+- **Batch cleanup of failed sources**: failures are grouped by reason; group headers and individual rows can be selected, then disabled or deleted in one go (deletion asks for confirmation and clears probe records); sources left untested after cancelling are never disabled based on past results.
+- Source rows gained a generic badge slot and a "Probe availability" menu item; results subscribe per source so batch refreshes do not rebuild the whole page.
 
-### 🧩 Book-source engine: another batch of alignment
+### 🧩 Book-source engine: the last alignment pass before RC
 
-- **Charsets**: GB18030 four-byte ranges added; UTF-16 handles BOM / big-endian and replaces invalid bytes; `java.timeFormatUTC` follows JDK formatting; unknown charsets throw explicitly instead of silently falling back to UTF-8.
-- **Regex**: block / script property tables completed (including extended Han ranges), `(?x)` comments and `(?u)` checks supported, nullable possessive quantifiers rejected explicitly, and multi-range groups wrapped correctly.
-- **Request construction**: the Jsoup chain keeps arbitrary methods (PUT / PATCH no longer degrade to GET), forms encode with the requested charset, bodies are truncated by UTF-8 byte limit; header names are normalised and multipart keeps binary and part-level headers.
-- **Response and session**: response metadata covers status / message / timing / content type; WebView writes metadata too; `loginCheck` can replace the whole response (url / headers / message / timing); WebView enables DOM storage, mixed content and blocks images for non-scraping loads.
-- **Cache and state ownership**: detail / search / chapter caches are keyed by source + address, so switching sources cannot cross-contaminate; changing the TOC URL clears the stale detail body; HTTP redirects are a distinct fact bit; rate windows prune by their own interval and discovery kinds refresh uses a single-flight guard.
-- **Evaluation bindings**: `book = null` is published when there is no book context; list items and whole-page fallbacks carry source and URL-stage variables before evaluation; bindings not injected this round are reset to undefined; failed `jsLib` is no longer cached as applied and retries rebuild a clean scope.
-- **Other**: `java.getCookie` entry added; `getBytes` / Base64 strict decoding and index bounds aligned; golden tests for TOC merge / dedupe; empty first pages no longer bail out; symmetric-crypto error surface and an author-fallback switch for empty recommendations (on by default).
+- **Charsets**: Shift_JIS / EUC-JP / EUC-KR / CP949 codecs (pure Dart) with Java aliases; unmappable characters become `?` and bad bytes are replaced before continuing, so pages no longer turn into garbage.
+- **jsoup**: `:hasText` / `:containsWholeText` / `:matchText` text pseudo-classes added and `:empty` corrected; HTML5 semicolon-less entities and `&nbsp;` follow the reference semantics; empty elements no longer emit closing tags; parsed documents gain `html/body` wrappers and stray table tags are unwrapped; DOM writes (text / tagName / removeAttr / empty / replaceWith / wrap / unwrap / clone) apply to real nodes.
+- **ECDSA**: signing and verification for prime256v1 / secp384r1 / secp521r1 / secp256k1 / prime192v1 with PKCS#8 / SEC1 private keys, X.509 public keys and DER encoding; unknown curves or algorithms throw explicitly.
+- **Replay order**: replay settles in script call order across ajax / WebView / interactive steps; requests issued before `initUrl` are kept and settled per the reference; the replay clock is frozen so signature-bearing sources stop generating a new request key every round and converge.
+- **Variables**: source variables use the whole-string form as the authority (key-level reads/writes interoperate with the whole string), book-level big variables split at a 10000-character threshold, and the login-info Map gained `size / clear / putAll / keySet / values / entrySet` and friends.
+- **Network and cache**: `get/post/head` throw on HTTP errors instead of returning an empty body; HEAD probing inherits the resolved request identity (auth headers, retry, charset); Cookie Secure / Path / expiry and session layering; script cache capped at 256 entries / 1 MiB per source with oldest-first eviction; image cache keys are isolated per book / chapter and image decoding goes through a structured byte channel.
+- **Import and rules**: lenient imports with TOC / progress / cache ordering aligned; meta declarations parsed in tag order and positional pseudo-classes applied per segment; boolean fields distinguish missing from explicitly invalid; Book type only swaps media bits and grouping follows numeric semantics.
 
-### 📺 Smoother live playback
+### 🖥 UI and embedded pages
 
-- A "smoothness first" profile plus HLS compatibility; edge positions are caught up and the stream reopened, with tiered watchdog thresholds — less stalling and shorter recovery after a drop.
+- **Embedded page JS bridge**: inline icons in source content can open the site's own HTML, and scripts in that page evaluate back in the same book-source engine scope (reusing bound script globals and deterministic replay), so comment pages are no longer blank.
+- **HarmonyOS embedded page layout**: fixed "desktop-sized page / flat and unselectable"; panels lay out to the component width, with height and corner radius read from the source declaration and MD3 alignment.
+- **Scope hints**: comic / novel settings panels note "applies to this work only", the player explains scope on "reset this video's settings", and entry descriptions now say "Global default:".
+- **Selection toolbar**: horizontal scrolling performance improved (the repaint boundary moved outside the scroll view) and the comment entry moved forward so it is visible without scrolling.
+- **Unified failure display**: search and discovery failures share "load failed + source·first cause + details + retry".
+- **Other**: source age rating is a colour dot before the name; home widgets deduplicate and hide adult entries under age restrictions; crash logs include the runtime log preceding the crash and mirror native crash scenes.
 
-### ❤️ Support and Star reminder
+### 🐛 Other fixes
 
-- A support page with donation cards and save-to-album; the support explanation is now page 0 of the swipeable home area, with mouse / pen dragging and arrow navigation on desktop.
-- A gentle Star reminder: at most one prompt after an hour of cumulative foreground use, up to three times, with "later" and "never" options; only on an idle home page (~8s), never interrupting reading or playback. Decision snapshots go into the log.
-- README splits platform support and HarmonyOS instructions into separate docs, and adds a contributor list plus Star history chart.
+- On HarmonyOS, chapter parsing on the detail page now yields the main thread in batches, fixing long parses being killed for blocking; the source-list search box no longer dismisses the keyboard after typing; probe stop takes effect immediately; local item deletion distinguishes "delete record" from "delete file"; progressive TOC batches merge by chapter URL so late old batches cannot overwrite the final version; the main playlist no longer treats variant URLs as body content.
 
-### 🧪 Tests & known limits
+### 🧪 Tests & limits
 
-- New tests cover GB18030, regex, lenient scalars, source import ordering, config round-trip, JSONPath null and TOC dedupe; `dart analyze lib` reports 0 errors.
-- A few Java capabilities remain intentional supersets or need host changes; `flutter_js` has no interrupt handle for pure-computation loops; WebView paths still need on-device verification.
+- New tests cover search merging / concurrency gate / probing / replay order / charsets / parser parity; `dart analyze lib` reports 0 errors.
+- A few charsets (Shift_JIS is treated as Windows-31J) and Java capabilities remain intentional approximations; WebView / embedded page paths need on-device verification; `flutter_js` has no interrupt handle for pure-computation loops.
 
 ---
 
 ## ⬆️ Install & upgrade
 
-- This is a branch beta; Android / Windows / Linux / macOS / iOS / HarmonyOS artifacts ship in the same pre-release.
+- This is a branch test build; Android / Windows / Linux / macOS / iOS / HarmonyOS artifacts ship in the same pre-release.
 - The same signing key applies, so overwrite-install works. The HarmonyOS HAP remains unsigned and must be signed before sideloading.
 
 ## 📄 Disclaimer

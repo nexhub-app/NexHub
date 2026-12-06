@@ -1303,6 +1303,10 @@ function __processVideo(json, context){ return json.url; }
 - **字符集与正则**：GB18030 四字节区与补充平面编码；UTF-16 按 BOM / 大端解析、非法序列替换 U+FFFD；正则属性表覆盖扩展汉字区，`(?x)` 注释、`(?u)` 与可空占有量词按 Java 语义处理；未知字符集明确抛错。
 - **请求与响应**：Jsoup 连接链保留任意方法与请求字符集，请求体按 UTF-8 字节限额截断；头名归一、multipart 保真；响应元数据含状态码 / 消息 / 耗时 / 内容类型；`loginCheck` 可整体替换响应；WebView 支持 DOM storage 与混合内容设置。
 - **缓存与绑定**：详情 / 搜索 / 章节缓存按来源隔离；`book` 在无书上下文时为 null；列表与整页回退在求值前播种来源 / URL 变量；`jsLib` 失败不缓存成功状态；登录凭据改存平台安全存储（旧明文自动迁移）。
+- **字符集与签名**：新增 Shift_JIS / EUC-JP / EUC-KR / CP949 编解码与 Java 别名；ECDSA 签名 / 验签（P-256/384/521、secp256k1、prime192v1，PKCS#8 / SEC1 / SPKI，DER）。
+- **jsoup 与 DOM**：文本伪类（`:hasText` / `:containsWholeText` / `:matchText` 等）、HTML5 无分号实体、`html/body` 外壳与游离表格标签；元素写操作（`text` / `tagName` / `removeAttr` / `empty` / `replaceWith` / `wrap` / `unwrap` / `clone`）落到真实节点。
+- **重放与变量**：重放按脚本调用顺序分段结算（ajax / WebView / 交互式），`initUrl` 之前发出的请求保留并先结算，重放期冻结时间锚点；源变量以整段字符串为权威，书级大变量按 10000 字符分流，登录信息 Map 补齐 MutableMap 方法面。
+- **网络与缓存**：`get/post/head` 对 HTTP 错误抛异常；HEAD 探测继承已解析请求身份；Cookie 按 Secure / Path / 过期分层；脚本缓存单源 256 条 / 1MiB 上界。
 - **局限**：少量 Java API 未覆盖（约 2.6% 调用 / 3% 源），未支持形态一律降级；`unrar` / `un7z` 仍只解析 zip；WebView 相关路径需真机验证。
 
 ## 4.6 测试

@@ -1,10 +1,10 @@
-# NexHub v4.0.0-beta.5
+# NexHub v4.0.0-beta.6
 
 > 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— 源即插件 · 共创社区。
 
 这是 NexHub 的四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）。NexHub **不内置任何内容源**，所有内容都来自你自行导入的「源」。
 
-> ⚠️ **这是 4.0.0 的第五个公开测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.4 共 29 个提交——源分组与排序、导入导出与搜索失败可见；登录凭据入安全存储、源配置保存不再丢字段；书源引擎在字符集 / 正则 / 请求构造 / 响应元数据 / 缓存归属 / 求值绑定上继续对齐；直播流畅度优化与赞助、Star 温和提醒。**基础功能完整、可安全升级**。
+> ⚠️ **这是 4.0.0 的第六个测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.5 共 60 个提交——搜索重做（并发闸门 / 结果合并去重与分档排序 / 书源分页 / 失败可见）、源可用性检测与失败源批量清理、书源引擎在日韩字符集 / jsoup / ECDSA / 重放顺序 / 变量与缓存上的最后一批对齐。**基础功能完整、可安全升级**。
 >
 > - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；书源新增字段按宽松语义解析，旧源 JSON 无需修改；沿用同一签名密钥可直接覆盖安装。
 > - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个预发布 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
@@ -36,6 +36,22 @@
 **签名密钥**：自 v0.3.0 起使用同一固定签名密钥（经 CI Secret 注入，不入库），可直接覆盖安装；更早的随机签名旧包需先卸载一次再装。v0.2.12 曾引入固定签名，v0.3.1 起改为 CI 注入（密钥本体一致）。
 
 ## 📝 更新日志（倒序 · 最新在前）
+
+### 📝 更新日志（v4.0.0-beta.5 → v4.0.0-beta.6）
+
+> 🧪 **预发布测试版**。60 个提交，仍是 `feature/legado-booksource-compat` 分支；搜索重做 + 源可用性检测 + 引擎最后一批对齐。无破坏性数据变更。
+
+- **搜索重做**：新增 `ConcurrencyLimiter`（移动 4 / 桌面 6 路，队列按提交顺序、名额移交队首）与 120ms 合并节流（`_scheduleResultsFlush`）；`SearchResultMerger` 跨页跨源按 id 去重并合并来源，分值分档（作品 1000/900/800、作者 700/650/600、标签 500/400，选中字段 +2000），1000 条上限按分值→来源数→并入时间淘汰，本地条目免淘汰；`sourceSupportsSearchPaging` 按搜索路由 `{page}` 或书源 `{{page}}` 模板判定翻页，追加页全重复时移出可翻页集。
+- **源可用性检测**：新增 `SourceProbeService`（按分类逐个真实搜索、25s 超时、三态 ok/empty/failed、并发 4、`SourceProbeCancellation` 取消句柄）与 `SourceProbeStore`（SharedPreferences `source_probe_v1`，跨重启保留）；报告面板按原因分组、组头三态复选、批量禁用 / 删除（二次确认 + `forget`）；源行加 `extraBadge` 与「检测可用性」菜单，单源订阅避免整页重建。
+- **字符集**：新增 `jis0208`（Windows-31J / EUC-JP）与 `cp949_codec`（EUC-KR / CP949）纯 Dart 编解码；别名按 Java 补齐（sjis/ms932/cp932/eucjp/ksc5601/ms949/x-windows-949）；编码逐码点校验、不可映射写 `?`，解码坏字节替换 U+FFFD 继续。
+- **jsoup 与 DOM**：shim 补 `:containsOwn/:matchesOwn/:containsWholeText/:containsWholeNormalizedText/:hasText/:matchText` + `wholeTextOf`，`:empty` 改「无任何子节点」；解析补 `html/body` 外壳、游离 td/tr/th 打散；HTML5 无分号实体与 `&nbsp;` 对齐，空元素不再输出闭合标签；元素写操作（text/tagName/removeAttr/clearAttributes/empty/replaceWith/wrap/unwrap/clone）落到真实节点并刷新字面量与节点缓存。
+- **ECDSA**：新增宿主 EC 签名（PKCS#8/SEC1 私钥、X.509 SPKI 公钥、DER 编解码），支持 prime256v1/secp384r1/secp521r1/secp256k1/prime192v1 与 SHA-1/224/256/384/512withECDSA；未知曲线或算法显式抛错。
+- **重放顺序**：op 记录带序号（`__syopSeq`），宿主 `replayOrder` + `replaySegments()` 按「同类相邻段」结算（ajax / webview / interactive），`settleShuyuanReplay` 统一编排；`initUrl` 前请求保留并先结算；重放期冻结 `Date.now()`（`replayAnchorMs`），带时间戳签名的源收敛；未结算占位符记 warning。
+- **变量与登录**：源变量以整段字符串为权威（`source_variable_map.dart` 归一 + 镜像读写）；书级大变量 10000 字符阈值分流（`bigVariableMap` / `putBigVariable`）；登录信息 Map 补 `size/clear/putAll/keySet/values/containsValue/getOrDefault/entrySet`；事件回调按入口分档时限（书籍/进度 60s、源级 30s）。
+- **网络与缓存**：`get/post/head` 对 `code>=400` 抛 `HttpStatusException`；HEAD 探测继承已解析请求身份（`headProbe()`）；Cookie 的 Secure/Path/过期与会话分层；脚本缓存单源 256 条 / 1MiB 上界淘汰最旧；图片缓存键按书/章隔离，图片解码走结构化字节通道。
+- **内嵌页与 UI**：源内嵌页 JS 桥（`evalSourceScript` + `window.run/qmRun` + `java/source/cache` 代理，优先 `prompt` 同步桥）；鸿蒙内嵌页 `layoutMode=NONE` 与 `metaViewport` 补丁，面板高度/圆角读源声明；设置面板作用域提示；选区工具条横滑隔离层外移、段评入口前移；源失败展示统一（`SourceFailure` 系列组件）；源年龄分级改色点；桌面卡片去重与年龄过滤。
+- **其它修复**：源列表搜索框不再收键盘；检测停止即时生效；本地条目删除区分记录/文件；渐进目录批次按章节地址合并；主播放列表不再把变体地址当正文；崩溃日志附前序运行日志。
+- **测试**：新增搜索合并/并发闸门/检测/重放顺序/字符集/解析对拍/JS 语义断言等测试（`tool/parity/` 语料与脚本入库）；`dart analyze lib` 0 error。
 
 ### 📝 更新日志（v4.0.0-beta.4 → v4.0.0-beta.5）
 

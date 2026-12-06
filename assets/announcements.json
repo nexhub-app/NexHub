@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.6-announce",
+    "date": "2026-12-06",
+    "title": "NexHub 4.0.0-beta.6 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.6 (pre-release beta)",
+    "body": "4.0 第六个测试版：搜索重做（源多不再卡、结果跨源去重与分档排序、书源可分页、失败原因可见），新增源可用性检测与失败源批量清理；书源引擎补齐日韩字符集、ECDSA、jsoup 元素写操作与按调用顺序的重放结算。",
+    "bodyEn": "The sixth 4.0 beta: a search overhaul (no stalls with many sources, cross-source dedupe with tiered ranking, book-source paging, visible failure reasons) plus source availability probing with batch cleanup of failed sources; the engine adds Japanese/Korean charsets, ECDSA, jsoup element writes and call-order replay settlement.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.5-announce",
     "date": "2026-12-01",
     "title": "NexHub 4.0.0-beta.5 预发布测试版",
