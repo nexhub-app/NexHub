@@ -13,6 +13,7 @@ import '../../features/shuyuan/analyze/js_engine.dart';
 import '../../features/shuyuan/analyze/source_context.dart';
 import '../../features/shuyuan/analyze/concurrent_rate_limiter.dart';
 import '../../features/shuyuan/shuyuan_explore_info_store.dart';
+import '../../features/shuyuan/shuyuan_explore_kinds_store.dart';
 
 /// 源列表排序方式。
 ///
@@ -793,12 +794,14 @@ class SourceRepository extends ChangeNotifier {
     // 换地址：旧地址上的发现选项勾选与限流窗口都不再适用。
     if (oldUrl.isNotEmpty && oldUrl != newUrl) {
       await ShuyuanExploreInfoStore.forget(oldUrl);
+      await ShuyuanExploreKindsStore.clear(oldUrl);
       ConcurrentRateLimiter.forget(oldUrl);
     }
     if (previous != null &&
         str(oldMap, 'exploreUrl') != str(newMap, 'exploreUrl') &&
         newUrl.isNotEmpty) {
       await ShuyuanExploreInfoStore.forget(newUrl);
+      await ShuyuanExploreKindsStore.clear(newUrl);
     }
     if (previous != null &&
         str(oldMap, 'concurrentRate') != str(newMap, 'concurrentRate') &&
@@ -891,12 +894,20 @@ class SourceRepository extends ChangeNotifier {
   /// 删除源（删除确认入口）。返回是否实际删除了内容。
   bool removeSource(String id) {
     final had = _imported.any((c) => c.id == id);
+    // 删除前解析按 URL 索引的外围状态键（与编辑路径 _invalidateDerived 同口径）。
+    final String? urlKey = _exploreStateKeyFor(
+      _imported.where((c) => c.id == id).firstOrNull ??
+          _configs.where((c) => c.id == id).firstOrNull,
+    );
     _imported.removeWhere((c) => c.id == id);
     // 释放该源的 JS 运行时（池化引擎）与持久化的登录态/变量：源已删除，
     // 不应继续占着原生 QuickJS 上下文或残留 cookie。
     JsEngine.evict(id);
     // fire-and-forget：删除是同步 API，持久化清理失败不影响主流程。
     ShuyuanSourceContext.forget(id);
+    // 发现选项 / 分类缓存 / 运行期限流都按书源 URL（而非内部 id）索引，
+    // 删除时只拿到 id 会让同 URL 重导继承旧状态。
+    if (urlKey != null) _forgetUrlState(urlKey);
     // 移除的是内置源（无论是否已提升为导入源）→ 屏蔽它，使其彻底消失。
     if (_configs.any((c) => c.id == id)) {
       _suppressBuiltin(id);
@@ -907,6 +918,26 @@ class SourceRepository extends ChangeNotifier {
     _persistStateOverrides();
     notifyListeners();
     return had;
+  }
+
+  /// 删除 / 换地址时失效按 URL 索引的发现状态。
+  ///
+  /// 与 [ShuyuanSourceContext.forget] 同口径：同步删除入口不等待落盘，清理
+  /// 失败不影响主流程。
+  static void _forgetUrlState(String key) {
+    if (key.isEmpty) return;
+    ShuyuanExploreInfoStore.forget(key);
+    ShuyuanExploreKindsStore.clear(key);
+    ConcurrentRateLimiter.forget(key);
+  }
+
+  /// 书源发现缓存键：与 ShuyuanNovelResolver._exploreInfoKey 一致。
+  /// 非书源不使用按 URL 索引的发现缓存，返回 null。
+  static String? _exploreStateKeyFor(PluginConfig? config) {
+    final xiaoshuo = config?.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return null;
+    final url = '${xiaoshuo['bookSourceUrl'] ?? ''}'.trim();
+    return url.isNotEmpty ? url : config!.id;
   }
 
   /// Import sources from a parsed JSON list (merge, dedup by id via addSource).
