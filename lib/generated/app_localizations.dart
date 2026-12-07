@@ -4256,6 +4256,18 @@ abstract class AppLocalizations {
   /// **'Export sources'**
   String get sourceExport;
 
+  /// No description provided for @sourceExploreOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover: on'**
+  String get sourceExploreOn;
+
+  /// No description provided for @sourceExploreOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover: off'**
+  String get sourceExploreOff;
+
   /// No description provided for @selectExportFolder.
   ///
   /// In en, this message translates to:

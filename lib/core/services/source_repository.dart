@@ -128,6 +128,7 @@ class SourceRepository extends ChangeNotifier {
         cfg = cfg.copyWith(
           enabled: ov['enabled'] as bool?,
           isHidden: ov['isHidden'] as bool?,
+          enabledExplore: ov['enabledExplore'] as bool?,
         );
       }
       map[c.id] = cfg;
@@ -681,6 +682,7 @@ class SourceRepository extends ChangeNotifier {
             config.id,
             enabled: override['enabled'] as bool?,
             isHidden: override['isHidden'] as bool?,
+            enabledExplore: override['enabledExplore'] as bool?,
           );
         }
       } else {
@@ -1035,7 +1037,13 @@ class SourceRepository extends ChangeNotifier {
       final state = entry.value;
       final enabled = state['enabled'] as bool?;
       final isHidden = state['isHidden'] as bool?;
-      _applyOverride(id, enabled: enabled, isHidden: isHidden);
+      final enabledExplore = state['enabledExplore'] as bool?;
+      _applyOverride(
+        id,
+        enabled: enabled,
+        isHidden: isHidden,
+        enabledExplore: enabledExplore,
+      );
     }
   }
 
@@ -1043,12 +1051,14 @@ class SourceRepository extends ChangeNotifier {
     String id, {
     bool? enabled,
     bool? isHidden,
+    bool? enabledExplore,
   }) {
     for (var i = 0; i < _imported.length; i++) {
       if (_imported[i].id == id) {
         _imported[i] = _imported[i].copyWith(
           enabled: enabled,
           isHidden: isHidden,
+          enabledExplore: enabledExplore,
         );
         break;
       }
@@ -1061,6 +1071,19 @@ class SourceRepository extends ChangeNotifier {
     _stateOverrides[id] = <String, dynamic>{
       ..._stateOverrides[id] ?? <String, dynamic>{},
       'enabled': enabled,
+    };
+    await _persistStateOverrides();
+    notifyListeners();
+  }
+
+  /// 设置源是否参与「发现页」（legado `enabledExplore`，与启用状态独立）。
+  ///
+  /// 关掉只影响发现/分类入口，不影响搜索与书架里的在线阅读。
+  Future<void> setEnabledExplore(String id, bool enabledExplore) async {
+    _applyOverride(id, enabledExplore: enabledExplore);
+    _stateOverrides[id] = <String, dynamic>{
+      ..._stateOverrides[id] ?? <String, dynamic>{},
+      'enabledExplore': enabledExplore,
     };
     await _persistStateOverrides();
     notifyListeners();

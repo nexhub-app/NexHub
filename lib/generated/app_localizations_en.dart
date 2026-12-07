@@ -2243,6 +2243,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sourceExport => 'Export sources';
 
   @override
+  String get sourceExploreOn => 'Discover: on';
+
+  @override
+  String get sourceExploreOff => 'Discover: off';
+
+  @override
   String get selectExportFolder => 'Select Export Folder';
 
   @override

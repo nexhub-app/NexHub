@@ -1219,6 +1219,8 @@
   },
   "sourceExportEmptyScope": "No sources in this scope",
   "sourceExport": "Export sources",
+  "sourceExploreOn": "Discover: on",
+  "sourceExploreOff": "Discover: off",
   "selectExportFolder": "Select Export Folder",
   "exportFolderCustom": "Custom export folder supported",
   "downloadListTab": "Download List",

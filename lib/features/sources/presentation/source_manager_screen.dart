@@ -2199,6 +2199,12 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       },
       onToggle: (bool value) =>
           context.read<SourceRepository>().setEnabled(s.id, value),
+      enabledExplore: s.enabledExplore,
+      exploreOnLabel: l10n.sourceExploreOn,
+      exploreOffLabel: l10n.sourceExploreOff,
+      onExploreToggle: (bool value) => context
+          .read<SourceRepository>()
+          .setEnabledExplore(s.id, value),
       onMirrorSettings: () => Navigator.of(context).push(
         AppPageRoute<void>(
           builder: (_) => SourceMirrorScreen(source: s),

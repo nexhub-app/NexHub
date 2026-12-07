@@ -178,6 +178,10 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
               )
           : null,
       onToggle: (bool value) => repo.setEnabled(s.id, value),
+      enabledExplore: s.enabledExplore,
+      exploreOnLabel: l10n.sourceExploreOn,
+      exploreOffLabel: l10n.sourceExploreOff,
+      onExploreToggle: (bool value) => repo.setEnabledExplore(s.id, value),
       onMirrorSettings: () => Navigator.of(context).push(
         AppPageRoute<void>(builder: (_) => SourceMirrorScreen(source: s)),
       ),

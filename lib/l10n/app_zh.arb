@@ -1206,6 +1206,8 @@
   },
   "sourceExportEmptyScope": "该范围没有可导出的源",
   "sourceExport": "导出源",
+  "sourceExploreOn": "发现页：已开启",
+  "sourceExploreOff": "发现页：已关闭",
   "selectExportFolder": "选择导出文件夹",
   "exportFolderCustom": "可以自定义导出文件夹",
   "downloadListTab": "下载列表",

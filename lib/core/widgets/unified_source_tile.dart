@@ -27,6 +27,10 @@ class UnifiedSourceTile extends StatelessWidget {
   final String loginTooltip; // 来自 l10n（「源登录」）
   final String incognitoTooltip; // 来自 l10n（「无痕模式」）
   final String incognitoOnLabel; // 来自 l10n（「已无痕」，菜单项开启态文字）
+  /// 发现页开关（legado `enabledExplore`，与启用状态独立）。
+  final bool enabledExplore;
+  final String exploreOnLabel; // 来自 l10n（当前在发现页启用）
+  final String exploreOffLabel; // 来自 l10n（当前不在发现页显示）
   final String groupTooltip; // 来自 l10n（「移动到分组」）
   final bool isIncognito; // 该源是否已开启无痕
   final SourceAgeRating? ageRating; // 年龄分级（null/未声明不显示）
@@ -42,6 +46,7 @@ class UnifiedSourceTile extends StatelessWidget {
   final VoidCallback? onLogin;
   final VoidCallback? onGroup; // 移动到分组（仅源管理页传入）
   final ValueChanged<bool>? onIncognitoToggle; // 切换无痕模式
+  final ValueChanged<bool>? onExploreToggle; // 切换是否参与发现页
   final ValueChanged<bool>? onToggle;
   /// 标题下方的额外徽章（由调用方构造，如源可用性检测结果），null 不显示。
   final Widget? extraBadge;
@@ -68,6 +73,9 @@ class UnifiedSourceTile extends StatelessWidget {
     this.loginTooltip = '',
     this.incognitoTooltip = '',
     this.incognitoOnLabel = '',
+    this.enabledExplore = true,
+    this.exploreOnLabel = '',
+    this.exploreOffLabel = '',
     this.groupTooltip = '',
     this.isIncognito = false,
     this.ageRating,
@@ -83,6 +91,7 @@ class UnifiedSourceTile extends StatelessWidget {
     this.onLogin,
     this.onGroup,
     this.onIncognitoToggle,
+    this.onExploreToggle,
     this.onToggle,
     this.extraBadge,
     this.onProbe,
@@ -208,7 +217,8 @@ class UnifiedSourceTile extends StatelessWidget {
       onLogin != null ||
       onGroup != null ||
       onProbe != null ||
-      onIncognitoToggle != null;
+      onIncognitoToggle != null ||
+      onExploreToggle != null;
 
   PopupMenuEntry<String> _menuItem(
     String value,
@@ -241,6 +251,13 @@ class UnifiedSourceTile extends StatelessWidget {
               'incognito',
               Icons.privacy_tip_rounded,
               isIncognito ? incognitoOnLabel : incognitoTooltip),
+        if (onExploreToggle != null)
+          _menuItem(
+              'explore',
+              enabledExplore
+                  ? Icons.travel_explore_rounded
+                  : Icons.explore_off_rounded,
+              enabledExplore ? exploreOnLabel : exploreOffLabel),
         if (onGroup != null)
           _menuItem('group', Icons.drive_file_move_rounded, groupTooltip),
         if (onEdit != null) _menuItem('edit', Icons.edit_rounded, editTooltip),
@@ -273,6 +290,9 @@ class UnifiedSourceTile extends StatelessWidget {
         break;
       case 'incognito':
         onIncognitoToggle?.call(!isIncognito);
+        break;
+      case 'explore':
+        onExploreToggle?.call(!enabledExplore);
         break;
       case 'edit':
         onEdit?.call();

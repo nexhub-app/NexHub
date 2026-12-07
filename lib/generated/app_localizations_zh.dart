@@ -2191,6 +2191,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourceExport => '导出源';
 
   @override
+  String get sourceExploreOn => '发现页：已开启';
+
+  @override
+  String get sourceExploreOff => '发现页：已关闭';
+
+  @override
   String get selectExportFolder => '选择导出文件夹';
 
   @override

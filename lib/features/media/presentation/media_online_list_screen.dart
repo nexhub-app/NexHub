@@ -33,7 +33,13 @@ class MediaOnlineListScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = context.watch<SourceRepository>();
     final service = context.read<MediaApiService>();
-    final sources = repo.byType(SourceType.animeSource);
+    // 发现页只列出「发现启用」的源（legado enabledExplore）；源内嵌页面直达
+    // （initialSource）不受该开关限制，否则回调会落到别的源上。
+    final List<PluginConfig> sources = <PluginConfig>[
+      for (final PluginConfig s in repo.byType(SourceType.animeSource))
+        if (s.enabledExplore) s,
+      if (initialSource != null && !initialSource!.enabledExplore) initialSource!,
+    ];
     final l10n = AppLocalizations.of(context);
 
     return OnlineContentListScreen(
