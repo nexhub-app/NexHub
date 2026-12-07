@@ -22,6 +22,7 @@ import '../../../core/models/category_entry.dart';
 import '../../../core/models/episode.dart';
 import '../../../core/models/explore_kind.dart';
 import '../../../core/models/media_item.dart';
+import '../../../core/models/related_group.dart';
 import '../../../core/models/web_file_item.dart';
 import '../../../core/models/novel_block.dart'
     show
@@ -575,6 +576,10 @@ class ShuyuanNovelResolver
         return await _handleDetail(source, bookSource, vars);
       case 'related':
         return await _handleRelated(source, bookSource, vars);
+      case 'relatedModules':
+        // 关联推荐的**分组**形态（模块标题 / key 保留），由详情页按模块分块
+        // 展示；同为重放/验证链路内的派发，java.ajax 等脚本语义与 related 一致。
+        return await _relatedGroups(source, bookSource, vars);
       case 'toc':
       case 'chapters':
       case 'episodes':
@@ -1836,9 +1841,22 @@ class ShuyuanNovelResolver
   }
 
   /// 关联书籍（legado RelatedBooks）：按 `ruleBookInfo.relatedBooks` 声明的
-  /// 模块并行探索并过滤当前书。详情页「猜你喜欢」只有单列表形态，此处
-  /// 扁平化返回；模块 key/title 的展示形态待 UI 扩展。
+  /// 模块并行探索并过滤当前书，扁平化为单列表返回（旧调用方 / 带排序的
+  /// 通用列表口径）。
+  ///
+  /// 需要按模块分块展示时走 [_relatedGroups]（`relatedModules` 伪路由）。
   Future<List<MediaItem>> _handleRelated(
+    PluginConfig source,
+    XiaoshuoBookSource bookSource,
+    Map<String, String> vars,
+  ) async {
+    final groups = await _relatedGroups(source, bookSource, vars);
+    return <MediaItem>[
+      for (final group in groups) ...group.items,
+    ];
+  }
+
+  Future<List<RelatedGroup>> _relatedGroups(
     PluginConfig source,
     XiaoshuoBookSource bookSource,
     Map<String, String> vars,
@@ -1903,9 +1921,16 @@ class ShuyuanNovelResolver
         }
       }
     }
-    return <MediaItem>[
+    return <RelatedGroup>[
       for (final module in modules)
-        ..._mapAndSeedBooks(module.books, source),
+        RelatedGroup(
+          // 模块标题为空时退回 key（源只声明 key 也还能区分板块）。
+          title: module.title.trim().isNotEmpty
+              ? module.title.trim()
+              : module.key.trim(),
+          key: module.key,
+          items: _mapAndSeedBooks(module.books, source),
+        ),
     ];
   }
 

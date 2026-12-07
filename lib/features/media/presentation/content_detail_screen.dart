@@ -47,6 +47,7 @@ import '../../../core/local/local_content_manager.dart'
 import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
+import '../../../core/models/related_group.dart';
 import '../../../core/models/web_file_item.dart';
 import '../../../core/navigation/app_page_route.dart';
 import '../../../core/novel/novel_progress_manager.dart';
@@ -140,7 +141,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   /// 当前 [_chapters] 是否来自 TOC 缓存兜底（仅小说源）。
   bool _chaptersFromCache = false;
 
-  Future<List<MediaItem>>? _recommendationsFuture;
+  Future<List<RelatedGroup>>? _recommendationsFuture;
 
   /// 验证异常（非 null 时按数据完整度决定「全屏门」还是「警告条」）。
   VerificationRequiredException? _verificationError;
@@ -358,10 +359,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         : (source.routes.containsKey('related') ? 'related' : null);
     _recommendationsFuture = recommendRoute == null
         ? null
-        : service.fetchApiResults(
+        : service.fetchRelatedGroups(
             source,
-            recommendRoute,
-            vars: <String, String>{'id': id},
+            id,
+            routeName: recommendRoute,
           );
 
     _chapters = const <Episode>[];
@@ -2079,9 +2080,12 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 }
 
-/// 相关推荐横向列表（抽为独立组件，避免详情页 build 过深）。
+/// 相关推荐：按源的关联模块分组，每组一行横向卡片。
+///
+/// 模块标题来自源（`ruleBookInfo.relatedBooks[].title`）；没有标题（其他源 /
+/// 作者兜底）时用默认「推荐」文案，只有一组时与旧版视觉一致。
 class _RecommendationList extends StatelessWidget {
-  final Future<List<MediaItem>> future;
+  final Future<List<RelatedGroup>> future;
 
   const _RecommendationList({required this.future});
 
@@ -2089,25 +2093,33 @@ class _RecommendationList extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
-    return FutureBuilder<List<MediaItem>>(
+    const double cardW = 100;
+    const double cardH = cardW / AppTokens.coverAspectRatio + 48;
+
+    Widget title(String text) => Text(text, style: textTheme.titleMedium);
+
+    return FutureBuilder<List<RelatedGroup>>(
       future: future,
-      builder: (BuildContext context, AsyncSnapshot<List<MediaItem>> snap) {
+      builder: (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.recommendations, style: textTheme.titleMedium),
+              title(l10n.recommendations),
               const SizedBox(height: AppTokens.spaceMd),
               const Center(child: CircularProgressIndicator()),
             ],
           );
         }
-        final List<MediaItem>? items = snap.data;
-        if (items == null || items.isEmpty) {
+        final List<RelatedGroup> groups = <RelatedGroup>[
+          for (final group in snap.data ?? const <RelatedGroup>[])
+            if (group.items.isNotEmpty) group,
+        ];
+        if (groups.isEmpty) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.recommendations, style: textTheme.titleMedium),
+              title(l10n.recommendations),
               const SizedBox(height: AppTokens.spaceMd),
               Text(
                 l10n.noRecommendation,
@@ -2118,40 +2130,43 @@ class _RecommendationList extends StatelessWidget {
             ],
           );
         }
-        const double cardW = 100;
-        const double cardH = cardW / AppTokens.coverAspectRatio + 48;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(l10n.recommendations, style: textTheme.titleMedium),
-            const SizedBox(height: AppTokens.spaceMd),
-            SizedBox(
-              height: cardH,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: items.length,
-                separatorBuilder: (BuildContext _, int __) =>
-                    const SizedBox(width: AppTokens.spaceMd),
-                itemBuilder: (BuildContext _, int i) {
-                  final MediaItem m = items[i];
-                  return ContentCard(
-                    coverUrl: m.coverUrl,
-                    title: m.title,
-                    subtitle: m.author,
-                    width: cardW,
-                    heroTag: 'rel-${m.id}',
-                    onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
-                        builder: (_) => ContentDetailScreen(
-                          item: m,
-                          heroTag: 'rel-${m.id}',
+            for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
+              if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
+              title(groups[gi].title.trim().isEmpty
+                  ? l10n.recommendations
+                  : groups[gi].title.trim()),
+              const SizedBox(height: AppTokens.spaceMd),
+              SizedBox(
+                height: cardH,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: groups[gi].items.length,
+                  separatorBuilder: (BuildContext _, int __) =>
+                      const SizedBox(width: AppTokens.spaceMd),
+                  itemBuilder: (BuildContext _, int i) {
+                    final MediaItem m = groups[gi].items[i];
+                    return ContentCard(
+                      coverUrl: m.coverUrl,
+                      title: m.title,
+                      subtitle: m.author,
+                      width: cardW,
+                      heroTag: 'rel-${m.id}',
+                      onTap: () => Navigator.of(context).push(
+                        AppPageRoute<void>(
+                          builder: (_) => ContentDetailScreen(
+                            item: m,
+                            heroTag: 'rel-${m.id}',
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
+            ],
           ],
         );
       },

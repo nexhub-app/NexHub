@@ -15,6 +15,7 @@ import '../models/episode.dart';
 import '../models/explore_kind.dart';
 import '../models/media_item.dart';
 import '../models/novel_block.dart';
+import '../models/related_group.dart';
 import '../models/plugin_config.dart';
 import '../models/source_review.dart';
 import '../models/web_file_item.dart';
@@ -539,6 +540,49 @@ class MediaApiService {
     return source.routes.containsKey('latest')
         ? 'latest'
         : (source.routes.isEmpty ? 'latest' : source.routes.keys.first);
+  }
+
+  /// 关联推荐（分组形态）。
+  ///
+  /// 书源声明了多个 `ruleBookInfo.relatedBooks` 模块时按模块分组返回（组标题
+  /// 来自源），详情页据此分块展示；其他源或解析器没有分组概念时把扁平列表
+  /// 包成单组（标题为空，UI 用默认文案）。
+  Future<List<RelatedGroup>> fetchRelatedGroups(
+    PluginConfig source,
+    String id, {
+    String? routeName,
+  }) async {
+    final route = routeName ??
+        (source.routes.containsKey('recommend')
+            ? 'recommend'
+            : (source.routes.containsKey('related') ? 'related' : null));
+    if (route == null) return const <RelatedGroup>[];
+    final resolver = registry.find(source, route);
+    // 书源 `related`：走「分组」伪路由（模块标题 / key 保留，重放与验证链路
+    // 同一入口）。伪路由不参与源 URL 模板解析；`recommend` 等其他路由仍是
+    // 普通列表，按原路径扁平返回。
+    if (route == 'related' && source.selectors?['xiaoshuo'] is Map) {
+      final raw = await resolver.resolve(
+        source,
+        'relatedModules',
+        vars: <String, String>{'id': id},
+      );
+      if (raw is List) {
+        return <RelatedGroup>[
+          for (final group in raw.whereType<RelatedGroup>())
+            if (group.items.isNotEmpty) group,
+        ];
+      }
+      return const <RelatedGroup>[];
+    }
+    final items = await fetchApiResults(
+      source,
+      route,
+      vars: <String, String>{'id': id},
+    );
+    return items.isEmpty
+        ? const <RelatedGroup>[]
+        : <RelatedGroup>[RelatedGroup(items: items)];
   }
 
   Future<MediaItem> fetchDetail(PluginConfig source, String id,

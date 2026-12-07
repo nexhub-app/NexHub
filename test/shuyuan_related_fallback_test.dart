@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:nexhub/core/models/media_item.dart';
+import 'package:nexhub/core/models/related_group.dart';
 import 'package:nexhub/features/shuyuan/presentation/shuyuan_novel_resolver.dart';
 import 'package:nexhub/features/shuyuan/shuyuan_adapter.dart';
 import 'package:nexhub/features/shuyuan/shuyuan_source_service.dart';
@@ -123,5 +124,34 @@ void main() {
     final items = await relatedFor('/rel/has.html');
     expect(searchHits, 0);
     expect(items.map((i) => i.title).toList(), ['同类书']);
+  });
+
+  Future<List<RelatedGroup>> groupsFor(String relatedBooks) async {
+    final cfg = ShuyuanAdapter.toPluginConfig(
+        ShuyuanSource.fromJson(sourceJson(relatedBooks: relatedBooks)));
+    final resolver = ShuyuanNovelResolver();
+    await resolver.resolve(cfg, 'detail', vars: <String, String>{
+      'id': '$base/detail/current',
+    });
+    final groups = await resolver.resolve(
+      cfg,
+      'relatedModules',
+      vars: <String, String>{'id': '$base/detail/current'},
+    );
+    return (groups as List).cast<RelatedGroup>();
+  }
+
+  test('分组形态保留模块标题与 key，兜底组标题为归一化作者', () async {
+    final moduleGroups = await groupsFor('/rel/has.html');
+    expect(moduleGroups, hasLength(1));
+    expect(moduleGroups.first.title, '同类推荐');
+    expect(moduleGroups.first.key, 'm1');
+    expect(moduleGroups.first.items.map((i) => i.title).toList(), ['同类书']);
+
+    final fallbackGroups = await groupsFor('/rel/only.html');
+    expect(fallbackGroups, hasLength(1));
+    expect(fallbackGroups.first.key, 'authorOtherWorks');
+    expect(fallbackGroups.first.title, '张三');
+    expect(fallbackGroups.first.items.map((i) => i.title).toList(), ['甲书']);
   });
 }
