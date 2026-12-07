@@ -105,6 +105,15 @@ void main() {
       expect(ar.getString(r'$1'), r'$1');
     });
 
+    test(r'List 内该位置为 null 时回落字面量，越界仍为空串', () {
+      // legado `this[regType]?.let{…} ?: ruleParam[index]`：null 走 elvis，
+      // 越界（size <= index）保持空串。
+      final ar = AnalyzeRule()
+        ..setContent(<dynamic>['整串', 'a', null, 'c']);
+      expect(ar.getStringFromRules(ar.splitSourceRule(r'x$2y')), r'x$2y');
+      expect(ar.getStringFromRules(ar.splitSourceRule(r'x$9y')), 'xy');
+    });
+
     test(r'替换尾中的 $N 交给 ## 正则替换（不做分组拼接）', () {
       final ar = AnalyzeRule()..setContent('u');
       final items = ar.getElements(r':(u)');

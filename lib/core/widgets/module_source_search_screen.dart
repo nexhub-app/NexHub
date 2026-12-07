@@ -537,6 +537,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final mediaService = context.read<MediaApiService>();
     String? extractedUrl = widget.extractedUrl;
     String? renderedHtml;
+    String? renderedUrl;
     // 字段路由选择：选了字段时，按候选路由名依次探测该源声明了哪个源端字段
     // 路由（同时兼容两套命名：searchByAuthor / authorSearch 等，方便社区源自由
     // 命名而无需改应用）。命中则走源端字段检索（服务端已按字段过滤，直接采用）；
@@ -615,6 +616,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
               routeKey,
               extractedUrl: extractedUrl,
               renderedHtml: renderedHtml,
+              renderedUrl: renderedUrl,
               vars: <String, String>{
                 'keyword': keyword,
                 'page': '$page',
@@ -625,6 +627,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           verifyHandler: handleVerificationRequest,
           onExtracted: (url) => extractedUrl = url,
           onRenderedHtml: (html) => renderedHtml = html,
+          onRenderedUrl: (url) => renderedUrl = url,
         );
       });
       // 验证未通过：该源无结果，但同样留痕——要让用户看到「没验证」，

@@ -883,6 +883,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     PluginConfig source,
     String episodeUrl, {
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     // 解析进度条（功能3）：仅最外层调用写入进度，递归（renderedHtml 非空）不重复写。
     final isOuter = renderedHtml == null;
@@ -935,7 +936,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 2) 嗅探未命中 → 回退源声明的手动解析
       try {
         return await service.fetchVideoUrl(source, episodeUrl,
-            renderedHtml: renderedHtml);
+            renderedHtml: renderedHtml, renderedUrl: renderedUrl);
       } on WebViewHtmlRequest catch (e) {
         if (!mounted) rethrow;
         final outcome = await navigateToHtmlCapture(context, request: e);
@@ -945,6 +946,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             source,
             episodeUrl,
             renderedHtml: outcome!.renderedHtml,
+            renderedUrl: outcome.finalUrl,
           );
         }
         if (outcome?.hasExtractedUrl == true && outcome!.extractedUrl != null) {

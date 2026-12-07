@@ -685,6 +685,24 @@ class ShuyuanNovelResolver
     return null;
   }
 
+  /// 渲染回灌页面自身的最终地址（legado `StrResponse.url` / `res.url`）。
+  ///
+  /// 宿主在验证/跳转后经 `__renderedUrl` 透传；没有就是空串，调用方退回
+  /// 请求前的地址。旧通道会拿路由模板兜底，而书源路由的 url 是空串，兜底
+  /// 出来的是源根地址——不是页面地址，这里按源根识别并丢弃，避免把相对
+  /// 链接拼到站点根上。
+  String _renderedPageUrl(Map<String, String> vars, XiaoshuoBookSource source) {
+    final raw = (vars['__renderedUrl'] ?? '').trim();
+    if (raw.isEmpty) return '';
+    // 只接受真实页面地址：`about:blank`（NavigateToString）与 data: 页面
+    // 不能作为相对链接的基准。
+    if (!raw.startsWith('http://') && !raw.startsWith('https://')) return '';
+    String strip(String s) => s.replaceAll(RegExp(r'/+$'), '');
+    final base = source.bookSourceUrl.trim();
+    if (base.isNotEmpty && strip(raw) == strip(base)) return '';
+    return raw;
+  }
+
   /// 渲染后 HTML 回灌：WebView 过验证后拿回的整页 HTML 直接走 WebBook 规则解析，
   /// 不再重新发起直连请求（否则会再次撞 Cloudflare）。覆盖 search/explore/latest
   /// （列表类，用 [BookList] 解析）；detail/chapters/content 同样直接解析渲染
@@ -723,27 +741,34 @@ class ShuyuanNovelResolver
           // 列表基址用「渲染页的实际地址」（legado `res.url`）：分类/发现页
           // 常在子路径（`/book/`、`/list/2.html`）下，按源根拼接会把相对
           // 详情链接拼错。宿主回灌时经 `__renderedUrl` 透传，未提供才退回源根。
-          final renderBaseUrl = (vars['__renderedUrl'] ?? '').trim();
+          final renderPageUrl = _renderedPageUrl(vars, bookSource);
+          final renderBaseUrl = renderPageUrl.isNotEmpty
+              ? renderPageUrl
+              : bookSource.bookSourceUrl;
           final books = BookList.analyzeBookList(
             bookSource: bookSource,
-            baseUrl: renderBaseUrl.isNotEmpty
-                ? renderBaseUrl
-                : bookSource.bookSourceUrl,
+            baseUrl: renderBaseUrl,
             body: html,
             isSearch: isSearch,
             searchKey: isSearch ? (vars['keyword'] ?? vars['key'] ?? '') : null,
+            // legado `BookList.getInfoItem`：整页回退的 bookUrl 按响应地址
+            //（重定向即最终地址，否则就是规则地址；回灌拿到的地址两者都成立）。
+            detailBookUrl: renderPageUrl.isNotEmpty ? renderPageUrl : null,
           );
           return _mapAndSeedSearchBooks(books, source);
         case 'detail':
           // 详情页：用 [BookInfo] 解析渲染后 HTML（与 [WebBook.getBookInfo] 同口径）。
           // 复用搜索/发现阶段的种子书，详情规则为空时保留列表阶段字段。
           final id = vars['id'] ?? vars['detailUrl'] ?? '';
+          final pageUrl = _renderedPageUrl(vars, bookSource);
           final book = _seedFor(id, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: id, name: '');
           BookInfo.analyzeBookInfo(
             bookSource: bookSource,
             book: book,
+            // 与直连同口径：baseUrl 是请求前的书籍地址，redirectUrl 是响应
+            // 最终地址（封面 / tocUrl 等相对链接按它解析）。
             baseUrl: id,
-            redirectUrl: id,
+            redirectUrl: pageUrl.isNotEmpty ? pageUrl : id,
             body: html,
           );
           return _xiaoshuoBookToMediaItem(book, source);
@@ -756,14 +781,28 @@ class ShuyuanNovelResolver
           // 单页 formatJs，卷章占位与「最新章节预览」重复项会混进目录）。
           // 分页跟随/preUpdateJs 属网络获取阶段，回灌（已取得渲染体）不适用。
           final id = vars['id'] ?? vars['detailUrl'] ?? '';
-          final book = _seedFor(id, bookSource.bookSourceUrl) ??
-              _bookInfoFor(id, bookSource.bookSourceUrl) ??
+          // 与直连目录同口径：详情缓存优先（详情阶段写入的 variableMap/tocUrl
+          // 不能被搜索种子压过），缺失才退回搜索种子。
+          final seed = _seedFor(id, bookSource.bookSourceUrl);
+          final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
+              seed ??
               XiaoshuoBook(bookUrl: id, name: '');
+          final pageUrl = _renderedPageUrl(vars, bookSource);
+          // 目录请求地址：书对象已持有 tocUrl 时按它解析（legado
+          // `AnalyzeUrl(mUrl = book.tocUrl, baseUrl = book.bookUrl)`），否则退回书籍地址；
+          // 详情书缺 tocUrl 而搜索种子有时用种子的（legado 同一 Book 实体两种来源
+          // 会自然合并，NexHub 两个缓存需显式取并集）。
+          final bookTocUrl = (book.tocUrl ?? '').trim();
+          final tocUrl = bookTocUrl.isNotEmpty
+              ? bookTocUrl
+              : (seed?.tocUrl ?? '').trim();
+          final tocBaseUrl = tocUrl.isNotEmpty ? tocUrl : id;
           final pageChapters = await BookChapterList.analyzeChapterList(
             bookSource: bookSource,
             book: book,
-            baseUrl: id,
-            redirectUrl: id,
+            baseUrl: tocBaseUrl,
+            // 章节相对链接按渲染页最终地址解析（legado `res.url`）。
+            redirectUrl: pageUrl.isNotEmpty ? pageUrl : tocBaseUrl,
             body: html,
             // `-` 前缀只作用于合并后的整列（legado BookChapterList 在
             // `!reverse` 时才反转，`-` 前缀由合并层统一翻转）。解析层若先
@@ -808,16 +847,19 @@ class ShuyuanNovelResolver
                 url: imageChapterUrl,
                 title: vars['chapterTitle'] ?? '',
               );
+          // 渲染页最终地址：图片相对地址按它解析（legado `res.url`）。
+          final imagePageUrl = _renderedPageUrl(vars, bookSource);
+          final imageBase = imagePageUrl.isNotEmpty ? imagePageUrl : imageChapterUrl;
           final imageBlocks = BookContent.analyzeContent(
             bookSource: bookSource,
             book: imageBook,
             bookChapter: imageChapter,
             baseUrl: imageChapterUrl,
-            redirectUrl: imageChapterUrl,
+            redirectUrl: imageBase,
             body: html,
             processTitle: false,
           );
-          return imageUrlsFromBlocks(imageBlocks, baseUrl: imageChapterUrl);
+          return imageUrlsFromBlocks(imageBlocks, baseUrl: imageBase);
         case 'content':
           // 正文：用 [BookContent] 解析渲染后 HTML（与 [WebBook.getContent] 同口径，
           // 声明式 ruleContent 而非脚本 override——书源渲染路径一致）。正文分页跟随
@@ -846,12 +888,16 @@ class ShuyuanNovelResolver
           );
           final isMediaSource = bookSource.bookSourceType == 1 ||
               bookSource.bookSourceType == 4;
+          // 渲染页最终地址（legado `res.url`）：正文里的相对链接/插图按它解析。
+          final contentPageUrl = _renderedPageUrl(vars, bookSource);
+          final contentBase =
+              contentPageUrl.isNotEmpty ? contentPageUrl : chapterUrl;
           final blocks = BookContent.analyzeContent(
             bookSource: bookSource,
             book: book,
             bookChapter: chapter,
             baseUrl: chapterUrl,
-            redirectUrl: chapterUrl,
+            redirectUrl: contentBase,
             body: html,
             mediaSource: isMediaSource,
             nextChapterUrl:
@@ -867,7 +913,7 @@ class ShuyuanNovelResolver
             bookChapter: chapter,
             firstBody: html,
             baseUrl: chapterUrl,
-            redirectUrl: chapterUrl,
+            redirectUrl: contentBase,
             blocks: blocks,
             mediaSource: isMediaSource,
             nextChapterUrl:
@@ -905,12 +951,15 @@ class ShuyuanNovelResolver
             videoChapter,
             bookSource.bookSourceUrl,
           );
+          final videoPageUrl = _renderedPageUrl(vars, bookSource);
           final videoBlocks = BookContent.analyzeContent(
             bookSource: bookSource,
             book: videoBook,
             bookChapter: videoChapter,
             baseUrl: videoChapterUrl,
-            redirectUrl: videoChapterUrl,
+            // 渲染页最终地址：媒体相对地址按它解析（legado `res.url`）。
+            redirectUrl:
+                videoPageUrl.isNotEmpty ? videoPageUrl : videoChapterUrl,
             body: html,
             mediaSource: true,
             nextChapterUrl:
@@ -960,11 +1009,13 @@ class ShuyuanNovelResolver
           if (webFileId.isEmpty) return const <WebFileItem>[];
           final webFileBook =
               _seedFor(webFileId, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: webFileId, name: '');
+          final webFilePageUrl = _renderedPageUrl(vars, bookSource);
           BookInfo.analyzeBookInfo(
             bookSource: bookSource,
             book: webFileBook,
             baseUrl: webFileId,
-            redirectUrl: webFileId,
+            redirectUrl:
+                webFilePageUrl.isNotEmpty ? webFilePageUrl : webFileId,
             body: html,
           );
           _rememberBookInfo(webFileBook, bookSource.bookSourceUrl);

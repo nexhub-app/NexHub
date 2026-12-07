@@ -3586,6 +3586,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _loadChapterWithRenderedHtml(
     int index,
     String renderedHtml, {
+    String? renderedUrl,
     int restorePage = 0,
   }) async {
     if (_chapterLoading) return;
@@ -3610,6 +3611,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         chapterUrl: chapter.url,
         nextChapterUrl: nextChapterUrl,
         renderedHtml: renderedHtml,
+        renderedUrl: renderedUrl,
         chapterTitle: chapter.title,
         durChapterIndex: _chapterIndex,
         durChapterTitle: _currentChapterTitle,
@@ -6350,6 +6352,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             await _loadChapterWithRenderedHtml(
               _chapterIndex,
               outcome!.renderedHtml!,
+              renderedUrl: outcome.finalUrl,
               restorePage: _currentPage,
             );
           },

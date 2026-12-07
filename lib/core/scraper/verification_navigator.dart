@@ -26,6 +26,7 @@ typedef VerifyCallback = Future<bool> Function(
   Object error, {
   void Function(String extractedUrl)? onExtracted,
   void Function(String renderedHtml)? onRenderedHtml,
+  void Function(String renderedUrl)? onRenderedUrl,
 });
 
 /// Common verification navigator.
@@ -73,6 +74,7 @@ class VerificationNavigator {
     void Function(String errorText)? onErrorText,
     void Function(String extractedUrl)? onExtracted,
     void Function(String renderedHtml)? onRenderedHtml,
+    void Function(String renderedUrl)? onRenderedUrl,
     /// 重试前固定退避延迟，给「验证回灌 Cookie → 服务端会话建立」留出时间，
     /// 避免验证刚过就立刻高频重试触发更严苛的限流 / IP 封禁（幻梦ACG _guard
     /// 滑块反复弹的核心诱因之一）。生产默认 1500ms；单元测试可传 0 关闭。
@@ -90,6 +92,7 @@ class VerificationNavigator {
         error,
         onExtracted: onExtracted,
         onRenderedHtml: onRenderedHtml,
+        onRenderedUrl: onRenderedUrl,
       );
       if (!verified) {
         return false;

@@ -51,6 +51,8 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
 
   /// 渲染后回灌的整页 HTML（重试抓取时复用源选择器解析）。
   String? _renderedHtml;
+  /// 渲染回灌页面的最终地址（验证/跳转后）：相对链接按它解析。
+  String? _renderedUrl;
 
   @override
   void initState() {
@@ -79,7 +81,8 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
     final future = service.fetchEpisodes(source, id,
         title: widget.season.title,
         detailUrl: widget.season.detailUrl,
-        renderedHtml: _renderedHtml);
+        renderedHtml: _renderedHtml,
+        renderedUrl: _renderedUrl);
     _episodesFuture = future;
     // 监听错误以捕获验证异常；通过 then 转为 Future<void> 避免 catchError
     // 返回类型不匹配的告警。原 future 仍由 FutureBuilder 消费。
@@ -98,12 +101,13 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
   }
 
   /// 渲染后抽取完成后回填 HTML 并重试抓取（部分 webview-html 源）。
-  Future<void> _retryAfterHtmlCapture(String html) async {
+  Future<void> _retryAfterHtmlCapture(String html, String? finalUrl) async {
     if (!mounted) return;
     setState(() {
       _htmlCaptureRequest = null;
       _verificationError = null;
       _renderedHtml = html;
+      _renderedUrl = (finalUrl ?? '').trim().isEmpty ? null : finalUrl!.trim();
     });
     _load();
   }
@@ -149,7 +153,8 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
               request: _htmlCaptureRequest!,
             );
             if (outcome?.hasRenderedHtml == true) {
-              await _retryAfterHtmlCapture(outcome!.renderedHtml!);
+              await _retryAfterHtmlCapture(
+                  outcome!.renderedHtml!, outcome.finalUrl);
             }
           },
           retryLabel: l10n.captureFromPage,

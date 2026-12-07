@@ -27,6 +27,7 @@ class _FakeApiServiceSeam extends MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     // 章节相关 URL，便于断言视口内容属于哪一章（c1/c2/c3 前缀）。

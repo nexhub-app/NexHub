@@ -29,6 +29,16 @@ void main() {
       // 属性名/字符串里的 let/const 不是关键字，不能改。
       expect(adaptLegacyJs('a.let + b.const'), 'a.let + b.const');
       expect(adaptLegacyJs('x = "let const"'), 'x = "let const"');
+      // 对象字面量键名（后面是 `:`）不是声明位：改写会把对象改坏。
+      expect(adaptLegacyJs('x = ({let: 1, const: 2})'),
+          'x = ({let: 1, const: 2})');
+      expect(adaptLegacyJs('label: for (;;) {}'), 'label: for (;;) {}');
+      // 声明位：标识符 / 解构。
+      expect(adaptLegacyJs('let x = 1;'), 'var x = 1;');
+      expect(adaptLegacyJs('const [a] = xs;'), 'var [a] = xs;');
+      expect(adaptLegacyJs('let {a} = o;'), 'var {a} = o;');
+      expect(adaptLegacyJs('for (let i = 0;;) {}'),
+          'for (var i = 0;;) {}');
     });
 
     test('E4X 后代访问 a..b 改写为 a.b', () {

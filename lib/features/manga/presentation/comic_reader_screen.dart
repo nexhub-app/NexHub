@@ -322,6 +322,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   /// 按章节缓存渲染后 HTML：每个章节 images 路由 URL 不同，需分别抓取回灌。
   final Map<int, String> _renderedHtmlByChapter = <int, String>{};
+  /// 渲染回灌页面的最终地址（按章节）：图片相对链接按它解析。
+  final Map<int, String> _renderedUrlByChapter = <int, String>{};
 
   PageController? _pageController;
   ItemScrollController? _itemScrollController;
@@ -1723,6 +1725,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 comicId: widget.comicId,
                 chapterId: chapter.id,
                 renderedHtml: renderedHtml,
+                renderedUrl: _renderedUrlByChapter[index],
               ));
       AppLog.instance.i('[漫画阅读器] 章节就绪 index=$index 图=${imgs.length} '
           '来源=${preloadCached ? '预载缓存' : preloadFuture != null ? '共享预载' : '直接请求'} '
@@ -1825,6 +1828,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _preloading.remove(_chapterIndex);
     _preloadFutures.remove(_chapterIndex);
     _renderedHtmlByChapter.remove(_chapterIndex);
+    _renderedUrlByChapter.remove(_chapterIndex);
     setState(() {});
     await _loadChapter(_chapterIndex, restorePage: _currentPage);
   }
@@ -1837,6 +1841,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!mounted) return;
     if (outcome?.hasRenderedHtml == true && outcome!.renderedHtml != null) {
       _renderedHtmlByChapter[_chapterIndex] = outcome.renderedHtml!;
+      final finalUrl = (outcome.finalUrl ?? '').trim();
+      if (finalUrl.isNotEmpty) {
+        _renderedUrlByChapter[_chapterIndex] = finalUrl;
+      }
       setState(() => _htmlCaptureRequest = null);
       await _loadChapter(_chapterIndex, restorePage: _currentPage);
     } else {
@@ -1859,6 +1867,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final int hi = _chapterIndex + 2;
     _preload.removeWhere((k, _) => k < lo || k > hi);
     _renderedHtmlByChapter.removeWhere((k, _) => k < lo || k > hi);
+    _renderedUrlByChapter.removeWhere((k, _) => k < lo || k > hi);
     // 段式连续模型依赖 [_images]/[_prefs]/[_preload] 的当前状态：本章数据就绪后
     // （[loadChapter]/[_loadLocalImages] 已写入 [_images]）或偏好变化后（[applySettingsAuto]/
     // [_onPrefsChanged] 已更新 [_prefs]）在此重建扁平列表；paged/非 seamless 时清空 seam。
@@ -2245,6 +2254,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       comicId: widget.comicId,
       chapterId: widget.chapters[index].id,
       renderedHtml: _renderedHtmlByChapter[index],
+      renderedUrl: _renderedUrlByChapter[index],
     );
     _preloadFutures[index] = future;
     future

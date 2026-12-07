@@ -1,7 +1,9 @@
 /// Java → Dart 正则兼容层。
 ///
 /// Legado 书源的规则/替换写的是 Java 正则，Dart RegExp 的差异点：
-/// - `(?i)` 等内联标志（Dart 只能在构造参数里传，且不支持中途切换）；
+/// - `(?i)` 等内联标志（Dart 只能在构造参数里传，且不支持中途切换）：
+///   开头一组转成构造参数；中途 / 作用域内的 `i`/`s` 按作用域展开成
+///   模式文本（`[aA]` / `[\s\S]`），`m`/`u`/`U`/`d` 中途切换显式不支持；
 /// - `\Q...\E` 字面量段；
 /// - 占有量词 `X++ / X*+ / X?+ / X{m,n}+`；
 /// - 原子分组 `(?>…)`；
@@ -58,8 +60,8 @@ class RegexCompatResult {
 class RegexCompat {
   RegexCompat._();
 
-  /// 仅识别**开头**的内联标志组（Java 支持中途切换，Dart 不支持；
-  /// 中途出现的 `(?i)` 保持原样，交由求值期报错——与旧行为一致）。
+  /// 仅识别**开头**的内联标志组（交给 RegExp 构造参数）。中途 / 作用域的
+  /// 标志由 [_expandInlineFlags] 按作用域展开成模式文本。
   static final RegExp _leadingFlags = RegExp(r'^\(\?([ismxu]+)\)');
 
   /// `\Q…\E` 之外需要转义的正则特殊字符。
@@ -261,10 +263,14 @@ class RegexCompat {
     if (!p.contains(r'\p') && !p.contains(r'\P')) return p;
     final buf = StringBuffer();
     var inClass = false;
+    // 刚打开字符类：Java 里首个 `]`（含 `[^]…]` 的 `^` 之后那个）是字面
+    // 成员，不结束字符类。
+    var classHead = false;
     var i = 0;
     while (i < p.length) {
       final c = p[i];
       if (c == r'\') {
+        if (inClass) classHead = false;
         if (i + 2 < p.length && (p[i + 1] == 'p' || p[i + 1] == 'P') &&
             p[i + 2] == '{') {
           final close = p.indexOf('}', i + 3);
@@ -287,9 +293,24 @@ class RegexCompat {
         continue;
       }
       if (c == '[') {
-        inClass = true;
+        // 类内的 `[` 是字面成员，不再开新类（`[a[]` 合法）。
+        if (!inClass) {
+          inClass = true;
+          classHead = true;
+        }
       } else if (c == ']') {
+        if (classHead) {
+          // Java 字符类首 `]` 是字面量成员（`[]\p{IsHan}]`）；Dart/JS 的
+          // `[]` 是空类，必须显式写成 `\]` 才等价。
+          buf.write(r'\]');
+          classHead = false;
+          i++;
+          continue;
+        }
         inClass = false;
+      } else if (classHead) {
+        // `[^…]` 的 `^` 之后仍允许一个首 `]` 字面成员。
+        if (c != '^') classHead = false;
       }
       buf.write(c);
       i++;
@@ -407,9 +428,26 @@ class RegexCompat {
       }
     }
 
+    // 顺序固定：先 `\Q…\E`（引用段里的 `\p` 是字面量），再 `\p{…}`
+    //（属性整体是一个可量化单元），再中途标志（i/s 按作用域展开），
+    // 最后占有量词（此时属性/引用段都已是完整单元）。
+    //
+    // 顺序依据：Java `\p{IsHan}*+}` 里 `*+` 作用于整个属性类；若占有量词
+    // 先跑，`*+` 会落到属性文本末尾的 `}` 上。
     pattern = _translateQuote(pattern);
-    pattern = _translatePossessiveAndAtomic(pattern);
     pattern = _translateProperties(pattern);
+    if (_hasInlineFlagGroups(pattern)) {
+      pattern = _expandInlineFlags(
+        pattern,
+        i: !caseSensitive,
+        s: dotAll,
+      );
+      // i/s 已在模式文本里按作用域展开，不能再交给全局标志（否则作用域外
+      // 也会被折叠/点匹配换行）。
+      caseSensitive = true;
+      dotAll = false;
+    }
+    pattern = _translatePossessiveAndAtomic(pattern);
 
     return RegexCompatResult(
       pattern,
@@ -490,6 +528,235 @@ class RegexCompat {
       out.write(c);
       i++;
     }
+    return out.toString();
+  }
+
+  /// 中途 / 作用域内联标志组（Java `(?i)`、`(?-i)`、`(?i:…)`）。
+  ///
+  /// 只匹配真正的标志组：`(?:` / `(?=` / `(?!` / `(?<` 都不含标志字母，不命中。
+  static final RegExp _flagSpec =
+      RegExp(r'\(\?((?:-?[ismxuUd]+)+)([):])');
+
+  /// 模式里是否出现「非开头」的内联标志组（开头一组已由 [_leadingFlags] 剥掉）。
+  static bool _hasInlineFlagGroups(String p) {
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        i = _escapeEnd(p, i);
+        continue;
+      }
+      if (c == '[') {
+        i = _skipCharClass(p, i);
+        continue;
+      }
+      if (c == '(' && _flagSpec.matchAsPrefix(p, i) != null) return true;
+      i++;
+    }
+    return false;
+  }
+
+  /// 转义序列的结束位置（`\uXXXX` / `\xHH` / `\cX` / `\Q…\E` 按整段跳过，
+  /// 其余按两字符）。不整段跳过会把 `\u4e00` 里的 `e` 误当成字母展开。
+  static int _escapeEnd(String p, int i) {
+    if (i + 1 >= p.length) return p.length;
+    final n = p[i + 1];
+    if (n == 'u' && i + 6 <= p.length) return i + 6;
+    if (n == 'x' && i + 4 <= p.length) return i + 4;
+    if (n == 'c' && i + 3 <= p.length) return i + 3;
+    if (n == 'Q') {
+      final end = p.indexOf(r'\E', i + 2);
+      return end < 0 ? p.length : end + 2;
+    }
+    return i + 2 <= p.length ? i + 2 : p.length;
+  }
+
+  static bool _isAsciiLetter(String c) {
+    final code = c.codeUnitAt(0);
+    return (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
+  }
+
+  /// 把中途 / 作用域内联标志翻译成模式文本。
+  ///
+  /// Dart 的 `RegExp` 标志是全局的，Java 允许在任意位置开关。这里按作用域
+  /// 展开：`i` 打开时 ASCII 字母写成 `[aA]`（与 Java `CASE_INSENSITIVE`
+  /// 只折叠 ASCII 一致），`s` 打开时 `.` 写成 `[\s\S]`。作用域外保持原样。
+  ///
+  /// 只支持 `i` / `s`：`m`（多行为全局语义）、`u`/`U`/`d` 无法逐段表达，
+  /// 显式抛 [RegexCompatUnsupportedException]，不静默近似。
+  static String _expandInlineFlags(
+    String p, {
+    required bool i,
+    required bool s,
+  }) {
+    final out = StringBuffer();
+    var curI = i;
+    var curS = s;
+    var k = 0;
+    while (k < p.length) {
+      final c = p[k];
+      if (c == r'\') {
+        final end = _escapeEnd(p, k);
+        out.write(p.substring(k, end));
+        k = end;
+        continue;
+      }
+      if (c == '[') {
+        final end = _skipCharClass(p, k);
+        out.write(_expandCaseClass(p.substring(k, end), curI));
+        k = end;
+        continue;
+      }
+      if (c == '(') {
+        final m = _flagSpec.matchAsPrefix(p, k);
+        if (m != null) {
+          final spec = m.group(1)!;
+          final on = <String>{};
+          final off = <String>{};
+          var negated = false;
+          for (var idx = 0; idx < spec.length; idx++) {
+            final ch = spec[idx];
+            if (ch == '-') {
+              negated = true;
+              continue;
+            }
+            (negated ? off : on).add(ch);
+          }
+          for (final ch in <String>{...on, ...off}) {
+            if (ch != 'i' && ch != 's') {
+              throw RegexCompatUnsupportedException('内联标志 (${m.group(0)}');
+            }
+          }
+          final nextI =
+              off.contains('i') ? false : (on.contains('i') ? true : curI);
+          final nextS =
+              off.contains('s') ? false : (on.contains('s') ? true : curS);
+          if (m.group(2) == ':') {
+            // 作用域组 `(?i:…)`：组内展开，组外壳换成非捕获组。
+            final close = _matchGroupClose(p, k);
+            if (close < 0) {
+              throw RegexCompatUnsupportedException('未闭合的作用域标志组');
+            }
+            out.write('(?:');
+            out.write(_expandInlineFlags(
+              p.substring(m.end, close),
+              i: nextI,
+              s: nextS,
+            ));
+            out.write(')');
+            k = close + 1;
+            continue;
+          }
+          // 开关组 `(?i)` / `(?-i)`：只影响当前作用域的后续文本。
+          curI = nextI;
+          curS = nextS;
+          k = m.end;
+          continue;
+        }
+        if (p.startsWith('(?>', k)) {
+          // 原子组整组交给占有量词翻译；组内标志不做展开（罕见），显式不支持。
+          final close = _matchGroupClose(p, k);
+          if (close < 0) throw RegexCompatUnsupportedException('原子组未闭合');
+          final inner = p.substring(k + 3, close);
+          if (_hasInlineFlagGroups(inner)) {
+            throw RegexCompatUnsupportedException('原子组内的内联标志');
+          }
+          out.write(p.substring(k, close + 1));
+          k = close + 1;
+          continue;
+        }
+        // 普通分组 / 断言 / 命名组：复制前缀，组内按当前标志递归。
+        var prefixEnd = k + 1;
+        if (p.startsWith('(?:', k) ||
+            p.startsWith('(?=', k) ||
+            p.startsWith('(?!', k)) {
+          prefixEnd = k + 3;
+        } else if (p.startsWith('(?<=', k) || p.startsWith('(?<!', k)) {
+          prefixEnd = k + 4;
+        } else if (p.startsWith('(?<', k)) {
+          final gt = p.indexOf('>', k + 3);
+          if (gt < 0) throw RegexCompatUnsupportedException('命名分组未闭合');
+          prefixEnd = gt + 1;
+        }
+        final close = _matchGroupClose(p, k);
+        if (close < 0) {
+          out.write(p.substring(k));
+          break;
+        }
+        out.write(p.substring(k, prefixEnd));
+        out.write(_expandInlineFlags(
+          p.substring(prefixEnd, close),
+          i: curI,
+          s: curS,
+        ));
+        out.write(')');
+        k = close + 1;
+        continue;
+      }
+      if (c == '.' && curS) {
+        out.write(r'[\s\S]');
+        k++;
+        continue;
+      }
+      if (curI && _isAsciiLetter(c)) {
+        out.write('[${c.toLowerCase()}${c.toUpperCase()}]');
+        k++;
+        continue;
+      }
+      out.write(c);
+      k++;
+    }
+    return out.toString();
+  }
+
+  /// 字符类在 `i` 作用域内的展开：ASCII 字母补上另一种大小写。
+  static String _expandCaseClass(String cls, bool on) {
+    if (!on || cls.length < 2) return cls;
+    // POSIX 字符类（`[[:alpha:]]`）里有嵌套的 `[`，逐个字符展开会改坏类名；
+    // 这类写法不进大小写展开（比 Java 窄，但不会产出错误模式）。
+    if (cls.contains('[[:')) return cls;
+    final body = cls.substring(1, cls.length - 1);
+    final out = StringBuffer('[');
+    var k = 0;
+    if (k < body.length && body[k] == '^') {
+      out.write('^');
+      k++;
+    }
+    // 首 `]` 在 Java 是字面成员；Dart 的 `[]` 是空类，写成 `\]`。
+    if (k < body.length && body[k] == ']') {
+      out.write(r'\]');
+      k++;
+    }
+    while (k < body.length) {
+      final c = body[k];
+      if (c == r'\') {
+        final end = _escapeEnd(body, k);
+        out.write(body.substring(k, end));
+        k = end;
+        continue;
+      }
+      // `a-z` / `A-Z`：两端都是 ASCII 字母时展开成两段。
+      if (k + 2 < body.length &&
+          body[k + 1] == '-' &&
+          body[k + 2] != ']' &&
+          _isAsciiLetter(c) &&
+          _isAsciiLetter(body[k + 2])) {
+        final lo = c;
+        final hi = body[k + 2];
+        out.write('${lo.toLowerCase()}-${hi.toLowerCase()}');
+        out.write('${lo.toUpperCase()}-${hi.toUpperCase()}');
+        k += 3;
+        continue;
+      }
+      if (_isAsciiLetter(c)) {
+        out.write('${c.toLowerCase()}${c.toUpperCase()}');
+        k++;
+        continue;
+      }
+      out.write(c);
+      k++;
+    }
+    out.write(']');
     return out.toString();
   }
 

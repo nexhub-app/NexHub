@@ -1307,10 +1307,13 @@ class AnalyzeRule {
       final param = params[i];
       final type = param.type;
       if (type > 0) {
-        // legado：(result as? List)?.let { this[regType] } ?: 字面量
+        // legado：`this[regType]?.let { insert(0, it) } ?: insert(0, ruleParam[index])`
+        // —— 结果不是 List，或 List 里该位置是 null（分组未参与）时回落到
+        // 字面量 `$N`；只有「List 但下标越界」才留空。
         if (result is List) {
           if (result.length > type) {
-            pieces[i] = result[type]?.toString() ?? '';
+            final group = result[type];
+            pieces[i] = group == null ? param.text : group.toString();
           }
         } else {
           pieces[i] = param.text;

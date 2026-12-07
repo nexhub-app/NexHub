@@ -85,9 +85,41 @@ void main() {
       );
     });
 
-    test('中途标志 / 反向引用保持原样（求值期报错走既有 catch）', () {
-      expect(RegexCompat.translate('abc(?i)def').pattern, 'abc(?i)def');
+    test('中途 / 作用域标志按作用域展开，反向引用保持原样', () {
+      // 中途 `(?i)`：只把后续 ASCII 字母展开成大小写类，不再整条编译失败。
+      expect(RegexCompat.translate('abc(?i)def').pattern, 'abc[dD][eE][fF]');
+      expect(RegexCompat.translate(r'a(?i:bc)d').pattern, r'a(?:[bB][cC])d');
+      expect(RegexCompat.translate(r'x(?s).y').pattern, r'x[\s\S]y');
+      // 开头 (?i) + 中途 (?-i)：整体转为 ASCII 展开，作用域外恢复精确匹配。
+      final mixed = RegexCompat.translate(r'(?i)abc(?-i)DEF');
+      expect(mixed.pattern, r'[aA][bB][cC]DEF');
+      expect(mixed.caseSensitive, isTrue);
+      // 中途 m / U 无法逐段表达，显式不支持（不静默近似）。
+      expect(() => RegexCompat.translate(r'a(?m)b'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
+      expect(() => RegexCompat.translate(r'a(?U)b'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
       expect(RegexCompat.translate(r'(a)\1').pattern, r'(a)\1');
+    });
+
+    test(r'\p{…} 先展开、占有量词后翻译（量词作用在整类上）', () {
+      expect(
+        RegexCompat.translate(r'\p{InHiragana}*+}').pattern,
+        r'[\u3040-\u309f]*(?![\u3040-\u309f])}',
+      );
+      final re = RegExp(RegexCompat.translate(r'\p{InHiragana}*+}').pattern);
+      expect(re.hasMatch('\u3042\u3044}'), isTrue);
+    });
+
+    test(r'字符类首 `]` 是字面成员（Dart 需写成 `\]`）', () {
+      expect(
+        RegexCompat.translate(r'[]\p{InCJKUnifiedIdeographs}]+').pattern,
+        r'[\]\u4e00-\u9fff]+',
+      );
+      final re = RegExp(
+          RegexCompat.translate(r'[]\p{InCJKUnifiedIdeographs}]+').pattern);
+      expect(re.hasMatch('汉]'), isTrue);
+      expect(re.hasMatch('a'), isFalse);
     });
 
     test(r'未收录的 \p 属性显式失败（不落成字面 p）', () {

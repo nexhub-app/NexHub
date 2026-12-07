@@ -48,6 +48,7 @@ typedef FetchItems = Future<List<MediaItem>> Function(
   int page,
   String? extractedUrl,
   String? renderedHtml,
+  String? renderedUrl,
   Map<String, String> vars,
 });
 
@@ -675,6 +676,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? retryError;
       String? extractedUrl;
       String? renderedHtml;
+      String? renderedUrl;
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -685,6 +687,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: 1,
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
+            renderedUrl: renderedUrl,
             vars: _homeSectionVars(source, sec),
           );
           if (!mounted) return;
@@ -700,6 +703,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => extractedUrl = url,
         onRenderedHtml: (html) => renderedHtml = html,
+        onRenderedUrl: (url) => renderedUrl = url,
         onErrorText: (msg) => retryError = msg,
       );
       if (!mounted) return;
@@ -818,6 +822,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? retryError;
       String? extractedUrl;
       String? renderedHtml;
+      String? renderedUrl;
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -828,6 +833,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: 1,
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
+            renderedUrl: renderedUrl,
             vars: <String, String>{'page': '1'},
           );
           _rankItems = items.take(50).toList(growable: false);
@@ -835,6 +841,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => extractedUrl = url,
         onRenderedHtml: (html) => renderedHtml = html,
+        onRenderedUrl: (url) => renderedUrl = url,
         onErrorText: (msg) => retryError = msg,
       );
       if (!handled && mounted) {
@@ -1056,6 +1063,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: state.page,
             extractedUrl: state.extractedUrl,
             renderedHtml: state.renderedHtml,
+            renderedUrl: state.renderedUrl,
             vars: _categoryPageVars(_source!, state),
           );
           if (_isShuyuanSource) {
@@ -1070,10 +1078,12 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
           state.loaded = true;
           state.extractedUrl = null;
           state.renderedHtml = null;
+          state.renderedUrl = null;
         },
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => state.extractedUrl = url,
         onRenderedHtml: (html) => state.renderedHtml = html,
+        onRenderedUrl: (url) => state.renderedUrl = url,
         onErrorText: (_) {
           state.error = AppLocalizations.of(context).verificationFailed;
         },
@@ -1162,6 +1172,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       state.error = null;
       state.extractedUrl = null;
       state.renderedHtml = null;
+      state.renderedUrl = null;
     });
     await _loadCategoryPage(state);
   }
@@ -3196,6 +3207,9 @@ class _CategoryTabState {
   String? error;
   String? extractedUrl;
   String? renderedHtml;
+
+  /// 渲染回灌页面的最终地址（legado `res.url`）：回灌解析时按它拼相对链接。
+  String? renderedUrl;
   DynamicOnlineFilter filter = const DynamicOnlineFilter();
 }
 

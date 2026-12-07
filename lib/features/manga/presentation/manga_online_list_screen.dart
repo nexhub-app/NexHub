@@ -49,12 +49,14 @@ class MangaOnlineListScreen extends StatelessWidget {
               int page = 1,
               String? extractedUrl,
               String? renderedHtml,
+              String? renderedUrl,
               Map<String, String> vars = const <String, String>{}}) =>
           service.fetchApiResults(
         source,
         MediaApiService.routeForCategory(source, category),
         extractedUrl: extractedUrl,
         renderedHtml: renderedHtml,
+        renderedUrl: renderedUrl,
         vars: <String, String>{
           'page': '$page',
           if (category != null) 'category': category,

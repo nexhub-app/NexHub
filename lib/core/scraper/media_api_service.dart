@@ -43,6 +43,7 @@ class MediaApiService {
     Map<String, String> vars = const {},
     String? extractedUrl,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     // 通用路由覆盖钩子（共创式）：调用方可在 `vars` 里放特殊键 `__route`，
     // 覆盖按 category 推断出的 [apiName]。用途：
@@ -71,7 +72,7 @@ class MediaApiService {
       // 记录渲染来源 URL，使 WebViewHtmlCache 按「源+路由+URL」维度缓存，
       // 避免 show 各筛选条件 / search 各关键词互相串味（复用同一份陈旧 HTML）。
       final base = ConfigLoader.instance.getActiveMirror(source);
-      final renderedUrl = source.resolveRouteUrl(
+      final routeUrl = source.resolveRouteUrl(
         effectiveApi,
         activeBaseUrl: base,
         vars: effectiveVars,
@@ -81,7 +82,9 @@ class MediaApiService {
         effectiveApi,
         renderedHtml,
         vars: effectiveVars,
-        url: renderedUrl,
+        url: routeUrl,
+        // 页面最终地址（验证后）优先于路由模板地址。
+        renderedUrl: renderedUrl,
       );
       return _asItems(r);
     }
@@ -536,7 +539,7 @@ class MediaApiService {
   }
 
   Future<MediaItem> fetchDetail(PluginConfig source, String id,
-      {String? detailUrl, String? renderedHtml}) async {
+      {String? detailUrl, String? renderedHtml, String? renderedUrl}) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
@@ -546,6 +549,7 @@ class MediaApiService {
           'id': id,
           if (detailUrl != null) 'detailUrl': detailUrl,
         },
+        renderedUrl: renderedUrl,
       );
       return r as MediaItem;
     }
@@ -566,6 +570,7 @@ class MediaApiService {
     String? title,
     String? detailUrl,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
@@ -577,6 +582,7 @@ class MediaApiService {
           if (title != null) 'title': title,
           if (detailUrl != null) 'detailUrl': detailUrl,
         },
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
@@ -594,13 +600,14 @@ class MediaApiService {
 
   /// 漫画章节列表（复用 Episode 结构承载 id/title/url）。
   Future<List<Episode>> fetchChapters(PluginConfig source, String id,
-      {String? renderedHtml}) async {
+      {String? renderedHtml, String? renderedUrl}) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'chapters',
         renderedHtml,
         vars: <String, String>{'id': id},
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
@@ -621,6 +628,7 @@ class MediaApiService {
     PluginConfig source,
     String id, {
     String? renderedHtml,
+    String? renderedUrl,
     void Function(List<Episode>)? onProgress,
   }) async {
     final apiName = source.routes.containsKey('toc') ? 'toc' : 'chapters';
@@ -630,6 +638,7 @@ class MediaApiService {
         apiName,
         renderedHtml,
         vars: <String, String>{'id': id},
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
@@ -652,6 +661,7 @@ class MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     // 章节 id 通常为 "mid@cid" 形式（部分源），从中提取数值型 mid/cid；
     // 同时保留原始 chapterId 供源脚本按需回退使用。
@@ -674,6 +684,7 @@ class MediaApiService {
         'images',
         renderedHtml,
         vars: imagesVars,
+        renderedUrl: renderedUrl,
       );
       return _asStrings(r);
     }
@@ -700,13 +711,14 @@ class MediaApiService {
   }
 
   Future<VideoResult> fetchVideoUrl(PluginConfig source, String episodeUrl,
-      {String? renderedHtml}) async {
+      {String? renderedHtml, String? renderedUrl}) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'video',
         renderedHtml,
         vars: <String, String>{'url': episodeUrl},
+        renderedUrl: renderedUrl,
       );
       return r as VideoResult;
     }
@@ -732,6 +744,7 @@ class MediaApiService {
     required String chapterUrl,
     String? nextChapterUrl,
     String? renderedHtml,
+    String? renderedUrl,
     String? chapterTitle,
     int? durChapterIndex,
     String? durChapterTitle,
@@ -742,6 +755,7 @@ class MediaApiService {
       chapterUrl: chapterUrl,
       nextChapterUrl: nextChapterUrl,
       renderedHtml: renderedHtml,
+      renderedUrl: renderedUrl,
       chapterTitle: chapterTitle,
       durChapterIndex: durChapterIndex,
       durChapterTitle: durChapterTitle,
@@ -759,6 +773,7 @@ class MediaApiService {
     required String chapterUrl,
     String? nextChapterUrl,
     String? renderedHtml,
+    String? renderedUrl,
     String? chapterTitle,
     int? durChapterIndex,
     String? durChapterTitle,
@@ -781,6 +796,7 @@ class MediaApiService {
         'content',
         renderedHtml,
         vars: vars,
+        renderedUrl: renderedUrl,
       );
       return _asContentResult(r);
     }
@@ -908,6 +924,7 @@ class MediaApiService {
     PluginConfig source,
     String bookId, {
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     final vars = <String, String>{'id': bookId, 'bookUrl': bookId};
     final dynamic r;
@@ -917,6 +934,7 @@ class MediaApiService {
         'webFiles',
         renderedHtml,
         vars: vars,
+        renderedUrl: renderedUrl,
       );
     } else {
       r = await registry
@@ -1106,20 +1124,30 @@ class MediaApiService {
     String renderedHtml, {
     Map<String, String> vars = const {},
     String? url,
+    String? renderedUrl,
   }) {
+    // 渲染页的真实地址（验证/跳转后的最终地址）优先：legado 用 `res.url`
+    // 作列表基址与相对链接的解析基准，路由模板拼出的地址只是请求前地址。
+    final pageUrl = (renderedUrl ?? '').trim().isNotEmpty
+        ? renderedUrl!.trim()
+        : ((url ?? '').trim().isNotEmpty ? url!.trim() : null);
     // 缓存本次验证回灌的渲染 HTML：同 (源, 路由, URL) 后续请求（刷新 / 重新进入 /
     // 切选集）可直接复用，不再反复弹验证页（修复「多个页面需要验证多次」）。
     // 缓存维度为 (source.id, apiName, url)：[url] 非空时不同 URL（如 show 各筛选
     // 条件 / search 各关键词）各自独立缓存；[url] 为 null（detail/episodes 等
     // 逐资源路由未透传）回退「每路由仅缓存一份」的旧行为，向后兼容。
+    //
+    // 键必须用**路由模板地址**（`WebViewResolver.resolve` 读取时用的也是它）；
+    // 页面最终地址只走 `__renderedUrl` 给解析器，不能拿来当缓存键，否则
+    // 一旦发生跳转，下一次同路由请求会查不到刚缓存的 HTML。
     WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
     // 书源（xiaoshuo）回灌：必须用其专属解析器（WebBook 静态分析器）解析渲染后
     // HTML，不能路由到 BuiltinResolver（书源无 selectors 形式规则，否则解析为空）。
     if (source.selectors?['xiaoshuo'] is Map<String, dynamic>) {
       // 渲染页的真实地址随 vars 透传：列表类结果里的相对详情链接必须按渲染页
       // 拼接（legado 用 `res.url` 作列表基址），不能退回源根地址。
-      final renderVars = (url != null && url.isNotEmpty)
-          ? <String, String>{...vars, '__renderedUrl': url}
+      final renderVars = (pageUrl != null && pageUrl.isNotEmpty)
+          ? <String, String>{...vars, '__renderedUrl': pageUrl}
           : vars;
       return registry.resolveRenderedHtml(
         source,

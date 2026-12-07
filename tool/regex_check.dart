@@ -48,7 +48,16 @@ void main() {
   eq(r'(?s)a.*b', 'a.*b', da: true);
   eq(r'(?im)x', 'x', cs: false, ml: true);
   eq(r'(?ismxu)y', 'y', cs: false, da: true, ml: true);
-  eq(r'abc(?i)def', 'abc(?i)def'); // 中途标志不处理，保持原样
+  // 中途 / 作用域标志：i 展开成 ASCII 大小写类，s 展开成 [\s\S]
+  eq(r'abc(?i)def', 'abc[dD][eE][fF]');
+  eq(r'a(?i:bc)d', 'a(?:[bB][cC])d');
+  eq(r'x(?s).y', r'x[\s\S]y');
+  eq(r'(?i)abc(?-i)DEF', '[aA][bB][cC]DEF');
+  // 仅开头 (?i) 时维持全局 Unicode 折叠（有意超集，不展开）
+  eq(r'(?i)[a-z]+', '[a-z]+', cs: false);
+  eq(r'(?s)a.b(?-s)c.d', r'a[\s\S]bc.d');
+  throwsUnsupported(r'a(?m)b');
+  throwsUnsupported(r'a(?U)b');
   eq(r'(?<name>x)', r'(?<name>x)'); // 命名分组不是标志，不误吞
 
   // \Q...\E
@@ -71,6 +80,10 @@ void main() {
   eq(r'[\p{InCJKUnifiedIdeographs}]', r'[\u4e00-\u9fff]');
   eq(r'\p{InHiragana}+', r'[\u3040-\u309f]+');
   eq(r'\p{InCJKUnifiedIdeographs}+', r'[\u4e00-\u9fff]+');
+  // 字符类首 `]` 是字面成员，属性仍在类内展开（Dart 需写成 `\]`）
+  eq(r'[]\p{InCJKUnifiedIdeographs}]+', r'[\]\u4e00-\u9fff]+');
+  // 属性先展开、占有量词后翻译：`*+` 必须作用在整类而不是末尾 `}`
+  eq(r'\p{InHiragana}*+}', r'[\u3040-\u309f]*(?![\u3040-\u309f])}');
 
   // (?x) COMMENTS：忽略空白与 # 注释，字符类与转义空格保留
   eq('(?x) a b # 注释\n c', 'abc');

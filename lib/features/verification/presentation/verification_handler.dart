@@ -48,6 +48,7 @@ Future<bool> handleVerificationRequest(
   Object error, {
   void Function(String extractedUrl)? onExtracted,
   void Function(String renderedHtml)? onRenderedHtml,
+  void Function(String renderedUrl)? onRenderedUrl,
 }) async {
   if (error is WebViewHtmlRequest) {
     // 单飞：同一 host 并发的多个路由请求（如 9 个 homeSections）只走一次
@@ -68,6 +69,9 @@ Future<bool> handleVerificationRequest(
         if (outcome.hasRenderedHtml && outcome.renderedHtml != null) {
           onRenderedHtml?.call(outcome.renderedHtml!);
         }
+        // 页面最终地址（验证/跳转后）：书源解析按它拼相对链接。
+        final finalUrl = (outcome.finalUrl ?? '').trim();
+        if (finalUrl.isNotEmpty) onRenderedUrl?.call(finalUrl);
         // 取回渲染 HTML 或用户显式「已完成验证」都触发重试：重试路径会带上
         // 回灌的 renderedHtml 用既有选择器解析。
         return outcome.shouldRetry || outcome.hasRenderedHtml;

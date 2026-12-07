@@ -60,6 +60,13 @@ class WebViewExtractionOutcome {
   final String? extractedUrl;
   final String? renderedHtml;
 
+  /// 抓取时刻页面自身的地址（导航/验证后的最终地址）。
+  ///
+  /// legado `StrResponse.url` 就是 WebView 的最终地址：规则解析里的相对
+  /// 链接、`bookUrlPattern` 回退与列表基址都按它拼接。为 null 表示旧路径
+  /// 未取到（调用方退回请求前的地址）。
+  final String? finalUrl;
+
   /// 抽取地址配套的防盗链 Referer（嗅探捕获时记录；可空）。
   final String? extractedReferer;
 
@@ -67,6 +74,7 @@ class WebViewExtractionOutcome {
     required this.result,
     this.extractedUrl,
     this.renderedHtml,
+    this.finalUrl,
     this.extractedReferer,
   });
 
@@ -1213,6 +1221,8 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
             WebViewExtractionOutcome(
               result: VerificationResult.done,
               renderedHtml: text,
+              // 最终地址随回灌透传：书源解析的相对链接按它拼接。
+              finalUrl: _currentPageUrl,
             ),
           );
           return;
@@ -1243,6 +1253,8 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
             WebViewExtractionOutcome(
               result: VerificationResult.done,
               renderedHtml: html,
+              // 页面此时的地址（验证/跳转后的最终地址）：legado `res.url`。
+              finalUrl: _currentPageUrl,
             ),
           );
         }

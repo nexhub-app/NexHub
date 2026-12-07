@@ -150,6 +150,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   /// 渲染后回灌的整页 HTML（重试抓取时复用源选择器解析）。
   String? _renderedHtml;
+  /// 渲染回灌页面的最终地址（验证/跳转后）：相对链接按它解析。
+  String? _renderedUrl;
 
   /// 文件类书源（legado `bookSourceType == 3`）：无章节目录，
   /// 详情阶段直接取下载链接列表。
@@ -373,7 +375,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     if (_webFileSource) {
       _chaptersLoading = false;
       _episodesFuture = service
-          .fetchWebFiles(source, id, renderedHtml: _renderedHtml)
+          .fetchWebFiles(source, id,
+              renderedHtml: _renderedHtml, renderedUrl: _renderedUrl)
           .then((List<WebFileItem> files) {
         if (mounted) setState(() => _webFiles = files);
         return const <Episode>[];
@@ -393,11 +396,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       // 目录 / 剧集抓取：小说额外接入渐进批次回调（超长目录首屏快显）。
       _episodesFuture = switch (_sourceType) {
         SourceType.mangaSource =>
-          service.fetchChapters(source, id, renderedHtml: _renderedHtml),
+          service.fetchChapters(source, id,
+              renderedHtml: _renderedHtml, renderedUrl: _renderedUrl),
         SourceType.novelSource => service.fetchNovelChapters(
             source,
             id,
             renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
             onProgress: _throttledChapterBatch,
           ),
         SourceType.animeSource ||
@@ -409,6 +414,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             title: widget.item.title,
             detailUrl: widget.item.detailUrl,
             renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
           ),
       };
 
@@ -452,6 +458,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         id,
         detailUrl: widget.item.detailUrl,
         renderedHtml: _renderedHtml,
+        renderedUrl: _renderedUrl,
       )
           .then((MediaItem detail) {
         if (mounted) {
@@ -605,12 +612,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     _load();
   }
 
-  Future<void> _retryAfterHtmlCapture(String html) async {
+  Future<void> _retryAfterHtmlCapture(String html, String? finalUrl) async {
     if (!mounted) return;
     setState(() {
       _htmlCaptureRequest = null;
       _verificationError = null;
       _renderedHtml = html;
+      // 回灌页面的最终地址：详情/目录/正文的相对链接按它解析。
+      _renderedUrl = (finalUrl ?? '').trim().isEmpty ? null : finalUrl!.trim();
     });
     _load();
   }
@@ -1583,7 +1592,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               request: _htmlCaptureRequest!,
             );
             if (outcome?.hasRenderedHtml == true) {
-              await _retryAfterHtmlCapture(outcome!.renderedHtml!);
+              await _retryAfterHtmlCapture(
+                  outcome!.renderedHtml!, outcome.finalUrl);
             }
           },
           retryLabel: l10n.captureFromPage,

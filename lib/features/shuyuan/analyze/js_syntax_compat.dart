@@ -9,7 +9,8 @@
 /// 这些写法会让整段 jsLib 在 QuickJS 里解析失败、库函数全部不可见。
 /// 本改写只在**原始脚本解析失败后**由引擎调用，正常脚本零改动。
 /// 改写按词法状态进行：字符串 / 模板文本 / 注释 / 正则字面量一律原样
-/// 保留，只处理代码位置的 `a..b` 与 `let/const`。
+/// 保留，只处理代码位置的 `a..b` 与声明位的 `let/const`（对象字面量键名、
+/// 属性名等非声明位保持原样）。
 library;
 
 const _regexPrefixChars = '([{,;:=!&|?+-*%^~<>';
@@ -42,6 +43,21 @@ bool _isIdentStart(int c) =>
     (c >= 0x61 && c <= 0x7A) ||
     c == 0x5F ||
     c == 0x24;
+
+/// [pos] 起（跳过空白）是否处在声明位：紧跟标识符、`[`（解构）或 `{`（解构）。
+///
+/// 对象字面量键名 `({let: 1})` / `({const: 1})` 后面是 `:`，不满足条件，
+/// 保持原样。
+bool _startsDeclaration(String src, int pos) {
+  var k = pos;
+  while (k < src.length && src[k].trim().isEmpty) {
+    k++;
+  }
+  if (k >= src.length) return false;
+  final c = src.codeUnitAt(k);
+  if (_isIdentStart(c)) return true;
+  return c == 0x5B || c == 0x7B; // [ / {
+}
 
 /// 错误文案是否代表「Rhino 专有语法导致的解析失败」。
 ///
@@ -241,8 +257,11 @@ String adaptLegacyJs(String source) {
         j++;
       }
       var word = source.substring(i, j);
-      // 属性名位置（`a.let`）保留原样；作为关键字声明时改写。
-      if ((word == 'let' || word == 'const') && lastTok != '.') {
+      // 属性名位置（`a.let` / `({let: 1})`）保留原样；只有真正的声明位才
+      // 改写——无差别改写会把对象字面量的键名改成 `var`，解析直接失败。
+      if ((word == 'let' || word == 'const') &&
+          lastTok != '.' &&
+          _startsDeclaration(source, j)) {
         word = 'var';
         changed = true;
       }

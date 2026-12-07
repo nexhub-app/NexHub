@@ -83,7 +83,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async {
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async {
           verifyCalls++;
           return true;
         },
@@ -123,7 +123,7 @@ void main() {
           () async {
             retryCalls++;
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: Duration.zero,
         ),
       );
@@ -145,7 +145,7 @@ void main() {
           () async {
             throw Exception('retry boom');
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: Duration.zero,
           onErrorText: (text) {
             capturedError = text;
@@ -169,7 +169,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => false,
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => false,
         backoff: Duration.zero,
       );
 
@@ -190,7 +190,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async {
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async {
           throw StateError('verify failed');
         },
         backoff: Duration.zero,
@@ -219,7 +219,7 @@ void main() {
           () async {
             retryCalls++;
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: const Duration(milliseconds: 200),
         ),
       );
