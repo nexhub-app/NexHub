@@ -56,8 +56,14 @@ void main() {
   // 仅开头 (?i) 时维持全局 Unicode 折叠（有意超集，不展开）
   eq(r'(?i)[a-z]+', '[a-z]+', cs: false);
   eq(r'(?s)a.b(?-s)c.d', r'a[\s\S]bc.d');
-  throwsUnsupported(r'a(?m)b');
-  throwsUnsupported(r'a(?U)b');
+  // m / d / u / U：m 展开行终止符断言，d 让 `.` 只排除 \n，u/U 只影响 Unicode 语义
+  eq(r'a(?m)b', 'ab'); // 片段内没有锚点，m 无文本影响
+  eq(r'(?m)^a$', r'^a$', ml: true); // 仅开头标志：走全局多行
+  eq(r'(?md)^a$', r'(?:^|(?<=\n))a(?=\n|$)'); // UNIX_LINES 只认 \n
+  eq(r'(?d).', r'[^\n]'); // 开头 (?d) 也需要展开
+  eq(r'a(?U)b', 'ab'); // U 只影响非 ASCII 折叠
+  eq(r'a(?u)b', 'ab'); // u 无受影响的转义时无差异
+  throwsUnsupported(r'a(?u)\w');
   eq(r'(?<name>x)', r'(?<name>x)'); // 命名分组不是标志，不误吞
 
   // \Q...\E

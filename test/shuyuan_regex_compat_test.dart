@@ -94,10 +94,26 @@ void main() {
       final mixed = RegexCompat.translate(r'(?i)abc(?-i)DEF');
       expect(mixed.pattern, r'[aA][bB][cC]DEF');
       expect(mixed.caseSensitive, isTrue);
-      // 中途 m / U 无法逐段表达，显式不支持（不静默近似）。
-      expect(() => RegexCompat.translate(r'a(?m)b'),
-          throwsA(isA<RegexCompatUnsupportedException>()));
-      expect(() => RegexCompat.translate(r'a(?U)b'),
+      // 中途 m：锚点按行终止符展开（`\r\n` 当一个整体）；无锚点时只剩删标志。
+      expect(RegexCompat.translate(r'a(?m)b').pattern, 'ab');
+      expect(
+        RegexCompat.translate(r'(?md)^a$').pattern,
+        r'(?:^|(?<=\n))a(?=\n|$)',
+      );
+      final mm = RegexCompat.translate(r'a(?m)^b');
+      expect(mm.pattern, contains(r'(?<=\r(?!\n))'));
+      expect(mm.multiLine, isFalse);
+      // 仅开头 (?m)：仍交给全局标志，不展开。
+      final leadingM = RegexCompat.translate(r'(?m)^a$');
+      expect(leadingM.pattern, r'^a$');
+      expect(leadingM.multiLine, isTrue);
+      // d（UNIX_LINES）：`.` 只排除 \n。
+      expect(RegexCompat.translate(r'(?d).').pattern, r'[^\n]');
+      expect(RegexCompat.translate(r'a(?d).b').pattern, r'a[^\n]b');
+      // U / u：本身不改写文本；u 与字符类转义组合显式不支持。
+      expect(RegexCompat.translate(r'a(?U)b').pattern, 'ab');
+      expect(RegexCompat.translate(r'a(?u)b').pattern, 'ab');
+      expect(() => RegexCompat.translate(r'a(?u)\w'),
           throwsA(isA<RegexCompatUnsupportedException>()));
       expect(RegexCompat.translate(r'(a)\1').pattern, r'(a)\1');
     });

@@ -2,8 +2,9 @@
 ///
 /// Legado 书源的规则/替换写的是 Java 正则，Dart RegExp 的差异点：
 /// - `(?i)` 等内联标志（Dart 只能在构造参数里传，且不支持中途切换）：
-///   开头一组转成构造参数；中途 / 作用域内的 `i`/`s` 按作用域展开成
-///   模式文本（`[aA]` / `[\s\S]`），`m`/`u`/`U`/`d` 中途切换显式不支持；
+///   开头一组转成构造参数；中途 / 作用域内的 `i`/`s`/`m`/`d` 按作用域展开成
+///   模式文本（`[aA]` / `[\s\S]` / 行终止符断言），`u` 与 `\w`/`\d`/`\s`/`\b`
+///   组合显式不支持（`U` 只影响非 ASCII 折叠，按 ASCII 展开）；
 /// - `\Q...\E` 字面量段；
 /// - 占有量词 `X++ / X*+ / X?+ / X{m,n}+`；
 /// - 原子分组 `(?>…)`；
@@ -62,7 +63,7 @@ class RegexCompat {
 
   /// 仅识别**开头**的内联标志组（交给 RegExp 构造参数）。中途 / 作用域的
   /// 标志由 [_expandInlineFlags] 按作用域展开成模式文本。
-  static final RegExp _leadingFlags = RegExp(r'^\(\?([ismxu]+)\)');
+  static final RegExp _leadingFlags = RegExp(r'^\(\?([ismxuUd]+)\)');
 
   /// `\Q…\E` 之外需要转义的正则特殊字符。
   static final RegExp _specials = RegExp(r'[\\^$*+?.()|\[\]{}]');
@@ -410,6 +411,7 @@ class RegexCompat {
     var dotAll = false;
     var multiLine = false;
 
+    var leadingFlags = '';
     final fm = _leadingFlags.firstMatch(pattern);
     if (fm != null) {
       final flags = fm.group(1)!;
@@ -426,26 +428,33 @@ class RegexCompat {
       if (flags.contains('u') && _hasUnicodeClassEscape(pattern)) {
         throw RegexCompatUnsupportedException(r'(?u) 与 \w/\d/\s/\b 组合');
       }
+      leadingFlags = flags;
     }
 
     // 顺序固定：先 `\Q…\E`（引用段里的 `\p` 是字面量），再 `\p{…}`
-    //（属性整体是一个可量化单元），再中途标志（i/s 按作用域展开），
+    //（属性整体是一个可量化单元），再中途标志（按作用域展开），
     // 最后占有量词（此时属性/引用段都已是完整单元）。
     //
     // 顺序依据：Java `\p{IsHan}*+}` 里 `*+` 作用于整个属性类；若占有量词
     // 先跑，`*+` 会落到属性文本末尾的 `}` 上。
     pattern = _translateQuote(pattern);
     pattern = _translateProperties(pattern);
-    if (_hasInlineFlagGroups(pattern)) {
+    // 中途标志，或开头的 `(?d)`（UNIX_LINES 会影响 `.` 与多行锚点）都需要
+    // 按作用域展开；只有 `(?i)`/`(?s)`/`(?m)`/`(?x)` 且无中途切换时走全局标志。
+    if (_hasInlineFlagGroups(pattern) || leadingFlags.contains('d')) {
       pattern = _expandInlineFlags(
         pattern,
         i: !caseSensitive,
         s: dotAll,
+        m: multiLine,
+        u: leadingFlags.contains('u'),
+        unixLines: leadingFlags.contains('d'),
       );
-      // i/s 已在模式文本里按作用域展开，不能再交给全局标志（否则作用域外
-      // 也会被折叠/点匹配换行）。
+      // 标志已在模式文本里按作用域展开，不能再交给全局标志（否则作用域外
+      // 也会被折叠/点匹配换行/多行锚点）。
       caseSensitive = true;
       dotAll = false;
+      multiLine = false;
     }
     pattern = _translatePossessiveAndAtomic(pattern);
 
@@ -579,31 +588,49 @@ class RegexCompat {
   /// 把中途 / 作用域内联标志翻译成模式文本。
   ///
   /// Dart 的 `RegExp` 标志是全局的，Java 允许在任意位置开关。这里按作用域
-  /// 展开：`i` 打开时 ASCII 字母写成 `[aA]`（与 Java `CASE_INSENSITIVE`
-  /// 只折叠 ASCII 一致），`s` 打开时 `.` 写成 `[\s\S]`。作用域外保持原样。
-  ///
-  /// 只支持 `i` / `s`：`m`（多行为全局语义）、`u`/`U`/`d` 无法逐段表达，
-  /// 显式抛 [RegexCompatUnsupportedException]，不静默近似。
+  /// 展开：
+  /// - `i`：ASCII 字母写成 `[aA]`（与 Java `CASE_INSENSITIVE` 只折叠 ASCII 一致）；
+  /// - `s`：`.` → `[\s\S]`；
+  /// - `d`（UNIX_LINES）：`.` → `[^\n]`，多行锚点只认 `\n`；
+  /// - `m`：`^` / `$` 展开成行终止符断言（`\r\n` 按 Java 当一个整体：`^` 不
+  ///   在 `\r` 与 `\n` 之间匹配，`$` 也只在 `\r\n` 前的一个位置匹配）；
+  /// - `u` / `U`：本身不改写文本；`u` 与 `\w`/`\d`/`\s`/`\b` 组合无法逐段
+  ///   表达，显式抛 [RegexCompatUnsupportedException]，不静默近似。
   static String _expandInlineFlags(
     String p, {
-    required bool i,
-    required bool s,
+    bool i = false,
+    bool s = false,
+    bool m = false,
+    bool u = false,
+    bool unixLines = false,
   }) {
     final out = StringBuffer();
     var curI = i;
     var curS = s;
+    var curM = m;
+    var curU = u;
+    var curD = unixLines;
     var k = 0;
     while (k < p.length) {
       final c = p[k];
       if (c == r'\') {
         final end = _escapeEnd(p, k);
+        if (curU && k + 1 < p.length && 'wWdDsSbB'.contains(p[k + 1])) {
+          throw RegexCompatUnsupportedException(
+              '(?u) 与 ${p.substring(k, end)} 组合');
+        }
         out.write(p.substring(k, end));
         k = end;
         continue;
       }
       if (c == '[') {
         final end = _skipCharClass(p, k);
-        out.write(_expandCaseClass(p.substring(k, end), curI));
+        final cls = p.substring(k, end);
+        if (curU && RegExp(r'\\[wWdDsS]').hasMatch(cls)) {
+          throw RegexCompatUnsupportedException(
+              r'(?u) 与字符类内的 \w/\d/\s 组合');
+        }
+        out.write(_expandCaseClass(cls, curI));
         k = end;
         continue;
       }
@@ -623,14 +650,17 @@ class RegexCompat {
             (negated ? off : on).add(ch);
           }
           for (final ch in <String>{...on, ...off}) {
-            if (ch != 'i' && ch != 's') {
+            if (!'ismuUd'.contains(ch)) {
               throw RegexCompatUnsupportedException('内联标志 (${m.group(0)}');
             }
           }
-          final nextI =
-              off.contains('i') ? false : (on.contains('i') ? true : curI);
-          final nextS =
-              off.contains('s') ? false : (on.contains('s') ? true : curS);
+          bool nextOf(String flag, bool current) =>
+              off.contains(flag) ? false : (on.contains(flag) ? true : current);
+          final nextI = nextOf('i', curI);
+          final nextS = nextOf('s', curS);
+          final nextM = nextOf('m', curM);
+          final nextU = nextOf('u', curU);
+          final nextD = nextOf('d', curD);
           if (m.group(2) == ':') {
             // 作用域组 `(?i:…)`：组内展开，组外壳换成非捕获组。
             final close = _matchGroupClose(p, k);
@@ -642,6 +672,9 @@ class RegexCompat {
               p.substring(m.end, close),
               i: nextI,
               s: nextS,
+              m: nextM,
+              u: nextU,
+              unixLines: nextD,
             ));
             out.write(')');
             k = close + 1;
@@ -650,6 +683,9 @@ class RegexCompat {
           // 开关组 `(?i)` / `(?-i)`：只影响当前作用域的后续文本。
           curI = nextI;
           curS = nextS;
+          curM = nextM;
+          curU = nextU;
+          curD = nextD;
           k = m.end;
           continue;
         }
@@ -688,13 +724,39 @@ class RegexCompat {
           p.substring(prefixEnd, close),
           i: curI,
           s: curS,
+          m: curM,
+          u: curU,
+          unixLines: curD,
         ));
         out.write(')');
         k = close + 1;
         continue;
       }
+      if (c == '^' && curM) {
+        // Java MULTILINE：`^` 在输入开头、`\n` 之后、非 `\n` 的 `\r` 之后、
+        // 以及其他行终止符之后匹配；`\r\n` 之间不算行首。
+        out.write(curD
+            ? r'(?:^|(?<=\n))'
+            : r'(?:^|(?<=\n)|(?<=\r(?!\n))|(?<=[\u0085\u2028\u2029]))');
+        k++;
+        continue;
+      }
+      if (c == r'$' && curM) {
+        // `$` 在 `\r\n` 之前只匹配一次（不在 `\r` 与 `\n` 之间）。
+        out.write(curD
+            ? r'(?=\n|$)'
+            : r'(?=\r\n|\r(?!\n)|(?<!\r)\n|[\u0085\u2028\u2029]|$)');
+        k++;
+        continue;
+      }
       if (c == '.' && curS) {
         out.write(r'[\s\S]');
+        k++;
+        continue;
+      }
+      if (c == '.' && curD) {
+        // UNIX_LINES：只有 `\n` 算行终止符，`\r` 等可被 `.` 匹配。
+        out.write(r'[^\n]');
         k++;
         continue;
       }
