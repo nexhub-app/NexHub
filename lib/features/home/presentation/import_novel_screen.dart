@@ -19,7 +19,11 @@ import '../../../core/local/ohos_folder_import_hint.dart';
 import '../../../core/local/import_permission.dart';
 import '../../../core/local/local_content_manager.dart';
 import '../../../core/local/archive_extractor.dart'
-    show extractNovelFilesFromArchive, isNovelArchiveFile;
+    show
+        NovelArchiveExtraction,
+        cleanupNovelArchiveExtraction,
+        extractNovelFilesFromArchive,
+        isNovelArchiveFile;
 import '../../../core/local/portable_book_parser.dart'
     show isPortableBookFile;
 import '../../../core/local/local_novel_parser.dart';
@@ -86,20 +90,33 @@ class _ImportNovelScreenState extends State<ImportNovelScreen> {
             !isPortable &&
             isNovelArchiveFile(f.path!)) {
           try {
-            final extracted = await extractNovelFilesFromArchive(f.path!);
+            final NovelArchiveExtraction extraction =
+                await extractNovelFilesFromArchive(f.path!);
             archiveCount++;
-            for (final path in extracted) {
-              final parsed =
-                  LocalNovelParser.analyzeNameAuthor(p.basename(path));
-              await context.read<LocalContentManager>().add(LocalContentEntry(
-                    id: path,
-                    title: parsed.name,
-                    path: path,
-                    kind: LocalMediaKind.text,
-                    addedAt: DateTime.now().millisecondsSinceEpoch,
-                    author: parsed.author,
-                  ));
-              importedCount++;
+            // 整批入库；中途失败时回收未登记的产物（已登记的条目仍指向
+            // 自己的文件，靠 registeredPathsUnder 保留）。
+            try {
+              for (final path in extraction.files) {
+                final parsed =
+                    LocalNovelParser.analyzeNameAuthor(p.basename(path));
+                await context.read<LocalContentManager>().add(LocalContentEntry(
+                      id: path,
+                      title: parsed.name,
+                      path: path,
+                      kind: LocalMediaKind.text,
+                      addedAt: DateTime.now().millisecondsSinceEpoch,
+                      author: parsed.author,
+                    ));
+                importedCount++;
+              }
+            } on Object {
+              await cleanupNovelArchiveExtraction(
+                extraction,
+                keep: context
+                    .read<LocalContentManager>()
+                    .registeredPathsUnder(extraction.dir),
+              );
+              rethrow;
             }
           } on Object catch (e) {
             if (!mounted) continue;

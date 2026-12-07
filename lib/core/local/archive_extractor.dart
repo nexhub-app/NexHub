@@ -128,15 +128,30 @@ bool _isNovelTextFile(String path) {
 /// 防解压炸弹。
 const int _kMaxNovelFileBytes = 256 << 20;
 
+/// 一次小说归档解压的结果（资源回收）。
+///
+/// [dir] 是本次独占的输出目录；[files] 是其中按归档内相对路径自然排序的
+/// 文件绝对路径。调用方在入库完成（保留选中项）或取消后调用
+/// [cleanupNovelArchiveExtraction] 回收未使用产物。
+class NovelArchiveExtraction {
+  const NovelArchiveExtraction({required this.dir, required this.files});
+
+  final String dir;
+  final List<String> files;
+}
+
 /// 解压归档内的小说文件（.txt/.epub）到应用支持目录的持久化子目录，
-/// 返回按归档内相对路径自然排序的文件路径列表（压缩包批量导入）。
+/// 返回本次解压的目录与文件列表（压缩包批量导入）。
 ///
 /// 与漫画图片解压不同：导入后这些文件**就是书库本体**（条目 path 直接指向
 /// 它们），因此落盘在 `getApplicationSupportDirectory()/novel_imports/`
-/// （持久目录）而非系统临时目录，不参与阅读器退出清理；目录名带源归档
-/// 标识避免不同归档同名覆盖。无小说文件 / 超限 / IO 失败向上抛出。
-Future<List<String>> extractNovelFilesFromArchive(String path) async {
+/// （持久目录）而非系统临时目录，不参与阅读器退出清理。目录名带源归档
+/// 标识 + 内容版本（大小/修改时间），避免不同归档同名覆盖、也避免旧版本
+/// 产物被新一次导入覆盖。无小说文件 / 超限 / IO 失败向上抛出；部分写入
+/// 失败时整目录回滚，不留半成品。
+Future<NovelArchiveExtraction> extractNovelFilesFromArchive(String path) async {
   final archive = await openArchiveFile(path);
+  Directory? outDir;
   try {
     final entries = archive.files
         .where((e) => !e.isDirectory && _isNovelTextFile(e.path))
@@ -146,27 +161,85 @@ Future<List<String>> extractNovelFilesFromArchive(String path) async {
       throw StateError('archive contains no novel file: $path');
     }
     final supportDir = await getApplicationSupportDirectory();
-    final outDir = Directory(p.join(
+    outDir = Directory(p.join(
       supportDir.path,
       'novel_imports',
-      '${p.basename(path)}_${path.hashCode}',
+      '${p.basename(path)}_${path.hashCode}${_archiveVersionSuffix(path)}',
     ));
     await outDir.create(recursive: true);
     final out = <String>[];
-    for (final entry in entries) {
-      final bytes =
-          await archive.readBytes(entry, maxSize: _kMaxNovelFileBytes);
-      // 条目路径 hash 防同归档不同子目录同名冲突（与图片解压同策略）。
-      final target = File(p.join(
-        outDir.path,
-        '${entry.path.hashCode}_${p.basename(entry.path)}',
-      ));
-      await target.writeAsBytes(bytes);
-      out.add(target.path);
+    try {
+      for (final entry in entries) {
+        final bytes =
+            await archive.readBytes(entry, maxSize: _kMaxNovelFileBytes);
+        // 条目路径 hash 防同归档不同子目录同名冲突（与图片解压同策略）。
+        final target = File(p.join(
+          outDir.path,
+          '${entry.path.hashCode}_${p.basename(entry.path)}',
+        ));
+        await target.writeAsBytes(bytes);
+        out.add(target.path);
+      }
+    } on Object {
+      // 部分写入失败：整个本次目录回滚，避免留下无法识别归属的半成品。
+      await _deleteQuietly(outDir);
+      rethrow;
     }
-    return out;
+    return NovelArchiveExtraction(dir: outDir.path, files: out);
   } finally {
     await archive.close();
+  }
+}
+
+/// 归档内容版本后缀（文件大小 + 修改时间）。
+///
+/// 同一归档内容不变时复用目录（重导覆盖同名文件、已入库条目仍可读）；
+/// 内容变了就落到新目录，不覆盖旧版本产物。非普通文件路径（SAF URI 等）
+/// 退回仅有路径 hash 的旧行为。
+String _archiveVersionSuffix(String path) {
+  try {
+    final st = File(path).statSync();
+    if (st.type == FileSystemEntityType.file) {
+      return '_${st.size}_${st.modified.millisecondsSinceEpoch}';
+    }
+  } on Object {
+    // 取不到 stat：保持旧目录名。
+  }
+  return '';
+}
+
+/// 回收一次归档解压的产物：删除 [keep] 之外的未使用文件，目录空了整目录删除。
+///
+/// [keep] 必须包含「已登记条目的文件 + 本次选中的文件」：同一归档重复导入时
+/// 目录会被复用，上一次选中的文件仍被书库条目引用，删掉会让老条目变成死链。
+/// 删除失败只忽略——不影响已完成的入库结果，也不阻断后续清理。
+Future<void> cleanupNovelArchiveExtraction(
+  NovelArchiveExtraction extraction, {
+  Set<String> keep = const <String>{},
+}) async {
+  for (final file in extraction.files) {
+    if (keep.contains(file)) continue;
+    try {
+      await File(file).delete();
+    } on Object {
+      // 单文件删除失败忽略，继续清理其余文件。
+    }
+  }
+  try {
+    final dir = Directory(extraction.dir);
+    if (await dir.exists() && await dir.list().isEmpty) {
+      await dir.delete();
+    }
+  } on Object {
+    // 目录非空 / 删除失败：保留（可能仍有条目指向其中的文件）。
+  }
+}
+
+Future<void> _deleteQuietly(Directory dir) async {
+  try {
+    if (await dir.exists()) await dir.delete(recursive: true);
+  } on Object {
+    // 回滚失败不掩盖原始异常。
   }
 }
 

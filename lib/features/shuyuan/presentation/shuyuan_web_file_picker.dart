@@ -15,7 +15,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/local/archive_extractor.dart'
-    show extractNovelFilesFromArchive;
+    show
+        NovelArchiveExtraction,
+        cleanupNovelArchiveExtraction,
+        extractNovelFilesFromArchive;
 import '../../../core/local/local_content_manager.dart'
     show LocalContentEntry, LocalContentManager, LocalMediaKind;
 import '../../../core/local/local_novel_parser.dart' show LocalNovelParser;
@@ -30,18 +33,23 @@ import '../analyze/web_file_naming.dart';
 class _WebFileImportStage {
   const _WebFileImportStage.unsupported()
       : bookPath = null,
-        archivePaths = null;
+        archivePaths = null,
+        extraction = null;
 
   const _WebFileImportStage.book(String path)
       : bookPath = path,
-        archivePaths = null;
+        archivePaths = null,
+        extraction = null;
 
-  const _WebFileImportStage.archive(List<String> paths)
+  const _WebFileImportStage.archive(List<String> paths, this.extraction)
       : bookPath = null,
         archivePaths = paths;
 
   final String? bookPath;
   final List<String>? archivePaths;
+
+  /// 归档解压产物（取消 / 入库完成后据此回收未选文件）。
+  final NovelArchiveExtraction? extraction;
 
   bool get isUnsupported => bookPath == null && archivePaths == null;
 }
@@ -90,7 +98,13 @@ Future<LocalContentEntry?> downloadShuyuanWebFile(
   }
 
   String? importPath = stage.bookPath;
+  final NovelArchiveExtraction? extraction = stage.extraction;
   final List<String>? archivePaths = stage.archivePaths;
+  // 复用目录里**已被书库引用**的文件：同一归档再次导入时，上一次选中的书
+  // 还指向这个目录，本次没选它也不能删（否则老条目变死链）。
+  final Set<String> registeredInDir = extraction == null
+      ? const <String>{}
+      : context.read<LocalContentManager>().registeredPathsUnder(extraction.dir);
   if (importPath == null && archivePaths != null && archivePaths.isNotEmpty) {
     if (archivePaths.length == 1) {
       importPath = archivePaths.first;
@@ -101,15 +115,37 @@ Future<LocalContentEntry?> downloadShuyuanWebFile(
       }
     }
   }
-  if (importPath == null || !context.mounted) return null;
+  if (importPath == null || !context.mounted) {
+    // 取消选择（或页面已退出）：本次解压产物没有归属，回收未登记的部分。
+    if (extraction != null) {
+      await cleanupNovelArchiveExtraction(extraction, keep: registeredInDir);
+    }
+    return null;
+  }
 
-  final LocalContentEntry entry = await _registerEntry(
-    context,
-    importPath,
-    originSourceId: source.id,
-    originContentId: contentId,
-    originFileUrl: file.url,
-  );
+  final LocalContentEntry entry;
+  try {
+    entry = await _registerEntry(
+      context,
+      importPath,
+      originSourceId: source.id,
+      originContentId: contentId,
+      originFileUrl: file.url,
+    );
+  } on Object {
+    // 入库失败：解压产物同样没有归属，回收未登记的部分后再抛出。
+    if (extraction != null) {
+      await cleanupNovelArchiveExtraction(extraction, keep: registeredInDir);
+    }
+    rethrow;
+  }
+  // 成功：保留本次选中的这本 + 已登记的文件，其余同批解压文件删除。
+  if (extraction != null) {
+    await cleanupNovelArchiveExtraction(
+      extraction,
+      keep: <String>{...registeredInDir, importPath},
+    );
+  }
   if (context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -214,9 +250,9 @@ Future<_WebFileImportStage> _downloadToLocal(
         File(p.join(dir.path, sanitizeWebFileName(p.basename(name))));
     await archive.writeAsBytes(bytes, flush: true);
     try {
-      final List<String> paths =
+      final NovelArchiveExtraction extraction =
           await extractNovelFilesFromArchive(archive.path);
-      return _WebFileImportStage.archive(paths);
+      return _WebFileImportStage.archive(extraction.files, extraction);
     } finally {
       try {
         await archive.delete();

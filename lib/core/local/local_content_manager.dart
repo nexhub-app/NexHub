@@ -654,6 +654,15 @@ class LocalContentManager extends ChangeNotifier {
   /// 倒序的导入历史（最新在前）。
   List<LocalContentEntry> get items => List.unmodifiable(_items);
 
+  /// [dir] 目录下已被登记为本地内容的文件路径。
+  ///
+  /// 清理归档解压产物时用它作为「保留集」：同一归档被重复导入时，上一次
+  /// 选中并登记的文件仍指向这个目录，不能因为本次没选就删掉。
+  Set<String> registeredPathsUnder(String dir) => <String>{
+        for (final entry in _items)
+          if (entry.path.startsWith(dir)) entry.path,
+      };
+
   /// 加载持久化数据。
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
