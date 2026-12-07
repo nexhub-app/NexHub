@@ -26,6 +26,7 @@ import '../../../core/comic/models/reader_preferences.dart'
     show ReaderTapZoneLayout, TapZoneInvert;
 import '../../../core/comic/image_favorite_manager.dart';
 import '../../../core/novel/novel_replace_rule.dart' show NovelReplaceRuleSet;
+import '../../../core/novel/novel_image_style.dart' show NovelImageStyle;
 import '../../../core/novel/novel_replace_rule_store.dart'
     show NovelReplaceRuleStore;
 import '../../../core/novel/novel_highlight_rule.dart'
@@ -6733,6 +6734,13 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
               if (block.isInlineAction || block.isSvgIcon) {
                 return const SizedBox.shrink();
               }
+              // 源 `ruleContent.imageStyle`：`display:none` 直接不渲染（占位图 /
+              // 统计像素），宽度 / 高度上限在 banner 模式生效。
+              final NovelImageStyle imageStyle =
+                  NovelImageStyle.parse(block.style);
+              if (imageStyle.hidden) {
+                return const SizedBox.shrink();
+              }
               final double bodyW =
                   MediaQuery.of(ctx).size.width - _prefs.margin * 2;
               // banner 模式自适应完整显示（按图片真实宽高比撑高，
@@ -6740,18 +6748,23 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
               // [scrollImageAlign] 水平对齐。两种模式均不再裁切。
               final bool card =
                   _prefs.scrollImageMode == NovelScrollImageMode.card;
+              // 卡片宽度由用户设置决定，源样式不覆盖；banner 模式按源
+              // `width` / `max-width` 收窄（不超过正文宽）。
+              final double imageW =
+                  card ? bodyW * 0.72 : imageStyle.resolveWidth(bodyW);
               final Widget image = card
                   ? SourceImage(
                       url: block.url,
                       source: block.source ?? _source,
-                      width: bodyW * 0.72,
+                      width: imageW,
                       fit: BoxFit.fitWidth,
                       radius: 8,
                     )
                   : _AdaptiveScrollImage(
                       url: block.url,
                       source: block.source ?? _source,
-                      width: bodyW,
+                      width: imageW,
+                      style: imageStyle,
                     );
               final Widget aligned = card
                   ? Align(
@@ -9813,6 +9826,10 @@ class _NovelPageWidget extends StatelessWidget {
           result.add(SizedBox(height: prefs.paragraphSpacing));
         }
       } else if (item is NovelImageItem) {
+        // 源 `imageStyle: display:none`（占位图 / 统计像素）不占翻页版面。
+        if (NovelImageStyle.parse(item.image.style).hidden) {
+          continue;
+        }
         // 翻页模式插图独占一页：占满可用高度居中显示。点按即打开大图查看器
         // （与滚动模式一致）；长按同样可打开，二者不冲突（长按不会触发 onTap）。
         result.add(
@@ -12634,10 +12651,14 @@ class _AdaptiveScrollImage extends StatefulWidget {
   final PluginConfig? source;
   final double width;
 
+  /// 源 `imageStyle` 的受限解析结果（`max-height` 在此截断显示高度）。
+  final NovelImageStyle style;
+
   const _AdaptiveScrollImage({
     required this.url,
     required this.source,
     required this.width,
+    this.style = NovelImageStyle.empty,
   });
 
   @override
@@ -12649,14 +12670,17 @@ class _AdaptiveScrollImageState extends State<_AdaptiveScrollImage> {
 
   @override
   Widget build(BuildContext context) {
-    final double h =
+    final double base =
         _ratio != null ? widget.width * _ratio! : widget.width * 0.5;
+    // `max-height` 只截断显示高度（fitWidth 会被压扁），源里常见于超长截图。
+    final double h = widget.style.clampHeight(base);
     return SourceImage(
       url: widget.url,
       source: widget.source,
       width: widget.width,
       height: h,
-      fit: BoxFit.fitWidth,
+      // 有 `max-height` 时按高度收口（contain 保比例，宁可两侧留白也不裁切）。
+      fit: widget.style.maxHeightPx != null ? BoxFit.contain : BoxFit.fitWidth,
       radius: 8,
       decodeCapWidthPx: 1600,
       onImageInfo: (double w, double imgH) {
