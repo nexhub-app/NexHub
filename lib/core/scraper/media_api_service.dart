@@ -44,6 +44,7 @@ class MediaApiService {
     String? extractedUrl,
     String? renderedHtml,
     String? renderedUrl,
+    Map<String, String>? ruleData,
   }) async {
     // 通用路由覆盖钩子（共创式）：调用方可在 `vars` 里放特殊键 `__route`，
     // 覆盖按 category 推断出的 [apiName]。用途：
@@ -85,6 +86,8 @@ class MediaApiService {
         url: routeUrl,
         // 页面最终地址（验证后）优先于路由模板地址。
         renderedUrl: renderedUrl,
+        // URL 阶段变量（验证异常回传的快照）：列表规则 `@get` 用。
+        ruleData: ruleData,
       );
       return _asItems(r);
     }
@@ -1125,6 +1128,7 @@ class MediaApiService {
     Map<String, String> vars = const {},
     String? url,
     String? renderedUrl,
+    Map<String, String>? ruleData,
   }) {
     // 渲染页的真实地址（验证/跳转后的最终地址）优先：legado 用 `res.url`
     // 作列表基址与相对链接的解析基准，路由模板拼出的地址只是请求前地址。
@@ -1146,9 +1150,14 @@ class MediaApiService {
     if (source.selectors?['xiaoshuo'] is Map<String, dynamic>) {
       // 渲染页的真实地址随 vars 透传：列表类结果里的相对详情链接必须按渲染页
       // 拼接（legado 用 `res.url` 作列表基址），不能退回源根地址。
-      final renderVars = (pageUrl != null && pageUrl.isNotEmpty)
-          ? <String, String>{...vars, '__renderedUrl': pageUrl}
-          : vars;
+      final renderVars = <String, String>{...vars};
+      if (pageUrl != null && pageUrl.isNotEmpty) {
+        renderVars['__renderedUrl'] = pageUrl;
+      }
+      // URL 阶段变量（验证异常里带出来的 `@put` 快照）：列表规则 `@get` 用。
+      if (ruleData != null && ruleData.isNotEmpty) {
+        renderVars['__ruleData'] = jsonEncode(ruleData);
+      }
       return registry.resolveRenderedHtml(
         source,
         apiName,

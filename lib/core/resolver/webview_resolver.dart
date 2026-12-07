@@ -139,12 +139,16 @@ class WebViewHtmlRequest implements Exception {
   /// 响应体（书源 URL 选项 webJs 声明时由 resolver 传入）。
   final String? js;
 
+  /// URL 阶段写入的变量快照（验证回灌后列表规则 `@get` 用）。
+  final Map<String, String>? ruleData;
+
   const WebViewHtmlRequest({
     required this.sourceId,
     required this.apiName,
     required this.url,
     this.headers,
     this.js,
+    this.ruleData,
   });
 
   @override

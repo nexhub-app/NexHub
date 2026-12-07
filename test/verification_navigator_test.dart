@@ -69,6 +69,38 @@ void main() {
     });
   });
 
+  group('VerificationNavigator.urlVariablesOf', () {
+    test('带快照的验证异常返回快照；无快照返回空', () {
+      const withVars = VerificationRequiredException(
+        url: 'https://example.com/search',
+        urlVariables: <String, String>{'sign': 'abc'},
+      );
+      expect(VerificationNavigator.urlVariablesOf(withVars),
+          <String, String>{'sign': 'abc'});
+      expect(
+        VerificationNavigator.urlVariablesOf(
+          const VerificationRequiredException(url: 'https://example.com'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('回灌请求携带的 ruleData 同样可读', () {
+      const request = WebViewHtmlRequest(
+        sourceId: 's1',
+        apiName: 'search',
+        url: 'https://example.com/search?k=x',
+        ruleData: <String, String>{'sign': 'xyz'},
+      );
+      expect(VerificationNavigator.urlVariablesOf(request),
+          <String, String>{'sign': 'xyz'});
+    });
+
+    test('非验证异常返回空', () {
+      expect(VerificationNavigator.urlVariablesOf(StateError('x')), isEmpty);
+    });
+  });
+
   group('VerificationNavigator.handleVerificationAndRetry', () {
     testWidgets(
         'returns false for non-verification error without invoking handler or retry',

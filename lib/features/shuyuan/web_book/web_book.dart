@@ -96,8 +96,8 @@ class WebBook {
       page: page,
     );
 
-    var body = await analyzeUrl.getStrResponse();
-    body = await analyzeUrl.applyLoginCheck(body);
+    var body = await _strResponseCarryingVars(analyzeUrl);
+    body = await _loginCheckCarryingVars(analyzeUrl, body);
     // 对齐 legado `BookList`：body 为 null 时抛错，空串则照常进入规则层
     // （是否为空结果由规则求值决定，不在入口提前判空——JS/模板规则可以对
     // 空内容产出结果，提前返回会把这类源判成空列表）。取源层不会返回
@@ -296,8 +296,9 @@ class WebBook {
       page: page,
     );
 
-    final (responseBody, authFailure) = await _exploreBody(analyzeUrl, source);
-    var body = await analyzeUrl.applyLoginCheck(responseBody);
+    final (responseBody, authFailure) =
+        await _exploreBodyCarryingVars(analyzeUrl, source);
+    var body = await _loginCheckCarryingVars(analyzeUrl, responseBody);
     // 同搜索：空 body 不提前判空，交给列表规则求值（legado
     // `BookList.analyzeBookList` 只对 null body 抛错）。
     final searchBooks = BookList.analyzeBookList(
@@ -313,6 +314,39 @@ class WebBook {
     if (searchBooks.isEmpty && authFailure != null) throw authFailure;
 
     return searchBooks.map(_fromSearchBook).toList();
+  }
+
+  /// 取响应并把 URL 阶段变量快照附到验证异常上。
+  ///
+  /// 基准把同一个 RuleData 交给 AnalyzeUrl 与 BookList：搜索 URL 里
+  /// `java.put` 的签名参数，列表规则要能 `@get`。直连路径共用 `AnalyzeUrl`
+  /// 实例天然成立；验证回灌是另一次请求，只能靠异常把快照带出去。
+  static Future<String> _strResponseCarryingVars(AnalyzeUrl analyzeUrl) async {
+    try {
+      return await analyzeUrl.getStrResponse();
+    } on VerificationRequiredException catch (e) {
+      throw e.withUrlVariables(analyzeUrl.urlVariables);
+    }
+  }
+
+  static Future<String> _loginCheckCarryingVars(
+      AnalyzeUrl analyzeUrl, String body) async {
+    try {
+      return await analyzeUrl.applyLoginCheck(body);
+    } on VerificationRequiredException catch (e) {
+      throw e.withUrlVariables(analyzeUrl.urlVariables);
+    }
+  }
+
+  /// [exploreCategory] / [exploreBookWithResolvedUrl] 共用：把 URL 阶段变量
+  /// 附到直连抛出的验证异常上（回灌重试的列表规则要读）。
+  Future<(String, VerificationRequiredException?)> _exploreBodyCarryingVars(
+      AnalyzeUrl analyzeUrl, XiaoshuoBookSource source) async {
+    try {
+      return await _exploreBody(analyzeUrl, source);
+    } on VerificationRequiredException catch (e) {
+      throw e.withUrlVariables(analyzeUrl.urlVariables);
+    }
   }
 
   /// 发现列表阶段的响应正文，以及被暂时压下的鉴权失败。
@@ -364,8 +398,9 @@ class WebBook {
       page: page,
       ruleData: ruleData,
     );
-    final (responseBody, authFailure) = await _exploreBody(analyzeUrl, source);
-    var body = await analyzeUrl.applyLoginCheck(responseBody);
+    final (responseBody, authFailure) =
+        await _exploreBodyCarryingVars(analyzeUrl, source);
+    var body = await _loginCheckCarryingVars(analyzeUrl, responseBody);
     final resolvedUrl = analyzeUrl.lastFinalUrl ?? analyzeUrl.url;
     final searchBooks = BookList.analyzeBookList(
       bookSource: source,

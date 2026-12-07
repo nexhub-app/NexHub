@@ -58,6 +58,7 @@ Widget _app({
           String? extractedUrl,
           String? renderedHtml,
           String? renderedUrl,
+          Map<String, String>? ruleData,
           Map<String, String> vars = const <String, String>{},
         }) async {
           calls.add(page);

@@ -46,6 +46,20 @@ class VerificationNavigator {
       error is WebViewExtractionRequest ||
       error is WebViewHtmlRequest;
 
+  /// 验证异常携带的 URL 阶段变量快照（没有则为空，调用方按「无快照」处理）。
+  ///
+  /// 直连时列表规则与 URL 求值共用同一份变量；回灌重试是另一次请求，只能
+  /// 由异常把快照带出来，列表规则的 `@get` 才不会读空。
+  static Map<String, String> urlVariablesOf(Object error) {
+    if (error is VerificationRequiredException) {
+      return error.urlVariables ?? const <String, String>{};
+    }
+    if (error is WebViewHtmlRequest) {
+      return error.ruleData ?? const <String, String>{};
+    }
+    return const <String, String>{};
+  }
+
   /// Handles a verification exception and retries exactly once.
   ///
   /// When [error] is a verification exception and [verifyHandler] is provided,

@@ -50,6 +50,7 @@ class NovelOnlineListScreen extends StatelessWidget {
               String? extractedUrl,
               String? renderedHtml,
               String? renderedUrl,
+              Map<String, String>? ruleData,
               Map<String, String> vars = const <String, String>{}}) =>
           service.fetchApiResults(
         source,
@@ -57,6 +58,7 @@ class NovelOnlineListScreen extends StatelessWidget {
         extractedUrl: extractedUrl,
         renderedHtml: renderedHtml,
         renderedUrl: renderedUrl,
+        ruleData: ruleData,
         vars: <String, String>{
           'page': '$page',
           if (category != null) 'category': category,

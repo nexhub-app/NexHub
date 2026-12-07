@@ -606,6 +606,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       // 验证异常：跳验证后重试该源（验证弹窗经串行链排队，避免并发多源
       // 同时命中验证时弹窗叠加）。
       List<MediaItem> retryItems = const <MediaItem>[];
+      // URL 阶段变量快照（搜索 URL 里 `@put` 的签名参数）：回灌列表规则 `@get` 用。
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final bool handled = await _serializeVerification<bool>(() {
         return VerificationNavigator.handleVerificationAndRetry(
           context,
@@ -617,6 +619,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
               extractedUrl: extractedUrl,
               renderedHtml: renderedHtml,
               renderedUrl: renderedUrl,
+              ruleData: retryRuleData,
               vars: <String, String>{
                 'keyword': keyword,
                 'page': '$page',

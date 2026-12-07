@@ -49,6 +49,7 @@ typedef FetchItems = Future<List<MediaItem>> Function(
   String? extractedUrl,
   String? renderedHtml,
   String? renderedUrl,
+  Map<String, String>? ruleData,
   Map<String, String> vars,
 });
 
@@ -677,6 +678,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? extractedUrl;
       String? renderedHtml;
       String? renderedUrl;
+      // 验证异常带出的 URL 阶段变量快照：重试的列表规则 `@get` 用。
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -688,6 +691,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
             renderedUrl: renderedUrl,
+            ruleData: retryRuleData,
             vars: _homeSectionVars(source, sec),
           );
           if (!mounted) return;
@@ -823,6 +827,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? extractedUrl;
       String? renderedHtml;
       String? renderedUrl;
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -834,6 +839,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
             renderedUrl: renderedUrl,
+            ruleData: retryRuleData,
             vars: <String, String>{'page': '1'},
           );
           _rankItems = items.take(50).toList(growable: false);
@@ -1064,6 +1070,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             extractedUrl: state.extractedUrl,
             renderedHtml: state.renderedHtml,
             renderedUrl: state.renderedUrl,
+            ruleData: VerificationNavigator.urlVariablesOf(e),
             vars: _categoryPageVars(_source!, state),
           );
           if (_isShuyuanSource) {

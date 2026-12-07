@@ -453,6 +453,9 @@ class ShuyuanNovelResolver
             apiName: apiName,
             url: e.url,
             js: e.webJs,
+            // URL 阶段变量随异常回传：回灌后的列表规则要能 `@get`（基准共用
+            // 同一个 RuleData，回灌是另一次请求，只能显式携带）。
+            ruleData: e.urlVariables,
           );
         }
         rethrow;
@@ -703,6 +706,24 @@ class ShuyuanNovelResolver
     return raw;
   }
 
+  /// 宿主回传的 URL 阶段变量快照（验证回灌路径）。
+  ///
+  /// 直连时 `BookList` 与 `AnalyzeUrl` 共用同一份变量；回灌是另一次请求，
+  /// 只能由验证异常把快照带出来，列表规则里的 `@get` 才不会读空。
+  Map<String, String> _ruleDataFromVars(Map<String, String> vars) {
+    final raw = vars['__ruleData'];
+    if (raw == null || raw.isEmpty) return const <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return <String, String>{
+          for (final e in decoded.entries) '${e.key}': '${e.value ?? ''}',
+        };
+      }
+    } catch (_) {}
+    return const <String, String>{};
+  }
+
   /// 渲染后 HTML 回灌：WebView 过验证后拿回的整页 HTML 直接走 WebBook 规则解析，
   /// 不再重新发起直连请求（否则会再次撞 Cloudflare）。覆盖 search/explore/latest
   /// （列表类，用 [BookList] 解析）；detail/chapters/content 同样直接解析渲染
@@ -754,6 +775,8 @@ class ShuyuanNovelResolver
             // legado `BookList.getInfoItem`：整页回退的 bookUrl 按响应地址
             //（重定向即最终地址，否则就是规则地址；回灌拿到的地址两者都成立）。
             detailBookUrl: renderPageUrl.isNotEmpty ? renderPageUrl : null,
+            // URL 阶段 `@put` 快照：列表规则 `@get` 能读到。
+            ruleData: _ruleDataFromVars(vars),
           );
           return _mapAndSeedSearchBooks(books, source);
         case 'detail':

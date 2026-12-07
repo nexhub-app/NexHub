@@ -51,6 +51,7 @@ class MediaOnlineListScreen extends StatelessWidget {
               String? extractedUrl,
               String? renderedHtml,
               String? renderedUrl,
+              Map<String, String>? ruleData,
               Map<String, String> vars = const <String, String>{}}) =>
           service.fetchApiResults(
         source,
@@ -58,6 +59,7 @@ class MediaOnlineListScreen extends StatelessWidget {
         extractedUrl: extractedUrl,
         renderedHtml: renderedHtml,
         renderedUrl: renderedUrl,
+        ruleData: ruleData,
         vars: <String, String>{
           'page': '$page',
           if (category != null) 'category': category,
