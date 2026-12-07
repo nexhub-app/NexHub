@@ -110,11 +110,12 @@ void main() {
       // d（UNIX_LINES）：`.` 只排除 \n。
       expect(RegexCompat.translate(r'(?d).').pattern, r'[^\n]');
       expect(RegexCompat.translate(r'a(?d).b').pattern, r'a[^\n]b');
-      // U / u：本身不改写文本；u 与字符类转义组合显式不支持。
+      // U / u：`u` 是 UNICODE_CASE（只影响 i 的折叠），`U` 是
+      // UNICODE_CHARACTER_CLASS（含隐含的 CASE）。两者都要求码点语义。
       expect(RegexCompat.translate(r'a(?U)b').pattern, 'ab');
       expect(RegexCompat.translate(r'a(?u)b').pattern, 'ab');
-      expect(() => RegexCompat.translate(r'a(?u)\w'),
-          throwsA(isA<RegexCompatUnsupportedException>()));
+      expect(RegexCompat.translate(r'(?u)\w+').pattern, r'\w+');
+      expect(RegexCompat.translate(r'(?u)\w+').unicode, isTrue);
       expect(RegexCompat.translate(r'(a)\1').pattern, r'(a)\1');
     });
 
@@ -143,10 +144,26 @@ void main() {
         () => RegexCompat.translate(r'\p{Unknown}'),
         throwsA(isA<RegexCompatUnsupportedException>()),
       );
-      expect(
-        () => RegexCompat.translate(r'\P{Han}'),
-        throwsA(isA<RegexCompatUnsupportedException>()),
-      );
+    });
+
+    test(r'\P{…} 补集：类外取反整类、类内做补集成员、补充平面按码点', () {
+      final r = RegexCompat.translate(r'\P{IsHan}');
+      expect(r.unicode, isTrue);
+      final re = RegExp(r.pattern, unicode: r.unicode);
+      expect(re.hasMatch('a'), isTrue);
+      expect(re.hasMatch('汉'), isFalse);
+      // 一个 emoji 一次命中、跨度 2 个码元（码点语义，不是代理对逐半匹配）。
+      final m = re.firstMatch('\u{1F600}');
+      expect(m?.start, 0);
+      expect(m?.end, 2);
+      // 扩展 B 属于 Han，补集不命中。
+      expect(re.hasMatch('\u{20000}'), isFalse);
+      RegExp at(String pat) => RegExp(RegexCompat.translate(pat).pattern,
+          unicode: RegexCompat.translate(pat).unicode);
+      expect(at(r'[\P{IsHan}]').hasMatch('a'), isTrue);
+      expect(at(r'[^\P{IsHan}]').hasMatch('汉'), isTrue);
+      expect(at(r'[\P{IsHan}a]').hasMatch('a'), isTrue);
+      expect(at(r'[\P{IsHan}a]').hasMatch('汉'), isFalse);
     });
 
     test(r'Han 覆盖扩展区与补充平面，量词作用在整类上', () {
@@ -169,10 +186,11 @@ void main() {
       expect(RegexCompat.translate(r'(?x)a\ b').pattern, r'a\ b');
     });
 
-    test('(?u) 与受影响的转义组合显式拒绝，无转义时无差异', () {
+    test(r'(?u)/(?U) 是码点语义标志，无受影响转义时文本不变', () {
       expect(RegexCompat.translate(r'(?u)abc').pattern, 'abc');
-      expect(() => RegexCompat.translate(r'(?u)\w+'),
-          throwsA(isA<RegexCompatUnsupportedException>()));
+      expect(RegexCompat.translate(r'(?u)abc').unicode, isTrue);
+      expect(RegexCompat.translate(r'(?U)abc').pattern, 'abc');
+      expect(RegexCompat.translate(r'(?U)abc').unicode, isTrue);
     });
 
     test('可空单元的占有量词显式失败，非空单元仍可翻译', () {
@@ -180,6 +198,80 @@ void main() {
           throwsA(isA<RegexCompatUnsupportedException>()));
       expect(
           RegexCompat.translate(r'(?:ab)*+').pattern, r'(?:ab)*(?!(?:ab))');
+    });
+  });
+
+  group('Unicode 语义（u / U 标志）', () {
+    RegExp at(String pattern) {
+      final r = RegexCompat.translate(pattern);
+      return RegExp(r.pattern,
+          caseSensitive: r.caseSensitive,
+          dotAll: r.dotAll,
+          multiLine: r.multiLine,
+          unicode: r.unicode);
+    }
+
+    test(r'(?U) 的预定义类按 Unicode 口径（含补充平面）', () {
+      expect(at(r'(?U)\w').hasMatch('ä'), isTrue);
+      expect(at(r'(?U)\w').hasMatch('汉'), isTrue);
+      expect(at(r'(?U)\w').hasMatch('_'), isTrue);
+      expect(at(r'(?U)\w').hasMatch('\u0663'), isTrue); // 阿拉伯数字是 Nd
+      expect(at(r'(?U)\w').hasMatch('\u{1F600}'), isFalse); // emoji 不是词字符
+      expect(at(r'(?U)\w').hasMatch('·'), isFalse);
+      expect(at(r'(?U)\d').hasMatch('\u0663'), isTrue);
+      expect(at(r'(?U)\s').hasMatch('\u00A0'), isTrue);
+      expect(at(r'(?U)\W').hasMatch('·'), isTrue);
+      expect(at(r'(?U)\W').hasMatch('ä'), isFalse);
+      // 字符类内同样生效。
+      expect(at(r'(?U)[\w]').hasMatch('ä'), isTrue);
+      expect(at(r'(?U)[\d]').hasMatch('\u0663'), isTrue);
+      expect(at(r'(?U)[^\w]').hasMatch('·'), isTrue);
+      expect(at(r'(?U)[^\w]').hasMatch('a'), isFalse);
+      expect(at(r'(?U)[\W]').hasMatch('!'), isTrue);
+      // 补集按码点：一个 emoji 一次命中、跨度 2 个码元。
+      final m = at(r'(?U)[\W]').firstMatch('\u{1F600}');
+      expect(m?.start, 0);
+      expect(m?.end, 2);
+      // 没有 U 时仍是 ASCII 口径（Java 默认）。
+      expect(at(r'\w').hasMatch('ä'), isFalse);
+      expect(at(r'(?u)\w').hasMatch('ä'), isFalse);
+    });
+
+    test(r'(?U) 的 \b / \B 按 Unicode 词字符', () {
+      expect(at(r'(?U)\bä').hasMatch(' ä'), isTrue);
+      expect(at(r'(?U)\bä').hasMatch('aä'), isFalse);
+      expect(at(r'(?U)\Bä').hasMatch('aä'), isTrue);
+      // 组合记号算词字符：a + U+0301 只有一个词。
+      expect(at(r'(?U)\bx').hasMatch('x'), isTrue);
+      expect(at(r'(?U)\ba').hasMatch('a\u0301b'), isTrue);
+      // ASCII 口径下 ä 不是词字符，'aä' 里的 ä 前是边界。
+      expect(at(r'\bä').hasMatch('aä'), isTrue);
+    });
+
+    test(r'u / U 作用域内的 i 折叠非 ASCII 字母', () {
+      expect(at(r'(?iU)ä').hasMatch('Ä'), isTrue);
+      expect(at(r'(?iu)ä').hasMatch('Ä'), isTrue);
+      expect(at(r'(?iU:ä)').hasMatch('Ä'), isTrue);
+      expect(at(r'(?iU)[ä]').hasMatch('Ä'), isTrue);
+      // 希腊 sigma 的三个成员收敛到同一个折叠类。
+      expect(at(r'(?iU)σ').hasMatch('ς'), isTrue);
+      expect(at(r'(?iU)σ').hasMatch('Σ'), isTrue);
+      // 没有 u/U 时 i 只折叠 ASCII（Java 口径）。
+      expect(at(r'(?i)ä').hasMatch('Ä'), isTrue); // 开头全局 i 走 Dart 折叠
+      expect(at(r'(a)(?i)ä').hasMatch('aÄ'), isFalse);
+    });
+
+    test(r'u / U 只影响自己的作用域', () {
+      expect(at(r'a(?U)\w').hasMatch('aä'), isTrue);
+      expect(at(r'a(?U)\w').hasMatch('aa'), isTrue);
+      // 作用域外的 \w 仍是 ASCII。
+      expect(at(r'(?U:\w)\w').hasMatch('äa'), isTrue);
+      expect(at(r'(?U:\w)\w').hasMatch('ää'), isFalse);
+    });
+
+    test(r'字符类内混用 \W 显式失败（Java 支持，Dart 无语法位置）', () {
+      expect(() => RegexCompat.translate(r'(?U)[a\W]'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
     });
   });
 }

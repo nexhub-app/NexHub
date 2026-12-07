@@ -61,9 +61,9 @@ void main() {
   eq(r'(?m)^a$', r'^a$', ml: true); // 仅开头标志：走全局多行
   eq(r'(?md)^a$', r'(?:^|(?<=\n))a(?=\n|$)'); // UNIX_LINES 只认 \n
   eq(r'(?d).', r'[^\n]'); // 开头 (?d) 也需要展开
-  eq(r'a(?U)b', 'ab'); // U 只影响非 ASCII 折叠
-  eq(r'a(?u)b', 'ab'); // u 无受影响的转义时无差异
-  throwsUnsupported(r'a(?u)\w');
+  eq(r'a(?U)b', 'ab'); // U 是 UNICODE_CHARACTER_CLASS，没有转义时文本不变
+  eq(r'a(?u)b', 'ab'); // u 是 UNICODE_CASE，只影响 i 的折叠
+  eq(r'a(?u)\w', r'a\w'); // u 单用不改 \w 口径
   eq(r'(?<name>x)', r'(?<name>x)'); // 命名分组不是标志，不误吞
 
   // \Q...\E
@@ -96,10 +96,9 @@ void main() {
   eq(r'(?x)[a b]', r'[a b]');
   eq(r'(?x)a\ b', r'a\ b');
 
-  // (?u) UNICODE_CHARACTER_CLASS：无受影响转义时无差异，出现 \w/\d/\s/\b 显式拒绝
+  // u / U 是码点语义标志：无受影响转义时文本不变，但按码点模式编译
   eq(r'(?u)abc', 'abc');
-  throwsUnsupported(r'(?u)\w+');
-  throwsUnsupported(r'(?u)a\d');
+  eq(r'(?U)abc', 'abc');
 
   // 可空单元的占有量词：无法用断言等價，显式失败（旧的断言式会永不命中）
   throwsUnsupported(r'(?:a?)*+');
@@ -110,7 +109,7 @@ void main() {
   eq(r'(a)\1', r'(a)\1');
   throwsUnsupported(r'\p{Unknown}');
   throwsUnsupported(r'\p{IsAlphabetic}');
-  throwsUnsupported(r'\P{Han}');
+  throwsUnsupported(r'(?U)[a\W]'); // 类内补集与其它成员混用：Dart 无语法位置
 
   // 功能验证：翻译后真的能编译并匹配（every：样例全部应命中）
   final cases = <String, List<String>>{
@@ -151,6 +150,33 @@ void main() {
   final quantPass = m?.group(0) == '中文';
   if (!quantPass) failed++;
   print('${quantPass ? "OK  " : "FAIL"} 属性类量词作用域');
+
+  // u / U 的码点语义：Unicode 词类、\P 补集、非 ASCII 大小写折叠
+  RegExp uni(String pat) {
+    final r = RegexCompat.translate(pat);
+    return RegExp(r.pattern,
+        caseSensitive: r.caseSensitive, unicode: r.unicode);
+  }
+
+  void check(String label, bool cond) {
+    total++;
+    if (!cond) failed++;
+    print('${cond ? "OK  " : "FAIL"} $label');
+  }
+
+  check(r'(?U)\w 认变音字母', uni(r'(?U)\w').hasMatch('ä'));
+  check(r'(?U)\w 不认 emoji', !uni(r'(?U)\w').hasMatch('\u{1F600}'));
+  check(r'(?U)\d 认非 ASCII 数字', uni(r'(?U)\d').hasMatch('\u0663'));
+  check(r'(?U)\s 认不换行空格', uni(r'(?U)\s').hasMatch('\u00A0'));
+  check(r'(?U)\W 是词集合补类', uni(r'(?U)\W').hasMatch('·'));
+  check(r'(?U)\b 按 Unicode 词字符', !uni(r'(?U)\bä').hasMatch('aä'));
+  check(r'(?U)[\w] 类内同样生效', uni(r'(?U)[\w]').hasMatch('ä'));
+  check(r'\P{IsHan} 是补集',
+      uni(r'\P{IsHan}').hasMatch('a') && !uni(r'\P{IsHan}').hasMatch('汉'));
+  check(r'\P 补充平面按码点', uni(r'\P{IsHan}').firstMatch('\u{1F600}')?.end == 2);
+  check(r'(?iU) 折叠非 ASCII 字母', uni(r'(?iU)ä').hasMatch('Ä'));
+  check(r'(?iU) 折叠 sigma', uni(r'(?iU)σ').hasMatch('ς'));
+  check(r'(?u) 不改 \w 口径', !uni(r'(?u)\w').hasMatch('ä'));
 
   print(failed == 0 ? 'ALL PASS ($total)' : 'FAILED $failed/$total');
   if (failed > 0) exitCode = 1;

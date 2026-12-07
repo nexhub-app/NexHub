@@ -20,6 +20,7 @@ class AnalyzeByRegex {
       caseSensitive: compat.caseSensitive,
       dotAll: compat.dotAll,
       multiLine: compat.multiLine,
+      unicode: compat.unicode,
     );
   }
 

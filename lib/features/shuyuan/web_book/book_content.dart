@@ -1064,6 +1064,7 @@ class BookContent {
       multiLine: multiLine,
       caseSensitive: compat.caseSensitive,
       dotAll: compat.dotAll,
+      unicode: compat.unicode,
     );
   }
 }

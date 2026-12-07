@@ -3,13 +3,16 @@
 /// Legado 书源的规则/替换写的是 Java 正则，Dart RegExp 的差异点：
 /// - `(?i)` 等内联标志（Dart 只能在构造参数里传，且不支持中途切换）：
 ///   开头一组转成构造参数；中途 / 作用域内的 `i`/`s`/`m`/`d` 按作用域展开成
-///   模式文本（`[aA]` / `[\s\S]` / 行终止符断言），`u` 与 `\w`/`\d`/`\s`/`\b`
-///   组合显式不支持（`U` 只影响非 ASCII 折叠，按 ASCII 展开）；
+///   模式文本（`[aA]` / `[\s\S]` / 行终止符断言）。`u` 是 Java 的
+///   `UNICODE_CASE`（只影响大小写折叠，`i` 作用域内按 Unicode 简单折叠展开），
+///   `U` 是 `UNICODE_CHARACTER_CLASS`（`\w`/`\d`/`\s`/`\b` 与 POSIX 走
+///   Unicode 口径，且隐含 `UNICODE_CASE`）：`U` 需要码点语义，翻译结果会带上
+///   [RegexCompatResult.unicode]，调用方必须以 `RegExp(..., unicode: true)` 构造；
 /// - `\Q...\E` 字面量段；
 /// - 占有量词 `X++ / X*+ / X?+ / X{m,n}+`；
 /// - 原子分组 `(?>…)`；
-/// - `\p{In…}` / `\p{Is…}` 属性（Dart 没有 `\p`；按块/脚本区间翻译，未知
-///   属性显式失败——非 Unicode 模式下 `\p` 会退化成字面 `p`）；
+/// - `\p{In…}` / `\p{Is…}` / `\P{…}` 属性（Dart 没有 `\p`；按块/脚本区间翻译，
+///   未知属性显式失败——非 Unicode 模式下 `\p` 会退化成字面 `p`）；
 /// - 反向引用 `\1`：Dart 不支持，**无法翻译**——保持原样，求值时抛错并由
 ///   调用方的 catch 走空结果（与旧行为一致，不因翻译引入新错误）。
 ///
@@ -43,6 +46,15 @@ class RegexCompatUnsupportedException implements Exception {
   String toString() => '不支持的正则构造：$token（Java 专有，Dart 无等价实现）';
 }
 
+/// 内部信号：当前翻译需要码点语义（Dart `RegExp(unicode: true)`）。
+///
+/// [RegexCompat.translate] 捕获它后用 `unicode: true` 重译一次；不是对外
+/// 的错误类型。触发点：`(?U)` 的 Unicode 预定义类、`\P{…}` 的补集、字符类
+/// 内含补充平面的 `\p{…}`。
+class _UnicodeRequired implements Exception {
+  const _UnicodeRequired();
+}
+
 /// 翻译结果：pattern 已就地改写，标志位转成 RegExp 构造参数。
 class RegexCompatResult {
   const RegexCompatResult(
@@ -50,12 +62,25 @@ class RegexCompatResult {
     this.caseSensitive = true,
     this.dotAll = false,
     this.multiLine = false,
+    this.unicode = false,
   });
 
   final String pattern;
   final bool caseSensitive;
   final bool dotAll;
   final bool multiLine;
+
+  /// 是否必须以 `unicode: true` 构造 Dart `RegExp`。
+  ///
+  /// 只有翻译里出现码点语义才为 true：`(?U)` 的 Unicode 字符类（`\w`/`\d`/`\s`/
+  /// `\b` → `\p{…}` 与 `\u{…}` 补充平面区间）、`\P{…}` 的补集、以及字符类内
+  /// 含补充平面的 `\p{…}`。非 Unicode 模式下 `\u{…}` 不合法、`\p{…}` 退化成
+  /// 字面 `p`，所以这两者必须同时切到码点语义。
+  final bool unicode;
+
+  @override
+  String toString() => 'RegexCompatResult($pattern, caseSensitive: $caseSensitive, '
+      'dotAll: $dotAll, multiLine: $multiLine, unicode: $unicode)';
 }
 
 class RegexCompat {
@@ -64,6 +89,47 @@ class RegexCompat {
   /// 仅识别**开头**的内联标志组（交给 RegExp 构造参数）。中途 / 作用域的
   /// 标志由 [_expandInlineFlags] 按作用域展开成模式文本。
   static final RegExp _leadingFlags = RegExp(r'^\(\?([ismxuUd]+)\)');
+
+  /// Java `(?U)`（UNICODE_CHARACTER_CLASS）下 `\w` 的成员集。
+  ///
+  /// Java 的展开是
+  /// `[\p{Alpha}\p{gc=Mn}\p{gc=Me}\p{gc=Mc}\p{Digit}\p{gc=Pc}\p{IsAlphabetic}\p{join_c}]`，
+  /// 等价于「Alphabetic + 全部 Mark + Nd + Pc + ZWNJ/ZWJ」。只能以**类成员**
+  /// 形式嵌入（`[\p{…}]`），且必须开 `unicode` 才有属性类支持。
+  static const String _unicodeWordBody = r'\p{Alphabetic}\p{M}\p{Nd}\p{Pc}'
+      r'\u200C\u200D';
+
+  /// `\w` / `\W` 的整体形态（带方括号）。
+  static const String _unicodeWordSet = '[$_unicodeWordBody]';
+  static const String _unicodeNotWordSet = '[^$_unicodeWordBody]';
+
+  /// Unicode 词边界：两侧「恰好一侧是词字符」。
+  ///
+  /// Dart 的 `\b` 只看 ASCII 词字符，`(?U)` 下必须换成环视写法（零宽，
+  /// 可量化位置与 `\b` 一致）。
+  static const String _unicodeWordBoundary =
+      '(?:(?<=$_unicodeWordSet)(?!$_unicodeWordSet)'
+      '|(?<!$_unicodeWordSet)(?=$_unicodeWordSet))';
+
+  /// Unicode 非词边界：两侧同为词字符或同为非词字符。
+  static const String _unicodeNotWordBoundary =
+      '(?:(?<=$_unicodeWordSet)(?=$_unicodeWordSet)'
+      '|(?<!$_unicodeWordSet)(?!$_unicodeWordSet))';
+
+  /// Dart 的 `toLowerCase`/`toUpperCase` 是全长映射，少数简单折叠对拿不到
+  /// 反向成员（典型：希腊 sigma 的 `σ`/`ς`/`Σ`、长 s `ſ` 与 `s`、开尔文 `K`
+  /// 与 `k`）。这里补上缺的单向对，让 [_caseFoldSet] 的闭包能收敛到整个
+  /// 等价集。
+  static const Map<int, int> _extraCasePeers = <int, int>{
+    0x03C3: 0x03C2, // σ → ς
+    0x03A3: 0x03C2, // Σ → ς
+    0x0073: 0x017F, // s → ſ
+    0x0053: 0x017F, // S → ſ
+    0x017F: 0x0073, // ſ → s
+    0x006B: 0x212A, // k → 开尔文 K
+    0x004B: 0x212A, // K → 开尔文 K
+    0x212A: 0x006B, // 开尔文 K → k
+  };
 
   /// `\Q…\E` 之外需要转义的正则特殊字符。
   static final RegExp _specials = RegExp(r'[\\^$*+?.()|\[\]{}]');
@@ -260,7 +326,12 @@ class RegexCompat {
 
   /// 翻译 `\p{…}`（`\P{…}` 显式不支持：否定形态在 Dart 里无法用区间类
   /// 等价表达，静默近似会改变匹配集合）。
-  static String _translateProperties(String p) {
+  ///
+  /// [unicode] 为 true 时走码点语义：补充平面区间写成 `\u{…}`，可以直接与
+  /// BMP 区间同处一个字符类（Java 的 `[\p{IsHan}]` 就是这个语义）；为 false
+  /// 时补充平面只能用代理对分段，字符类里放不下（抛 [_UnicodeRequired]，
+  /// 由 [translate] 重译）。
+  static String _translateProperties(String p, {required bool unicode}) {
     if (!p.contains(r'\p') && !p.contains(r'\P')) return p;
     final buf = StringBuffer();
     var inClass = false;
@@ -281,10 +352,22 @@ class RegexCompat {
           }
           final raw = p.substring(i, close + 1);
           final name = p.substring(i + 3, close);
-          if (p[i + 1] == 'P') throw RegexCompatUnsupportedException(raw);
           final ranges = _propertyRanges(name);
           if (ranges == null) throw RegexCompatUnsupportedException(raw);
-          buf.write(_propertyPattern(ranges, inClass: inClass, token: raw));
+          if (p[i + 1] == 'P') {
+            // `\P{X}` = X 的补集。Java 在码点层面取补（一个补充平面字符算
+            // 一个匹配）；字符类里只能写成补集成员，类外写成否定类。
+            if (inClass) {
+              buf.write(_classBody(_complementRanges(ranges), unicode: unicode));
+            } else {
+              if (!unicode) throw const _UnicodeRequired();
+              buf.write('[^${_classBody(ranges, unicode: true)}]');
+            }
+          } else if (inClass) {
+            buf.write(_classBody(ranges, unicode: unicode));
+          } else {
+            buf.write(_propertyPattern(ranges, unicode: unicode));
+          }
           i = close + 1;
           continue;
         }
@@ -331,25 +414,77 @@ class RegexCompat {
     return _scripts[key] ?? _blocks[key];
   }
 
-  /// 区间表 → 可嵌入模式的片段（含补充平面时用代理对分段）。
-  static String _propertyPattern(
-    List<int> ranges, {
-    required bool inClass,
-    required String token,
-  }) {
+  /// 区间表 → 类外的可量化片段。
+  ///
+  /// 码点语义下整表进一个字符类（补充平面写 `\u{…}`）；码元语义下补充平面
+  /// 只能拆成「前导代理 + 尾随代理」的相邻两段。
+  static String _propertyPattern(List<int> ranges, {required bool unicode}) {
+    if (unicode) return '[${_classBody(ranges, unicode: true)}]';
     final astral = _astralParts(ranges);
     final bmp = _bmpClassBody(ranges);
-    if (inClass) {
-      // 字符类里只能放 BMP 成员：补充平面要写成代理对，无法与 `[...]` 共存。
-      if (astral.isNotEmpty) throw RegexCompatUnsupportedException(token);
-      return bmp;
-    }
     if (astral.isEmpty) return '[$bmp]';
     final parts = <String>[
       if (bmp.isNotEmpty) '[$bmp]',
       ...astral,
     ];
     return parts.length == 1 ? parts.first : '(?:${parts.join('|')})';
+  }
+
+  /// 区间表 → 字符类**成员**文本（不含方括号）。
+  static String _classBody(List<int> ranges, {required bool unicode}) {
+    final b = StringBuffer();
+    for (var i = 0; i + 1 < ranges.length; i += 2) {
+      final lo = ranges[i];
+      final hi = ranges[i + 1];
+      if (!unicode && hi > 0xFFFF) {
+        // 码元语义下字符类里放不下补充平面（代理对各算一个成员，语义不同）。
+        throw const _UnicodeRequired();
+      }
+      b.write(_codePoint(lo, unicode: unicode));
+      if (hi > lo) {
+        b.write('-');
+        b.write(_codePoint(hi, unicode: unicode));
+      }
+    }
+    return b.toString();
+  }
+
+  /// 码点 → 转义文本：BMP 用 `\uXXXX`，补充平面在码点语义下用 `\u{…}`。
+  static String _codePoint(int cp, {required bool unicode}) {
+    if (unicode && cp > 0xFFFF) return '\\u{${cp.toRadixString(16)}}';
+    return _escapeCodePoint(cp);
+  }
+
+  /// 区间表在 `[0, 0x10FFFF]` 上的补集（`\P{…}` 用）。
+  ///
+  /// 先归一（排序 + 合并相邻/重叠）再取空隙：Java 的 `\P{X}` 是码点层面的
+  /// 补类，含未分配码点与孤立代理区。
+  static List<int> _complementRanges(List<int> ranges) {
+    final sorted = <List<int>>[];
+    for (var i = 0; i + 1 < ranges.length; i += 2) {
+      sorted.add(<int>[ranges[i], ranges[i + 1]]);
+    }
+    sorted.sort((a, b) => a[0].compareTo(b[0]));
+    final merged = <List<int>>[];
+    for (final r in sorted) {
+      if (merged.isNotEmpty && r[0] <= merged.last[1] + 1) {
+        if (r[1] > merged.last[1]) merged.last[1] = r[1];
+      } else {
+        merged.add(<int>[r[0], r[1]]);
+      }
+    }
+    final out = <int>[];
+    var next = 0;
+    for (final r in merged) {
+      if (r[0] > next) {
+        out..add(next)..add(r[0] - 1);
+      }
+      if (r[1] + 1 > next) next = r[1] + 1;
+    }
+    if (next <= 0x10FFFF) {
+      out..add(next)..add(0x10FFFF);
+    }
+    return out;
   }
 
   static String _bmpClassBody(List<int> ranges) {
@@ -405,7 +540,54 @@ class RegexCompat {
   /// 翻译 [source]。永不返回 null；翻不了的构造抛
   /// [RegexCompatUnsupportedException] 或在 RegExp 编译期报错（调用方
   /// 既有 catch 兜底），**不再静默降级语义**。
+  ///
+  /// 先按码元语义翻译一遍：一旦用到码点语义（见 [_UnicodeRequired]），
+  /// 整体重译一次并置 [RegexCompatResult.unicode]。重译而不是「就地升级」，
+  /// 是因为码点语义会改变属性类/预定义类的输出形态（`\u{…}` 与代理对分段）。
   static RegexCompatResult translate(String source) {
+    // `u` / `U` 是码点级语义：Dart 的非 unicode 模式按 UTF-16 码元匹配
+    //（`.` 会拆开代理对、大小写折叠表也缺长 s / 开尔文这类简单折叠对），
+    // 只要模式里出现过这两个标志就直接按码点语义翻译。
+    if (_usesUnicodeFlags(source)) return _translate(source, unicode: true);
+    try {
+      return _translate(source, unicode: false);
+    } on _UnicodeRequired {
+      return _translate(source, unicode: true);
+    }
+  }
+
+  /// 模式里是否有 `u` / `U` 内联标志（跳过 `\Q…\E` 与字符类）。
+  static bool _usesUnicodeFlags(String p) {
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        if (i + 1 < p.length && p[i + 1] == 'Q') {
+          final end = p.indexOf(r'\E', i + 2);
+          if (end < 0) return false;
+          i = end + 2;
+        } else {
+          i += 2;
+        }
+        continue;
+      }
+      if (c == '[') {
+        i = _skipCharClass(p, i);
+        continue;
+      }
+      if (c == '(' && i + 1 < p.length && p[i + 1] == '?') {
+        for (var j = i + 2; j < p.length; j++) {
+          final f = p[j];
+          if (f == 'u' || f == 'U') return true;
+          if (!'ismxud-'.contains(f)) break;
+        }
+      }
+      i++;
+    }
+    return false;
+  }
+
+  static RegexCompatResult _translate(String source, {required bool unicode}) {
     var pattern = source;
     var caseSensitive = true;
     var dotAll = false;
@@ -421,13 +603,6 @@ class RegexCompat {
       pattern = pattern.substring(fm.end);
       // `(?x)` = COMMENTS：忽略空白与 `#` 行注释（转义空白与字符类内除外）。
       if (flags.contains('x')) pattern = _stripComments(pattern);
-      // `(?u)` = UNICODE_CHARACTER_CLASS：只有 \w/\d/\s/\b 这类转义受影响。
-      // Dart 的大小写折叠本身按 Unicode 处理，这些转义没出现时该标志无可
-      // 观察差异；一旦出现就无法忠实翻译，显式拒绝而不是静默按 ASCII 匹配
-      //（审计 G29-04）。
-      if (flags.contains('u') && _hasUnicodeClassEscape(pattern)) {
-        throw RegexCompatUnsupportedException(r'(?u) 与 \w/\d/\s/\b 组合');
-      }
       leadingFlags = flags;
     }
 
@@ -438,17 +613,24 @@ class RegexCompat {
     // 顺序依据：Java `\p{IsHan}*+}` 里 `*+` 作用于整个属性类；若占有量词
     // 先跑，`*+` 会落到属性文本末尾的 `}` 上。
     pattern = _translateQuote(pattern);
-    pattern = _translateProperties(pattern);
-    // 中途标志，或开头的 `(?d)`（UNIX_LINES 会影响 `.` 与多行锚点）都需要
-    // 按作用域展开；只有 `(?i)`/`(?s)`/`(?m)`/`(?x)` 且无中途切换时走全局标志。
-    if (_hasInlineFlagGroups(pattern) || leadingFlags.contains('d')) {
+    pattern = _translateProperties(pattern, unicode: unicode);
+    // 中途标志，或开头的 `(?d)`（UNIX_LINES 会影响 `.` 与多行锚点），或
+    // 开头的 `(?U)` 且模式里确有受影响的转义，都必须按作用域展开；只有
+    // `(?i)`/`(?s)`/`(?m)`/`(?x)`/`(?u)` 且无中途切换时走全局标志。
+    final unicodeClass = leadingFlags.contains('U');
+    final unicodeCase = leadingFlags.contains('u') || unicodeClass;
+    if (_hasInlineFlagGroups(pattern) ||
+        leadingFlags.contains('d') ||
+        (unicodeClass && _hasUnicodeClassEscape(pattern))) {
       pattern = _expandInlineFlags(
         pattern,
         i: !caseSensitive,
         s: dotAll,
         m: multiLine,
-        u: leadingFlags.contains('u'),
+        u: unicodeClass,
+        uc: unicodeCase,
         unixLines: leadingFlags.contains('d'),
+        unicode: unicode,
       );
       // 标志已在模式文本里按作用域展开，不能再交给全局标志（否则作用域外
       // 也会被折叠/点匹配换行/多行锚点）。
@@ -463,6 +645,7 @@ class RegexCompat {
       caseSensitive: caseSensitive,
       dotAll: dotAll,
       multiLine: multiLine,
+      unicode: unicode,
     );
   }
 
@@ -565,12 +748,23 @@ class RegexCompat {
     return false;
   }
 
-  /// 转义序列的结束位置（`\uXXXX` / `\xHH` / `\cX` / `\Q…\E` 按整段跳过，
-  /// 其余按两字符）。不整段跳过会把 `\u4e00` 里的 `e` 误当成字母展开。
+  /// 转义序列的结束位置（`\uXXXX` / `\u{…}` / `\p{…}` / `\xHH` / `\cX` /
+  /// `\Q…\E` 按整段跳过，其余按两字符）。不整段跳过会把 `\u4e00` 里的 `e`
+  /// 误当成字母展开，也会把 `\u{2A6DF}` 里的 `D`/`F` 误折叠。
   static int _escapeEnd(String p, int i) {
     if (i + 1 >= p.length) return p.length;
     final n = p[i + 1];
-    if (n == 'u' && i + 6 <= p.length) return i + 6;
+    if (n == 'u') {
+      if (i + 2 < p.length && p[i + 2] == '{') {
+        final close = p.indexOf('}', i + 3);
+        if (close >= 0) return close + 1;
+      }
+      if (i + 6 <= p.length) return i + 6;
+    }
+    if ((n == 'p' || n == 'P') && i + 2 < p.length && p[i + 2] == '{') {
+      final close = p.indexOf('}', i + 3);
+      if (close >= 0) return close + 1;
+    }
     if (n == 'x' && i + 4 <= p.length) return i + 4;
     if (n == 'c' && i + 3 <= p.length) return i + 3;
     if (n == 'Q') {
@@ -589,35 +783,48 @@ class RegexCompat {
   ///
   /// Dart 的 `RegExp` 标志是全局的，Java 允许在任意位置开关。这里按作用域
   /// 展开：
-  /// - `i`：ASCII 字母写成 `[aA]`（与 Java `CASE_INSENSITIVE` 只折叠 ASCII 一致）；
+  /// - `i`：ASCII 字母写成 `[aA]`（与 Java `CASE_INSENSITIVE` 只折叠 ASCII
+  ///   一致）；`u`（UNICODE_CASE，或隐含它的 `U`）作用域内，非 ASCII 字母再
+  ///   按 Unicode 简单折叠展开成等价类（`ä` → `[\u00E4\u00C4]`）；
   /// - `s`：`.` → `[\s\S]`；
   /// - `d`（UNIX_LINES）：`.` → `[^\n]`，多行锚点只认 `\n`；
   /// - `m`：`^` / `$` 展开成行终止符断言（`\r\n` 按 Java 当一个整体：`^` 不
   ///   在 `\r` 与 `\n` 之间匹配，`$` 也只在 `\r\n` 前的一个位置匹配）；
-  /// - `u` / `U`：本身不改写文本；`u` 与 `\w`/`\d`/`\s`/`\b` 组合无法逐段
-  ///   表达，显式抛 [RegexCompatUnsupportedException]，不静默近似。
+  /// - `u` / `U`：本身不改写文本，但 `U` 作用域内 `\w`/`\d`/`\s`/`\b` 换成
+  ///   Unicode 口径（`\p{…}` 与环视词边界）；该口径需要码点语义，调用方
+  ///   必须以 `unicode: true` 构造。
+  ///
+  /// [unicode] 是本次翻译的语义模式：false 时一旦需要码点语义就抛
+  /// [_UnicodeRequired]，由 [translate] 整体重译。
   static String _expandInlineFlags(
     String p, {
     bool i = false,
     bool s = false,
     bool m = false,
     bool u = false,
+    bool uc = false,
     bool unixLines = false,
+    bool unicode = false,
   }) {
     final out = StringBuffer();
     var curI = i;
     var curS = s;
     var curM = m;
     var curU = u;
+    var curUC = uc;
     var curD = unixLines;
     var k = 0;
     while (k < p.length) {
       final c = p[k];
       if (c == r'\') {
         final end = _escapeEnd(p, k);
-        if (curU && k + 1 < p.length && 'wWdDsSbB'.contains(p[k + 1])) {
-          throw RegexCompatUnsupportedException(
-              '(?u) 与 ${p.substring(k, end)} 组合');
+        if (curU && k + 1 < p.length) {
+          final repl = _unicodeClassEscape(p[k + 1], unicode: unicode);
+          if (repl != null) {
+            out.write(repl);
+            k = end;
+            continue;
+          }
         }
         out.write(p.substring(k, end));
         k = end;
@@ -625,12 +832,13 @@ class RegexCompat {
       }
       if (c == '[') {
         final end = _skipCharClass(p, k);
-        final cls = p.substring(k, end);
-        if (curU && RegExp(r'\\[wWdDsS]').hasMatch(cls)) {
-          throw RegexCompatUnsupportedException(
-              r'(?u) 与字符类内的 \w/\d/\s 组合');
-        }
-        out.write(_expandCaseClass(cls, curI));
+        var cls = p.substring(k, end);
+        // `(?U)` 作用域内的 `[\w\d\s…]` 换成 Unicode 成员；`\W` 只能独占成类。
+        final needsUnicode = curU && _classHasUnicodeEscape(cls);
+        if (needsUnicode && !unicode) throw const _UnicodeRequired();
+        cls = _expandCaseClass(cls, curI, uc: curI && curUC);
+        if (needsUnicode) cls = _translateUnicodeClass(cls);
+        out.write(cls);
         k = end;
         continue;
       }
@@ -659,7 +867,9 @@ class RegexCompat {
           final nextI = nextOf('i', curI);
           final nextS = nextOf('s', curS);
           final nextM = nextOf('m', curM);
-          final nextU = nextOf('u', curU);
+          final nextU = nextOf('U', curU);
+          // Java：`U`（UNICODE_CHARACTER_CLASS）隐含 `u`（UNICODE_CASE）。
+          final nextUC = nextU || nextOf('u', curUC);
           final nextD = nextOf('d', curD);
           if (m.group(2) == ':') {
             // 作用域组 `(?i:…)`：组内展开，组外壳换成非捕获组。
@@ -674,7 +884,9 @@ class RegexCompat {
               s: nextS,
               m: nextM,
               u: nextU,
+              uc: nextUC,
               unixLines: nextD,
+              unicode: unicode,
             ));
             out.write(')');
             k = close + 1;
@@ -685,6 +897,7 @@ class RegexCompat {
           curS = nextS;
           curM = nextM;
           curU = nextU;
+          curUC = nextUC;
           curD = nextD;
           k = m.end;
           continue;
@@ -726,7 +939,9 @@ class RegexCompat {
           s: curS,
           m: curM,
           u: curU,
+          uc: curUC,
           unixLines: curD,
+          unicode: unicode,
         ));
         out.write(')');
         k = close + 1;
@@ -760,7 +975,20 @@ class RegexCompat {
         k++;
         continue;
       }
-      if (curI && _isAsciiLetter(c)) {
+      if (curI && curUC) {
+        // `u` / `U` 作用域：ASCII 与非 ASCII 字母都按 Unicode 简单折叠展开
+        //（ASCII 也能折叠到长 s `ſ`、开尔文 `K`，与 Java 一致）。
+        final code = c.codeUnitAt(0);
+        if ((code < 0xD800 || code > 0xDFFF) &&
+            (_isAsciiLetter(c) || code >= 0x80)) {
+          final fold = _caseFoldSet(code);
+          if (fold != null) {
+            out.write('[${fold.map(_escapeCodePoint).join()}]');
+            k++;
+            continue;
+          }
+        }
+      } else if (curI && _isAsciiLetter(c)) {
         out.write('[${c.toLowerCase()}${c.toUpperCase()}]');
         k++;
         continue;
@@ -771,8 +999,9 @@ class RegexCompat {
     return out.toString();
   }
 
-  /// 字符类在 `i` 作用域内的展开：ASCII 字母补上另一种大小写。
-  static String _expandCaseClass(String cls, bool on) {
+  /// 字符类在 `i` 作用域内的展开：ASCII 字母补上另一种大小写；
+  /// [uc]（`u`/`U` 作用域）时非 ASCII 字母按 Unicode 简单折叠补全等价类。
+  static String _expandCaseClass(String cls, bool on, {bool uc = false}) {
     if (!on || cls.length < 2) return cls;
     // POSIX 字符类（`[[:alpha:]]`）里有嵌套的 `[`，逐个字符展开会改坏类名；
     // 这类写法不进大小写展开（比 Java 窄，但不会产出错误模式）。
@@ -811,9 +1040,36 @@ class RegexCompat {
         continue;
       }
       if (_isAsciiLetter(c)) {
-        out.write('${c.toLowerCase()}${c.toUpperCase()}');
+        if (uc) {
+          final fold = _caseFoldSet(c.codeUnitAt(0));
+          out.write(fold == null
+              ? '${c.toLowerCase()}${c.toUpperCase()}'
+              : fold.map(_escapeCodePoint).join());
+        } else {
+          out.write('${c.toLowerCase()}${c.toUpperCase()}');
+        }
         k++;
         continue;
+      }
+      // 非 ASCII 的 `x-y` 区间：Dart 拿不到「区间的大小写折叠」，原样保留
+      //（比 Java 窄，见文档残余）。
+      if (k + 2 < body.length &&
+          body[k + 1] == '-' &&
+          body[k + 2] != ']') {
+        out.write(body.substring(k, k + 3));
+        k += 3;
+        continue;
+      }
+      if (uc) {
+        final code = c.codeUnitAt(0);
+        if (code >= 0x80 && (code < 0xD800 || code > 0xDFFF)) {
+          final fold = _caseFoldSet(code);
+          if (fold != null) {
+            out.write(fold.map(_escapeCodePoint).join());
+            k++;
+            continue;
+          }
+        }
       }
       out.write(c);
       k++;
@@ -822,7 +1078,7 @@ class RegexCompat {
     return out.toString();
   }
 
-  /// 是否出现受 `(?u)`（UNICODE_CHARACTER_CLASS）影响的字符类转义。
+  /// 是否出现受 `(?U)`（UNICODE_CHARACTER_CLASS）影响的字符类转义。
   static bool _hasUnicodeClassEscape(String p) {
     var i = 0;
     while (i + 1 < p.length) {
@@ -850,6 +1106,124 @@ class RegexCompat {
       i += 2;
     }
     return false;
+  }
+
+  /// `(?U)` 作用域内、**类外**的预定义类转义 → Unicode 等价写法。
+  ///
+  /// 返回 null 表示不是受 `U` 影响的转义。需要码点语义时先抛
+  /// [_UnicodeRequired]，由 [translate] 以 `unicode: true` 重译。
+  static String? _unicodeClassEscape(String escape, {required bool unicode}) {
+    final affected = 'wWdDsSbB'.contains(escape) && escape.length == 1;
+    if (!affected) return null;
+    if (!unicode) throw const _UnicodeRequired();
+    switch (escape) {
+      case 'w':
+        return _unicodeWordSet;
+      case 'W':
+        return _unicodeNotWordSet;
+      case 'd':
+        return r'\p{Nd}';
+      case 'D':
+        return r'\P{Nd}';
+      case 's':
+        return r'\p{White_Space}';
+      case 'S':
+        return r'\P{White_Space}';
+      case 'b':
+        return _unicodeWordBoundary;
+      default:
+        return _unicodeNotWordBoundary;
+    }
+  }
+
+  /// 字符类里是否含受 `(?U)` 影响的转义。
+  ///
+  /// `\b`/`\B` 在 Java 的字符类里是语法错误（`[\b]` 编译不过），Dart 的
+  /// `[\b]` 是退格，两者都不改；只认 `\w \W \d \D \s \S`。
+  static bool _classHasUnicodeEscape(String cls) =>
+      RegExp(r'\\[wWdDsS]').hasMatch(cls);
+
+  /// 类内的 `\w \d \s \D \S` → 属性类成员；`\W` 只支持独占成类。
+  ///
+  /// `[\W]` → `[^词集合]`，`[^\W]` → `[词集合]`；`[a\W]` 这种补集与其它
+  /// 成员混用的写法在 Dart 没有语法位置，显式失败（Java 支持，见文档残余）。
+  static String _translateUnicodeClass(String cls) {
+    var body = cls.substring(1, cls.length - 1);
+    var negated = false;
+    if (body.startsWith('^')) {
+      negated = true;
+      body = body.substring(1);
+    }
+    if (body == r'\W') return negated ? _unicodeWordSet : _unicodeNotWordSet;
+    final out = StringBuffer('[');
+    if (negated) out.write('^');
+    var k = 0;
+    // 首 `]` 在 Java 是字面成员；没经过大小写展开时还留着裸 `]`。
+    if (k < body.length && body[k] == ']') {
+      out.write(r'\]');
+      k++;
+    }
+    while (k < body.length) {
+      final c = body[k];
+      if (c != r'\') {
+        out.write(c);
+        k++;
+        continue;
+      }
+      final end = _escapeEnd(body, k);
+      switch (k + 1 < body.length ? body[k + 1] : '') {
+        case 'w':
+          out.write(_unicodeWordBody);
+          break;
+        case 'd':
+          out.write(r'\p{Nd}');
+          break;
+        case 'D':
+          out.write(r'\P{Nd}');
+          break;
+        case 's':
+          out.write(r'\p{White_Space}');
+          break;
+        case 'S':
+          out.write(r'\P{White_Space}');
+          break;
+        case 'W':
+          throw RegexCompatUnsupportedException(
+              r'字符类内的 \W 与其它成员混用（只支持 [\W] 或 [^\W]）');
+        default:
+          out.write(body.substring(k, end));
+      }
+      k = end;
+    }
+    out.write(']');
+    return out.toString();
+  }
+
+  /// Unicode 简单大小写折叠等价集（`u`/`U` 作用域内的 `i` 用）。
+  ///
+  /// 用 `toUpperCase`/`toLowerCase` 往返求闭包，必要时补上
+  /// [_extraCasePeers]：`σ→Σ→σ`、`ς→Σ→σ`、`ſ→S→s`、开尔文 `K→k` 都能收敛。
+  /// 返回 null 表示没有可观察的大小写差异（含全长折叠，Java 的简单折叠
+  /// 同样不折叠这类字符）。
+  static List<int>? _caseFoldSet(int code) {
+    final set = <int>{code};
+    var frontier = <int>[code];
+    for (var round = 0; round < 4 && frontier.isNotEmpty; round++) {
+      final next = <int>[];
+      for (final point in frontier) {
+        final ch = String.fromCharCode(point);
+        for (final mapped in <String>[ch.toUpperCase(), ch.toLowerCase()]) {
+          if (mapped.length != 1) continue;
+          final c = mapped.codeUnitAt(0);
+          if (set.add(c)) next.add(c);
+        }
+        final peer = _extraCasePeers[point];
+        if (peer != null && set.add(peer)) next.add(peer);
+      }
+      frontier = next;
+    }
+    if (set.length < 2) return null;
+    return set.toList()..sort();
   }
 
   /// 单元是否可能匹配空串（保守：无法证明非空时按可空处理）。

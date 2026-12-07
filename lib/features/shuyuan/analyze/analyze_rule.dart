@@ -1465,6 +1465,7 @@ class AnalyzeRule {
         caseSensitive: compat.caseSensitive,
         dotAll: compat.dotAll,
         multiLine: compat.multiLine,
+        unicode: compat.unicode,
       );
       String expand(Match m) => _expandReplacement(m, st.replacement);
       if (st.replaceFirst) {
