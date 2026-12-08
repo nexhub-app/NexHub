@@ -11,7 +11,10 @@ const Jsoup = globalThis.org.jsoup.Jsoup;
 const spec = JSON.parse(fs.readFileSync('tool/parity/spec.json', 'utf8'));
 const dart = JSON.parse(fs.readFileSync('tool/parity/out_jsoup.json', 'utf8'));
 
-const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+// 按原始文本逐字节比对。旧版用 `replace(/\s+/g, ' ').trim()` 归一后再比，
+// 结果漏掉了 &nbsp; 折叠、零宽字符取舍、块尾空格这些真实差异——两边规则
+// 路径的取值口径已经对齐（spec_check 逐条断言精确文本），这里也必须精确。
+const wsKey = (s) => String(s).replace(/\s+/g, ' ').trim();
 let fail = 0;
 let total = 0;
 spec.forEach((g, gi) => {
@@ -25,9 +28,11 @@ spec.forEach((g, gi) => {
       jsTexts = 'ERR:' + e.message;
     }
     const dartTexts = dart[gi] && dart[gi].cases[ci] ? dart[gi].cases[ci].texts : '<missing>';
-    if (norm(jsTexts) !== norm(dartTexts)) {
+    if (jsTexts !== dartTexts) {
       fail++;
-      console.log(`FAIL ${c.sel}\n  dart: ${JSON.stringify(norm(dartTexts))}\n  js  : ${JSON.stringify(norm(jsTexts))}`);
+      const kind = wsKey(jsTexts) === wsKey(dartTexts)
+        ? '（仅空白差异）' : '';
+      console.log(`FAIL ${c.sel}${kind}\n  dart: ${JSON.stringify(dartTexts)}\n  js  : ${JSON.stringify(jsTexts)}`);
     }
   });
 });
