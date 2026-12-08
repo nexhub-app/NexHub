@@ -90,7 +90,7 @@ class _BrowseLocalScreenState extends State<BrowseLocalScreen> {
             );
             continue;
           }
-          final kind = classifyByPath(f.path!);
+          final kind = classifyLocalFile(name: f.name, path: f.path);
           if (kind == null) {
             if (!mounted) continue;
             ScaffoldMessenger.of(context).showSnackBar(

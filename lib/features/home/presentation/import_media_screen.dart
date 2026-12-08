@@ -10,6 +10,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/local/saf_bridge.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../../core/local/import_permission.dart';
@@ -61,7 +62,8 @@ class _ImportMediaScreenState extends State<ImportMediaScreen> {
           continue;
         }
         // Android 走 FileType.any，需校验是否为视频类型。
-        if (classifyByPath(f.path!) != LocalMediaKind.video) {
+        if (classifyLocalFile(name: f.name, path: f.path) !=
+            LocalMediaKind.video) {
           if (!mounted) continue;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(AppLocalizations.of(context).unrecognizedFile(f.name))),
@@ -114,7 +116,9 @@ class _ImportMediaScreenState extends State<ImportMediaScreen> {
           : Directory(dir)
               .listSync(recursive: true, followLinks: false)
               .whereType<File>()
-              .where((f) => classifyByPath(f.path) == LocalMediaKind.video)
+              .where((f) =>
+                  classifyLocalFile(name: p.basename(f.path), path: f.path) ==
+                  LocalMediaKind.video)
               .map((f) => f.path)
               .toList();
       if (files.isEmpty) {

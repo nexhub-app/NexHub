@@ -61,7 +61,8 @@ class _ContentImportScreenState extends State<ContentImportScreen> {
           );
           continue;
         }
-        final kind = classifyByPath(f.path!);
+        // 显示名优先、path 兜底（content:// 常无扩展名，见 N29-14）。
+        final kind = classifyLocalFile(name: f.name, path: f.path);
         if (kind == null) {
           if (!mounted) continue;
           ScaffoldMessenger.of(context).showSnackBar(

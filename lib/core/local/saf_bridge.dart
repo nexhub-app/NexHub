@@ -25,6 +25,7 @@ import 'local_content_manager.dart'
     show
         LocalMediaKind,
         classifyByPath,
+        classifyLocalFile,
         isAndroidSafUri,
         isDocUri,
         isImageFile,
@@ -677,32 +678,8 @@ Future<List<SafDocumentFile>> _walkSaf(String treeUri) async {
 
 /// SAF 文档类型识别：优先按文件名扩展名；扩展名缺失时（部分系统 provider 的
 /// DISPLAY_NAME 不带扩展名）用 [mimeType] 兜底，避免「txt/epub 文件夹导入为空」。
-LocalMediaKind? _classifySafDoc(SafDocumentFile d) {
-  final byName = classifyByPath(d.name);
-  if (byName != null) return byName;
-  return _mimeKind(d.mimeType);
-}
-
-/// 按 MIME 推断本地媒体类型（仅在扩展名缺失/未知时兜底）。
-LocalMediaKind? _mimeKind(String? mimeType) {
-  final mime = (mimeType ?? '').toLowerCase();
-  if (mime.isEmpty) return null;
-  if (mime.startsWith('image/')) return LocalMediaKind.images;
-  if (mime == 'application/pdf') return LocalMediaKind.pdf;
-  if (mime == 'application/zip' ||
-      mime == 'application/x-zip-compressed' ||
-      mime == 'application/x-tar' ||
-      mime.contains('comicbook') ||
-      mime.contains('rar') ||
-      mime.contains('7z')) {
-    return LocalMediaKind.images;
-  }
-  if (mime.startsWith('text/') || mime == 'application/epub+zip') {
-    return LocalMediaKind.text;
-  }
-  if (mime.startsWith('video/')) return LocalMediaKind.video;
-  return null;
-}
+LocalMediaKind? _classifySafDoc(SafDocumentFile d) =>
+    classifyLocalFile(name: d.name, mimeType: d.mimeType);
 
 /// 扫描 SAF 漫画文件夹：区分「散图」与「漫画归档（含 PDF）」，分别自然排序返回
 /// content:// URI 列表（镜像 [scanComicFolder]）。

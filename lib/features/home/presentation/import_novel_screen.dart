@@ -80,18 +80,23 @@ class _ImportNovelScreenState extends State<ImportNovelScreen> {
         // Android 走 FileType.any，选中文件是 content:// URI，无文件扩展名，
         // 直接按 path 分类会失败（"无法打开 TXT" 根因）。改按显示名 f.name
         // （含 .txt/.epub 扩展名）分类，path 作为兜底。
-        final kind = classifyByPath(f.name) ?? classifyByPath(f.path!);
+        final kind = classifyLocalFile(name: f.name, path: f.path);
         // 便携文档（Mobi/PDF 文本层）：按小说入库，打开时由阅读器解析。
         final bool isPortable = isPortableBookFile(f.path!) ||
             isPortableBookFile(f.name);
         // 压缩包批量导入：解压归档内 txt/epub 逐本入库（持久目录，
         // 文件名解析书名/作者）。非小说归档（无 txt/epub 条目）报错跳过。
-        if (kind != LocalMediaKind.text &&
-            !isPortable &&
-            isNovelArchiveFile(f.path!)) {
+        // 归档判定与解压都要照顾 content://：URI 常无扩展名（按显示名判），
+        // 归档库只认真实路径（先落缓存再解压，见 N29-14）。
+        final bool isArchive = isNovelArchiveFile(f.name) ||
+            isNovelArchiveFile(f.path!);
+        if (kind != LocalMediaKind.text && !isPortable && isArchive) {
           try {
+            final String archivePath = isDocUri(f.path!)
+                ? await resolveSafUri(f.path!)
+                : f.path!;
             final NovelArchiveExtraction extraction =
-                await extractNovelFilesFromArchive(f.path!);
+                await extractNovelFilesFromArchive(archivePath);
             archiveCount++;
             // 整批入库；中途失败时回收未登记的产物（已登记的条目仍指向
             // 自己的文件，靠 registeredPathsUnder 保留）。

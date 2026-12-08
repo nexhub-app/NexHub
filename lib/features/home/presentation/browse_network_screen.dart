@@ -127,7 +127,9 @@ class _BrowseNetworkScreenState extends State<BrowseNetworkScreen> {
         name: name.isEmpty ? abs : name,
         url: abs,
         isDir: isDir,
-        kind: isDir ? null : classifyByPath(abs),
+        kind: isDir
+            ? null
+            : classifyLocalFile(name: p.basename(abs), path: abs),
       ));
     }
     list.sort((x, y) {

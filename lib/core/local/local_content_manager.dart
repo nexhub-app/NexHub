@@ -7,7 +7,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File, FileSystemEntityType, FileSystemException;
 
 import 'package:media_kit/media_kit.dart';
 
@@ -96,6 +96,55 @@ LocalMediaKind? classifyByPath(String path) {
     return LocalMediaKind.images;
   }
   return null;
+}
+
+/// 按 MIME 推断本地媒体类型（仅在扩展名缺失/未知时兜底）。
+///
+/// 典型场景：Android 系统 provider 给的 `DISPLAY_NAME` 不带扩展名，URI 本身也
+/// 没有后缀——只有 MIME 还能判出 txt/epub/图片/视频，否则整批导入报「格式不支持」。
+LocalMediaKind? classifyByMime(String? mimeType) {
+  final mime = (mimeType ?? '').toLowerCase().trim();
+  if (mime.isEmpty) return null;
+  if (mime.startsWith('image/')) return LocalMediaKind.images;
+  if (mime == 'application/pdf') return LocalMediaKind.pdf;
+  if (mime == 'application/zip' ||
+      mime == 'application/x-zip-compressed' ||
+      mime == 'application/x-tar' ||
+      mime.contains('comicbook') ||
+      mime.contains('rar') ||
+      mime.contains('7z')) {
+    return LocalMediaKind.images;
+  }
+  if (mime.startsWith('text/') ||
+      mime == 'application/epub+zip' ||
+      mime == 'application/x-mobipocket-ebook' ||
+      mime == 'application/vnd.amazon.ebook') {
+    return LocalMediaKind.text;
+  }
+  if (mime.startsWith('video/')) return LocalMediaKind.video;
+  return null;
+}
+
+/// 统一判型入口（审计 N29-14）：显示名优先 → path 兜底 → MIME 兜底。
+///
+/// 三处入口（小说 / 统一内容 / 媒体）都走这里，避免各写一套：
+/// - 显示名带扩展名（普通文件选择、SAF 的 DISPLAY_NAME）→ 直接命中；
+/// - 显示名没有扩展名、但 path/URI 带 → 用 path；
+/// - 两者都没有（部分系统 provider 的 content:// 文档）→ 用 MIME。
+LocalMediaKind? classifyLocalFile({
+  String? name,
+  String? path,
+  String? mimeType,
+}) {
+  if (name != null && name.isNotEmpty) {
+    final byName = classifyByPath(name);
+    if (byName != null) return byName;
+  }
+  if (path != null && path.isNotEmpty) {
+    final byPath = classifyByPath(path);
+    if (byPath != null) return byPath;
+  }
+  return classifyByMime(mimeType);
 }
 
 /// 判断路径是否为 Android SAF URI（content://）。
@@ -539,6 +588,12 @@ class LocalContentEntry {
   /// 下载来源：该书源文件列表里对应文件的 URL，用于区分同书多文件。
   final String? originFileUrl;
 
+  /// 导入时的文件大小与修改时间（毫秒）。用于「同路径重导入」判断文件内容
+  /// 是否变过（审计 X13）：仅路径相同不代表内容相同，重导入后封面/字数等
+  /// 派生数据要按新文件重算。旧记录没有这两个字段，视为未知。
+  final int? sizeBytes;
+  final int? modifiedAt;
+
   const LocalContentEntry({
     required this.id,
     required this.title,
@@ -551,6 +606,8 @@ class LocalContentEntry {
     this.originSourceId,
     this.originContentId,
     this.originFileUrl,
+    this.sizeBytes,
+    this.modifiedAt,
   });
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -565,6 +622,8 @@ class LocalContentEntry {
         'originSourceId': originSourceId,
         'originContentId': originContentId,
         'originFileUrl': originFileUrl,
+        'sizeBytes': sizeBytes,
+        'modifiedAt': modifiedAt,
       };
 
   factory LocalContentEntry.fromJson(Map<String, dynamic> json) => LocalContentEntry(
@@ -581,6 +640,8 @@ class LocalContentEntry {
         originSourceId: json['originSourceId'] as String?,
         originContentId: json['originContentId'] as String?,
         originFileUrl: json['originFileUrl'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+        modifiedAt: (json['modifiedAt'] as num?)?.toInt(),
       );
 
   /// 浅拷贝并覆盖部分字段（用于重命名等）。
@@ -596,6 +657,8 @@ class LocalContentEntry {
     String? originSourceId,
     String? originContentId,
     String? originFileUrl,
+    int? sizeBytes,
+    int? modifiedAt,
   }) =>
       LocalContentEntry(
         id: id ?? this.id,
@@ -609,6 +672,8 @@ class LocalContentEntry {
         originSourceId: originSourceId ?? this.originSourceId,
         originContentId: originContentId ?? this.originContentId,
         originFileUrl: originFileUrl ?? this.originFileUrl,
+        sizeBytes: sizeBytes ?? this.sizeBytes,
+        modifiedAt: modifiedAt ?? this.modifiedAt,
       );
 }
 
@@ -728,6 +793,21 @@ class LocalContentManager extends ChangeNotifier {
   /// 若条目未带封面，自动计算并落盘缓存封面（取第一张图片），见
   /// [computeLocalCover]。旧版本持久化记录无 `coverUrl` 字段时同样在
   /// 重新导入时补全。
+  /// 读取真实文件的 (大小, 修改时间毫秒)；文档 URI / 不存在时返回 (null, null)。
+  ///
+  /// SAF（content://）与鸿蒙公共目录（ohosdoc://）不能用 dart:io 直接 stat，
+  /// 这里按「未知」处理——不能因为读不到就判定内容变了。
+  static Future<(int?, int?)> _statOf(String path) async {
+    if (isDocUri(path)) return (null, null);
+    try {
+      final stat = await File(path).stat();
+      if (stat.type == FileSystemEntityType.notFound) return (null, null);
+      return (stat.size, stat.modified.millisecondsSinceEpoch);
+    } on Object {
+      return (null, null);
+    }
+  }
+
   Future<void> add(LocalContentEntry entry) async {
     final existingIndex = _items.indexWhere((e) => e.path == entry.path);
     if (existingIndex >= 0) {
@@ -746,20 +826,43 @@ class LocalContentManager extends ChangeNotifier {
           (existing.originFileUrl != entry.originFileUrl ||
               existing.originContentId != entry.originContentId ||
               existing.originSourceId != entry.originSourceId);
-      if (needFilePaths || needCover || needOrigin) {
-        final String? coverUrl = existing.coverUrl ??
-            await computeLocalCover(existing.path, existing.kind);
+      // 同路径重导入的内容变化（审计 X13）：路径相同不等于文件相同——
+      // 换了一份同名文件、或书源重新下载覆盖后，大小/修改时间会变。
+      // 拿不到 stat（SAF/鸿蒙文档 URI）时视为未知，不据此判定变化。
+      final (int?, int?) currentStat = await _statOf(entry.path);
+      final bool contentChanged = currentStat.$1 != null &&
+          existing.sizeBytes != null &&
+          (currentStat.$1 != existing.sizeBytes ||
+              currentStat.$2 != existing.modifiedAt);
+      final bool metaChanged = entry.kind != existing.kind ||
+          (entry.title.isNotEmpty && entry.title != existing.title) ||
+          (entry.author != null &&
+              entry.author!.isNotEmpty &&
+              entry.author != existing.author);
+      final bool changed = contentChanged || metaChanged;
+      if (needFilePaths || needCover || needOrigin || changed) {
+        // 内容变了（或类型变了）→ 封面必须重算，不能沿用旧缓存；
+        // 只是补绑来源则保留已有封面，避免无谓重算。
+        final String? coverUrl = (contentChanged || entry.kind != existing.kind)
+            ? await computeLocalCover(entry.path, entry.kind)
+            : (existing.coverUrl ??
+                await computeLocalCover(existing.path, existing.kind));
         _items[existingIndex] = existing.copyWith(
           title: entry.title.isEmpty ? existing.title : entry.title,
           kind: entry.kind,
+          // 内容/元信息变化视作一次新的导入：刷新入库时间，书架按时间排序
+          // 才能把「刚换过的文件」排到前面。
+          addedAt: changed ? DateTime.now().millisecondsSinceEpoch : null,
           coverUrl: coverUrl,
           filePaths: needFilePaths ? entry.filePaths : existing.filePaths,
-          author: existing.author ?? entry.author,
+          author: entry.author ?? existing.author,
           originSourceId:
               needOrigin ? entry.originSourceId : existing.originSourceId,
           originContentId:
               needOrigin ? entry.originContentId : existing.originContentId,
           originFileUrl: needOrigin ? entry.originFileUrl : existing.originFileUrl,
+          sizeBytes: currentStat.$1 ?? entry.sizeBytes ?? existing.sizeBytes,
+          modifiedAt: currentStat.$2 ?? entry.modifiedAt ?? existing.modifiedAt,
         );
         await _persist();
         notifyListeners();
@@ -768,10 +871,16 @@ class LocalContentManager extends ChangeNotifier {
     }
     final String? coverUrl = entry.coverUrl ??
         await computeLocalCover(entry.path, entry.kind);
+    // 记下入库时的大小/修改时间，供下次同路径重导入判断内容是否变过（X13）。
+    final (int?, int?) stat = await _statOf(entry.path);
     // copyWith 保留作者与下载来源绑定字段：聚合导入（文件夹=一本书/一部
     // 漫画）的 filePaths 也必须保留，否则打开时被当作单文件，SAF 目录 URI
     // 会报「该路径是一个文件夹」。
-    final covered = entry.copyWith(coverUrl: coverUrl);
+    final covered = entry.copyWith(
+      coverUrl: coverUrl,
+      sizeBytes: stat.$1,
+      modifiedAt: stat.$2,
+    );
     _items.insert(0, covered);
     await _persist();
     notifyListeners();
