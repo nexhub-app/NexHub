@@ -54,6 +54,8 @@ final String _jsoupDomBody = r'''
     h2:1, h3:1, h4:1, h5:1, h6:1, header:1, hr:1, li:1, main:1, nav:1,
     ol:1, p:1, pre:1, section:1, table:1, tbody:1, td:1, tfoot:1, th:1,
     thead:1, tr:1, ul:1};
+  // jsoup `Tag.isPreserveWhitespace`：这些元素内的文本不折叠空白。
+  var PRESERVE = {pre:1, plaintext:1, title:1, textarea:1};
   var CLOSES = {
     li: {li:1}, td: {td:1, th:1}, th: {td:1, th:1}, tr: {tr:1},
     option: {option:1}, dt: {dt:1, dd:1}, dd: {dt:1, dd:1},
@@ -606,35 +608,85 @@ final String _jsoupDomBody = r'''
 
   // ── 文本与序列化 ──
   function textOf(node) {
+    // jsoup `Element.text()`：普通文本按 `appendNormalisedWhitespace` 折叠，
+    // `pre`/`textarea`/`title`/`plaintext` 内的文本原样保留（旧实现整体
+    // normText，`<pre>` 的换行被压成空格）。
     var out = [];
-    (function walk(n) {
+    var hasPreserve = false;
+    (function walk(n, sibIdx, parent) {
       if (n.__kind === "text") {
-        if (!n.__data) out.push(n.__text);
+        if (!n.__data) {
+          var keep = !!(parent && PRESERVE[parent.__tag]);
+          if (keep) hasPreserve = true;
+          out.push({t: n.__text, raw: keep});
+        }
         return;
       }
       if (n.__kind === "el") {
         if (n.__tag === "script" || n.__tag === "style") return;
-        if (n.__tag === "br") { out.push(" "); return; }
+        if (n.__tag === "br") { out.push({t: " ", raw: false}); return; }
         var block = BLOCK[n.__tag];
-        if (block) out.push(" ");
+        if (block) out.push({t: " ", raw: false});
         for (var i = 0; i < n.__children.length; i++) {
-          walk(n.__children[i]);
+          walk(n.__children[i], i, n);
         }
         if (block) {
           // jsoup `Element.text()` 的 tail：只有紧跟文本节点时才补空格
           // （`</div>Two` → "Two" 前加空格；`</div><a>` 不加）。旧实现对
           // 每个块元素无条件补空格，`:root`/容器取 text 时会多出空格。
-          var par = n.__parent;
-          if (par) {
-            var sib = par.__children[par.__children.indexOf(n) + 1];
-            if (sib && sib.__kind === "text") out.push(" ");
+          // 下标由调用方带入，避免每层一次 indexOf（宽树时是 O(n²)）。
+          if (parent) {
+            var sib = parent.__children[sibIdx + 1];
+            if (sib && sib.__kind === "text") {
+              out.push({t: " ", raw: false});
+            }
           }
         }
         return;
       }
-      for (var j = 0; j < n.__children.length; j++) walk(n.__children[j]);
-    })(node);
-    return normText(out.join(""));
+      for (var j = 0; j < n.__children.length; j++) {
+        walk(n.__children[j], j, n);
+      }
+    })(node, node.__parent ? node.__parent.__children.indexOf(node) : -1,
+      node.__parent);
+    if (!hasPreserve) {
+      var flat = [];
+      for (var k = 0; k < out.length; k++) flat.push(out[k].t);
+      return normText(flat.join(""));
+    }
+    var buf = "";
+    for (var m = 0; m < out.length; m++) {
+      var seg = out[m];
+      if (seg.raw) buf += seg.t;
+      else buf = appendNormWhitespace(buf, seg.t);
+    }
+    return trimAscii(buf);
+  }
+
+  // 追加一段文本并按 jsoup `appendNormalisedWhitespace` 折叠：
+  // 连续空白压成一个空格，`buf` 末尾已是空白时跳过前导空白。
+  function appendNormWhitespace(buf, text) {
+    var lastWhite = buf.length > 0 &&
+      /[\t\n\f\r ]/.test(buf.charAt(buf.length - 1));
+    var s = String(text);
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === " " || c === "\t" || c === "\n" ||
+          c === "\f" || c === "\r") {
+        if (lastWhite) continue;
+        buf += " ";
+        lastWhite = true;
+      } else {
+        buf += c;
+        lastWhite = false;
+      }
+    }
+    return buf;
+  }
+
+  // jsoup `String.trim()`：去掉首尾码位 <= U+0020 的字符。
+  function trimAscii(s) {
+    return String(s).replace(/^[\x00-\x20]+/, "").replace(/[\x00-\x20]+$/, "");
   }
 
   function ownTextOf(el) {
@@ -646,7 +698,22 @@ final String _jsoupDomBody = r'''
       // （`appendWhitespaceIfBr`），只取文本节点会得到 "xy"。
       else if (c.__kind === "el" && c.__tag === "br") out.push(" ");
     }
+    // jsoup `appendNormalisedText`：父元素属于 preserveWhitespace 时原样保留
+    // （`<pre>a\n  b</pre>` 的 ownText 不再被压成 "a b"）。
+    if (PRESERVE[el.__tag]) return trimAscii(out.join(""));
     return normText(out.join(""));
+  }
+
+  // jsoup `Element.wholeOwnText()`：只取直接文本节点，不折叠、不 trim，
+  // 直接子级 `<br>` 记作换行。
+  function wholeOwnTextOf(el) {
+    var out = [];
+    for (var i = 0; i < el.__children.length; i++) {
+      var c = el.__children[i];
+      if (c.__kind === "text" && !c.__data) out.push(c.__text);
+      else if (c.__kind === "el" && c.__tag === "br") out.push("\n");
+    }
+    return out.join("");
   }
 
   // jsoup `Element.wholeText()`：保留原始空白与换行（不折叠、不 trim），
@@ -793,20 +860,58 @@ final String _jsoupDomBody = r'''
   }
 
   function parseAttrExpr(inner) {
-    // 末尾的 ` i` / ` s` 是 jsoup 的大小写标志（1.14+），旧实现把它当空白吞掉，
-    // 导致 `[data-k=ONE i]` 静默退化成区分大小写比较。这里保留 flag 并交给
-    // `matchAttr` 处理。
-    var m = /^\s*([^\s~|^$*!=\]]+)\s*(?:(!=|\^=|\$=|\*=|~=|\|=|=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s\]]*))\s*([iIsS])?\s*)?\s*$/
-      .exec(inner);
-    if (!m) return null;
-    var val = m[3] != null ? m[3] : (m[4] != null ? m[4] :
-      (m[5] != null ? m[5] : ""));
-    val = val.replace(/\\(.)/g, "$1");
+    // 按 jsoup `byAttribute` 的顺序解析：名字 → 运算符 → 余下全部当值（可带
+    // 空格，jsoup 不要求引号）→ 尾部可选的 ` i` / ` s` 标志。
+    var s = String(inner).trim();
+    if (!s) return null;
+    // jsoup `[^attrPrefix]`：存在以该前缀开头的属性（`Evaluator.AttributeStarting`）。
+    if (s.charAt(0) === "^" && s.indexOf("=") < 0) {
+      var pre = s.substring(1).trim();
+      if (!pre) return null;
+      return {name: pre.toLowerCase(), op: "^", value: "", flag: ""};
+    }
+    var mi = /^([^\s~|^$*!=\]]+)\s*/.exec(s);
+    if (!mi) return {name: "", op: "never", value: "", flag: ""};
+    var name = String(mi[1]).toLowerCase();
+    var rest = s.substring(mi[0].length);
+    if (!rest) return {name: name, op: null, value: "", flag: ""};
+    var ops = ["!=", "^=", "$=", "*=", "~=", "|=", "="];
+    var op = null;
+    for (var i = 0; i < ops.length; i++) {
+      if (rest.indexOf(ops[i]) === 0) {
+        op = ops[i];
+        rest = rest.substring(op.length);
+        break;
+      }
+    }
+    if (!op) return {name: "", op: "never", value: "", flag: ""};
+    var raw = rest.trim();
+    if (raw.charAt(0) === "\"" || raw.charAt(0) === "'") {
+      var q = raw.charAt(0);
+      var end = -1;
+      for (var j = 1; j < raw.length; j++) {
+        if (raw.charAt(j) === "\\") { j++; continue; }
+        if (raw.charAt(j) === q) { end = j; break; }
+      }
+      if (end < 0) return {name: "", op: "never", value: "", flag: ""};
+      var quoted = raw.substring(1, end).replace(/\\(.)/g, "$1");
+      var tail = raw.substring(end + 1).trim().toLowerCase();
+      if (tail && tail !== "i" && tail !== "s") {
+        return {name: "", op: "never", value: "", flag: ""};
+      }
+      return {name: name, op: op, value: quoted, flag: tail};
+    }
+    var flag = "";
+    var fm = /\s+([iIsS])$/.exec(raw);
+    if (fm) {
+      flag = String(fm[1]).toLowerCase();
+      raw = raw.substring(0, fm.index);
+    }
     return {
-      name: String(m[1]).toLowerCase(),
-      op: m[2] || null,
-      value: val,
-      flag: (m[6] || "").toLowerCase()
+      name: name,
+      op: op,
+      value: raw.replace(/\\(.)/g, "$1"),
+      flag: flag
     };
   }
 
@@ -954,7 +1059,19 @@ final String _jsoupDomBody = r'''
     return parts.indexOf(name) >= 0;
   }
 
+  function hasAttrPrefix(el, prefix) {
+    if (!prefix) return false;
+    var want = String(prefix).toLowerCase();
+    for (var k in el.__attrs) {
+      if (!Object.prototype.hasOwnProperty.call(el.__attrs, k)) continue;
+      if (String(k).toLowerCase().indexOf(want) === 0) return true;
+    }
+    return false;
+  }
+
   function matchAttr(el, a) {
+    if (a.op === "never") return false;
+    if (a.op === "^") return hasAttrPrefix(el, a.name);
     var v = el.__attrs[a.name];
     if (a.op == null) return v != null;
     var s = v == null ? "" : String(v);
@@ -971,7 +1088,15 @@ final String _jsoupDomBody = r'''
       return t.length <= s.length && s.substring(s.length - t.length) === t;
     }
     if (a.op === "*=") return s.indexOf(t) >= 0;
-    if (a.op === "~=") return (" " + s + " ").indexOf(" " + t + " ") >= 0;
+    if (a.op === "~=") {
+      // jsoup `Evaluator.AttributeWithValueMatching`：值当正则 find（不锚定）。
+      // 编译失败回落到 CSS 的分词比较——只会更宽，不会把原本能命中的变空。
+      try {
+        return new RegExp(String(a.value), a.flag === "i" ? "i" : "")
+          .test(String(v == null ? "" : v));
+      } catch (_) {}
+      return (" " + s + " ").indexOf(" " + t + " ") >= 0;
+    }
     if (a.op === "|=") return s === t || s.indexOf(t + "-") === 0;
     return false;
   }
@@ -1024,6 +1149,22 @@ final String _jsoupDomBody = r'''
     if (name === "containswholenormalizedtext") {
       var norm = normText(wholeTextOf(el));
       return norm.toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "containswholeowntext") {
+      return wholeOwnTextOf(el).toLowerCase()
+        .indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "containsdata") {
+      return dataOf(el).toLowerCase()
+        .indexOf(unquote(arg).toLowerCase()) >= 0;
+    }
+    if (name === "matcheswholetext") {
+      try { return new RegExp(unquote(arg)).test(wholeTextOf(el)); }
+      catch (_) { return false; }
+    }
+    if (name === "matcheswholeowntext") {
+      try { return new RegExp(unquote(arg)).test(wholeOwnTextOf(el)); }
+      catch (_) { return false; }
     }
     if (name === "hastext") return normText(textOf(el)).length > 0;
     if (name === "matchtext") {

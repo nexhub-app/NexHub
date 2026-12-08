@@ -47,8 +47,20 @@ String _html2() {
 ''';
 }
 
-AnalyzeByJsoup _a() => AnalyzeByJsoup(_html());
+String _html3() {
+  return '''
+<html><body>
+<div id="d1"><script>var t = "alpha42";</script><p id="dp1">A</p></div>
+<div id="w1">前<span>中</span>后<br>尾</div>
+<div id="pv"><pre id="pre1">a
+  b</pre><p id="pp">x</p></div>
+<a href="/x/1" data-k="One">1</a><a href="/ChApTer/2" data-k="two">2</a>
+<span data-x="a b">3</span>
+</body></html>
+''';
+}
 
+AnalyzeByJsoup _a() => AnalyzeByJsoup(_html());
 void main() {
   test(':nth-child(n) 子元素序号（1 起）', () {
     expect(_a().getStringList('ul:nth-child(2) > li > a@href'), ['/4', '/5']);
@@ -151,5 +163,42 @@ void main() {
     // `:nth-child(an+b of S)` 是 jsoup 1.18 写法，未实现时宁可空也不能退化成
     // `nth-child(2)` 命中错误元素。
     expect(a.getStringList('li:nth-child(2 of .t)@text'), isEmpty);
+  });
+
+  test(':containsData / :containsWholeOwnText / :matchesWhole*', () {
+    final a = AnalyzeByJsoup(_html3());
+    // `:containsData` 只看 script/style 的数据节点，不看可见文本
+    expect(a.getStringList('div:containsData(alpha42)@id'), ['d1']);
+    expect(a.getStringList('p:containsData(alpha42)@id'), isEmpty);
+    // wholeOwnText 只取直接文本节点：`中` 在 span 里，不算 own
+    expect(a.getStringList('#w1:containsWholeOwnText(前后)@id'), ['w1']);
+    expect(a.getStringList('#w1:containsWholeOwnText(中)@id'), isEmpty);
+    expect(a.getStringList(r'#w1:matchesWholeText(尾$)'), ['前中后 尾']);
+    expect(a.getStringList(r'#w1:matchesWholeOwnText(^前后[\s\S]*尾$)@id'),
+        ['w1']);
+    expect(a.getStringList(r'#w1:matchesWholeOwnText(^前中)'), isEmpty);
+  });
+
+  test('[attr^=前缀] 与 [attr~=正则]', () {
+    final a = AnalyzeByJsoup(_html3());
+    expect(a.getStringList('[^href]@href'), ['/x/1', '/ChApTer/2']);
+    expect(a.getStringList('[^datx]@href'), isEmpty);
+    // `~=` 按 jsoup 口径当正则 find（区分大小写）
+    expect(a.getStringList('a[href~=ChApTer]@href'), ['/ChApTer/2']);
+    expect(a.getStringList('a[href~=chapter]@href'), isEmpty);
+    expect(a.getStringList('a[href~=/x/]@href'), ['/x/1']);
+    expect(a.getStringList('span[data-x~=a b]@text'), ['3']);
+    // 引号内是字面值：引号不参与比较
+    expect(a.getStringList('a[href!="/x/1"]@href'), ['/ChApTer/2']);
+    expect(a.getStringList('a[href~="/x/1"]@href'), ['/x/1']);
+    // 正则编译失败时回落到 CSS 分词比较，不抛错也不整条失效
+    expect(a.getStringList('span[data-x~=(]@text'), isEmpty);
+  });
+
+  test('pre / textarea 保留原始空白', () {
+    final a = AnalyzeByJsoup(_html3());
+    expect(a.getStringList('#pre1@text'), ['a\n  b']);
+    expect(a.getStringList('#pre1@ownText'), ['a\n  b']);
+    expect(a.getStringList('#pv@text'), ['a\n  b x']);
   });
 }

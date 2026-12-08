@@ -191,6 +191,21 @@ class AnalyzeByJsoup {
     return buf.toString();
   }
 
+  /// jsoup `Element.wholeOwnText()`：只取直接文本节点，不折叠、不 trim；
+  /// 直接子级 `<br>` 记作换行（`appendWholeText` 对 `br` 走 `appendNewlineIfBr`）。
+  static String _jsoupWholeOwnText(Element el) {
+    final buf = StringBuffer();
+    for (final node in el.nodes) {
+      if (node is Text) {
+        buf.write(node.text);
+      } else if (node is Element &&
+          (node.localName ?? '').toLowerCase() == 'br') {
+        buf.write('\n');
+      }
+    }
+    return buf.toString();
+  }
+
   /// jsoup `Element.data()`：拼接 script/style 的数据节点内容。
   static String _jsoupData(Element root) {
     final buf = StringBuffer();
@@ -228,6 +243,35 @@ class AnalyzeByJsoup {
     if (el.attributes.containsKey(name)) return true;
     final lower = name.toLowerCase();
     return el.attributes.keys.any((k) => k.toString().toLowerCase() == lower);
+  }
+
+  /// jsoup `[^attrPrefix]`：任一属性名以 [prefix] 开头（属性名已小写归一）。
+  static bool _hasAttrPrefix(Element el, String prefix) {
+    if (prefix.isEmpty) return false;
+    final lower = prefix.toLowerCase();
+    for (final key in el.attributes.keys) {
+      if (key.toString().toLowerCase().startsWith(lower)) return true;
+    }
+    return false;
+  }
+
+  /// `[attr~=v]` 的正则缓存：按「大小写标志 + 原文」缓存编译结果，
+  /// 编译失败缓存 null，由调用方回落到分词比较。
+  static final Map<String, RegExp?> _attrValueRegexCache = <String, RegExp?>{};
+
+  static RegExp? _attrValueRegex(String value, bool caseInsensitive) {
+    final key = '${caseInsensitive ? 'i' : 's'}:$value';
+    if (_attrValueRegexCache.containsKey(key)) return _attrValueRegexCache[key];
+    RegExp? re;
+    try {
+      re = RegExp(value, caseSensitive: !caseInsensitive);
+    } catch (_) {
+      re = null;
+    }
+    // 源站属性值种类有限，超过上限直接整体失效，避免长会话里无限增长。
+    if (_attrValueRegexCache.length > 512) _attrValueRegexCache.clear();
+    _attrValueRegexCache[key] = re;
+    return re;
   }
 
   /// jsoup `Element.hasClass()`：大小写不敏感；类名整体等于 class 属性
@@ -731,6 +775,10 @@ class AnalyzeByJsoup {
         lower.contains(':matchesown(') ||
         lower.contains(':containsown(') ||
         lower.contains(':containswholetext(') ||
+        lower.contains(':containswholeowntext(') ||
+        lower.contains(':containsdata(') ||
+        lower.contains(':matcheswholetext(') ||
+        lower.contains(':matcheswholeowntext(') ||
         lower.contains(':matchtext(') ||
         lower.contains(':is(') ||
         lower.contains(':hastext') ||
@@ -811,11 +859,19 @@ class AnalyzeByJsoup {
     return -1;
   }
 
-  /// 解析 jsoup 扩展属性段（`[attr!=v]`、`[attr=v i]`）。
+  /// 解析 jsoup 扩展属性段（`[attr!=v]`、`[attr=v i]`、`[^attrPrefix]`、
+  /// `[attr~=正则]`）。
   /// 返回 (属性名, 运算符, 值, 大小写标志)；原生 CSS 能处理时返回 null。
   static (String, String, String, String)? _attrCondInner(String inner) {
     final t = inner.trim();
     if (t.isEmpty) return null;
+    // jsoup `[^attrPrefix]`：存在以该前缀开头的属性（`Evaluator.AttributeStarting`）。
+    // package:html 的 CSS 解析器不认识这个写法，会抛错被吞成空结果。
+    if (t.startsWith('^') && !t.contains('=')) {
+      final name = t.substring(1).trim();
+      if (name.isEmpty) return null;
+      return (name, '^', '', '');
+    }
     final eq = t.indexOf('=');
     if (eq <= 0) return null;
     var name = t.substring(0, eq).trim();
@@ -834,8 +890,11 @@ class AnalyzeByJsoup {
         flag = m.group(2)!;
       }
     }
-    if (op != '!=' && flag.isEmpty) return null;
-    return (name, op, value, flag);
+    // `~=` 必须自己求值：jsoup 把值当正则找子串，CSS 是分词整词相等。
+    if (op != '!=' && op != '~=' && flag.isEmpty) return null;
+    // 引号内是字面值（`[a!="v"]`、`[a~="a b"]`）：去掉引号再比较，否则
+    // 会把引号本身算进值里。
+    return (name, op, _unquote(value), flag);
   }
 
   /// 查询含扩展伪类的选择器（支持逗号分组与 ` ` / `>` / `+` / `~` 组合器）。
@@ -1017,6 +1076,29 @@ class AnalyzeByJsoup {
             return false;
           }
           break;
+        // jsoup 1.16 的整段文本族：`wholeOwnText` 只取直接文本节点（直接子级
+        // `<br>` 记作换行），`:containsData` 只看 script/style 等数据节点。
+        // 大小写口径与 `:containsWholeText` 保持一致（不区分大小写）。
+        case 'containswholeowntext':
+          if (!_jsoupWholeOwnText(el)
+              .toLowerCase()
+              .contains(_unquote(arg).toLowerCase())) {
+            return false;
+          }
+          break;
+        case 'containsdata':
+          if (!_jsoupData(el)
+              .toLowerCase()
+              .contains(_unquote(arg).toLowerCase())) {
+            return false;
+          }
+          break;
+        case 'matcheswholetext':
+          if (!_regexMatch(arg, _jsoupWholeText(el))) return false;
+          break;
+        case 'matcheswholeowntext':
+          if (!_regexMatch(arg, _jsoupWholeOwnText(el))) return false;
+          break;
         case 'matchtext':
           if (!_regexMatch(arg, _jsoupWholeText(el))) return false;
           break;
@@ -1096,12 +1178,19 @@ class AnalyzeByJsoup {
         return exists && have.contains(want);
       case '~=':
         if (!exists) return false;
-        if (want.isEmpty) return false;
+        // jsoup `Evaluator.AttributeWithValueMatching`：值当正则 find（不锚定）。
+        // 编译失败时回落到 CSS 的分词比较——只会更宽，不会把原本能命中的变空。
+        final re = _attrValueRegex(rawValue, ci);
+        if (re != null) return re.hasMatch(actual);
+        if (rawValue.isEmpty) return false;
         return have
             .split(RegExp(r'[ \t\n\r\f]+'))
             .any((w) => w.isNotEmpty && w == want);
       case '|=':
         return exists && (have == want || have.startsWith('$want-'));
+      case '^':
+        // jsoup `[^attrPrefix]`：任一属性名以该前缀开头（jsoup 属性名小写归一）。
+        return _hasAttrPrefix(el, name);
       default:
         return false;
     }
@@ -1410,6 +1499,10 @@ class AnalyzeByJsoup {
           case 'contains':
           case 'containsown':
           case 'containswholetext':
+          case 'containswholeowntext':
+          case 'containsdata':
+          case 'matcheswholetext':
+          case 'matcheswholeowntext':
           case 'matchtext':
           case 'is':
           case 'has':

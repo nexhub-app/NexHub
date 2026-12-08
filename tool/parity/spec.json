@@ -55,5 +55,42 @@
       { "sel": "#br", "count": 1, "texts": "x y" },
       { "sel": "#p1", "count": 1, "texts": "第一章 开端 第二章 转折 正文一" }
     ]
+  },
+  {
+    "html": "<div id='d1'><script>var t = \"alpha42\";</script><p id='dp1'>A</p></div><div id='d2'><p id='dp2'>B</p></div><div id='w1'>前<span>中</span>后<br>尾</div>",
+    "cases": [
+      { "sel": "div:containsData(alpha42)", "count": 1, "texts": "A" },
+      { "sel": "div:containsData(ALPHA42)", "count": 1, "texts": "A" },
+      { "sel": "script:containsData(alpha42)", "count": 1, "texts": "" },
+      { "sel": "p:containsData(alpha42)", "count": 0, "texts": "" },
+      { "sel": "#w1:containsWholeOwnText(前后)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:containsWholeOwnText(中)", "count": 0, "texts": "" },
+      { "sel": "#w1:matchesWholeText(尾$)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:matchesWholeOwnText(^前后[\\s\\S]*尾$)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:matchesWholeOwnText(^前中)", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<a href='/x/1' data-k='One'>1</a><a href='/ChApTer/2' data-k='two'>2</a><span data-x='a b'>3</span><span data-x='ab'>4</span>",
+    "cases": [
+      { "sel": "[^data-]", "count": 4, "texts": "1|2|3|4" },
+      { "sel": "[^href]", "count": 2, "texts": "1|2" },
+      { "sel": "[^datx]", "count": 0, "texts": "" },
+      { "sel": "a[href~=ChApTer]", "count": 1, "texts": "2" },
+      { "sel": "a[href~=chapter]", "count": 0, "texts": "" },
+      { "sel": "a[href~=/x/]", "count": 1, "texts": "1" },
+      { "sel": "a[href~=\"/x/1\"]", "count": 1, "texts": "1" },
+      { "sel": "span[data-x~=a b]", "count": 1, "texts": "3" },
+      { "sel": "span[data-x~=(]", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<div id='pv'><pre id='pre1'>a\n  b</pre><p id='pp'>x</p></div><div id='po'>前<br>后</div>",
+    "cases": [
+      { "sel": "#pre1", "count": 1, "texts": "a\n  b" },
+      { "sel": "#pre1:containsWholeText(a\n  b)", "count": 1, "texts": "a\n  b" },
+      { "sel": "#pv", "count": 1, "texts": "a\n  b x" },
+      { "sel": "#po", "count": 1, "texts": "前 后" }
+    ]
   }
 ]
