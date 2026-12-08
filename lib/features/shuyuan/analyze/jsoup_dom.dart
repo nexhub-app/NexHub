@@ -109,12 +109,14 @@ final String _jsoupDomBody = r'''
       .replace(/\u00a0/g, "&nbsp;");
   }
 
-  // jsoup `StringUtil.normaliseWhitespace` + `trim`：只折叠 ASCII 空白，
-  // `\u00a0`（&nbsp;）原样保留在文本里（旧实现把它并成空格并 trim 掉）。
+  // jsoup `StringUtil.normaliseWhitespace` + `trim`：只折叠 ASCII 空白与
+  // `\u00a0`（&nbsp;，jsoup `isActuallyWhitespace` 明确包含 160），并丢弃
+  // 零宽空格 / 软连字符（`isInvisibleChar`）。
   function normText(s) {
-    return String(s).replace(/[\t\n\x0b\f\r ]+/g, " ")
-      .replace(/^[ \t\n\x0b\f\r]+/, "")
-      .replace(/[ \t\n\x0b\f\r]+$/, "");
+    return String(s).replace(/[\u200b\u00ad]/g, "")
+      .replace(/[\t\n\f\r \u00a0]+/g, " ")
+      .replace(/^[ \t\n\f\r\u00a0]+/, "")
+      .replace(/[ \t\n\f\r\u00a0]+$/, "");
   }
 
   // jsoup `abs:` 属性：按文档 baseUri 解析相对地址（RFC 3986 简化实现）。
@@ -667,12 +669,13 @@ final String _jsoupDomBody = r'''
   // 连续空白压成一个空格，`buf` 末尾已是空白时跳过前导空白。
   function appendNormWhitespace(buf, text) {
     var lastWhite = buf.length > 0 &&
-      /[\t\n\f\r ]/.test(buf.charAt(buf.length - 1));
+      /[\t\n\f\r \u00a0]/.test(buf.charAt(buf.length - 1));
     var s = String(text);
     for (var i = 0; i < s.length; i++) {
       var c = s.charAt(i);
+      if (c === "\u200b" || c === "\u00ad") continue;
       if (c === " " || c === "\t" || c === "\n" ||
-          c === "\f" || c === "\r") {
+          c === "\f" || c === "\r" || c === "\u00a0") {
         if (lastWhite) continue;
         buf += " ";
         lastWhite = true;
@@ -1140,11 +1143,14 @@ final String _jsoupDomBody = r'''
       return el.__children.length === 0;
     }
     if (name === "contains") {
-      return textOf(el).toLowerCase().indexOf(unquote(arg).toLowerCase()) >= 0;
+      // jsoup `ContainsText`：搜索文本同样归一空白并 trim，否则多打一个空格
+      // 的 `:contains(第一章  开端)` 永远不命中。`normText` 同时折叠与 trim。
+      return textOf(el).toLowerCase()
+        .indexOf(normText(unquote(arg)).toLowerCase()) >= 0;
     }
     if (name === "containsown") {
       return ownTextOf(el).toLowerCase()
-        .indexOf(unquote(arg).toLowerCase()) >= 0;
+        .indexOf(normText(unquote(arg)).toLowerCase()) >= 0;
     }
     if (name === "containswholetext") {
       var whole = wholeTextOf(el);

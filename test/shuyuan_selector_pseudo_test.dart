@@ -204,6 +204,19 @@ void main() {
     expect(a.getStringList('p:header@text'), isEmpty);
   });
 
+  test(':contains 归一搜索文本（多空格 / 首尾空白 / &nbsp; / 零宽）', () {
+    final a = AnalyzeByJsoup('<html><body><p id="x">第一章 开端</p>'
+        '<p id="y">a\u00a0b</p><p id="z">a\u200bb</p></body></html>');
+    // 多打一个空格、前后带空格都还能命中（jsoup `normaliseWhitespace`）
+    expect(a.getStringList('p:contains(第一章  开端)@id'), ['x']);
+    expect(a.getStringList('p:contains( 第一章 开端 )@id'), ['x']);
+    // &nbsp; 在 text() 里折叠成空格，搜索文本里也按空白归一
+    expect(a.getStringList('p:contains(a b)@id'), ['y']);
+    expect(a.getStringList('p:contains(a\u00a0b)@id'), ['y']);
+    // 零宽空格在 text() 里被丢弃（jsoup `isInvisibleChar`）
+    expect(a.getStringList('p:contains(ab)@id'), ['z']);
+  });
+
   test('pre / textarea 保留原始空白', () {
     final a = AnalyzeByJsoup(_html3());
     expect(a.getStringList('#pre1@text'), ['a\n  b']);

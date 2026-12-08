@@ -120,5 +120,16 @@
       { "sel": "div:matchesWholeText(乙丙)", "count": 1, "texts": "甲 乙丙 1 2" },
       { "sel": "li:not(:first-of-type) + li", "count": 0, "texts": "" }
     ]
+  },
+  {
+    "html": "<div id='ct'><p id='c1'>第一章 开端</p><p id='c2'>正文一</p><p id='c3'>a\u00a0b</p><p id='c4'>甲　乙</p></div>",
+    "cases": [
+      { "sel": "p:contains(第一章  开端)", "count": 1, "texts": "第一章 开端" },
+      { "sel": "p:contains( 正文一 )", "count": 1, "texts": "正文一" },
+      { "sel": "p:containsOwn( 正文一 )", "count": 1, "texts": "正文一" },
+      { "sel": "p:contains(a b)", "count": 1, "texts": "a b" },
+      { "sel": "p:contains(a\u00a0b)", "count": 1, "texts": "a b" },
+      { "sel": "p:contains(甲 乙)", "count": 0, "texts": "" }
+    ]
   }
 ]

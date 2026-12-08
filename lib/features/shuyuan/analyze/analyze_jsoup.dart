@@ -95,6 +95,9 @@ class AnalyzeByJsoup {
   static bool _isJsoupActualWhitespace(int c) =>
       c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0xA0;
 
+  /// jsoup `StringUtil.isInvisibleChar`：零宽空格与软连字符，`text()` 里丢弃。
+  static bool _isJsoupInvisibleChar(int c) => c == 0x200B || c == 0xAD;
+
   // Java `Character.isWhitespace` 的近似（class 属性分词用）。
   static bool _isJavaWhitespace(int c) =>
       c == 0x20 || (c >= 0x09 && c <= 0x0D) || c == 0x1C || c == 0x1D ||
@@ -109,6 +112,10 @@ class AnalyzeByJsoup {
         if (lastWasWs) continue;
         buf.write(' ');
         lastWasWs = true;
+      } else if (_isJsoupInvisibleChar(c)) {
+        // jsoup `appendNormalisedWhitespace` 直接丢弃零宽空格 / 软连字符
+        // （`isInvisibleChar`），既不占位也不打断空白折叠判定。
+        continue;
       } else {
         buf.writeCharCode(c);
         lastWasWs = false;
@@ -655,7 +662,7 @@ class AnalyzeByJsoup {
             base.isEmpty ? parent.querySelectorAll('*') : parent.querySelectorAll(base);
         if (!els.contains(el)) return false;
         final text = _jsoupText(el).toLowerCase();
-        return texts.every((t) => text.contains(t.toLowerCase()));
+        return texts.every((t) => text.contains(_containsPattern(t)));
       } catch (_) {
         return false;
       }
@@ -695,7 +702,7 @@ class AnalyzeByJsoup {
         // jsoup 的 `:contains` 是大小写不敏感；扩展路径（_matchConds）已是
         // 小写比较，这里必须同口径，否则 `p:contains(作者)` 与
         // `p:contains(作者):eq(0)` 结果会随分支漂移。
-        if (texts.every((t) => text.contains(t.toLowerCase())) &&
+        if (texts.every((t) => text.contains(_containsPattern(t))) &&
             !result.contains(el)) {
           result.add(el);
         }
@@ -1062,16 +1069,17 @@ class AnalyzeByJsoup {
           if (cond.name == 'lt' && p.$1 >= idx) return false;
           break;
         case 'contains':
-          if (!_jsoupText(el)
-              .toLowerCase()
-              .contains(_unquote(arg).toLowerCase())) {
+          // jsoup `ContainsText`：搜索文本同样要归一空白并 trim
+          // （`normaliseWhitespace(searchText)`），否则 `:contains(第一章  开端)`
+          // 这种多打一个空格的写法永远不命中。
+          if (!_jsoupText(el).toLowerCase().contains(
+              _containsPattern(arg))) {
             return false;
           }
           break;
         case 'containsown':
-          if (!_jsoupOwnText(el)
-              .toLowerCase()
-              .contains(_unquote(arg).toLowerCase())) {
+          if (!_jsoupOwnText(el).toLowerCase().contains(
+              _containsPattern(arg))) {
             return false;
           }
           break;
@@ -1284,6 +1292,12 @@ class AnalyzeByJsoup {
     final n = int.tryParse(arg);
     return n != null && pos == n;
   }
+
+  /// `:contains` / `:containsOwn` 的搜索文本：去引号、归一 ASCII 空白并 trim，
+  /// 与 jsoup `ContainsText` 构造函数同口径（小写由调用方统一处理）。
+  static String _containsPattern(String arg) =>
+      StringUtils.trimAscii(_normaliseJsoupWhitespace(_unquote(arg)))
+          .toLowerCase();
 
   static String _unquote(String s) {
     if (s.length >= 2 &&
@@ -2207,13 +2221,17 @@ class _JsoupTextBuf {
   void writeNormalised(String s) {
     var i = 0;
     while (i < s.length) {
-      if (AnalyzeByJsoup._isJsoupActualWhitespace(s.codeUnitAt(i))) {
+      final c = s.codeUnitAt(i);
+      if (AnalyzeByJsoup._isJsoupActualWhitespace(c)) {
         if (last != 0x20 && last != -1) write(' ');
+        i++;
+      } else if (AnalyzeByJsoup._isJsoupInvisibleChar(c)) {
         i++;
       } else {
         var j = i + 1;
         while (j < s.length &&
-            !AnalyzeByJsoup._isJsoupActualWhitespace(s.codeUnitAt(j))) {
+            !AnalyzeByJsoup._isJsoupActualWhitespace(s.codeUnitAt(j)) &&
+            !AnalyzeByJsoup._isJsoupInvisibleChar(s.codeUnitAt(j))) {
           j++;
         }
         write(s.substring(i, j));
