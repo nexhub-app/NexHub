@@ -45,6 +45,6 @@ The HarmonyOS (HarmonyOS / OpenHarmony, arm64 device) build is officially suppor
 | Custom download directory / custom screenshot directory | System Downloads folder supported | Phones cannot pick arbitrary folders; choose between the app-private folder and system Downloads (`Download/<bundleName>`, visible in Files) |
 | Plugin export / backup export | No directory picker | Saved through the system "Save as" / share sheet |
 | Podcast background notification | Unavailable | In-app playback unaffected |
-| Emulator (x64) | Video playback and ECH unsupported | Playback and ECH engines ship arm64-only artifacts; x64 debug builds bundle QuickJS / WebView native libs |
+| Emulator (x64) | Video playback unsupported | The playback engine ships arm64-only; the ECH engine covers all three ABIs (x86_64 included) and works on x64 emulators; x64 debug builds bundle QuickJS / WebView native libs |
 
 > These differences keep converging as system capabilities and upstream ports progress; fixes are noted in future release notes.
