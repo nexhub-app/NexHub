@@ -251,6 +251,9 @@ class SourceRepository extends ChangeNotifier {
   ///
   /// legado 的 customOrder 是实体列并直接参与默认排序；NexHub 的顺序是
   /// 独立 id 列表，导入后从不消费该字段 → 源声明的相对次序整个丢失。
+  ///
+  /// 零/负数策略（明确）：**只有正整数算声明**。legado 里该列缺省为 0，等于
+  /// 「从未排过序」；把 0 也当成声明会让所有默认源挤到最前，反而打乱内置顺序。
   static int? declaredCustomOrder(PluginConfig c) {
     final x = c.selectors?['xiaoshuo'];
     if (x is! Map) return null;
@@ -259,11 +262,15 @@ class SourceRepository extends ChangeNotifier {
     return (n == null || n <= 0) ? null : n;
   }
 
-  /// 把尚未进入顺序表的源按 `customOrder` 升序追加进去（不覆盖用户手动排序）。
-  bool _seedOrderFromCustomOrder() {
+  /// 把 [added] 中「顺序表里还没有、且声明了 customOrder」的源按升序追加进去。
+  ///
+  /// 只补未记录的 id：用户手动拖过的源永远保持原位，导入不打断已有排序。
+  /// 返回是否有变化，由调用方决定何时持久化——批量导入只在批次结束写一次盘，
+  /// 否则每源一次 prefs 写入会退化成 O(N²)。
+  bool _mergeDeclaredOrder(Iterable<PluginConfig> added) {
     final known = _customOrder.toSet();
     final pending = <(int, String)>[];
-    for (final c in all) {
+    for (final c in added) {
       if (known.contains(c.id)) continue;
       final order = declaredCustomOrder(c);
       if (order == null) continue;
@@ -274,6 +281,9 @@ class SourceRepository extends ChangeNotifier {
     _customOrder.addAll(pending.map((e) => e.$2));
     return true;
   }
+
+  /// 启动播种：把全表里未记录且声明了 `customOrder` 的源补进顺序表。
+  bool _seedOrderFromCustomOrder() => _mergeDeclaredOrder(all);
 
   Future<void> _persistOrder() async {
     final prefs = await SharedPreferences.getInstance();
@@ -645,7 +655,10 @@ class SourceRepository extends ChangeNotifier {
     } else {
       _imported.add(config);
     }
+    // 导入即合并声明顺序（不等下次启动播种），用户手动排过的源不受影响。
+    final orderChanged = _mergeDeclaredOrder(<PluginConfig>[config]);
     _persistImported();
+    if (orderChanged) unawaited(_persistOrder());
     notifyListeners();
   }
 
@@ -660,6 +673,8 @@ class SourceRepository extends ChangeNotifier {
   int addSources(List<PluginConfig> configs) {
     final index = _legadoUrlIndex();
     var saved = 0;
+    // 本批实际入库的源：批次结束统一合并声明顺序，避免每源一次排序 + 写盘。
+    final savedConfigs = <PluginConfig>[];
     for (final raw in configs) {
       final config = raw.copyWith(id: index.resolveId(raw));
       // 重新导入一个「曾被屏蔽的内置源」时，取消屏蔽使其重新出现。
@@ -690,10 +705,13 @@ class SourceRepository extends ChangeNotifier {
         _imported.add(config);
         index.record(config, wasPresent: false);
       }
+      savedConfigs.add(config);
       saved++;
     }
     if (saved > 0) {
+      final orderChanged = _mergeDeclaredOrder(savedConfigs);
       _persistImported();
+      if (orderChanged) unawaited(_persistOrder());
       notifyListeners();
     }
     return saved;

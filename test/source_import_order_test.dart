@@ -195,4 +195,41 @@ void main() {
       expect(SourceRepository.declaredCustomOrder(zero), isNull);
     });
   });
+
+  group('导入即合并声明 customOrder（N29-13）', () {
+    PluginConfig shuyuan(String id, int order) =>
+        PluginConfig.fromJson(_cfg(id, selectors: {
+          'xiaoshuo': <String, dynamic>{
+            'bookSourceUrl': 'https://$id.test',
+            'bookSourceName': id,
+            'customOrder': order,
+          },
+        }));
+
+    test('批量导入后按声明顺序立即生效，不用等下次启动播种', () {
+      final repo = SourceRepository.fromJsonList(<Map<String, dynamic>>[]);
+      final saved = repo.addSources(<PluginConfig>[
+        shuyuan('late', 30),
+        shuyuan('early', 10),
+      ]);
+      expect(saved, 2);
+      expect(repo.all.map((e) => e.id).toList(), <String>['early', 'late']);
+    });
+
+    test('单个导入同样立即生效', () {
+      final repo = SourceRepository.fromJsonList(<Map<String, dynamic>>[]);
+      repo.addSource(shuyuan('only', 5));
+      expect(repo.all.map((e) => e.id).toList(), <String>['only']);
+    });
+
+    test('已手动排序的源不被导入打断，新源追加在末尾', () async {
+      final repo = SourceRepository.fromJsonList(<Map<String, dynamic>>[
+        _cfg('a'),
+        _cfg('b'),
+      ]);
+      await repo.setSourceOrder(<String>['b', 'a']);
+      repo.addSource(shuyuan('c', 1));
+      expect(repo.all.map((e) => e.id).toList(), <String>['b', 'a', 'c']);
+    });
+  });
 }
