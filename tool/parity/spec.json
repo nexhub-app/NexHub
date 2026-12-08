@@ -108,5 +108,17 @@
       { "sel": "li:last", "count": 2, "texts": "A2|B2" },
       { "sel": "#f1 > :first", "count": 1, "texts": "A1 A2" }
     ]
+  },
+  {
+    "html": "<div id='c1' data-role='box'><script>var cfg='alpha42';</script><p class='t'>甲</p><p>乙<span>丙</span></p><ul><li>1</li><li>2</li></ul></div><div id='c2'><p class='t'>丁</p></div>",
+    "cases": [
+      { "sel": "div:has(p):containsData(alpha42)", "count": 1, "texts": "甲 乙丙 1 2" },
+      { "sel": "div:containsData(alpha42) > p ", "count": 2, "texts": "甲|乙丙" },
+      { "sel": "p:not(:containsData(alpha42))", "count": 3, "texts": "甲|乙丙|丁" },
+      { "sel": "p:containsWholeOwnText(乙)", "count": 1, "texts": "乙丙" },
+      { "sel": "div[^data-] > p:first-of-type", "count": 1, "texts": "甲" },
+      { "sel": "div:matchesWholeText(乙丙)", "count": 1, "texts": "甲 乙丙 1 2" },
+      { "sel": "li:not(:first-of-type) + li", "count": 0, "texts": "" }
+    ]
   }
 ]
