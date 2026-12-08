@@ -145,13 +145,26 @@ class WebBook {
       return const <ExploreKind>[];
     }
     String? scriptError;
-    final kinds = parseExploreKinds(exploreUrl,
-        infoMap: infoMap,
-        baseUrl: source.bookSourceUrl,
-        onScriptError: (error) {
-          scriptError = error;
-          onScriptError?.call(error);
-        });
+    final List<ExploreKind> kinds;
+    try {
+      kinds = parseExploreKinds(exploreUrl,
+          infoMap: infoMap,
+          baseUrl: source.bookSourceUrl,
+          onScriptError: (error) {
+            scriptError = error;
+            onScriptError?.call(error);
+          });
+    } on Object catch (e) {
+      // 对齐 legado `BookSourceExtensions.exploreKinds` 的整段 runCatching：
+      // exploreUrl 声明非法（JSON 语法错、不是数组等）同样生成可诊断的
+      // `ERROR:` 项，而不是让异常冒到上层、分类页只剩一片空白。
+      AppLog.instance
+          .w('[书源发现] 分类声明解析失败: $e @${source.bookSourceUrl}');
+      onScriptError?.call('$e');
+      return <ExploreKind>[
+        ExploreKind(title: 'ERROR:$e @${source.bookSourceUrl}'),
+      ];
+    }
     if (scriptError != null && kinds.isEmpty) {
       // 对照 legado `BookSourceExtensions`：发现分类脚本异常生成
       // `ERROR:<message>` 条目（不可浏览，UI 显示具体原因）。旧实现只回调

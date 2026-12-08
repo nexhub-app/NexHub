@@ -26,6 +26,10 @@ class BookReview {
   /// 拉取段评列表。[page] 供 `reviewUrl` 里的 `{{page}}` 使用；
   /// [paragraph] 非空时绑定 `{{paragraph}}`（段落锚点，0 起），供
   /// 「按段落取段评」的源把请求收窄到本段。
+  ///
+  /// [skipPageCache] 默认开：段评是用户主动打开、需要看到最新票数/新回复的
+  /// 列表，命中阶段缓存里的旧响应会让「投票后刷新」看起来完全没反应
+  /// （动作请求本身已绕过缓存，列表侧也必须绕）。
   static Future<List<SourceReview>> fetchReviews({
     required XiaoshuoBookSource bookSource,
     XiaoshuoBook? book,
@@ -33,6 +37,7 @@ class BookReview {
     String? baseUrl,
     int page = 1,
     int? paragraph,
+    bool skipPageCache = true,
   }) async {
     final rule = bookSource.getReviewRule();
     if (!rule.hasList) return const <SourceReview>[];
@@ -45,6 +50,7 @@ class BookReview {
         ruleData: book,
         chapter: chapter,
         page: page,
+        skipPageCache: skipPageCache,
         extraBindings: paragraph == null
             ? null
             : <String, dynamic>{'paragraph': paragraph, 'index': paragraph},
@@ -90,8 +96,11 @@ class BookReview {
     final List<String> downCounts;
     try {
       contents = analyzeRule.getStringList(contentRule);
-      avatars = _listOrEmpty(analyzeRule, rule.avatarRule, isUrl: true);
-      times = _listOrEmpty(analyzeRule, rule.postTimeRule);
+      // 头像 / 时间同样按序号对齐：属性取值默认会去重（legado 语义），多条段评
+      // 共用同一头像地址或同一时间戳时会被压成更少的值，按下标合并后错位或为空。
+      avatars =
+          _listOrEmpty(analyzeRule, rule.avatarRule, isUrl: true, keepDuplicate: true);
+      times = _listOrEmpty(analyzeRule, rule.postTimeRule, keepDuplicate: true);
       // 段号/赞数必须与内容**按序号一一对应**：属性取值默认会去重
       // （legado 语义），6 条段评的 data-p=0,0,2,2,4,4 会被压成 3 个值，
       // 对齐后段号全错位 —— 这里显式保留重复值。

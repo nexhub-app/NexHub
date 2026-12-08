@@ -1534,14 +1534,43 @@ class PluginConfig {
         return du.startsWith('/') ? '$base$du' : '$base/$du';
       }
     }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      // 绝对 URL：替换 host 指向新镜像（保留 path/query）
-      url = _replaceHost(url, activeBaseUrl);
-    } else {
+    // 复合模板里的整段地址（`{detailUrl}?page={page}` / `{url}&t=1`）必须先
+    // 展开、再决定要不要补 base：模板不以 http 开头时会被当成相对路径先拼成
+    // `https://base/{detailUrl}?...`，替换后得到 `https://base/https://real?...`
+    // 双 host 坏链。整串相等的简单形态已在上面直通返回。
+    var absolute = url.startsWith('http://') || url.startsWith('https://');
+    var inlineDetail = false;
+    var inlineRawUrl = false;
+    if (!absolute) {
+      final inlineUrl = vars['url'];
+      if (inlineUrl != null && inlineUrl.isNotEmpty && url.contains('{url}')) {
+        url = url.replaceAll('{url}', inlineUrl);
+        absolute = url.startsWith('http://') || url.startsWith('https://');
+        inlineRawUrl = true;
+      } else {
+        final inlineDetailUrl = vars['detailUrl'];
+        if (inlineDetailUrl != null &&
+            inlineDetailUrl.isNotEmpty &&
+            url.contains('{detailUrl}')) {
+          url = url.replaceAll('{detailUrl}', inlineDetailUrl);
+          absolute = url.startsWith('http://') || url.startsWith('https://');
+          inlineDetail = true;
+        }
+      }
+    }
+    if (!absolute) {
       final base = activeBaseUrl.endsWith('/')
           ? activeBaseUrl.substring(0, activeBaseUrl.length - 1)
           : activeBaseUrl;
       url = url.startsWith('/') ? '$base$url' : '$base/$url';
+    } else if (inlineDetail) {
+      // 展开自 {detailUrl} 的绝对地址：可能是外链详情，只做同源 http→https
+      // 升级，不改 host（改 host 会把外链指到镜像站的同名路径）。
+      url = _upgradeSameHostHttps(url, activeBaseUrl);
+    } else if (!inlineRawUrl) {
+      // 绝对 URL：替换 host 指向新镜像（保留 path/query）。展开自 {url} 的
+      // 播放页/剧集地址可能就在外域（CDN、播放器页），原样使用，绝不改 host。
+      url = _replaceHost(url, activeBaseUrl);
     }
     vars.forEach((k, v) {
       // 数组参数展开：模板形如 `tags[]={tags}`（参数名后带 `[]` 再跟同名占位符）。
@@ -1712,9 +1741,23 @@ class PluginConfig {
   /// 如 `{"action":"fallback","episode_id":{url}}`）。
   static String interpolateRouteBody(String template, Map<String, String> vars) {
     var body = template;
+    // 与 URL 模板同源的别名映射：旧版采集 api 用 {season_id}/{sid}/{avid}
+    // 指代 {id}，只映射 URL 会让这类源的 POST 体里留下裸占位符。
+    final idVal = vars['id'];
+    if (idVal != null && idVal.isNotEmpty) {
+      body = body
+          .replaceAll('{season_id}', idVal)
+          .replaceAll('{sid}', idVal)
+          .replaceAll('{avid}', idVal);
+    }
     vars.forEach((k, v) {
-      body = body.replaceAll('{$k}', v);
+      body = body.replaceAll('{$k}', v).replaceAll('{$k?}', v);
     });
+    // 数值运算（`{page*30-30}` 这类 offset 分页）与 URL 模板同一实现：
+    // 不处理的话占位符会原样发出去，POST 体直接变成坏 JSON。
+    body = _applyPlaceholderOffsets(body, vars);
+    // 可选占位符无值：body 里没有「整段参数」可删，只能清掉占位符本身。
+    body = body.replaceAll(RegExp(r'\{[A-Za-z_][A-Za-z0-9_]*\?\}'), '');
     return body.replaceAll(RegExp(r'\{[A-Za-z_][A-Za-z0-9_]*\}'), '');
   }
 

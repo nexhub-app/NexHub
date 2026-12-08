@@ -237,9 +237,51 @@ class NovelReviewController extends ChangeNotifier {
       ..remove('${target.index}:up')
       ..remove('${target.index}:down');
     voted.add('${target.index}:${up ? 'up' : 'down'}');
-    // 重新拉一次：源若提供赞/踩计数，数字随刷新更新。
-    await load();
+    // 重新拉一次：源若提供赞/踩计数，数字随刷新更新。必须按已加载页数重取，
+    // 直接 load() 会把分页重置到第 1 页、丢掉已加载的第 2..N 页。
+    await reloadLoadedPages();
     return true;
+  }
+
+  /// 动作后的原地刷新：按已加载页数逐页重取，保留分页位置。
+  ///
+  /// 段评票数来自列表响应，动作请求虽然绕过了阶段缓存，列表侧不绕就会命中
+  /// 投票前的旧响应（看起来「点了没反应」）。
+  Future<void> reloadLoadedPages() async {
+    if (loading) return;
+    final lastPage = page < 1 ? 1 : page;
+    loading = true;
+    _notify();
+    final collected = <SourceReview>[];
+    var fetched = 0;
+    var lastLen = 0;
+    try {
+      for (var p = 1; p <= lastPage; p++) {
+        final result = await api.fetchChapterReviews(
+          source,
+          novelId: novelId,
+          chapterUrl: chapterUrl,
+          chapterTitle: chapterTitle,
+          page: p,
+          paragraph: paragraph,
+        );
+        collected.addAll(result);
+        fetched = p;
+        lastLen = result.length;
+        // 该页不满一屏：后面本来就没有更多，不必继续。
+        if (result.length < 20) break;
+      }
+      reviews = collected;
+      page = fetched < 1 ? 1 : fetched;
+      hasMore = lastLen >= 20;
+      if (rule.hasQuote) unawaited(_prefetchQuotes());
+    } catch (e) {
+      // 刷新失败保留原列表：不能因为一次投票把已读内容清空。
+      AppLog.instance.w('[段评] 刷新失败: $e');
+    } finally {
+      loading = false;
+      _notify();
+    }
   }
 
   /// 回复后强制刷新该条回复列表（`toggleQuotes` 是展开/收起语义，已展开时
