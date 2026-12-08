@@ -620,7 +620,16 @@ final String _jsoupDomBody = r'''
         for (var i = 0; i < n.__children.length; i++) {
           walk(n.__children[i]);
         }
-        if (block) out.push(" ");
+        if (block) {
+          // jsoup `Element.text()` 的 tail：只有紧跟文本节点时才补空格
+          // （`</div>Two` → "Two" 前加空格；`</div><a>` 不加）。旧实现对
+          // 每个块元素无条件补空格，`:root`/容器取 text 时会多出空格。
+          var par = n.__parent;
+          if (par) {
+            var sib = par.__children[par.__children.indexOf(n) + 1];
+            if (sib && sib.__kind === "text") out.push(" ");
+          }
+        }
         return;
       }
       for (var j = 0; j < n.__children.length; j++) walk(n.__children[j]);
@@ -633,6 +642,9 @@ final String _jsoupDomBody = r'''
     for (var i = 0; i < el.__children.length; i++) {
       var c = el.__children[i];
       if (c.__kind === "text" && !c.__data) out.push(c.__text);
+      // jsoup `ownText()`：直接子级 `<br>` 记作一个空格
+      // （`appendWhitespaceIfBr`），只取文本节点会得到 "xy"。
+      else if (c.__kind === "el" && c.__tag === "br") out.push(" ");
     }
     return normText(out.join(""));
   }
@@ -648,6 +660,11 @@ final String _jsoupDomBody = r'''
       }
       if (n.__kind === "el") {
         if (n.__tag === "script" || n.__tag === "style") return;
+        // jsoup `wholeText()`：`<br>` 记作换行（`appendNewlineIfBr`）。
+        if (n.__tag === "br") {
+          out.push("\n");
+          return;
+        }
         for (var i = 0; i < n.__children.length; i++) walk(n.__children[i]);
         return;
       }
@@ -776,13 +793,21 @@ final String _jsoupDomBody = r'''
   }
 
   function parseAttrExpr(inner) {
-    var m = /^\s*([^\s~|^$*!=\]]+)\s*(?:(!=|\^=|\$=|\*=|~=|\|=|=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s\]]*))\s*(?:[iIsS]\s*)?)?\s*$/
+    // 末尾的 ` i` / ` s` 是 jsoup 的大小写标志（1.14+），旧实现把它当空白吞掉，
+    // 导致 `[data-k=ONE i]` 静默退化成区分大小写比较。这里保留 flag 并交给
+    // `matchAttr` 处理。
+    var m = /^\s*([^\s~|^$*!=\]]+)\s*(?:(!=|\^=|\$=|\*=|~=|\|=|=)\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s\]]*))\s*([iIsS])?\s*)?\s*$/
       .exec(inner);
     if (!m) return null;
     var val = m[3] != null ? m[3] : (m[4] != null ? m[4] :
       (m[5] != null ? m[5] : ""));
     val = val.replace(/\\(.)/g, "$1");
-    return {name: String(m[1]).toLowerCase(), op: m[2] || null, value: val};
+    return {
+      name: String(m[1]).toLowerCase(),
+      op: m[2] || null,
+      value: val,
+      flag: (m[6] || "").toLowerCase()
+    };
   }
 
   function parseCompound(s) {
@@ -934,6 +959,11 @@ final String _jsoupDomBody = r'''
     if (a.op == null) return v != null;
     var s = v == null ? "" : String(v);
     var t = a.value;
+    if (a.flag === "i") {
+      // jsoup `[attr=value i]`：值比较不看大小写（`s` 标志是默认行为，忽略）。
+      s = s.toLowerCase();
+      t = String(t).toLowerCase();
+    }
     if (a.op === "=") return v != null && s === t;
     if (a.op === "!=") return v == null || s !== t;
     if (a.op === "^=") return s.indexOf(t) === 0;
@@ -949,6 +979,13 @@ final String _jsoupDomBody = r'''
   function matchPseudo(el, p) {
     var name = p.name;
     var arg = p.arg == null ? "" : p.arg;
+    if ((name === "nth-child" || name === "nth-last-child" ||
+         name === "nth-of-type" || name === "nth-last-of-type") &&
+        /(^|\s)of(\s|$)/i.test(arg)) {
+      // `:nth-child(an+b of S)` 是 jsoup 1.18 的写法，这里未实现：宁可空，
+      // 也不能把 `2 of .a` 当成 `2` 静默命中错误元素（与 Dart 规则路径同口径）。
+      return false;
+    }
     if (name === "first-child") return !prevEl(el);
     if (name === "last-child") return !nextEl(el);
     if (name === "only-child") return !prevEl(el) && !nextEl(el);

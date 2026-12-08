@@ -167,12 +167,17 @@ class AnalyzeByJsoup {
   }
 
   /// jsoup `Element.wholeText()`：保留原始空白与换行（不折叠、不 trim），
-  /// 供 `:containsWholeText` / `:matchText` 使用。
+  /// 供 `:containsWholeText` / `:matchText` 使用。`<br>` 在 wholeText 里是换行
+  /// （jsoup `appendNewlineIfBr`），与 `text()` 里记作空格不同。
   static String _jsoupWholeText(Element root) {
     final buf = StringBuffer();
     void walk(Element el) {
       final name = (el.localName ?? '').toLowerCase();
       if (name == 'script' || name == 'style') return;
+      if (name == 'br') {
+        buf.write('\n');
+        return;
+      }
       for (final node in el.nodes) {
         if (node is Text) {
           buf.write(node.text);

@@ -31,5 +31,29 @@
       { "sel": "span:empty", "count": 1, "texts": "" },
       { "sel": "div:hasText", "count": 1, "texts": "l" }
     ]
+  },
+  {
+    "html": "<div id='p1' class='box'><p class='t'>第一章 开端</p><p class='t'>第二章 转折</p><p>正文一</p></div><div id='p2'><span>x</span><p>正文二</p></div><ul id='u'><li class='a'>A1</li><li class='b'>B2</li><li class='a'>A3</li><li>only</li></ul><ol><li>1</li><li>2</li></ol><a href='/1' data-k='One'>x1</a><a href='/2' data-k='two'>x2</a><div id='br'>x<br>y</div><div id='mix'><div>a</div>Two</div>",
+    "cases": [
+      { "sel": "div:is(#p1, #p2)", "count": 2, "texts": "第一章 开端 第二章 转折 正文一|x 正文二" },
+      { "sel": "p:is(.t, :contains(正文))", "count": 4, "texts": "第一章 开端|第二章 转折|正文一|正文二" },
+      { "sel": "div:is(:has(span))", "count": 1, "texts": "x 正文二" },
+      { "sel": "p:not(:contains(转折))", "count": 3, "texts": "第一章 开端|正文一|正文二" },
+      { "sel": "#u > li:not(:first-child)", "count": 3, "texts": "B2|A3|only" },
+      { "sel": "#u li:not(.a)", "count": 2, "texts": "B2|only" },
+      { "sel": "p:first-of-type", "count": 2, "texts": "第一章 开端|正文二" },
+      { "sel": "p:last-of-type", "count": 2, "texts": "正文一|正文二" },
+      { "sel": "li:only-of-type", "count": 0, "texts": "" },
+      { "sel": "a[href!=/1]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k=ONE i]", "count": 1, "texts": "x1" },
+      { "sel": "a[data-k*=o i]", "count": 2, "texts": "x1|x2" },
+      { "sel": "a[data-k$=wo]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k$=WO i]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k$=NE i]", "count": 1, "texts": "x1" },
+      { "sel": "li:nth-child(2 of .a)", "count": 0, "texts": "" },
+      { "sel": "#mix", "count": 1, "texts": "a Two" },
+      { "sel": "#br", "count": 1, "texts": "x y" },
+      { "sel": "#p1", "count": 1, "texts": "第一章 开端 第二章 转折 正文一" }
+    ]
   }
 ]

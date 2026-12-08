@@ -27,6 +27,8 @@ Line Two</p>
 <div id="book2" class="x book">two</div>
 <ul id="tagcase"><li class="IT em">x</li></ul>
 <p id="owntext-p">hello<span>world</span></p>
+<div id="tail"><div>a</div>Two<b>c</b></div>
+<div id="wbr">x<br>y</div>
 <a id="attr" HREF="/x" Data-ID="7">x</a>
 </body></html>
 ''';
@@ -41,6 +43,19 @@ void main() {
     // jsoup 只在块级元素后「紧跟文本节点」时补尾部空格。
     expect(a.getStringList('#mixed@text'), ['ax']);
     expect(a.getStringList('#br@text'), ['a b']);
+  });
+
+  test('@text 块级元素后只在紧跟文本节点时补空格', () {
+    final a = _analyzer();
+    // jsoup tail 访问器：`</div>Two` 补空格，`</div><b>` 不补。
+    expect(a.getStringList('#tail@text'), ['a Twoc']);
+  });
+
+  test('wholeText 把 <br> 记作换行（matchText / containsWholeText）', () {
+    final a = _analyzer();
+    // jsoup `appendNewlineIfBr`：wholeText 里 br 是 "\n"，不是空格。
+    expect(a.getStringList(r'#wbr:matchText(^x' + '\n' + r'y$)@text'), ['x y']);
+    expect(a.getStringList('#br:containsWholeText(a b)'), isEmpty);
   });
 
   test('@text 跳过 script/style 内容但保留边界空格', () {

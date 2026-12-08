@@ -147,5 +147,9 @@ void main() {
     expect(a.getStringList(r'a[data-k$=o]@href'), ['/x3']);
     // 属性缺失也算「不等于」，这是 jsoup 过滤广告位最常用的写法
     expect(a.getStringList('a[data-k!=One]@href'), ['/x2', '/x3']);
+    expect(a.getStringList('a[data-k!=ONE i]@href'), ['/x2', '/x3']);
+    // `:nth-child(an+b of S)` 是 jsoup 1.18 写法，未实现时宁可空也不能退化成
+    // `nth-child(2)` 命中错误元素。
+    expect(a.getStringList('li:nth-child(2 of .t)@text'), isEmpty);
   });
 }
