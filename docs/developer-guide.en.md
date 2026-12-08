@@ -1288,7 +1288,33 @@ The app ships a **generic** compatibility layer: rule dialects are detected per 
 - **jsoup & DOM**: text pseudo-classes (`:hasText` / `:containsWholeText` / `:matchText` etc.), HTML5 semicolon-less entities, `html/body` wrappers and stray table tags; element writes (`text` / `tagName` / `removeAttr` / `empty` / `replaceWith` / `wrap` / `unwrap` / `clone`) apply to real nodes.
 - **Replay & variables**: replay settles in script call order across ajax / WebView / interactive steps, requests before `initUrl` are kept and settled first, and the replay clock is frozen; source variables use the whole string as the authority, book-level big variables split at 10000 characters, and the login-info Map gains the MutableMap surface.
 - **Network & cache**: `get/post/head` throw on HTTP errors; HEAD probing inherits the resolved request identity; Cookie layering by Secure / Path / expiry; script cache capped at 256 entries / 1MiB per source.
+- **Source selectors**: the jsoup surface now covers `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`, `[^attrPrefix]` and `[attr~=regex]`; `pre` / `textarea` keep raw whitespace; `@abs:attr` resolves against the current stage's base URL; extensions such as `:header`, `:is(...)` and `[attr=v i]` behave identically on the CSS-rule path and the `@js` path.
 - **Limits**: a small set of Java APIs is uncovered (~2.6% of calls / 3% of sources), unsupported forms degrade explicitly; `unrar` / `un7z` still only handle the zip path; WebView paths still need on-device verification.
+
+#### Source-rule selector cheat sheet
+
+Selectors inside Legado-style source rules are evaluated with jsoup semantics, and the **CSS-rule path and the `@js` path agree** (the same rule written as `div.item a@href` and as `select()` inside a script returns the same nodes). What you can use:
+
+| Kind | Syntax | Notes |
+| --- | --- | --- |
+| Basics | `div.item a@href`, `.list li@text`, `#id@html` | The last segment after `@` extracts the value |
+| Index / fallback | `.0`, `.-1`, `ruleA\|\|ruleB` | 0-based index; `\|\|` falls back to the right side only when the left yields nothing |
+| Text filters | `:contains(text)`, `:containsOwn(text)` | Case-insensitive; `Own` only looks at the element's own direct text |
+| Whole text | `:containsWholeText(text)`, `:containsWholeOwnText(text)` | No whitespace folding, `<br>` counts as a newline |
+| Data nodes | `:containsData(text)` | Only `script` / `style` data text, not visible text |
+| Regex | `:matches(re)`, `:matchesOwn`, `:matchesWholeText`, `:matchesWholeOwnText` | Unanchored (find); add `^…$` for a whole match |
+| Structure | `:has(sel)` (supports `>` `+` `~`), `:not(sel)`, `:is(a, b)` | `:not` accepts compound selectors and pseudo-classes (`:not(:contains(ad))`) |
+| Position | `:eq(n)` / `:gt(n)` / `:lt(n)`, `:first` / `:last`, `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:nth-last-of-type`, `:first-of-type` / `:last-of-type` / `:only-of-type` | `:eq` is the 0-based sibling index, negatives count from the end; `:first` / `:last` equal `:first-child` / `:last-child` (they do **not** slice the result set) |
+| Attributes | `[attr]`, `[attr=v]`, `[attr!=v]`, `[attr^=v]`, `[attr$=v]`, `[attr*=v]`, `[attr\|=v]`, `[attr~=regex]`, `[^attrPrefix]`, `[attr=v i]` | `!=` is true when the attribute is missing; `~=` takes a **regex**; `[^…]` means "has an attribute starting with this prefix"; `i` ignores case |
+| Others | `:root`, `:empty`, `:hasText`, `:header` (h1~h6) | `:header`, `:is(...)` and `[attr=v i]` are NexHub extensions; do not rely on them for other clients |
+| Value suffixes | `@text`, `@ownText`, `@textNodes`, `@html`, `@all`, `@abs:href`, `@anyAttribute` | `@abs:` resolves relative URLs against the current request URL; `pre` / `textarea` keep their original line breaks |
+
+Common pitfalls:
+
+- `:nth-child(an+b of S)` and `:hasOwn(...)` are **not supported** (the reference implementation does not have them either): they return empty instead of guessing an approximation.
+- `[attr~=v]` is not the CSS "space-separated word equals" rule — `v` is a regex matched as a substring. If the regex does not compile (e.g. `[href~=(]`), it falls back to the word comparison instead of failing the whole rule.
+- Attribute and class names are case-insensitive; `class.` / `tag.` / `text.` / `id.` / `children.` prefixes are available, and plain CSS is only used for `@css:`.
+- When a rule returns nothing, suspect the selector syntax before the site redesign: unsupported forms return empty silently rather than raising an error.
 
 ## 4.6 Testing
 

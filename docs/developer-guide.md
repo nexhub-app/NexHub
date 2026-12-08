@@ -1307,7 +1307,33 @@ function __processVideo(json, context){ return json.url; }
 - **jsoup 与 DOM**：文本伪类（`:hasText` / `:containsWholeText` / `:matchText` 等）、HTML5 无分号实体、`html/body` 外壳与游离表格标签；元素写操作（`text` / `tagName` / `removeAttr` / `empty` / `replaceWith` / `wrap` / `unwrap` / `clone`）落到真实节点。
 - **重放与变量**：重放按脚本调用顺序分段结算（ajax / WebView / 交互式），`initUrl` 之前发出的请求保留并先结算，重放期冻结时间锚点；源变量以整段字符串为权威，书级大变量按 10000 字符分流，登录信息 Map 补齐 MutableMap 方法面。
 - **网络与缓存**：`get/post/head` 对 HTTP 错误抛异常；HEAD 探测继承已解析请求身份；Cookie 按 Secure / Path / 过期分层；脚本缓存单源 256 条 / 1MiB 上界。
+- **书源选择器**：jsoup 选择器面补齐 `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`、`[^attrPrefix]` 与 `[attr~=正则]`；`pre` / `textarea` 保留原始空白；`@abs:属性` 按当前阶段基址补全；`:header` 与 `:is(...)`、`[attr=v i]` 等扩展在 CSS 规则与 `@js` 两条路径同口径。
 - **局限**：少量 Java API 未覆盖（约 2.6% 调用 / 3% 源），未支持形态一律降级；`unrar` / `un7z` 仍只解析 zip；WebView 相关路径需真机验证。
+
+#### 书源规则选择器能力速查
+
+书源（Legado 风格）规则里的选择器按 jsoup 语义求值，**CSS 规则与 `@js` 两条路径同口径**（同一条规则写成 `div.item a@href` 和写成脚本里的 `select()` 结果一致）。写源时可以直接用：
+
+| 类别 | 写法 | 说明 |
+| --- | --- | --- |
+| 基础 | `div.item a@href`、`.list li@text`、`#id@html` | 最后一段用 `@` 取值，前面是选择器 |
+| 下标 / 回退 | `.0`、`.-1`、`规则A\|\|规则B` | 下标 0 起；`\|\|` 左边取不到才用右边 |
+| 文本筛选 | `:contains(文字)`、`:containsOwn(文字)` | 不区分大小写；`Own` 只看本元素的直接文本 |
+| 整段文本 | `:containsWholeText(文字)`、`:containsWholeOwnText(文字)` | 不折叠空白，`<br>` 记作换行 |
+| 数据节点 | `:containsData(文字)` | 只看 `script` / `style` 里的数据文本，不看可见文字 |
+| 正则 | `:matches(正则)`、`:matchesOwn`、`:matchesWholeText`、`:matchesWholeOwnText` | 不锚定（相当于 find），要整段匹配自己加 `^…$` |
+| 结构 | `:has(选择器)`（支持 `>` `+` `~` 相对写法）、`:not(选择器)`、`:is(a, b)` | `:not` 的参数可以是复合选择器或伪类（`:not(:contains(广告))`） |
+| 位置 | `:eq(n)` / `:gt(n)` / `:lt(n)`、`:first` / `:last`、`:nth-child(an+b)`、`:nth-last-child`、`:nth-of-type`、`:nth-last-of-type`、`:first-of-type` / `:last-of-type` / `:only-of-type` | `:eq` 是同级元素里的 0 起序号，负数从末尾算；`:first` / `:last` 等价 `:first-child` / `:last-child`（同级第一个 / 最后一个，不是「整批结果取一条」） |
+| 属性 | `[attr]`、`[attr=v]`、`[attr!=v]`、`[attr^=v]`、`[attr$=v]`、`[attr*=v]`、`[attr\|=v]`、`[attr~=正则]`、`[^attr前缀]`、`[attr=v i]` | `!=` 属性缺失也算成立；`~=` 后是**正则**；`[^…]` 是「有以该前缀开头的属性」；`i` 不区分大小写 |
+| 其它 | `:root`、`:empty`、`:hasText`、`:header`（h1~h6） | `:header` 与 `:is(...)`、`[attr=v i]` 是 NexHub 扩展，不要依赖它们的源去跑别的客户端 |
+| 取值后缀 | `@text`、`@ownText`、`@textNodes`、`@html`、`@all`、`@abs:href`、`@任意属性名` | `@abs:` 按当前阶段的请求地址补全相对地址；标题/正文里的 `pre`、`textarea` 保留原始换行 |
+
+几条容易踩的坑：
+
+- `:nth-child(an+b of S)` 与 `:hasOwn(...)` **不支持**：基准实现也没有这两种写法，遇到时返回空，不会用近似写法顶替。
+- `[attr~=v]` 不是 CSS 的「分词整词相等」，而是把 `v` 当正则找子串；正则写错（如 `[href~=(]`）时会退回分词比较，不会整条规则失效。
+- 属性名、类名大小写不敏感；`class.` / `tag.` / `text.` / `id.` / `children.` 前缀可用，CSS 只在 `@css:` 时使用。
+- 规则结果为空时优先怀疑选择器写法，而不是站点改版：不支持的写法一律静默返回空，不会报错。
 
 ## 4.6 测试
 
