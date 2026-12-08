@@ -73,6 +73,19 @@ class ResolverRegistry {
         isVideoRoute) {
       return 'webview';
     }
+    // 优先级 1.5：脚本源 / hybrid 源 + useWebview + 视频路由 → 'webview'。
+    // 这类源的播放页常把真实地址藏在页面 JS 里，直连只能拿到壳；先渲染再回灌
+    // 由 [WebViewResolver] 分流——脚本型源把渲染 HTML 当 `raw` 交给脚本入口
+    // （[ScriptResolver.resolveFromHtml]），声明式路由仍按选择器解析。脚本若
+    // 压根不消费回灌 HTML（自己 `ctx.http` 抓 JSON），渲染结果为空时回退脚本
+    // 自抓，不会因为启用这条分支把原本能播的源改成空结果。
+    // 非视频路由不进此分支（列表/详情/选集仍直连或脚本自抓），避免反爬页上
+    // 内嵌浏览器崩溃、反复弹验证。
+    if (source.useWebview &&
+        (source.parser.type == 'script' || source.parser.type == 'hybrid') &&
+        isVideoRoute) {
+      return 'webview';
+    }
     // 优先级 2/3：hybrid + useWebview 时按 override.type 路由（effectiveTypeFor
     // 已返回 override.type；script → ScriptResolver 内部感知 useWebview 并抛
     // WebViewHtmlRequest；webview/webview-html → WebViewResolver）。
@@ -231,12 +244,29 @@ class _LazyShuyuanResolver
         ExploreCategoriesCapable,
         ExploreKindsCapable,
         SourceScriptEvalCapable {
-  RenderedHtmlCapable? _inner;
+  SourceResolver? _inner;
+  RenderedHtmlCapable? _rendered;
+
+  /// 取（必要时创建）书源解析器；顺手记下它是否实现了渲染回灌能力。
+  ///
+  /// 工厂只保证 [SourceResolver]：把结果强转成 [RenderedHtmlCapable] 会在注入
+  /// 只实现基础契约的解析器时首次解析即抛类型错误，且 `_inner` 保持 null 导致
+  /// 每次重试都失败。故按能力分开持有，缺失时由调用方给出明确错误。
+  SourceResolver _ensureInner() {
+    final existing = _inner;
+    if (existing != null) return existing;
+    final created = _createShuyuanResolver();
+    _inner = created;
+    if (created is RenderedHtmlCapable) {
+      _rendered = created as RenderedHtmlCapable;
+    }
+    return created;
+  }
 
   /// 源内嵌页面桥接转发（`window.qmRun` / `window.fqRun` / `run`）。
   @override
   Future<String> evalSourceScript(PluginConfig source, String jsCode) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    final inner = _ensureInner();
     if (inner is SourceScriptEvalCapable) {
       return (inner as SourceScriptEvalCapable)
           .evalSourceScript(source, jsCode);
@@ -251,8 +281,7 @@ class _LazyShuyuanResolver
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
   }) {
-    _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
-    return (_inner! as SourceResolver)
+    return _ensureInner()
         .resolve(source, apiName, vars: vars, onProgress: onProgress);
   }
 
@@ -265,14 +294,20 @@ class _LazyShuyuanResolver
     String html, {
     Map<String, String> vars = const {},
   }) {
-    _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
-    return _inner!.resolveRenderedHtml(source, apiName, html, vars: vars);
+    _ensureInner();
+    final rendered = _rendered;
+    if (rendered == null) {
+      throw UnsupportedError(
+        '书源解析器未实现 RenderedHtmlCapable，无法回灌渲染 HTML（apiName=$apiName）',
+      );
+    }
+    return rendered.resolveRenderedHtml(source, apiName, html, vars: vars);
   }
 
   /// 发现分类解析转发：委托书源引擎完整解析（含动态分类）。
   @override
   Future<List<CategoryEntry>> resolveExploreCategories(PluginConfig source) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    final inner = _ensureInner();
     if (inner is ExploreCategoriesCapable) {
       return (inner as ExploreCategoriesCapable)
           .resolveExploreCategories(source);
@@ -285,7 +320,7 @@ class _LazyShuyuanResolver
     PluginConfig source, {
     bool refresh = false,
   }) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    final inner = _ensureInner();
     if (inner is ExploreKindsCapable) {
       return (inner as ExploreKindsCapable)
           .resolveExploreKinds(source, refresh: refresh);
@@ -299,7 +334,7 @@ class _LazyShuyuanResolver
     String title,
     String value,
   ) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    final inner = _ensureInner();
     if (inner is ExploreKindsCapable) {
       return (inner as ExploreKindsCapable)
           .setExploreKindValue(source, title, value);
@@ -312,7 +347,7 @@ class _LazyShuyuanResolver
     PluginConfig source,
     ExploreKind kind,
   ) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+    final inner = _ensureInner();
     if (inner is ExploreKindsCapable) {
       return (inner as ExploreKindsCapable)
           .executeExploreKindAction(source, kind);

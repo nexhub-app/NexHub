@@ -1173,7 +1173,7 @@ class MediaApiService {
     String? url,
     String? renderedUrl,
     Map<String, String>? ruleData,
-  }) {
+  }) async {
     // 渲染页的真实地址（验证/跳转后的最终地址）优先：legado 用 `res.url`
     // 作列表基址与相对链接的解析基准，路由模板拼出的地址只是请求前地址。
     final pageUrl = (renderedUrl ?? '').trim().isNotEmpty
@@ -1188,7 +1188,10 @@ class MediaApiService {
     // 键必须用**路由模板地址**（`WebViewResolver.resolve` 读取时用的也是它）；
     // 页面最终地址只走 `__renderedUrl` 给解析器，不能拿来当缓存键，否则
     // 一旦发生跳转，下一次同路由请求会查不到刚缓存的 HTML。
-    WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
+    //
+    // 写入时机在解析之后：验证壳 / 懒加载壳同样能被抓回，若解析前无条件写入，
+    // 空壳会长期占住缓存位——刷新与重进详情一直空结果，也不会再弹验证。
+    final Future<dynamic> parsed;
     // 书源（xiaoshuo）回灌：必须用其专属解析器（WebBook 静态分析器）解析渲染后
     // HTML，不能路由到 BuiltinResolver（书源无 selectors 形式规则，否则解析为空）。
     if (source.selectors?['xiaoshuo'] is Map<String, dynamic>) {
@@ -1202,29 +1205,34 @@ class MediaApiService {
       if (ruleData != null && ruleData.isNotEmpty) {
         renderVars['__ruleData'] = jsonEncode(ruleData);
       }
-      return registry.resolveRenderedHtml(
+      parsed = registry.resolveRenderedHtml(
         source,
         apiName,
         renderedHtml,
         vars: renderVars,
       );
+    } else {
+      // 回灌分流：
+      // - hybrid + script override → [ScriptResolver.resolveFromHtml]（把渲染后
+      // HTML 作为 `raw` 喂给脚本入口）；
+      // - 顶层 `parser.type == 'script'`（非 hybrid 的动漫脚本源）同样必须走脚本解析：这类源 useWebview 触发 WebView 取回
+      // 渲染 HTML 后，若误路由到 [BuiltinResolver]，会因脚本源无可用 selectors
+      // 而解析为空列表（「媒体解析不到内容」的根因之一）。故此处一并覆盖。
+      // - 其余（builtin/xpath/jsonpath/css 等声明式源）→ [BuiltinResolver
+      // .resolveFromHtml] 按 selectors 解析渲染后 HTML。
+      final useScript =
+          source.parser.type == 'script' || _isHybridScriptSource(source, apiName);
+      parsed = useScript
+          ? (scriptResolver ?? ScriptResolver())
+              .resolveFromHtml(source, apiName, renderedHtml, vars: vars)
+          : const BuiltinResolver()
+              .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
     }
-    // 回灌分流：
-    // - hybrid + script override → [ScriptResolver.resolveFromHtml]（把渲染后
-    // HTML 作为 `raw` 喂给脚本入口）；
-    // - 顶层 `parser.type == 'script'`（非 hybrid 的动漫脚本源）同样必须走脚本解析：这类源 useWebview 触发 WebView 取回
-    // 渲染 HTML 后，若误路由到 [BuiltinResolver]，会因脚本源无可用 selectors
-    // 而解析为空列表（「媒体解析不到内容」的根因之一）。故此处一并覆盖。
-    // - 其余（builtin/xpath/jsonpath/css 等声明式源）→ [BuiltinResolver
-    // .resolveFromHtml] 按 selectors 解析渲染后 HTML。
-    final useScript =
-        source.parser.type == 'script' || _isHybridScriptSource(source, apiName);
-    if (useScript) {
-      return (scriptResolver ?? ScriptResolver())
-          .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
+    final result = await parsed;
+    if (!isEmptyResolveResult(result)) {
+      WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
     }
-    return const BuiltinResolver()
-        .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
+    return result;
   }
 
   /// 在源路由中找一个 MacCMS 采集列表（`ac=list`/`ac=videolist`）风格的路由名。

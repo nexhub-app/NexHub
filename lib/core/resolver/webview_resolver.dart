@@ -10,6 +10,8 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+import '../models/episode.dart';
+import '../models/media_item.dart';
 import '../models/plugin_config.dart';
 import '../network/network_config_service.dart';
 import '../network/runtime/webview_source_network.dart';
@@ -18,6 +20,7 @@ import '../scraper/silent_html_capture.dart';
 import '../scraper/verification_detector.dart';
 import '../services/config_loader.dart';
 import 'builtin_resolver.dart';
+import 'script_resolver.dart';
 import 'source_resolver.dart';
 
 /// 本会话内「已捕获的渲染 HTML」缓存，按 `(sourceId, apiName)` 维度存储。
@@ -66,6 +69,11 @@ class WebViewHtmlCache {
     _store.removeWhere((k, _) => k.startsWith('$sourceId::'));
   }
 
+  /// 清除某源某路由的缓存（渲染页解析为空时调用，避免空壳长期占位）。
+  static void invalidate(String sourceId, String apiName) {
+    _store.remove(_key(sourceId, apiName));
+  }
+
   /// 清空全部缓存（保留用于调试 / 强制重新验证）。
   static void clear() => _store.clear();
 }
@@ -75,6 +83,28 @@ class _WebViewHtmlEntry {
   final String? url;
   final String html;
   const _WebViewHtmlEntry({this.url, required this.html});
+}
+
+/// 渲染 HTML 的解析结果是否「等于没解析到」。
+///
+/// 用于决定渲染 HTML 是否值得写进 [WebViewHtmlCache]：验证壳 / 懒加载壳能被
+/// 抓回但解析结果为空，一旦写入缓存，刷新与重进详情会一直复用空壳——既没有
+/// 内容，也不会再弹验证（用户只能看到「一直是空的」）。
+///
+/// 判定按各路由的返回类型：列表看是否为空、视频看是否有地址、详情看是否有
+/// 任一标识；无法识别的类型一律视为「有结果」（宁可多缓存，不要误丢）。
+bool isEmptyResolveResult(dynamic result) {
+  if (result == null) return true;
+  if (result is List) return result.isEmpty;
+  if (result is String) return result.trim().isEmpty;
+  if (result is Map) return result.isEmpty;
+  if (result is VideoResult) return result.url.trim().isEmpty;
+  if (result is MediaItem) {
+    return result.title.trim().isEmpty &&
+        result.id.trim().isEmpty &&
+        (result.detailUrl ?? '').trim().isEmpty;
+  }
+  return false;
 }
 
 /// 声明式解析器类型集合：[ParserConfig.type] 命中即视为「无脚本、靠选择器解析」。
@@ -196,6 +226,11 @@ class WebViewResolver implements SourceResolver {
   /// css, script, hybrid}` **且为视频路由**：对齐旧应用模型——useWebview
   /// 仅对视频启用 WebView 渲染/嗅探，列表/详情/选集等非视频路由不强制
   /// WebView（否则反爬页上内嵌浏览器崩溃、反复弹验证、列表为空）。
+  ///
+  /// 脚本 / hybrid 源的两条分支此前不可达（[ResolverRegistry] 把这两类源提前
+  /// 派给了 [ScriptResolver]），现已在注册表侧放行：这两类源的视频路由先渲染
+  /// 再回灌，脚本型源由 [ScriptResolver.resolveFromHtml] 消费回灌 HTML，
+  /// 渲染结果为空时回退脚本自抓（见 [resolve]）。
   bool _isHtmlMode(PluginConfig source, String apiName) {
     // 视频路由判定：对齐旧应用 WebViewResolver.canResolve。
     final lower = apiName.toLowerCase();
@@ -266,12 +301,14 @@ class WebViewResolver implements SourceResolver {
       // search 各关键词各自独立缓存、不会串味。首次捕获由验证回灌流程写入缓存。
       final cached = WebViewHtmlCache.get(source.id, apiName, url);
       if (cached != null && cached.isNotEmpty) {
-        return const BuiltinResolver().resolveFromHtml(
-          source,
-          apiName,
-          cached,
-          vars: vars,
-        );
+        final parsed =
+            await _resolveRenderedHtml(source, apiName, cached, vars: vars);
+        if (!isEmptyResolveResult(parsed)) return parsed;
+        // 缓存里的渲染页解析为空（验证壳 / 懒加载壳被写了进来）：丢弃后重抓。
+        // 否则刷新与重进详情会一直复用空壳——既没有内容，也不会再弹验证。
+        WebViewHtmlCache.invalidate(source.id, apiName);
+        debugPrint(
+            '[WebViewResolver] 缓存渲染页解析为空，丢弃重抓 apiName=$apiName');
       }
       // 「验证一次、后台静默抓取」：命中网页模式但本会话未捕获时，先尝试一次
       // 携带已持久化 Cookie 的直连抓取（走源自带 hosts / DoH 自定义网络）。
@@ -281,16 +318,17 @@ class WebViewResolver implements SourceResolver {
       // [VerificationRequiredException]，回退到可见 WebView 验证流程重新过验证。
       final silentHtml = await _trySilentHtmlFetch(source, apiName, url);
       if (silentHtml != null && silentHtml.isNotEmpty) {
-        WebViewHtmlCache.set(source.id, apiName, silentHtml, url: url);
-        debugPrint(
-          '[WebViewResolver] 静默抓取成功 apiName=$apiName host=${Uri.tryParse(url)?.host} 不再弹验证页',
-        );
-        return const BuiltinResolver().resolveFromHtml(
-          source,
-          apiName,
-          silentHtml,
-          vars: vars,
-        );
+        final parsed =
+            await _resolveRenderedHtml(source, apiName, silentHtml, vars: vars);
+        if (!isEmptyResolveResult(parsed)) {
+          WebViewHtmlCache.set(source.id, apiName, silentHtml, url: url);
+          debugPrint(
+            '[WebViewResolver] 静默抓取成功 apiName=$apiName host=${Uri.tryParse(url)?.host} 不再弹验证页',
+          );
+          return parsed;
+        }
+        // 抓到的是壳（内容由 JS 渲染）：不写缓存，继续走静默渲染抓取。
+        debugPrint('[WebViewResolver] 静默抓取解析为空 apiName=$apiName → 渲染抓取');
       }
       // 「静默渲染抓取」：直连抓取只能拿到未渲染壳（列表/详情由 JS 动态渲染）
       // 时，用 headless WebView 静默加载页面、等渲染完成后取回整页 HTML。多数
@@ -319,17 +357,26 @@ class WebViewResolver implements SourceResolver {
         'renderedHtml=${renderedHtml == null ? "null" : renderedHtml.length}',
       );
       if (renderedHtml != null && renderedHtml.isNotEmpty) {
-        WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
-        debugPrint(
-          '[WebViewResolver] 静默渲染抓取成功 apiName=$apiName '
-          'host=${Uri.tryParse(url)?.host} 不弹验证页',
-        );
-        return const BuiltinResolver().resolveFromHtml(
-          source,
-          apiName,
-          renderedHtml,
-          vars: vars,
-        );
+        final parsed = await _resolveRenderedHtml(
+            source, apiName, renderedHtml,
+            vars: vars);
+        if (!isEmptyResolveResult(parsed)) {
+          WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
+          debugPrint(
+            '[WebViewResolver] 静默渲染抓取成功 apiName=$apiName '
+            'host=${Uri.tryParse(url)?.host} 不弹验证页',
+          );
+          return parsed;
+        }
+        debugPrint('[WebViewResolver] 渲染抓取解析为空 apiName=$apiName');
+      }
+      // 脚本型源兜底：脚本可能压根不消费回灌 HTML（自己 `ctx.http` 抓 JSON），
+      // 渲染为空不能直接判死，回退脚本自抓（与启用视频回灌前的行为一致）。
+      if (_isScriptSource(source, apiName)) {
+        debugPrint('[WebViewResolver] 脚本型源渲染无果，回退脚本自抓 apiName=$apiName');
+        final fallback =
+            await ScriptResolver().resolve(source, apiName, vars: vars);
+        if (!isEmptyResolveResult(fallback)) return fallback;
       }
       throw WebViewHtmlRequest(
         sourceId: source.id,
@@ -351,6 +398,35 @@ class WebViewResolver implements SourceResolver {
     }
     // 兜底：无 jsExtractor 脚本时走纯验证流程。
     throw WebViewRequiredException(url, headers: source.site.headers);
+  }
+
+  /// 是否为「脚本消费回灌 HTML」的源：顶层脚本源，或 hybrid + 该路由
+  /// override 为脚本（声明式路由仍按选择器解析）。
+  bool _isScriptSource(PluginConfig source, String apiName) {
+    if (source.parser.type == 'script') return true;
+    return source.parser.type == 'hybrid' &&
+        source.parser.overrides?[apiName]?.type == 'script';
+  }
+
+  /// 渲染 HTML 的回灌分流。
+  ///
+  /// - 脚本型源（顶层 script / hybrid + script override）→ 把 HTML 当 `raw`
+  ///   交给脚本入口（[ScriptResolver.resolveFromHtml]）；
+  /// - 其余声明式源 → 按选择器解析（[BuiltinResolver.resolveFromHtml]）。
+  ///
+  /// 分流口径与 `MediaApiService._resolveFromRenderedHtml` 一致：脚本源若误走
+  /// 声明式解析，会因没有可用 selectors 而恒空。
+  Future<dynamic> _resolveRenderedHtml(
+    PluginConfig source,
+    String apiName,
+    String html, {
+    required Map<String, String> vars,
+  }) {
+    if (_isScriptSource(source, apiName)) {
+      return ScriptResolver().resolveFromHtml(source, apiName, html, vars: vars);
+    }
+    return const BuiltinResolver()
+        .resolveFromHtml(source, apiName, html, vars: vars);
   }
 
   /// 携带已持久化 Cookie 的「后台静默抓取」：用于 [resolve] 的 webview-html 分支，
