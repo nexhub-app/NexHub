@@ -1315,6 +1315,7 @@ Common pitfalls:
 - `[attr~=v]` is not the CSS "space-separated word equals" rule — `v` is a regex matched as a substring. If the regex does not compile (e.g. `[href~=(]`), it falls back to the word comparison instead of failing the whole rule.
 - Attribute and class names are case-insensitive; `class.` / `tag.` / `text.` / `id.` / `children.` prefixes are available, and plain CSS is only used for `@css:`.
 - When a rule returns nothing, suspect the selector syntax before the site redesign: unsupported forms return empty silently rather than raising an error.
+- The `:contains(...)` search text is whitespace-collapsed first, so `(latest  update)` and `( latest update )` are equivalent and `&nbsp;` counts as a space in the text. Raw whitespace inside `pre` / `textarea` is not collapsed.
 
 ## 4.6 Testing
 
