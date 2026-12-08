@@ -728,11 +728,11 @@ v0.4.0 起，源还能声明一些「站点级」能力，让 App 在不改引�
 - 抽取方式由 parser.overrides.<端点> 决定：builtin / xpath / jsonpath / css / script / webview / webview-html。
 - 声明式端点用 selectors.<端点> 指定选择器；脚本端点用 overrides.<端点>.script 提供函数。
 
-异步协议 __meta：当端点需要先请求另一个接口才能解析（例如视频先调 API 拿真实地址），脚本返回 { __meta:true, __fetchUrl, __processor }。引擎会先预取 __fetchUrl，再把结果交给 __processor 同步处理。这是沙箱里唯一安全的异步通道。
+异步协议 __meta：当端点需要先请求另一个接口才能解析（例如视频先调 API 拿真实地址），脚本返回 { __meta:true, __fetchUrl, __processor }。引擎会先预取 __fetchUrl，再把结果交给 __processor 同步处理。这是沙箱里唯一安全的异步通道。批量预取用 { __fetchUrls, __fetchConcurrency } 一次抓多条并按输入顺序交回处理器；批量与 __webview 互斥（批量场景按普通 HTTP 抓取）。
 
 常用端点一览：search（搜索）、latest（最新）、explore / category（发现/分类）、detail（详情+目录）、episodes（剧集列表）、video（视频地址）、chapters（漫画话列表）、images（漫画图片）、week（周更表）。具体字段名见各模块小节与「源字段速查」。
 
-路由 body 与可选参数：端点可在 routes 里声明 body（POST/PUT 的请求体）与 headers；路径占位符支持可选写法 {k?}（命中时取该段、未命中则整段省去），便于适配「有时带分类、有时不带」的站点路由。
+路由 body 与可选参数：端点可在 routes 里声明 body（POST/PUT 的请求体）与 headers；路径占位符支持可选写法 {k?}（命中时取该段、未命中则整段省去），便于适配「有时带分类、有时不带」的站点路由。body 与 url 共用同一套占位符规则：{k}、{k?}、数值运算 {page*30-30} 与 {season_id}/{sid}/{avid} 别名都会替换（body 不做 URL 编码），未命中的裸占位符会被清空。
 
 | 字段 / 键 | 说明 |
 | --- | --- |

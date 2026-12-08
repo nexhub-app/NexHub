@@ -711,9 +711,11 @@ Endpoints and overrides:
 - How it is parsed is decided by parser.overrides.`<endpoint>`: builtin / xpath / jsonpath / css / script / webview / webview-html.
 - Declarative endpoints use selectors.`<endpoint>`; script endpoints use overrides.`<endpoint>`.script.
 
-Async protocol __meta: when an endpoint must call another API before parsing (e.g. video first calls an API to get the real URL), the script returns { __meta:true, __fetchUrl, __processor }. The engine prefetches __fetchUrl, then hands the result to __processor synchronously. This is the only safe async channel in the sandbox.
+Async protocol __meta: when an endpoint must call another API before parsing (e.g. video first calls an API to get the real URL), the script returns { __meta:true, __fetchUrl, __processor }. The engine prefetches __fetchUrl, then hands the result to __processor synchronously. This is the only safe async channel in the sandbox. For several URLs at once use { __fetchUrls, __fetchConcurrency }; results come back in input order. Batch mode and __webview are mutually exclusive (batch fetches go over plain HTTP).
 
 Common endpoints: search, latest, explore / category, detail (+contents), episodes, video, chapters (manga), images (manga), week (schedule). Exact field names are in each module section and the 'Complete Source Field Reference'.
+
+Route body and optional placeholders: endpoints may declare body (the POST/PUT payload) and headers next to the url. Path placeholders accept the optional form {k?} (segment kept when the value exists, dropped entirely when it does not). Body shares the same placeholder rules as the url: {k}, {k?}, arithmetic such as {page*30-30} and the {season_id}/{sid}/{avid} aliases are all substituted (body is not URL-encoded), and unresolved bare placeholders are cleared.
 
 | Field / key | Description |
 | --- | --- |
