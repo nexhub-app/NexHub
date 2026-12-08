@@ -127,4 +127,17 @@ void main() {
         '<body><script>var x=1;</script>t</body></html>');
     expect(a.getStringList('@css:'), ['p{color:red}var x=1;']);
   });
+
+  test('@abs:属性 按当前阶段基址补全，无基址时原样返回', () {
+    final a = AnalyzeByJsoup('<html><body><a href="/x/1">1</a>'
+        '<img data-src="//cdn/x.png"><a href="https://abs.example/y">2</a>'
+        '</body></html>');
+    // 没有基址：不猜绝对地址
+    expect(a.getStringList('a@abs:href'), ['/x/1', 'https://abs.example/y']);
+    a.baseUrl = 'https://site.example/dir/page.html';
+    expect(a.getStringList('a@abs:href'),
+        ['https://site.example/x/1', 'https://abs.example/y']);
+    // 协议相对地址按基址的 scheme 补全
+    expect(a.getStringList('img@abs:data-src'), ['https://cdn/x.png']);
+  });
 }

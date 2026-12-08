@@ -92,5 +92,21 @@
       { "sel": "#pv", "count": 1, "texts": "a\n  b x" },
       { "sel": "#po", "count": 1, "texts": "前 后" }
     ]
+  },
+  {
+    "html": "<div id='hd'><h1>一</h1><h3>三</h3><p>正文</p><h7>七</h7></div>",
+    "cases": [
+      { "sel": ":header", "count": 2, "texts": "一|三" },
+      { "sel": "#hd > :header", "count": 2, "texts": "一|三" },
+      { "sel": "p:header", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<div id='f1'><ul><li>A1</li><li>A2</li></ul><ul><li>B1</li><li>B2</li></ul><p>尾</p></div>",
+    "cases": [
+      { "sel": "li:first", "count": 2, "texts": "A1|B1" },
+      { "sel": "li:last", "count": 2, "texts": "A2|B2" },
+      { "sel": "#f1 > :first", "count": 1, "texts": "A1 A2" }
+    ]
   }
 ]

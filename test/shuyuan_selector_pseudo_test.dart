@@ -195,6 +195,15 @@ void main() {
     expect(a.getStringList('span[data-x~=(]@text'), isEmpty);
   });
 
+  test(':header 命中 h1~h6（NexHub 扩展）', () {
+    final a = AnalyzeByJsoup(
+        '<html><body><div id="hd"><h1>一</h1><h3>三</h3><p>正文</p>'
+        '<h7>七</h7></div></body></html>');
+    expect(a.getStringList(':header'), ['一', '三']);
+    expect(a.getStringList('#hd > :header@text'), ['一', '三']);
+    expect(a.getStringList('p:header@text'), isEmpty);
+  });
+
   test('pre / textarea 保留原始空白', () {
     final a = AnalyzeByJsoup(_html3());
     expect(a.getStringList('#pre1@text'), ['a\n  b']);

@@ -13,6 +13,11 @@ class AnalyzeByJsoup {
   dynamic content;
   final Element _element;
 
+  /// 文档基址，供 `@abs:属性` 解析相对地址（jsoup `Element.attr("abs:x")`）。
+  /// 由 [AnalyzeRule] 在每次取分析器时写入当前阶段的请求地址；为空时
+  /// `@abs:` 退回原始属性值，不伪造绝对地址。
+  String? baseUrl;
+
   /// `Document` / HTML 字符串解析后的 `<body>`。
   ///
   /// jsoup 的 `Document.text()` 只取 `<body>`；旧实现把 `Document` 解成
@@ -761,6 +766,10 @@ class AnalyzeByJsoup {
   static final RegExp _ofTypePseudoRegex =
       RegExp(r':(?:first|last|only)-of-type(?![\w-])');
   static final RegExp _rootPseudoRegex = RegExp(r':root(?![\w-])');
+  // `:header`（h1~h6）是 JS shim 早就支持的扩展，Dart 路径此前没有，
+  // 同一条规则在 `@js` 与 CSS 路径结果不同。这里补上，两路径同口径。
+  static final RegExp _headerPseudoRegex = RegExp(r':header(?![\w-])');
+  static final RegExp _headerTagRegex = RegExp(r'^h[1-6]$');
 
   static bool _needsExtended(String selector) {
     final lower = selector.toLowerCase();
@@ -787,6 +796,8 @@ class AnalyzeByJsoup {
         _ofTypePseudoRegex.hasMatch(lower) ||
         // `:root` 同理：jsoup 命中 select 的根元素，原生实现返回空
         _rootPseudoRegex.hasMatch(lower) ||
+        // `:header` 是 NexHub 扩展（jsoup 1.16 无），两路径都要走扩展求值
+        _headerPseudoRegex.hasMatch(lower) ||
         // `:not(<复合选择器>)`：原生 `:not` 只吃简单选择器，参数带伪类/组合器
         // /逗号时它会抛错被吞成空结果
         _hasComplexNot(lower) ||
@@ -1128,6 +1139,11 @@ class AnalyzeByJsoup {
           break;
         case 'root':
           if (el.parentNode is! Document) return false;
+          break;
+        case 'header':
+          if (!_headerTagRegex.hasMatch((el.localName ?? '').toLowerCase())) {
+            return false;
+          }
           break;
         // jsoup `Selector:is(选择器列表)`：任一选择器命中即算命中。
         case 'is':
@@ -1560,6 +1576,10 @@ class AnalyzeByJsoup {
           conds.add(const _PseudoCond('root', ''));
           i = j;
           break;
+        case 'header':
+          conds.add(const _PseudoCond('header', ''));
+          i = j;
+          break;
         default:
           base.write(compound.substring(i, j));
           i = j;
@@ -1677,6 +1697,18 @@ class AnalyzeByJsoup {
     return _getResultLast(elements, rules[last], dedupe: dedupe);
   }
 
+  /// `@abs:属性` 的相对地址补全：已是绝对地址原样返回，无基址时也原样返回
+  /// （不伪造绝对地址，与 shim 的 `abs:` 同口径）。
+  String _absUrl(Element el, String raw) {
+    if (raw.isEmpty) return raw;
+    // package:html 的 Document 不保存基址，基址只能由调用方（AnalyzeRule）
+    // 按当前阶段写入；没有基址时原样返回，不猜。
+    final base = baseUrl ?? '';
+    if (base.isEmpty) return raw;
+    final resolved = Uri.tryParse(base)?.resolve(raw);
+    return resolved == null ? raw : resolved.toString();
+  }
+
   /// 按单步规则获取元素：对齐 legado `ElementsSingle`（下标 + 前缀 + CSS 回退）。
   List<Element> _getElementsSingle(Element temp, String rule) {
     return _ElementsSingle(rule).select(temp);
@@ -1743,9 +1775,13 @@ class AnalyzeByJsoup {
         break;
       default:
         // 属性提取：空值与重复值跳过（legado getResultLast else 分支）。
-        // jsoup `attr()` 属性名大小写不敏感。
+        // jsoup `attr()` 属性名大小写不敏感；`abs:` 前缀按基址补全相对地址
+        // （jsoup `Element.attr("abs:href")`，源里写 `@abs:href`）。
+        final asAbs = lowerMethod.startsWith('abs:');
+        final attrName = asAbs ? method.substring(4) : method;
         for (final el in elements) {
-          final attr = _attrJsoup(el, method);
+          final raw = _attrJsoup(el, attrName);
+          final attr = asAbs ? _absUrl(el, raw) : raw;
           if (attr.trim().isEmpty) continue;
           if (dedupe && result.contains(attr)) continue;
           result.add(attr);

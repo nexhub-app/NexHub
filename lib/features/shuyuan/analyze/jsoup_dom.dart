@@ -955,10 +955,14 @@ final String _jsoupDomBody = r'''
           arg = s.substring(i + 1, pend);
           i = pend + 1;
         }
-        // `:eq/:lt/:gt` 是 jsoup 的同级索引判定，随复合选择器逐段生效；
-        // 只有 `:first/:last` 仍按结果集切片（NexHub 超集，保留现状）。
-        if (name === "first" || name === "last") {
-          c.coll.push({name: name, arg: arg});
+        // `:eq/:lt/:gt` 是 jsoup 的同级索引判定，随复合选择器逐段生效。
+        // `:first/:last` 是 NexHub 扩展，按同级第一个 / 最后一个求值（等价
+        // `:first-child` / `:last-child`），与 Dart 规则路径同口径；旧实现按
+        // 结果集切片，同一条规则在 `@js` 与 CSS 路径会得到不同条数。
+        if (name === "first") {
+          c.pseudos.push({name: "eq", arg: "0"});
+        } else if (name === "last") {
+          c.pseudos.push({name: "eq", arg: "-1"});
         } else {
           c.pseudos.push({name: name, arg: arg});
         }

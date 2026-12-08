@@ -630,6 +630,9 @@ class AnalyzeRule {
     if (_analyzeByJsoup == null || _analyzeByJsoup!.content != content) {
       _analyzeByJsoup = AnalyzeByJsoup(content);
     }
+    // 每个阶段重新写一遍：同一份 content 可能在不同请求地址下复用，
+    // `@abs:` 取值必须按当前阶段的基址解析。
+    _analyzeByJsoup!.baseUrl = baseUrl;
     return _analyzeByJsoup!;
   }
 
