@@ -232,11 +232,12 @@ class BuiltinResolver implements SourceResolver {
     dynamic result;
     try {
       final rendered = pageUrl?.trim() ?? '';
-      result = _withDetailUrlFallback(
-        _parseHtml(source, apiName, html, baseUrl: effectiveBase),
-        apiName,
-        rendered.isNotEmpty ? rendered : effectiveBase,
-      );
+      final parsed = _parseHtml(source, apiName, html, baseUrl: effectiveBase);
+      // 只有拿到渲染页真实地址时才兜底：没有地址就保持 null（旧行为），
+      // 不能拿源主域顶替——那会让详情页的「打开原站」指到首页。
+      result = rendered.isEmpty
+          ? parsed
+          : _withDetailUrlFallback(parsed, apiName, rendered);
     } on Object catch (e, st) {
       debugPrint('[BuiltinResolver] resolveFromHtml 解析异常 apiName=$apiName: $e\n$st');
       rethrow;
