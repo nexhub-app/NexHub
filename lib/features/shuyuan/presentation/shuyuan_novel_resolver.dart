@@ -2842,7 +2842,7 @@ class ShuyuanNovelResolver
   /// 原始 URL 在下载时重新求值（legado 对 BookInfoWebFile.url 的处理），
   /// 一次性签名/时间戳参数不会失效；[AnalyzeUrl] 负责源 header、UA、
   /// Cookie 覆盖层与 data: URL。
-  Future<Uint8List> _handleWebFileDownload(
+  Future<dynamic> _handleWebFileDownload(
     PluginConfig source,
     XiaoshuoBookSource bookSource,
     Map<String, String> vars,
@@ -2851,11 +2851,29 @@ class ShuyuanNovelResolver
     if (rawUrl.isEmpty) {
       throw ArgumentError('webFileDownload requires vars["url"]');
     }
+    final String savePath = (vars['savePath'] ?? '').trim();
     final AnalyzeUrl analyzeUrl = AnalyzeUrl(
       url: rawUrl,
       baseUrl: bookSource.bookSourceUrl,
       source: bookSource,
     );
+    // 流式落盘（PE202）：响应体由 Dio 直接写文件，大文件不再整块驻留内存。
+    // 与取字节路径共用请求头构造与网络档案（源 header / 登录头 / Cookie /
+    // proxy / dnsIp / 同 host 节流）。
+    if (savePath.isNotEmpty) {
+      try {
+        await analyzeUrl.downloadToFile(savePath);
+      } on SourceResolveException {
+        rethrow;
+      } catch (e) {
+        throw SourceResolveException(
+          sourceId: source.id,
+          apiName: 'webFileDownload',
+          message: '文件下载失败：$e',
+        );
+      }
+      return true;
+    }
     try {
       await analyzeUrl.getStrResponse();
     } on SourceResolveException {

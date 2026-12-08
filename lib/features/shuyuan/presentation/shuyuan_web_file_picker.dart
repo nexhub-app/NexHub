@@ -7,7 +7,6 @@
 library;
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -225,7 +224,6 @@ Future<_WebFileImportStage> _downloadToLocal(
   if (!asBook && !asArchive) {
     return const _WebFileImportStage.unsupported();
   }
-  final Uint8List bytes = await service.downloadWebFile(source, picked.url);
   final Directory support = await getApplicationSupportDirectory();
 
   if (asBook) {
@@ -238,7 +236,7 @@ Future<_WebFileImportStage> _downloadToLocal(
         Directory(p.join(support.path, 'novel_imports', 'web_files'));
     await dir.create(recursive: true);
     final File target = File(p.join(dir.path, exportName));
-    await target.writeAsBytes(bytes, flush: true);
+    await _downloadAtomic(service, source: source, url: picked.url, target: target);
     return _WebFileImportStage.book(target.path);
   }
 
@@ -248,7 +246,7 @@ Future<_WebFileImportStage> _downloadToLocal(
     await dir.create(recursive: true);
     final File archive =
         File(p.join(dir.path, sanitizeWebFileName(p.basename(name))));
-    await archive.writeAsBytes(bytes, flush: true);
+    await _downloadAtomic(service, source: source, url: picked.url, target: archive);
     try {
       final NovelArchiveExtraction extraction =
           await extractNovelFilesFromArchive(archive.path);
@@ -263,6 +261,33 @@ Future<_WebFileImportStage> _downloadToLocal(
   }
 
   return const _WebFileImportStage.unsupported();
+}
+
+/// 流式下载到 [target]：先写同目录的 `.part`，成功后原子改名发布（PE202）。
+///
+/// 失败或中断时删掉 `.part`，不把半截文件留在书库目录里被当成「已下载」。
+/// 同名文件已存在（重新下载）时先删旧文件，再发布新文件。
+Future<void> _downloadAtomic(
+  MediaApiService service, {
+  required PluginConfig source,
+  required String url,
+  required File target,
+}) async {
+  final File part = File('${target.path}.part');
+  try {
+    await service.downloadWebFileTo(source, url, part.path);
+    if (await target.exists()) {
+      await target.delete();
+    }
+    await part.rename(target.path);
+  } on Object {
+    try {
+      if (await part.exists()) await part.delete();
+    } on Object {
+      // 清理失败不覆盖原始错误（用户仍能看到下载失败的提示）。
+    }
+    rethrow;
+  }
 }
 
 /// 入库本地书（书名/作者按导出文件名解析），并写入下载来源绑定。

@@ -1125,6 +1125,244 @@ class AnalyzeUrl {
   /// 预取只负责拿到原始响应，额外的会话建立/重试不得插在渲染之前。
   bool _webviewPrefetch = false;
 
+  /// 本次请求实际使用的 Dio（PE202：流式下载与 [getStrResponse] 同源）。
+  ///
+  /// 源声明 `proxy` 时临时建一个带 `findProxy` 的实例（不污染全局默认 Dio）；
+  /// 代理串无法解析或为 SOCKS 时显式直连并留日志，不静默当成 HTTP 代理。
+  Dio _dioForRequest() {
+    // 代理：源声明的 proxy 字段此前解析但未使用；此处落地——非空时改用带
+    // IOHttpClientAdapter(findProxy) 的临时 Dio 发起本次请求，不影响全局默认 Dio。
+    final hasProxy = proxy != null && proxy!.isNotEmpty;
+    if (hasProxy && dnsIp != null && dnsIp!.trim().isNotEmpty) {
+      // legado 在 proxy client 上继续应用 dnsIp；代理链路由代理端解析域名，
+      // 本实现无法把 dnsIp 叠加到 CONNECT 隧道上——显式记录而不是静默丢弃。
+      AppLog.instance.w(
+          '[书源HTTP] 同时声明 proxy 与 dnsIp：代理链路按代理端解析，dnsIp 不生效 $url');
+    }
+    final Dio dio = hasProxy
+        ? (Dio()
+          // 与默认 client 一致的超时：代理慢时不能无限等待，也不能沿用
+          // Dio 默认的 0（无超时）把整条链路挂死。
+          ..options.connectTimeout = _dio.options.connectTimeout
+          ..options.sendTimeout = _dio.options.sendTimeout
+          ..options.receiveTimeout = _dio.options.receiveTimeout
+          ..httpClientAdapter = IOHttpClientAdapter(
+            createHttpClient: () {
+              final client = HttpClient()
+                ..connectionTimeout = _dio.options.connectTimeout;
+              final spec = _parsedProxy;
+              if (spec == null) {
+                // 解析失败/不支持的协议：显式直连（不要拿原始串塞给
+                // findProxy，Dart 会把整串当主机名，请求变成必然失败）。
+                client.findProxy = (_) => 'DIRECT';
+                AppLog.instance.w('[书源HTTP] proxy 无法解析，已直连：$proxy');
+              } else if (spec.isSocks) {
+                // dart:io 的 findProxy 只支持 HTTP 代理；SOCKS 需要额外
+                // 隧道实现，先按直连兜底并显式告知（不静默当成 HTTP）。
+                client.findProxy = (_) => 'DIRECT';
+                AppLog.instance
+                    .w('[书源HTTP] SOCKS 代理暂不支持，已直连：$proxy');
+              } else {
+                client.findProxy = (_) => 'PROXY ${spec.authority}';
+                if (spec.user.isNotEmpty && spec.pass.isNotEmpty) {
+                  // legado `proxyAuthenticator`（407 时回 Basic 凭证）。
+                  // 用 authenticateProxy 而不是预置请求头：后者会把代理
+                  // 账号随请求发给源站。
+                  client.authenticateProxy =
+                      (host, port, scheme, realm) async {
+                    client.addProxyCredentials(host, port, realm ?? '',
+                        HttpClientBasicCredentials(spec.user, spec.pass));
+                    return true;
+                  };
+                }
+              }
+              return client;
+            },
+          ))
+        : _dio;
+
+    return dio;
+  }
+
+  /// 构造本次请求实际发出的请求头（PE202：流式下载与 [getStrResponse] 共用）。
+  ///
+  /// 顺序即优先级：默认浏览器头 → 源 header（UA 单独提取并注册到 HttpFetcher，
+  /// 保证 WebView 验证与重试同 UA）→ 登录头 → URL 选项头 → 显式 headers →
+  /// per-source Cookie 覆盖层 → 共享 Cookie 罐。
+  ///
+  /// 含待重放占位符（源 header 的 `@js` 调了 `java.ajax`）时抛异常，由外层
+  /// settle 循环重放——带占位符发请求只会拿到 401/空页。
+  Map<String, String> _buildRequestHeaders(
+    ShuyuanSourceContext? activeCtx,
+    Map<String, String>? headers,
+  ) {
+    final requestHeaders = <String, String>{};
+    if (!_headerMapReplaced) {
+      // 全应用统一 UA（中心真源）：过验证的 UA 与后续 HttpFetcher 重试的
+      // UA 必须一致，否则反爬把 Cookie 绑定到 UA+IP，UA 漂移 → Cookie 失效
+      // → 验证死循环。最终 UA：默认中心化指纹 UA；若源 header 显式声明 UA
+      // （如移动端 UA），则改用源的 UA——移动站点加固反爬后会拒绝桌面 UA。
+      // 无论哪种 UA，都按 host 注册到 HttpFetcher，保证 WebView 验证与后续
+      // 重试复用同一 UA → 会话 Cookie 绑定一致，避免验证死循环。
+      //
+      // 默认头不注入 Referer（legado AnalyzeUrl 同样只补 UA/Accept）；源要用
+      // 参考来源须在 header 里显式声明。bookSourceUrl 允许携带 `##备注` 后缀
+      // 且原样保存，把整串当默认 Referer 会因非 ASCII 头值让请求发送失败。
+      requestHeaders['User-Agent'] =
+          HttpFetcher.instance.userAgentForUrl(url);
+      requestHeaders['Accept'] =
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+      requestHeaders['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8';
+
+      if (source?.header != null && source!.header!.isNotEmpty) {
+        try {
+          final sourceHeader = Map<String, String>.from(_sourceHeaders());
+          // 源 header 的 User-Agent 必须生效（尊重「源即插件」：源作者配的
+          // UA 即意图）。提取后按 host 注册到 HttpFetcher，使 WebView 验证
+          // 复用同一 UA。
+          String? sourceUa;
+          for (final key in sourceHeader.keys.toList()) {
+            if (key.toLowerCase() == 'user-agent') {
+              sourceUa = sourceHeader.remove(key);
+              break;
+            }
+          }
+          if (sourceUa != null && sourceUa.isNotEmpty) {
+            requestHeaders['User-Agent'] = sourceUa;
+            final host = Uri.tryParse(url)?.host;
+            if (host != null && host.isNotEmpty) {
+              HttpFetcher.instance.registerHostUserAgent(host, sourceUa);
+            }
+          }
+          sourceHeader.forEach((k, v) => _putHeader(requestHeaders, k, v));
+        } catch (_) {}
+      }
+    }
+
+    // 登录头在 URL 选项头之前合并（legado：loginHeader 属于源 header，
+    // 选项 headers 最后写入覆盖）——选项头优先级高于登录头。
+    // 替换模式跳过（legado headerMapF 已完全替换登录头来源）。
+    if (activeCtx != null && !_headerMapReplaced) {
+      activeCtx.loginHeader.forEach((k, v) {
+        if (k.isNotEmpty && v.isNotEmpty) _putHeader(requestHeaders, k, v);
+      });
+    }
+
+    // URL 选项 headers（书源 searchUrl 的 `,{"headers":{...}}` 声明 + POST
+    // Content-Type 补全）此前从未并入实际请求，源声明的请求头全部丢失；
+    // 此处统一并入（选项头在源 header 之后、显式 headers 参数之前生效）。
+    // 替换模式下它是唯一来源（headerMapF 已在构造时并入 headerMap）。
+    if (headerMap.isNotEmpty) {
+      headerMap.forEach((k, v) => _putHeader(requestHeaders, k, v));
+    }
+
+    if (headers != null) {
+      headers.forEach((k, v) => _putHeader(requestHeaders, k, v));
+    }
+
+    // per-source cookie 覆盖层按 host 合并（书源命名空间隔离——三通道设计，
+    // 只读合并进本次请求，不写全局罐）。activeCtx 已在函数入口取过。
+    // 覆盖层先于共享罐合并：显式 Cookie > per-source 覆盖层 > 共享罐。
+    // legado `enabledCookieJar` 是 Cookie 总闸：关罐源不读写覆盖层与共享罐。
+    if (activeCtx != null && activeCtx.cookieJarEnabled) {
+      _mergeCtxCookieOverlay(requestHeaders, url, activeCtx);
+    }
+
+    // 复用 HttpFetcher 共享 Cookie 存储：验证系统在 WebView（内置浏览器）里被
+    // 通过后，会话 Cookie 已由 HttpBrowserScreen 同步进 HttpFetcher；AnalyzeUrl
+    // 用独立 Dio，不读那个 jar，若不回带，验证重试仍会被反爬系统拦截（之前
+    // 幻梦ACG「系统安全验证」即因此反复返空列表 / 「该分类暂无内容」）。
+    // 首次请求时 jar 为空 → 此步为空操作，无副作用。
+    final sharedCookie = (activeCtx == null || activeCtx.cookieJarEnabled)
+        ? HttpFetcher.instance.cookieHeaderForUrl(url)
+        : null;
+    if (sharedCookie != null && sharedCookie.isNotEmpty) {
+      _putHeader(
+          requestHeaders,
+          'Cookie',
+          _mergeCookieStrings(
+              _headerValue(requestHeaders, 'Cookie'), sharedCookie));
+    }
+
+    // 源 header 的 @js 可能调用 java.ajax：首轮拿到的是 __AJAX_n__ 占位符，
+    // 真实请求必须等 settle 抓取回填后重放。带着占位符发请求只会得到
+    // 401/空页，整条链路归零——此处提前抛出让外层 settle 循环重放。
+    if (requestHeaders.values.any(_hasReplayPlaceholder)) {
+      throw Exception('请求头含待重放占位符，等待 settle 抓取：$url');
+    }
+
+    return requestHeaders;
+  }
+
+  /// 流式下载到文件（PE202）。
+  ///
+  /// 与 [getStrResponse] 共用请求头构造与网络档案（源 header / 登录头 / URL
+  /// 选项头 / Cookie 覆盖层 / proxy / dnsIp / 同 host 节流），但响应体由 Dio
+  /// 直接写入 [savePath]，不驻留内存——归档、音频这类大文件不再整块读进内存。
+  ///
+  /// [cancelToken] 由调用方持有：取消后 Dio 停止写入并抛异常；未完成的文件由
+  /// 调用方按自己的临时文件策略清理（本方法不删，避免与「原子发布」打架）。
+  Future<void> downloadToFile(
+    String savePath, {
+    CancelToken? cancelToken,
+    void Function(int received, int total)? onProgress,
+  }) async {
+    if (!_isValidHttpUrl) {
+      throw Exception('Invalid URL: $url');
+    }
+    final activeCtx = ShuyuanSourceContext.current;
+    final requestHeaders = _buildRequestHeaders(activeCtx, null);
+    await HttpFetcher.instance.runGate(url);
+    AppLog.instance.d('[书源HTTP] DOWNLOAD $url → $savePath');
+    final Dio dio = _dioForRequest();
+    final Options options = Options(
+      headers: requestHeaders,
+      followRedirects: followRedirects ?? true,
+      // 与 getStrResponse 同一 dnsIp 语义（Host/SNI 仍用原域名）。
+      extra: dnsIp != null && dnsIp!.trim().isNotEmpty
+          ? <String, dynamic>{
+              BrowserFaithfulHttpClientAdapter.dnsIpExtraKey: dnsIp!.trim(),
+            }
+          : null,
+    );
+    // 与 getStrResponse 同一套容错：HTTP 412 先取站点会话 Cookie 再重试一次；
+    // 其余网络异常按 URL 选项 `retry` 重试。Dio 的 download 在出错时默认删除
+    // 半截文件，重试不会把两次响应拼在一起。
+    var cookiePrimed = false;
+    var attempt = 0;
+    late Response<dynamic> resp;
+    while (true) {
+      try {
+        resp = await dio.download(
+          _requestUrl,
+          savePath,
+          options: options,
+          cancelToken: cancelToken,
+          onReceiveProgress: onProgress,
+        );
+        break;
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 412 &&
+            !cookiePrimed &&
+            (source?.enabledCookieJar ?? false) &&
+            await _primeSessionCookies(dio, url, requestHeaders, activeCtx)) {
+          cookiePrimed = true;
+          continue;
+        }
+        attempt += 1;
+        if (attempt > retry) rethrow;
+      }
+    }
+    lastStatusCode = resp.statusCode;
+    lastFinalUrl = resp.realUri.toString();
+    lastStatusMessage = resp.statusMessage ?? '';
+    lastResponseHeaders = resp.headers.map;
+    _httpRedirected = resp.isRedirect;
+    // 下载同样可能下发会话 Cookie（登录后才可取的附件），按跟随后的地址归属。
+    _storeResponseCookies(
+        activeCtx, lastFinalUrl ?? resp.realUri.toString(), resp.headers.map);
+  }
+
   Future<String> getStrResponse({
     String? jsStr,
     String? sourceRegex,
@@ -1382,100 +1620,7 @@ class AnalyzeUrl {
       return out;
     }
 
-    final requestHeaders = <String, String>{};
-    if (!_headerMapReplaced) {
-      // 全应用统一 UA（中心真源）：过验证的 UA 与后续 HttpFetcher 重试的
-      // UA 必须一致，否则反爬把 Cookie 绑定到 UA+IP，UA 漂移 → Cookie 失效
-      // → 验证死循环。最终 UA：默认中心化指纹 UA；若源 header 显式声明 UA
-      // （如移动端 UA），则改用源的 UA——移动站点加固反爬后会拒绝桌面 UA。
-      // 无论哪种 UA，都按 host 注册到 HttpFetcher，保证 WebView 验证与后续
-      // 重试复用同一 UA → 会话 Cookie 绑定一致，避免验证死循环。
-      //
-      // 默认头不注入 Referer（legado AnalyzeUrl 同样只补 UA/Accept）；源要用
-      // 参考来源须在 header 里显式声明。bookSourceUrl 允许携带 `##备注` 后缀
-      // 且原样保存，把整串当默认 Referer 会因非 ASCII 头值让请求发送失败。
-      requestHeaders['User-Agent'] =
-          HttpFetcher.instance.userAgentForUrl(url);
-      requestHeaders['Accept'] =
-          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
-      requestHeaders['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8';
-
-      if (source?.header != null && source!.header!.isNotEmpty) {
-        try {
-          final sourceHeader = Map<String, String>.from(_sourceHeaders());
-          // 源 header 的 User-Agent 必须生效（尊重「源即插件」：源作者配的
-          // UA 即意图）。提取后按 host 注册到 HttpFetcher，使 WebView 验证
-          // 复用同一 UA。
-          String? sourceUa;
-          for (final key in sourceHeader.keys.toList()) {
-            if (key.toLowerCase() == 'user-agent') {
-              sourceUa = sourceHeader.remove(key);
-              break;
-            }
-          }
-          if (sourceUa != null && sourceUa.isNotEmpty) {
-            requestHeaders['User-Agent'] = sourceUa;
-            final host = Uri.tryParse(url)?.host;
-            if (host != null && host.isNotEmpty) {
-              HttpFetcher.instance.registerHostUserAgent(host, sourceUa);
-            }
-          }
-          sourceHeader.forEach((k, v) => _putHeader(requestHeaders, k, v));
-        } catch (_) {}
-      }
-    }
-
-    // 登录头在 URL 选项头之前合并（legado：loginHeader 属于源 header，
-    // 选项 headers 最后写入覆盖）——选项头优先级高于登录头。
-    // 替换模式跳过（legado headerMapF 已完全替换登录头来源）。
-    if (activeCtx != null && !_headerMapReplaced) {
-      activeCtx.loginHeader.forEach((k, v) {
-        if (k.isNotEmpty && v.isNotEmpty) _putHeader(requestHeaders, k, v);
-      });
-    }
-
-    // URL 选项 headers（书源 searchUrl 的 `,{"headers":{...}}` 声明 + POST
-    // Content-Type 补全）此前从未并入实际请求，源声明的请求头全部丢失；
-    // 此处统一并入（选项头在源 header 之后、显式 headers 参数之前生效）。
-    // 替换模式下它是唯一来源（headerMapF 已在构造时并入 headerMap）。
-    if (headerMap.isNotEmpty) {
-      headerMap.forEach((k, v) => _putHeader(requestHeaders, k, v));
-    }
-
-    if (headers != null) {
-      headers.forEach((k, v) => _putHeader(requestHeaders, k, v));
-    }
-
-    // per-source cookie 覆盖层按 host 合并（书源命名空间隔离——三通道设计，
-    // 只读合并进本次请求，不写全局罐）。activeCtx 已在函数入口取过。
-    // 覆盖层先于共享罐合并：显式 Cookie > per-source 覆盖层 > 共享罐。
-    // legado `enabledCookieJar` 是 Cookie 总闸：关罐源不读写覆盖层与共享罐。
-    if (activeCtx != null && activeCtx.cookieJarEnabled) {
-      _mergeCtxCookieOverlay(requestHeaders, url, activeCtx);
-    }
-
-    // 复用 HttpFetcher 共享 Cookie 存储：验证系统在 WebView（内置浏览器）里被
-    // 通过后，会话 Cookie 已由 HttpBrowserScreen 同步进 HttpFetcher；AnalyzeUrl
-    // 用独立 Dio，不读那个 jar，若不回带，验证重试仍会被反爬系统拦截（之前
-    // 幻梦ACG「系统安全验证」即因此反复返空列表 / 「该分类暂无内容」）。
-    // 首次请求时 jar 为空 → 此步为空操作，无副作用。
-    final sharedCookie = (activeCtx == null || activeCtx.cookieJarEnabled)
-        ? HttpFetcher.instance.cookieHeaderForUrl(url)
-        : null;
-    if (sharedCookie != null && sharedCookie.isNotEmpty) {
-      _putHeader(
-          requestHeaders,
-          'Cookie',
-          _mergeCookieStrings(
-              _headerValue(requestHeaders, 'Cookie'), sharedCookie));
-    }
-
-    // 源 header 的 @js 可能调用 java.ajax：首轮拿到的是 __AJAX_n__ 占位符，
-    // 真实请求必须等 settle 抓取回填后重放。带着占位符发请求只会得到
-    // 401/空页，整条链路归零——此处提前抛出让外层 settle 循环重放。
-    if (requestHeaders.values.any(_hasReplayPlaceholder)) {
-      throw Exception('请求头含待重放占位符，等待 settle 抓取：$url');
-    }
+    final requestHeaders = _buildRequestHeaders(activeCtx, headers);
 
     // HTTP 分支阶段缓存：请求头（含源 header 的 @js 求值结果）参与 key，
     // 避免 settle 重放时把旧头取到的响应错配给新头请求。
@@ -1512,56 +1657,7 @@ class AnalyzeUrl {
       await HttpFetcher.instance.runGate(url);
       AppLog.instance.d('[书源HTTP] ${method?.toUpperCase() ?? 'GET'} $url');
 
-      // 代理：源声明的 proxy 字段此前解析但未使用；此处落地——非空时改用带
-      // IOHttpClientAdapter(findProxy) 的临时 Dio 发起本次请求，不影响全局默认 Dio。
-      final hasProxy = proxy != null && proxy!.isNotEmpty;
-      if (hasProxy && dnsIp != null && dnsIp!.trim().isNotEmpty) {
-        // legado 在 proxy client 上继续应用 dnsIp；代理链路由代理端解析域名，
-        // 本实现无法把 dnsIp 叠加到 CONNECT 隧道上——显式记录而不是静默丢弃。
-        AppLog.instance.w(
-            '[书源HTTP] 同时声明 proxy 与 dnsIp：代理链路按代理端解析，dnsIp 不生效 $url');
-      }
-      final Dio dio = hasProxy
-          ? (Dio()
-            // 与默认 client 一致的超时：代理慢时不能无限等待，也不能沿用
-            // Dio 默认的 0（无超时）把整条链路挂死。
-            ..options.connectTimeout = _dio.options.connectTimeout
-            ..options.sendTimeout = _dio.options.sendTimeout
-            ..options.receiveTimeout = _dio.options.receiveTimeout
-            ..httpClientAdapter = IOHttpClientAdapter(
-              createHttpClient: () {
-                final client = HttpClient()
-                  ..connectionTimeout = _dio.options.connectTimeout;
-                final spec = _parsedProxy;
-                if (spec == null) {
-                  // 解析失败/不支持的协议：显式直连（不要拿原始串塞给
-                  // findProxy，Dart 会把整串当主机名，请求变成必然失败）。
-                  client.findProxy = (_) => 'DIRECT';
-                  AppLog.instance.w('[书源HTTP] proxy 无法解析，已直连：$proxy');
-                } else if (spec.isSocks) {
-                  // dart:io 的 findProxy 只支持 HTTP 代理；SOCKS 需要额外
-                  // 隧道实现，先按直连兜底并显式告知（不静默当成 HTTP）。
-                  client.findProxy = (_) => 'DIRECT';
-                  AppLog.instance
-                      .w('[书源HTTP] SOCKS 代理暂不支持，已直连：$proxy');
-                } else {
-                  client.findProxy = (_) => 'PROXY ${spec.authority}';
-                  if (spec.user.isNotEmpty && spec.pass.isNotEmpty) {
-                    // legado `proxyAuthenticator`（407 时回 Basic 凭证）。
-                    // 用 authenticateProxy 而不是预置请求头：后者会把代理
-                    // 账号随请求发给源站。
-                    client.authenticateProxy =
-                        (host, port, scheme, realm) async {
-                      client.addProxyCredentials(host, port, realm ?? '',
-                          HttpClientBasicCredentials(spec.user, spec.pass));
-                      return true;
-                    };
-                  }
-                }
-                return client;
-              },
-            ))
-          : _dio;
+      final Dio dio = _dioForRequest();
 
       Options buildOptions({String? httpMethod}) => Options(
             method: httpMethod,

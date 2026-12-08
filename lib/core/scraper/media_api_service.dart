@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -1008,6 +1009,30 @@ class MediaApiService {
         .resolve(source, 'webFileDownload', vars: <String, String>{'url': url});
     if (r is Uint8List) return r;
     throw UnsupportedError('webFileDownload route did not return bytes: $r');
+  }
+
+  /// 流式下载网络文件到 [savePath]（PE202）。
+  ///
+  /// 书源解析器支持流式时由它直接写文件（响应体不进内存，归档/音频这类大文件
+  /// 不再整块驻留）；旧实现或未声明该能力时回退「取字节 + 写盘」，行为不变。
+  /// 调用方负责临时文件与原子发布（见 `_downloadToLocal`）。
+  Future<void> downloadWebFileTo(
+    PluginConfig source,
+    String url,
+    String savePath,
+  ) async {
+    final r = await registry.find(source, 'webFileDownload').resolve(
+          source,
+          'webFileDownload',
+          vars: <String, String>{'url': url, 'savePath': savePath},
+        );
+    if (r == true) return;
+    if (r is Uint8List) {
+      await File(savePath).writeAsBytes(r, flush: true);
+      return;
+    }
+    throw UnsupportedError(
+        'webFileDownload route did not stream or return bytes: $r');
   }
 
   /// 源是否声明了章节购买动作（legado `ruleContent.payAction`）。
