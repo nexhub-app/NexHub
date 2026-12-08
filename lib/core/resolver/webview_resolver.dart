@@ -302,7 +302,8 @@ class WebViewResolver implements SourceResolver {
       final cached = WebViewHtmlCache.get(source.id, apiName, url);
       if (cached != null && cached.isNotEmpty) {
         final parsed =
-            await _resolveRenderedHtml(source, apiName, cached, vars: vars);
+            await _resolveRenderedHtml(source, apiName, cached,
+                vars: vars, pageUrl: url);
         if (!isEmptyResolveResult(parsed)) return parsed;
         // 缓存里的渲染页解析为空（验证壳 / 懒加载壳被写了进来）：丢弃后重抓。
         // 否则刷新与重进详情会一直复用空壳——既没有内容，也不会再弹验证。
@@ -319,7 +320,8 @@ class WebViewResolver implements SourceResolver {
       final silentHtml = await _trySilentHtmlFetch(source, apiName, url);
       if (silentHtml != null && silentHtml.isNotEmpty) {
         final parsed =
-            await _resolveRenderedHtml(source, apiName, silentHtml, vars: vars);
+            await _resolveRenderedHtml(source, apiName, silentHtml,
+                vars: vars, pageUrl: url);
         if (!isEmptyResolveResult(parsed)) {
           WebViewHtmlCache.set(source.id, apiName, silentHtml, url: url);
           debugPrint(
@@ -359,7 +361,7 @@ class WebViewResolver implements SourceResolver {
       if (renderedHtml != null && renderedHtml.isNotEmpty) {
         final parsed = await _resolveRenderedHtml(
             source, apiName, renderedHtml,
-            vars: vars);
+            vars: vars, pageUrl: url);
         if (!isEmptyResolveResult(parsed)) {
           WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
           debugPrint(
@@ -412,7 +414,8 @@ class WebViewResolver implements SourceResolver {
   ///
   /// - 脚本型源（顶层 script / hybrid + script override）→ 把 HTML 当 `raw`
   ///   交给脚本入口（[ScriptResolver.resolveFromHtml]）；
-  /// - 其余声明式源 → 按选择器解析（[BuiltinResolver.resolveFromHtml]）。
+  /// - 其余声明式源 → 按选择器解析（[BuiltinResolver.resolveFromHtml]），
+  ///   并把渲染页地址 [pageUrl] 传下去（详情路由缺 `detailUrl` 选择器时兜底）。
   ///
   /// 分流口径与 `MediaApiService._resolveFromRenderedHtml` 一致：脚本源若误走
   /// 声明式解析，会因没有可用 selectors 而恒空。
@@ -421,12 +424,13 @@ class WebViewResolver implements SourceResolver {
     String apiName,
     String html, {
     required Map<String, String> vars,
+    String? pageUrl,
   }) {
     if (_isScriptSource(source, apiName)) {
       return ScriptResolver().resolveFromHtml(source, apiName, html, vars: vars);
     }
-    return const BuiltinResolver()
-        .resolveFromHtml(source, apiName, html, vars: vars);
+    return const BuiltinResolver().resolveFromHtml(source, apiName, html,
+        vars: vars, pageUrl: pageUrl);
   }
 
   /// 携带已持久化 Cookie 的「后台静默抓取」：用于 [resolve] 的 webview-html 分支，

@@ -1225,8 +1225,8 @@ class MediaApiService {
       parsed = useScript
           ? (scriptResolver ?? ScriptResolver())
               .resolveFromHtml(source, apiName, renderedHtml, vars: vars)
-          : const BuiltinResolver()
-              .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
+          : const BuiltinResolver().resolveFromHtml(source, apiName, renderedHtml,
+              vars: vars, pageUrl: pageUrl);
     }
     final result = await parsed;
     if (!isEmptyResolveResult(result)) {

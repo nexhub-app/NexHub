@@ -102,7 +102,7 @@ class BuiltinResolver implements SourceResolver {
           if (apiName == 'week') {
             // 周更列表：ds_api/vod 单页仅 40 条，翻数页凑足一周各开播日的样本，
             // 避免周期表某些星期因单页采样偏差长期为空。
-            json = await _fetchWeekJson(url, referer, ahHeaders, net: net);
+            json = await _fetchWeekJson(url, referer, effectiveHeaders(), net: net);
           } else {
             final bodyTpl = routeCfg?.body;
             final headers = effectiveHeaders();
@@ -184,8 +184,10 @@ class BuiltinResolver implements SourceResolver {
         );
       }
     } else {
+      // HTML GET 与 JSON GET 同口径：站点级 / 路由级声明头（鉴权、Referer 覆盖）
+      // 必须带上，否则声明式 HTML 源只能拿到未授权空壳。
       html = await HttpFetcher.instance
-          .getHtml(url, referer: referer, headers: ahHeaders, net: net);
+          .getHtml(url, referer: referer, headers: effectiveHeaders(), net: net);
     }
     // 诊断：筛选结果为空时，先看 URL 和 HTML 标题/长度
     final titleMatch = RegExp(r'<title[^>]*>(.*?)</title>', caseSensitive: false)
@@ -208,7 +210,9 @@ class BuiltinResolver implements SourceResolver {
   /// 渲染后抽取入口：直接对渲染后的 [html] 用既有选择器解析（不再重新抓取）。
   ///
   /// 用于 WebView 加载页面、JS 渲染完成后取回整页 HTML 的场景
-  /// （[WebViewHtmlRequest]）。[baseUrl] 用于补全相对链接，缺省回退源主域。
+  /// （[WebViewHtmlRequest]）。[baseUrl] 用于补全相对链接，缺省回退源主域；
+  /// [pageUrl] 是渲染页的真实地址，供详情路由在源未声明 `detailUrl` 选择器时
+  /// 兜底（与直连路径同一契约：所有声明式源详情一定有原站链接）。
   /// 复用与 [resolveFromUrl] 相同的 `_parseHtml` + 视频增强 + 弹幕补全，
   /// 因此无需为 webview-html 源编写任何额外解析逻辑。
   Future<dynamic> resolveFromHtml(
@@ -217,16 +221,22 @@ class BuiltinResolver implements SourceResolver {
     String html, {
     Map<String, String> vars = const {},
     String? baseUrl,
+    String? pageUrl,
   }) async {
     final effectiveBase = baseUrl ?? source.site.baseUrl;
     final net = NetworkConfigService.instance.effectiveFor(source);
     debugPrint(
       '[BuiltinResolver] resolveFromHtml 进入 apiName=$apiName '
-      'htmlLen=${html.length} base=$effectiveBase',
+      'htmlLen=${html.length} base=$effectiveBase pageUrl=${pageUrl ?? '-'}',
     );
     dynamic result;
     try {
-      result = _parseHtml(source, apiName, html, baseUrl: effectiveBase);
+      final rendered = pageUrl?.trim() ?? '';
+      result = _withDetailUrlFallback(
+        _parseHtml(source, apiName, html, baseUrl: effectiveBase),
+        apiName,
+        rendered.isNotEmpty ? rendered : effectiveBase,
+      );
     } on Object catch (e, st) {
       debugPrint('[BuiltinResolver] resolveFromHtml 解析异常 apiName=$apiName: $e\n$st');
       rethrow;
@@ -283,14 +293,14 @@ class BuiltinResolver implements SourceResolver {
   Future<dynamic> _fetchWeekJson(
     String url,
     String referer,
-    Map<String, String>? ahHeaders, {
+    Map<String, String> baseHeaders, {
     EffectiveNetworkProfile? net,
   }) async {
     final split = _splitFormUrl(url);
     final base = split.$1;
     final headers = <String, String>{
       'Content-Type': 'application/x-www-form-urlencoded',
-      ...?ahHeaders,
+      ...baseHeaders,
     };
     final all = <dynamic>[];
     for (var p = 1; p <= 3; p++) {
@@ -416,7 +426,12 @@ class BuiltinResolver implements SourceResolver {
     // 重解析前批量清理过期项，防止过期项堆积。
     _videoCache.clearExpired();
     final cached = _videoCache.get(cacheKey);
-    if (cached != null) return cached;
+    if (cached != null) {
+      // 缓存只复用地址 / 类型 / 线路，请求头必须按**当前**源配置重算：
+      // TTL 内切镜像或改 antiHotlinking.referer/userAgent 后，旧 Referer
+      // 会让 CDN 直接 403（表现是「换镜像后仍黑屏，等 5 分钟才好」）。
+      return _withVideoHeaders(cached, source, referer);
+    }
 
     var enhanced = raw;
     final type = raw.type ?? _guessType(raw.url);
@@ -562,7 +577,14 @@ class BuiltinResolver implements SourceResolver {
             baseUrl: baseUrl);
       case 'episodes':
       case 'chapters':
-        return _episodesFromJsonSelector(json, sel, source);
+        // 与 HTML 分支同口径：先按 apiName 取子表，缺省回退到另一个键，最后
+        // 回退到顶层 sel（扁平写法：list/id/title/url 直接写在 selectors 根上）。
+        // 只传顶层 sel 时，扁平写法会因取不到 episodes 子键而解析为空。
+        return _episodesFromJsonSelector(
+            json,
+            _subSel(sel, apiName,
+                _subSel(sel, 'episodes', _subSel(sel, 'chapters', sel))),
+            source);
       case 'images':
         return _imagesFromJsonSelector(json, sel, baseUrl: baseUrl);
       case 'video':
@@ -704,8 +726,9 @@ class BuiltinResolver implements SourceResolver {
     PluginConfig source,
   ) {
     // episodes / chapters 两个 API 共用本方法；selector 键可能是
-    // `episodes` 或 `chapters`，二者皆兼容。
-    final epSel = sel['episodes'] ?? sel['chapters'];
+    // `episodes` 或 `chapters`，二者皆兼容；都没有时回退到传入的 sel 本身
+    // （扁平写法，与 HTML 分支一致）。
+    final epSel = sel['episodes'] ?? sel['chapters'] ?? sel;
     if (epSel is Map) {
       final listPath = epSel['list'] as String? ?? '\$.list';
       final items = JsonPath.eval(listPath, json);
