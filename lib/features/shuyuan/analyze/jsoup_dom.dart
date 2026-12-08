@@ -1007,6 +1007,11 @@ final String _jsoupDomBody = r'''
       var all = select(docOf(el), arg);
       return all.indexOf(el) < 0;
     }
+    if (name === "is") {
+      // jsoup `:is(选择器列表)`：任一选择器命中即可（select 自身已按逗号分组）。
+      var hit = select(docOf(el), arg);
+      return hit.indexOf(el) >= 0;
+    }
     if (name === "matches") {
       try { return new RegExp(unquote(arg)).test(textOf(el)); }
       catch (_) { return false; }

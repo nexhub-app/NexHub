@@ -217,6 +217,14 @@ class AnalyzeByJsoup {
     return '';
   }
 
+  /// jsoup `Element.hasAttr()`：属性名大小写不敏感。
+  static bool _hasAttrJsoup(Element el, String name) {
+    if (name.isEmpty) return false;
+    if (el.attributes.containsKey(name)) return true;
+    final lower = name.toLowerCase();
+    return el.attributes.keys.any((k) => k.toString().toLowerCase() == lower);
+  }
+
   /// jsoup `Element.hasClass()`：大小写不敏感；类名整体等于 class 属性
   /// 或等于其中单个分词均命中。
   static bool _hasClassJsoup(Element el, String className) {
@@ -701,6 +709,9 @@ class AnalyzeByJsoup {
   // 「基础 CSS 查询 + 条件过滤」实现等价能力。
 
   static final RegExp _aliasPseudoRegex = RegExp(r':(?:first|last)(?![\w-])');
+  static final RegExp _ofTypePseudoRegex =
+      RegExp(r':(?:first|last|only)-of-type(?![\w-])');
+  static final RegExp _rootPseudoRegex = RegExp(r':root(?![\w-])');
 
   static bool _needsExtended(String selector) {
     final lower = selector.toLowerCase();
@@ -716,9 +727,110 @@ class AnalyzeByJsoup {
         lower.contains(':containsown(') ||
         lower.contains(':containswholetext(') ||
         lower.contains(':matchtext(') ||
+        lower.contains(':is(') ||
         lower.contains(':hastext') ||
         lower.contains(':empty') ||
+        // package:html 没有这三个 of-type 伪类（`:first-of-type` 等直接返回空）
+        _ofTypePseudoRegex.hasMatch(lower) ||
+        // `:root` 同理：jsoup 命中 select 的根元素，原生实现返回空
+        _rootPseudoRegex.hasMatch(lower) ||
+        // `:not(<复合选择器>)`：原生 `:not` 只吃简单选择器，参数带伪类/组合器
+        // /逗号时它会抛错被吞成空结果
+        _hasComplexNot(lower) ||
+        // jsoup 扩展属性运算符 `!=` 与大小写标志 ` i` / ` s`
+        _hasExtendedAttr(selector) ||
         _aliasPseudoRegex.hasMatch(lower);
+  }
+
+  /// `:not(...)` 中存在「原生不可求值」的参数时返回 true。
+  static bool _hasComplexNot(String lower) {
+    var i = 0;
+    while (true) {
+      final at = lower.indexOf(':not(', i);
+      if (at < 0) return false;
+      final close = _findClose(lower, at + 4, '(', ')');
+      final end = close < 0 ? lower.length : close;
+      if (!_isNativeSimple(lower.substring(at + 5, end))) return true;
+      i = end + 1;
+    }
+  }
+
+  /// 参数是否属于「package:html 的 :not 能吃」的简单选择器（无伪类、
+  /// 无组合器、无逗号、无扩展属性段）。
+  static bool _isNativeSimple(String sel) {
+    final s = sel.trim();
+    if (s.isEmpty) return true;
+    if (s.contains(',') || s.contains(':')) return false;
+    if (RegExp(r'[\s>+~]').hasMatch(s)) return false;
+    return !_hasExtendedAttr(s);
+  }
+
+  static bool _hasExtendedAttr(String selector) {
+    var i = 0;
+    while (i < selector.length) {
+      if (selector[i] != '[') {
+        i++;
+        continue;
+      }
+      final close = _findClose(selector, i, '[', ']');
+      if (close < 0) return false;
+      if (_attrCondInner(selector.substring(i + 1, close)) != null) return true;
+      i = close + 1;
+    }
+    return false;
+  }
+
+  /// 引号/转义感知地找配对闭括号（[open] 为开括号下标），找不到返回 -1。
+  static int _findClose(String s, int open, String oc, String cc) {
+    var depth = 0;
+    var quote = '';
+    for (var i = open; i < s.length; i++) {
+      final c = s[i];
+      if (quote.isNotEmpty) {
+        if (c == '\\') {
+          i++;
+        } else if (c == quote) {
+          quote = '';
+        }
+        continue;
+      }
+      if (c == '"' || c == "'") {
+        quote = c;
+      } else if (c == oc) {
+        depth++;
+      } else if (c == cc) {
+        depth--;
+        if (depth == 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  /// 解析 jsoup 扩展属性段（`[attr!=v]`、`[attr=v i]`）。
+  /// 返回 (属性名, 运算符, 值, 大小写标志)；原生 CSS 能处理时返回 null。
+  static (String, String, String, String)? _attrCondInner(String inner) {
+    final t = inner.trim();
+    if (t.isEmpty) return null;
+    final eq = t.indexOf('=');
+    if (eq <= 0) return null;
+    var name = t.substring(0, eq).trim();
+    var op = '=';
+    if (eq >= 2 && r'!^$*~|'.contains(t[eq - 1])) {
+      op = t.substring(eq - 1, eq + 1);
+      name = t.substring(0, eq - 1).trim();
+    }
+    if (name.isEmpty) return null;
+    var value = t.substring(eq + 1).trim();
+    var flag = '';
+    if (!value.startsWith('"') && !value.startsWith("'")) {
+      final m = RegExp(r'^(.*?)\s+([is])$').firstMatch(value);
+      if (m != null) {
+        value = m.group(1)!.trim();
+        flag = m.group(2)!;
+      }
+    }
+    if (op != '!=' && flag.isEmpty) return null;
+    return (name, op, value, flag);
   }
 
   /// 查询含扩展伪类的选择器（支持逗号分组与 ` ` / `>` / `+` / `~` 组合器）。
@@ -739,6 +851,13 @@ class AnalyzeByJsoup {
       if (head.isEmpty) continue;
       final (base, conds) = _parseCompound(head);
       var current = _queryDescendants(root, base);
+      // `:root` 命中 select 的根元素本身（jsoup `Evaluator.Root`），而
+      // querySelectorAll('*') 不含自身，先把根补进候选再走条件过滤。
+      if (base.isEmpty &&
+          conds.any((c) => c.name == 'root') &&
+          !current.any((e) => identical(e, root))) {
+        current = <Element>[root, ...current];
+      }
       if (conds.isNotEmpty) {
         current = current.where((e) => _matchConds(e, conds)).toList();
       }
@@ -905,6 +1024,36 @@ class AnalyzeByJsoup {
         case 'empty':
           if (el.nodes.isNotEmpty) return false;
           break;
+        // `:first-of-type` / `:last-of-type` / `:only-of-type` / `:root`：
+        // package:html 没有这几个伪类（`querySelectorAll` 遇到时抛错被吞掉，
+        // 整条规则静默返回空），这里按 jsoup 语义自行判定。
+        case 'first-of-type':
+          final p = _typedPosition(el);
+          if (p == null || p.$1 != 0) return false;
+          break;
+        case 'last-of-type':
+          final p = _typedPosition(el);
+          if (p == null || p.$2 - p.$1 != 1) return false;
+          break;
+        case 'only-of-type':
+          final p = _typedPosition(el);
+          if (p == null || p.$2 != 1) return false;
+          break;
+        case 'root':
+          if (el.parentNode is! Document) return false;
+          break;
+        // jsoup `Selector:is(选择器列表)`：任一选择器命中即算命中。
+        case 'is':
+          if (!_splitTopLevel(arg, ',').any(
+              (part) => _matchesSelector(el, part) ||
+                  _matchesInDocument(el, part))) {
+            return false;
+          }
+          break;
+        // jsoup 扩展属性运算符 `!=` 与大小写标志 ` i` / ` s`。
+        case 'attr':
+          if (!_matchAttrCond(el, arg)) return false;
+          break;
         case 'not':
           if (_querySingleMatch(el, arg)) return false;
           break;
@@ -916,6 +1065,41 @@ class AnalyzeByJsoup {
       }
     }
     return true;
+  }
+
+  /// `[attr!=v]` / `[attr=v i]` 求值，语义对齐 jSoup shim 的 `matchAttr`。
+  static bool _matchAttrCond(Element el, String inner) {
+    final parsed = _attrCondInner(inner);
+    if (parsed == null) return false;
+    final (name, op, rawValue, flag) = parsed;
+    final ci = flag == 'i';
+    final want = ci ? rawValue.toLowerCase() : rawValue;
+    final exists = _hasAttrJsoup(el, name);
+    final actual = _attrJsoup(el, name);
+    final have = ci ? actual.toLowerCase() : actual;
+    switch (op) {
+      case '=':
+        return exists && have == want;
+      case '!=':
+        // jsoup：属性缺失也算「不等于」，这是它最常用的写法（过滤广告位）。
+        return !exists || have != want;
+      case '^=':
+        return exists && have.startsWith(want);
+      case r'$=':
+        return exists && have.endsWith(want);
+      case '*=':
+        return exists && have.contains(want);
+      case '~=':
+        if (!exists) return false;
+        if (want.isEmpty) return false;
+        return have
+            .split(RegExp(r'[ \t\n\r\f]+'))
+            .any((w) => w.isNotEmpty && w == want);
+      case '|=':
+        return exists && (have == want || have.startsWith('$want-'));
+      default:
+        return false;
+    }
   }
 
   /// `:has(inner)`：inner 可为后代选择器，也支持 `>` / `+` / `~` 相对写法。
@@ -1008,20 +1192,32 @@ class AnalyzeByJsoup {
     }
   }
 
+  /// 单元素是否命中选择器（`:_cond` 的 `:not` / `:is` 用）。统一委托
+  /// [_matchesSelector]，避免 `:not(:contains(...))` 这类参数走原生查询后
+  /// 抛错变成「恒命中」；参数带祖先组合器时（`:not(#list > li.a)`）父元素
+  /// 作用域查不到，再退回文档级求值。
   static bool _querySingleMatch(Element el, String selector) {
-    final parent = el.parent;
-    if (parent == null) return false;
-    if (_needsExtended(selector)) {
-      return _queryExtended(parent, selector).any((e) => identical(e, el));
+    if (_matchesSelector(el, selector)) return true;
+    return _matchesInDocument(el, selector);
+  }
+
+  /// 以文档根为作用域判断元素是否命中完整选择器（可含祖先组合器）。
+  static bool _matchesInDocument(Element el, String selector) {
+    final root = _rootElementOf(el);
+    if (root == null) return false;
+    return _queryExtended(root, selector).any((e) => identical(e, el));
+  }
+
+  /// 向上爬到所属文档（或脱离文档的子树的根元素）。
+  static Element? _rootElementOf(Element el) {
+    Node node = el;
+    var parent = node.parentNode;
+    while (parent != null) {
+      node = parent;
+      parent = node.parentNode;
     }
-    if (selector.contains(':has(')) {
-      return _queryHas(parent, selector).any((e) => identical(e, el));
-    }
-    try {
-      return parent.querySelectorAll(selector).any((e) => identical(e, el));
-    } catch (_) {
-      return false;
-    }
+    if (node is Document) return node.documentElement;
+    return node is Element ? node : null;
   }
 
   /// 括号/引号/属性段感知的顶层分割（用于逗号分组）。
@@ -1117,11 +1313,11 @@ class AnalyzeByJsoup {
     while (i < compound.length) {
       final c = compound[i];
       if (c == '[') {
+        final start = i;
         var depth = 0;
         var quote = '';
         while (i < compound.length) {
           final ch = compound[i];
-          base.write(ch);
           if (quote.isNotEmpty) {
             if (ch == quote) quote = '';
           } else if (ch == '"' || ch == "'") {
@@ -1136,6 +1332,15 @@ class AnalyzeByJsoup {
             }
           }
           i++;
+        }
+        final closed = i > start && compound[i - 1] == ']';
+        final inner =
+            closed ? compound.substring(start + 1, i - 1) : '';
+        // jsoup 扩展属性运算符 `!=` 与大小写标志 ` i`，原生 CSS 没有
+        if (closed && _attrCondInner(inner) != null) {
+          conds.add(_PseudoCond('attr', inner));
+        } else {
+          base.write(compound.substring(start, i));
         }
         continue;
       }
@@ -1201,15 +1406,16 @@ class AnalyzeByJsoup {
           case 'containsown':
           case 'containswholetext':
           case 'matchtext':
+          case 'is':
           case 'has':
             conds.add(_PseudoCond(name, arg));
             i = end;
             break;
           case 'not':
-            // `:not(:has(...))` 也必须作为条件求值：`:has` 不在
-            // _needsExtended 的名单里，漏判会把它写进基础 CSS 交给原生查询
-            // 从而恒不命中。
-            if (_needsExtended(arg) || arg.contains(':has(')) {
+            // `:not(<复合选择器 / 伪类 / contains>)` 必须作为条件求值：原生
+            // `:not` 只吃简单选择器，参数不合法时它抛错被 _safeQuery 吞掉，
+            // 整条规则静默返回空。`:has` 不在 _needsExtended 名单里，同样要拦。
+            if (!_isNativeSimple(arg)) {
               conds.add(_PseudoCond('not', arg));
               i = end;
             } else {
@@ -1238,6 +1444,22 @@ class AnalyzeByJsoup {
           break;
         case 'last':
           conds.add(const _PseudoCond('eq', '-1'));
+          i = j;
+          break;
+        case 'first-of-type':
+          conds.add(const _PseudoCond('first-of-type', ''));
+          i = j;
+          break;
+        case 'last-of-type':
+          conds.add(const _PseudoCond('last-of-type', ''));
+          i = j;
+          break;
+        case 'only-of-type':
+          conds.add(const _PseudoCond('only-of-type', ''));
+          i = j;
+          break;
+        case 'root':
+          conds.add(const _PseudoCond('root', ''));
           i = j;
           break;
         default:

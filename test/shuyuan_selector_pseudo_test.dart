@@ -1,7 +1,8 @@
 /// jsoup 伪选择器兼容层回归：`:nth-child / :nth-of-type / :eq / :gt / :lt /
-/// :containsOwn / :matches / :empty`。package:html 的 querySelectorAll 不支持
-/// 这些伪类（部分直接抛 UnimplementedError 被静默吞掉），导致 legado 书源
-/// 目录/列表规则大面积「命中 0 元素」。
+/// :not / :is / *-of-type / :root / :containsOwn / :matches / :empty` 以及
+/// jsoup 扩展属性段 `[attr!=v]`、`[attr=v i]`。package:html 的
+/// querySelectorAll 不支持这些伪类（部分直接抛 UnimplementedError 被静默
+/// 吞掉），导致 legado 书源目录/列表规则大面积「命中 0 元素」。
 library;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +25,23 @@ String _html() {
     <a href="/a1">甲</a><span>说明</span><a href="/a2">乙</a><p></p>
   </div>
   <p class="own">作者：李四<span>注</span></p>
+</div>
+</body></html>
+''';
+}
+
+String _html2() {
+  return '''
+<html><body>
+<div id="box">
+  <p class="t">甲</p>
+  <p>乙</p>
+  <p class="t">丙</p>
+  <span>说明</span>
+  <a href="/x1" data-k="One">一</a>
+  <a href="/x2">二</a>
+  <a href="/x3" data-k="two">三</a>
+  <section><p>四</p></section>
 </div>
 </body></html>
 ''';
@@ -90,5 +108,44 @@ void main() {
   test(':has 内嵌 nth 伪类', () {
     expect(_a().getStringList('ul:has(li:nth-child(3)) > li:nth-child(1) > a@href'),
         ['/1']);
+  });
+
+  test(':is(选择器列表) 任一命中', () {
+    final a = AnalyzeByJsoup(_html2());
+    expect(a.getStringList('p:is(.t, :contains(四))@text'), ['甲', '丙', '四']);
+    // 参数带祖先组合器时按文档级求值（父元素作用域查不到祖先）
+    expect(a.getStringList('p:is(#box > section p)@text'), ['四']);
+    expect(a.getStringList('div:is(:has(span))@id'), ['box']);
+    expect(a.getStringList('a:is([href=/x1], [href=/x3])@href'),
+        ['/x1', '/x3']);
+  });
+
+  test(':first-of-type / :last-of-type / :only-of-type', () {
+    final a = AnalyzeByJsoup(_html2());
+    expect(a.getStringList('#box > a:first-of-type@href'), ['/x1']);
+    expect(a.getStringList('#box > a:last-of-type@href'), ['/x3']);
+    expect(a.getStringList('#box > span:only-of-type@text'), ['说明']);
+    expect(a.getStringList('#box > section > p:only-of-type@text'), ['四']);
+    expect(a.getStringList('#box > p:nth-of-type(2)@text'), ['乙']);
+    // `:only-child` 与 of-type 不同口径：p 有多个兄弟，均不命中
+    expect(a.getStringList('#box > p:only-of-type@text'), isEmpty);
+  });
+
+  test(':root 命中 select 的根元素', () {
+    expect(_a().getStringList(':root > body > div@id'), ['list']);
+    expect(
+        _a().getStringList(
+            ':root > body > div > ul:first-of-type > li > a@href'),
+        ['/1', '/2', '/3']);
+  });
+
+  test('[attr!=v] 与大小写标志 i / s', () {
+    final a = AnalyzeByJsoup(_html2());
+    expect(a.getStringList('a[href!=/x1]@href'), ['/x2', '/x3']);
+    expect(a.getStringList('a[data-k=one i]@href'), ['/x1']);
+    expect(a.getStringList('a[data-k*=O i]@href'), ['/x1', '/x3']);
+    expect(a.getStringList(r'a[data-k$=o]@href'), ['/x3']);
+    // 属性缺失也算「不等于」，这是 jsoup 过滤广告位最常用的写法
+    expect(a.getStringList('a[data-k!=One]@href'), ['/x2', '/x3']);
   });
 }
