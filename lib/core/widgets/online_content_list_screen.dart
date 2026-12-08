@@ -7,6 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/category_entry.dart';
 import '../models/media_item.dart';
 import '../models/plugin_config.dart';
+import '../utils/page_selection_rule.dart';
+
+// 页码能力判定在 core/utils 中实现，这里 re-export 给既有调用方与测试。
+export 'package:nexhub/core/utils/page_selection_rule.dart'
+    show supportsPageSelectionRuleUrl;
 import '../network/network_config_service.dart';
 import '../history/media_watched_manager.dart';
 import '../resolver/parse_diagnostics.dart';
@@ -3039,151 +3044,6 @@ int appendUniqueCategoryItems(List<MediaItem> target, List<MediaItem> incoming) 
     added++;
   }
   return added;
-}
-
-final RegExp _ruleJsPattern =
-    RegExp(r'<js>([\w\W]*?)</js>|@js:([\w\W]*)', caseSensitive: false);
-final RegExp _ruleExprPattern = RegExp(r'\{\{([\w\W]*?)\}\}');
-
-/// 分类 URL 规则是否支持页码选择（legado `AnalyzeUrl.supportsPageSelection`
-/// 的静态判定，不执行源脚本）：发现页据此决定是否显示页码直跳入口。
-///
-/// 识别三类语法：
-/// - `<js>` / `@js:` 脚本中存在自由 `page` 名（排除 `.page` 属性访问、
-///   `{page: ...}` 对象键与 `var/let/const page` 本地声明）；
-/// - `{{...}}` 表达式引用 `page`；
-/// - `<a,b,c>` 备选页写法（含逗号）；另兼容本应用的 `<page>` / `《page》`。
-@visibleForTesting
-bool supportsPageSelectionRuleUrl(String? rule) {
-  final text = rule?.trim() ?? '';
-  if (text.isEmpty) return false;
-  var usesPage = false;
-  final withoutScripts = text.replaceAllMapped(_ruleJsPattern, (m) {
-    if (_jsRuleReferencesPage(m.group(2) ?? m.group(1) ?? '')) usesPage = true;
-    return '';
-  });
-  final withoutExpressions =
-      withoutScripts.replaceAllMapped(_ruleExprPattern, (m) {
-    if (_jsRuleReferencesPage(m.group(1) ?? '')) usesPage = true;
-    return '';
-  });
-  if (usesPage) return true;
-  if (withoutExpressions.contains('<page>') ||
-      withoutExpressions.contains('《page》')) {
-    return true;
-  }
-  return RegExp(r'<[^<>\r\n]*,[^<>\r\n]*>').hasMatch(withoutExpressions);
-}
-
-/// 脚本是否引用宿主导入的页码变量（近似 Rhino AST 的「自由 Name」判定）。
-bool _jsRuleReferencesPage(String script) {
-  final code = _maskRuleJs(script);
-  // 本地声明会遮蔽宿主 page 变量（Rhino 中非自由名）。
-  if (RegExp(r'\b(?:var|let|const)\s+page\b').hasMatch(code)) return false;
-  for (final match in RegExp(r'\bpage\b').allMatches(code)) {
-    final before = _prevSignificant(code, match.start);
-    if (before == '.') continue;
-    final afterIndex = _nextSignificant(code, match.end);
-    final after = afterIndex == null ? '' : code[afterIndex];
-    // `{page: ...}` / `,page: ...` 是对象字面量的键，不是取值。
-    if (after == ':' && (before == '{' || before == ',')) continue;
-    return true;
-  }
-  return false;
-}
-
-String? _prevSignificant(String code, int index) {
-  for (var i = index - 1; i >= 0; i--) {
-    final ch = code[i];
-    if (ch.trim().isEmpty) continue;
-    return ch;
-  }
-  return null;
-}
-
-int? _nextSignificant(String code, int index) {
-  for (var i = index; i < code.length; i++) {
-    if (code[i].trim().isEmpty) continue;
-    return i;
-  }
-  return null;
-}
-
-/// 把 JS 字符串字面量与注释替换为空格（保留 `${...}` 模板表达式内容），
-/// 避免把字符串里的 "page"/注释当成变量读取。
-String _maskRuleJs(String script) {
-  final out = StringBuffer();
-  var i = 0;
-  while (i < script.length) {
-    final ch = script[i];
-    if (ch == '"' || ch == "'") {
-      i++;
-      while (i < script.length) {
-        if (script[i] == r'\') {
-          i += 2;
-          continue;
-        }
-        if (script[i] == ch) {
-          i++;
-          break;
-        }
-        i++;
-      }
-      out.write(' ');
-      continue;
-    }
-    if (ch == '`') {
-      i++;
-      while (i < script.length) {
-        if (script[i] == r'\') {
-          i += 2;
-          continue;
-        }
-        if (script[i] == '`') {
-          i++;
-          break;
-        }
-        if (script[i] == r'$' &&
-            i + 1 < script.length &&
-            script[i + 1] == '{') {
-          var depth = 1;
-          i += 2;
-          final start = i;
-          while (i < script.length && depth > 0) {
-            if (script[i] == '{') depth++;
-            if (script[i] == '}') depth--;
-            if (depth > 0) i++;
-          }
-          out.write(' ${script.substring(start, i)} ');
-          if (i < script.length) i++;
-          continue;
-        }
-        i++;
-      }
-      out.write(' ');
-      continue;
-    }
-    if (ch == '/' && i + 1 < script.length && script[i + 1] == '/') {
-      while (i < script.length && script[i] != '\n') {
-        i++;
-      }
-      out.write(' ');
-      continue;
-    }
-    if (ch == '/' && i + 1 < script.length && script[i + 1] == '*') {
-      i += 2;
-      while (i + 1 < script.length &&
-          !(script[i] == '*' && script[i + 1] == '/')) {
-        i++;
-      }
-      i = i + 2 <= script.length ? i + 2 : script.length;
-      out.write(' ');
-      continue;
-    }
-    out.write(ch);
-    i++;
-  }
-  return out.toString();
 }
 
 /// 每个动态分类 Tab 的独立状态。

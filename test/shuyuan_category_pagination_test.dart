@@ -162,33 +162,6 @@ void main() {
     });
   });
 
-  group('supportsPageSelectionRuleUrl（legado canJumpPage 静态判定）', () {
-    test('表达式 / 脚本 / 备选页语法可跳页', () {
-      expect(supportsPageSelectionRuleUrl('/cat?page={{page}}'), isTrue);
-      expect(supportsPageSelectionRuleUrl('/cat?page={{ page + 1 }}'), isTrue);
-      expect(
-          supportsPageSelectionRuleUrl('/cat?p=<js>"/x?p="+page</js>'), isTrue);
-      expect(supportsPageSelectionRuleUrl('@js:"/cat?p="+page'), isTrue);
-      expect(supportsPageSelectionRuleUrl('@js:cond ? page : 1'), isTrue);
-      expect(supportsPageSelectionRuleUrl('/list<,_2,_3>.html'), isTrue);
-      expect(supportsPageSelectionRuleUrl('/cat?p=<page>'), isTrue);
-      expect(supportsPageSelectionRuleUrl('/cat?p=《page》'), isTrue);
-    });
-
-    test('非页码引用不触发（属性访问 / 对象键 / 本地声明 / 字符串）', () {
-      expect(supportsPageSelectionRuleUrl('/cat1'), isFalse);
-      expect(supportsPageSelectionRuleUrl('   '), isFalse);
-      expect(supportsPageSelectionRuleUrl('/cat?p={{key}}'), isFalse);
-      expect(supportsPageSelectionRuleUrl('/cat?p={{obj.page}}'), isFalse);
-      expect(supportsPageSelectionRuleUrl('@js:obj.page'), isFalse);
-      expect(supportsPageSelectionRuleUrl('@js:{page: 1}'), isFalse);
-      expect(supportsPageSelectionRuleUrl('@js:{"page": 1}'), isFalse);
-      expect(supportsPageSelectionRuleUrl('@js:"page".length'), isFalse);
-      expect(supportsPageSelectionRuleUrl('@js:var page = 3; "/cat?p=" + page'),
-          isFalse);
-    });
-  });
-
   group('书源分类页码直跳', () {
     testWidgets('分类 URL 不含页码语法时不显示页码入口', (tester) async {
       final calls = <int>[];
