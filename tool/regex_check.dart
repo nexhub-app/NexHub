@@ -108,8 +108,30 @@ void main() {
   // 无法翻译 / 未收录属性：显式失败（不再静默留下 `\p` → 字面 p）
   eq(r'(a)\1', r'(a)\1');
   throwsUnsupported(r'\p{Unknown}');
-  throwsUnsupported(r'\p{IsAlphabetic}');
-  throwsUnsupported(r'(?U)[a\W]'); // 类内补集与其它成员混用：Dart 无语法位置
+  throwsUnsupported(r'\p{IsGraphemeLink}'); // Dart 没有 Grapheme_Link
+  throwsUnsupported(r'(?U)\p{IsBogusProperty}');
+
+  // 通用类别 / 二元属性：交给 Dart 原生属性类原样下发（`Is` 前缀去掉、名字
+  // 换成 Dart 口径；`Titlecase`/`Digit` 在 Dart 侧没有，映射成 Lt/Nd）
+  eq(r'\p{L}', r'\p{L}');
+  eq(r'[\p{Lu}]', r'[\p{Lu}]');
+  eq(r'\p{IsAlphabetic}+', r'\p{Alphabetic}+');
+  eq(r'\P{IsLetter}', r'\P{L}');
+  eq(r'\p{IsWhite_Space}', r'\p{White_Space}');
+  eq(r'\p{IsTitlecase}', r'\p{Lt}');
+  eq(r'\p{IsDigit}', r'\p{Nd}');
+  throwsUnsupported(r'\p{IsAny}'); // 未收录（Java 也没有 Any）：保持失败
+
+  // Java POSIX 字符类：US-ASCII 口径（Java 的 `\p{Alpha}` 只认 A-Za-z，
+  // 不是同名 Unicode 属性；裸名优先按 POSIX 解释）
+  eq(r'\p{Alpha}', r'[\u0041-\u005a\u0061-\u007a]');
+  eq(r'\p{Lower}', r'[\u0061-\u007a]');
+  eq(r'\p{XDigit}', r'[\u0030-\u0039\u0041-\u0046\u0061-\u0066]');
+  eq(r'[\p{Alpha}\p{Digit}]',
+      r'[\u0041-\u005a\u0061-\u007a\u0030-\u0039]');
+  eq(r'\p{Space}', r'[\u0009-\u000d\u0020]');
+  eq(r'\p{Blank}', r'[\u0009\u0020]');
+  eq(r'\P{Lower}', r'[^\u0061-\u007a]');
 
   // 功能验证：翻译后真的能编译并匹配（every：样例全部应命中）
   final cases = <String, List<String>>{
@@ -177,6 +199,43 @@ void main() {
   check(r'(?iU) 折叠非 ASCII 字母', uni(r'(?iU)ä').hasMatch('Ä'));
   check(r'(?iU) 折叠 sigma', uni(r'(?iU)σ').hasMatch('ς'));
   check(r'(?u) 不改 \w 口径', !uni(r'(?u)\w').hasMatch('ä'));
+
+  // 通用类别：Dart 原生属性类，码点语义；`\p{L}` 不认数字，`\p{Lu}` 只认大写
+  final l = uni(r'\p{L}');
+  check(r'\p{L} 认汉字/拉丁，不认数字',
+      l.hasMatch('汉') && l.hasMatch('a') && !l.hasMatch('1'));
+  check(r'\p{Lu} 只认大写', uni(r'\p{Lu}').hasMatch('A') &&
+      !uni(r'\p{Lu}').hasMatch('a'));
+  check(r'\p{IsAlphabetic} 同一集合', uni(r'\p{IsAlphabetic}').hasMatch('ä'));
+  check(r'\p{IsDigit} = \p{Nd}', uni(r'\p{IsDigit}').hasMatch('\u0663'));
+  // 补充平面：Dart 的属性类在码点模式下 1 个码点算 1 个成员
+  check(r'\p{Lu} 吃补充平面大写字母',
+      uni(r'\p{Lu}').firstMatch('\u{10400}')?.end == 2);
+
+  // POSIX 口径是 US-ASCII：`\p{Alpha}` 不认变音字母，与 `\p{IsAlphabetic}` 不同
+  check(r'\p{Alpha} 不认 ä', !uni(r'\p{Alpha}').hasMatch('ä'));
+  check(r'\p{IsAlphabetic} 认 ä', uni(r'\p{IsAlphabetic}').hasMatch('ä'));
+
+  // 类内 `\W` 与其它成员混用：并集 / 前瞻约束两种改写
+  final mix = uni(r'(?U)[a\W]');
+  check(r'(?U)[a\W] 认 a 和标点，不认 ä',
+      mix.hasMatch('a') && mix.hasMatch('·') && !mix.hasMatch('ä'));
+  final mixNeg = uni(r'(?U)[^a\W]');
+  check(r'(?U)[^a\W] = 词字符且非 a',
+      mixNeg.hasMatch('ä') && !mixNeg.hasMatch('a') && !mixNeg.hasMatch('·'));
+  final abc = uni(r'(?U)[\w\W]');
+  check(r'(?U)[\w\W] 匹配任意字符', abc.hasMatch('a') && abc.hasMatch('·'));
+
+  // 非 ASCII 区间的大小写折叠：`[ä-ö]` 在 (?iU) 下要认 Ä/Ö
+  final range = uni(r'(?iU)[\u00E4-\u00F6]');
+  check(r'(?iU)[ä-ö] 认 Ä', range.hasMatch('Ä'));
+  check(r'(?iU)[ä-ö] 认 Ö', range.hasMatch('Ö'));
+  check(r'(?iU)[ä-ö] 不认 ü', !range.hasMatch('ü'));
+
+  // 占有量词单元：`\p{Nd}*+` 曾把 `\p` 当单元产出非法模式
+  final poss = uni(r'(?U)\d*+');
+  check(r'(?U)\d*+ 可编译且贪婪吃满',
+      poss.firstMatch('123abc')?.group(0) == '123');
 
   print(failed == 0 ? 'ALL PASS ($total)' : 'FAILED $failed/$total');
   if (failed > 0) exitCode = 1;

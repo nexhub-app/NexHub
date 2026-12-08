@@ -129,6 +129,14 @@ class RegexCompat {
     0x006B: 0x212A, // k → 开尔文 K
     0x004B: 0x212A, // K → 开尔文 K
     0x212A: 0x006B, // 开尔文 K → k
+    0x00B5: 0x039C, // µ → Μ
+    0x039C: 0x00B5, // Μ → µ
+    0x03BC: 0x00B5, // μ → µ
+    0x00DF: 0x1E9E, // ß → ẞ（ẞ→ß 是全长映射用得上，反向要补）
+    0x1E9E: 0x00DF, // ẞ → ß
+    0x01C4: 0x01C5, // Ǆ → ǅ（Ǆ/ǅ/ǆ 是「大写/标题/小写」三连）
+    0x01C5: 0x01C6, // ǅ → ǆ
+    0x01C6: 0x01C4, // ǆ → Ǆ
   };
 
   /// `\Q…\E` 之外需要转义的正则特殊字符。
@@ -352,21 +360,39 @@ class RegexCompat {
           }
           final raw = p.substring(i, close + 1);
           final name = p.substring(i + 3, close);
-          final ranges = _propertyRanges(name);
-          if (ranges == null) throw RegexCompatUnsupportedException(raw);
-          if (p[i + 1] == 'P') {
+          final negated = p[i + 1] == 'P';
+          // 三种来源，优先级从高到低：
+          //  1) 块/脚本区间表（Java `In…`/`Is…` 与 NexHub 裸名超集）；
+          //  2) Java POSIX 字符类（`\p{Lower}` 等，US-ASCII 口径）；
+          //  3) Dart 原生属性类（通用类别 `\p{L}`/`\p{Lu}`、二元属性
+          //     `\p{IsAlphabetic}`），`\p{…}` 原样下发。
+          final table = _propertyRanges(name) ??
+              _posixRanges[_normalizeProperty(name)];
+          final native = table == null ? _dartProperty(name) : null;
+          if (table == null && native == null) {
+            throw RegexCompatUnsupportedException(raw);
+          }
+          if (native != null) {
+            // Dart 的属性类只在码点语义下与 Java 等义（补充平面算 1 个匹配，
+            // 码元语义下同一属性在字符类里放不下）。
+            if (!unicode) throw const _UnicodeRequired();
+            buf.write(negated ? '\\P{$native}' : '\\p{$native}');
+            i = close + 1;
+            continue;
+          }
+          if (negated) {
             // `\P{X}` = X 的补集。Java 在码点层面取补（一个补充平面字符算
             // 一个匹配）；字符类里只能写成补集成员，类外写成否定类。
             if (inClass) {
-              buf.write(_classBody(_complementRanges(ranges), unicode: unicode));
+              buf.write(_classBody(_complementRanges(table!), unicode: unicode));
             } else {
               if (!unicode) throw const _UnicodeRequired();
-              buf.write('[^${_classBody(ranges, unicode: true)}]');
+              buf.write('[^${_classBody(table!, unicode: true)}]');
             }
           } else if (inClass) {
-            buf.write(_classBody(ranges, unicode: unicode));
+            buf.write(_classBody(table!, unicode: unicode));
           } else {
-            buf.write(_propertyPattern(ranges, unicode: unicode));
+            buf.write(_propertyPattern(table!, unicode: unicode));
           }
           i = close + 1;
           continue;
@@ -413,6 +439,103 @@ class RegexCompat {
     if (key.startsWith('is')) return _scripts[key.substring(2)];
     return _scripts[key] ?? _blocks[key];
   }
+
+  /// 属性名归一：小写，去掉分隔符（Java 允许空格 / 连字符 / 下划线互换）。
+  static String _normalizeProperty(String name) => name
+      .toLowerCase()
+      .replaceAll('-', '')
+      .replaceAll('_', '')
+      .replaceAll(' ', '');
+
+  /// Dart 原生支持的属性类名 → 可以原样下发的属性名（Dart 侧大小写敏感）。
+  ///
+  /// Java Pattern 对同一批属性有两种写法：`\p{L}`/`\p{Lu}`（通用类别缩写）
+  /// 与 `\p{IsAlphabetic}`（二元属性）；Dart 的属性名里通用类别用 `L`/`Lu`
+  /// 这种短名、二元属性用下划线长名，两者都**不接受** `Is` 前缀，并且拒绝
+  /// `Titlecase`/`Digit` 这类别名。这里只做名字映射，把区间表无法覆盖的属性
+  ///（`\p{L}`、`\p{Cn}` 都没法写成有限区间表）交给 Dart 自己的属性类。
+  static String? _dartProperty(String name) {
+    final key = _normalizeProperty(name);
+    // `\p{In…}` 按 Java 口径只查块；块表里没有就是未收录属性。
+    if (key.startsWith('in')) return null;
+    final bare = key.startsWith('is') ? key.substring(2) : key;
+    for (final category in _generalCategories) {
+      if (category.toLowerCase() == bare) return category;
+    }
+    return _binaryProperties[bare];
+  }
+
+  /// 通用类别（Java Pattern 文档的单字母大类与两字母子类）。
+  static const List<String> _generalCategories = <String>[
+    'L', 'Lu', 'Ll', 'Lt', 'Lm', 'Lo', //
+    'M', 'Mn', 'Mc', 'Me',
+    'N', 'Nd', 'Nl', 'No',
+    'P', 'Pc', 'Pd', 'Ps', 'Pe', 'Pi', 'Pf', 'Po',
+    'S', 'Sm', 'Sc', 'Sk', 'So',
+    'Z', 'Zs', 'Zl', 'Zp',
+    'C', 'Cc', 'Cf', 'Cs', 'Co', 'Cn',
+  ];
+
+  /// 二元属性：Java 名（去 `Is` 前缀后的归一形态）→ Dart 属性名。
+  ///
+  /// 只收 Java Pattern 文档列出、且 Dart 实测接受的项：`Titlecase`/`Digit`
+  /// 在 Dart 侧不存在（分别用 `Lt`/`Nd` 表达），`Grapheme_Link`/`Hyphen`
+  /// Dart 也不认（保持显式不支持，见文档残余）。
+  static const Map<String, String> _binaryProperties = <String, String>{
+    'alphabetic': 'Alphabetic',
+    'ideographic': 'Ideographic',
+    'letter': 'L',
+    'lowercase': 'Lowercase',
+    'uppercase': 'Uppercase',
+    'titlecase': 'Lt',
+    'punctuation': 'P',
+    'control': 'Cc',
+    'whitespace': 'White_Space',
+    'digit': 'Nd',
+    'hexdigit': 'Hex_Digit',
+    'joincontrol': 'Join_Control',
+    'noncharactercodepoint': 'Noncharacter_Code_Point',
+    'assigned': 'Assigned',
+    'defaultignorablecodepoint': 'Default_Ignorable_Code_Point',
+    'deprecated': 'Deprecated',
+    'diacritic': 'Diacritic',
+    'extender': 'Extender',
+    'graphemebase': 'Grapheme_Base',
+    'graphemeextend': 'Grapheme_Extend',
+    'math': 'Math',
+    'quotationmark': 'Quotation_Mark',
+    'radical': 'Radical',
+    'softdotted': 'Soft_Dotted',
+    'terminalpunctuation': 'Terminal_Punctuation',
+    'unifiedideograph': 'Unified_Ideograph',
+    'variationselector': 'Variation_Selector',
+    'bidicontrol': 'Bidi_Control',
+    'bidimirrored': 'Bidi_Mirrored',
+    'dash': 'Dash',
+    'sentenceterminal': 'Sentence_Terminal',
+    'patternsyntax': 'Pattern_Syntax',
+    'patternwhitespace': 'Pattern_White_Space',
+  };
+
+  /// Java POSIX 字符类（`\p{Lower}`/`\p{Alpha}` 等）→ 区间表。
+  ///
+  /// Java 对这批名字用的是 `java.util.regex` 里写死的 **US-ASCII** 集合，
+  /// 不是同名 Unicode 属性（`\p{Alpha}` 只认 `A-Za-z`，不认 `\p{Alphabetic}`）。
+  static const Map<String, List<int>> _posixRanges = <String, List<int>>{
+    'lower': <int>[0x61, 0x7A],
+    'upper': <int>[0x41, 0x5A],
+    'ascii': <int>[0x00, 0x7F],
+    'alpha': <int>[0x41, 0x5A, 0x61, 0x7A],
+    'digit': <int>[0x30, 0x39],
+    'alnum': <int>[0x30, 0x39, 0x41, 0x5A, 0x61, 0x7A],
+    'punct': <int>[0x21, 0x2F, 0x3A, 0x40, 0x5B, 0x60, 0x7B, 0x7E],
+    'graph': <int>[0x21, 0x7E],
+    'print': <int>[0x20, 0x7E],
+    'blank': <int>[0x09, 0x09, 0x20, 0x20],
+    'cntrl': <int>[0x00, 0x1F, 0x7F, 0x7F],
+    'xdigit': <int>[0x30, 0x39, 0x41, 0x46, 0x61, 0x66],
+    'space': <int>[0x09, 0x0D, 0x20, 0x20],
+  };
 
   /// 区间表 → 类外的可量化片段。
   ///
@@ -1051,12 +1174,22 @@ class RegexCompat {
         k++;
         continue;
       }
-      // 非 ASCII 的 `x-y` 区间：Dart 拿不到「区间的大小写折叠」，原样保留
-      //（比 Java 窄，见文档残余）。
+      // 非 ASCII 的 `x-y` 区间：`u`/`U` 作用域下把区间内码点的简单折叠
+      // 等价类补成额外成员（Java 的类内区间就是逐个成员折叠，折叠结果不必
+      // 落在区间内：`[ä-ö]` 认 `Ä`/`Ö`）。
       if (k + 2 < body.length &&
           body[k + 1] == '-' &&
           body[k + 2] != ']') {
         out.write(body.substring(k, k + 3));
+        if (uc) {
+          final extras =
+              _foldRangeMembers(c.codeUnitAt(0), body[k + 2].codeUnitAt(0));
+          if (extras != null) {
+            for (final cp in extras) {
+              out.write(_escapeCodePoint(cp));
+            }
+          }
+        }
         k += 3;
         continue;
       }
@@ -1143,10 +1276,15 @@ class RegexCompat {
   static bool _classHasUnicodeEscape(String cls) =>
       RegExp(r'\\[wWdDsS]').hasMatch(cls);
 
-  /// 类内的 `\w \d \s \D \S` → 属性类成员；`\W` 只支持独占成类。
+  /// 类内的 `\w \d \s \D \S` → 属性类成员；`\W` 是**补集**成员，Dart 的字符
+  /// 类里没有语法位置放补集，所以改成类外表达：
   ///
-  /// `[\W]` → `[^词集合]`，`[^\W]` → `[词集合]`；`[a\W]` 这种补集与其它
-  /// 成员混用的写法在 Dart 没有语法位置，显式失败（Java 支持，见文档残余）。
+  /// * `[\W]` → `[^词集合]`，`[^\W]` → `[词集合]`（独占成类，直接替换）；
+  /// * `[a\W]` → `(?:[a]|[^词集合])`（并集）；
+  /// * `[^a\W]` → `(?:(?=词集合)[^a])`（词集合 ∩ a 的补集）。
+  ///
+  /// 第三种写法用前瞻约束「是词字符」再取 `[^a]`，与 Java 的
+  /// `[^a\W] = 词集合 \ a` 语义一致（Java 的类内 `\W` 也是码点层面取补）。
   static String _translateUnicodeClass(String cls) {
     var body = cls.substring(1, cls.length - 1);
     var negated = false;
@@ -1155,6 +1293,16 @@ class RegexCompat {
       body = body.substring(1);
     }
     if (body == r'\W') return negated ? _unicodeWordSet : _unicodeNotWordSet;
+    if (_hasWordComplement(body)) {
+      final rest = _stripWordComplements(body);
+      if (rest.isEmpty) {
+        return negated ? _unicodeWordSet : _unicodeNotWordSet;
+      }
+      final inner = _translateUnicodeClass(negated ? '[^$rest]' : '[$rest]');
+      return negated
+          ? '(?:(?=$_unicodeWordSet)$inner)'
+          : '(?:$inner|$_unicodeNotWordSet)';
+    }
     final out = StringBuffer('[');
     if (negated) out.write('^');
     var k = 0;
@@ -1187,9 +1335,6 @@ class RegexCompat {
         case 'S':
           out.write(r'\P{White_Space}');
           break;
-        case 'W':
-          throw RegexCompatUnsupportedException(
-              r'字符类内的 \W 与其它成员混用（只支持 [\W] 或 [^\W]）');
         default:
           out.write(body.substring(k, end));
       }
@@ -1197,6 +1342,44 @@ class RegexCompat {
     }
     out.write(']');
     return out.toString();
+  }
+
+  /// 类体里是否有 `\W`（补集成员）。
+  static bool _hasWordComplement(String body) {
+    var k = 0;
+    while (k < body.length) {
+      if (body[k] != r'\') {
+        k++;
+        continue;
+      }
+      if (k + 1 < body.length && body[k + 1] == 'W') return true;
+      k = _escapeEnd(body, k);
+    }
+    return false;
+  }
+
+  /// 去掉类体里的 `\W` 成员，剩下的成员文本（可以直接再包成 `[…]`）。
+  static String _stripWordComplements(String body) {
+    final out = StringBuffer();
+    var k = 0;
+    while (k < body.length) {
+      if (body[k] != r'\') {
+        out.write(body[k]);
+        k++;
+        continue;
+      }
+      final end = _escapeEnd(body, k);
+      if (k + 1 < body.length && body[k + 1] == 'W') {
+        k = end;
+        continue;
+      }
+      out.write(body.substring(k, end));
+      k = end;
+    }
+    var text = out.toString();
+    // 剩余成员若以 `]` 开头（Java 的字面首 `]`），再包成类时必须转义。
+    if (text.startsWith(']')) text = '\\$text';
+    return text;
   }
 
   /// Unicode 简单大小写折叠等价集（`u`/`U` 作用域内的 `i` 用）。
@@ -1225,6 +1408,35 @@ class RegexCompat {
     if (set.length < 2) return null;
     return set.toList()..sort();
   }
+
+  /// 字符类内 `[x-y]` 区间在 `u`/`U` 下要补出的折叠成员。
+  ///
+  /// Java 的类内区间是「逐个成员折叠」，折叠结果不必落在区间内：`[ä-ö]`
+  /// 除其中的小写字母外还认 `Ä`/`Ö`。Dart 只能手写成员，所以把区间内每个
+  /// 码点的简单折叠等价集里的**区间外**成员收集出来（区间外成员本身也会被
+  /// 折叠，故只补一层足够）。区间过宽直接放弃（返回 null，保持原样），
+  /// 避免为一个 `[a-\uFFFF]` 式写法生成巨型字符类。
+  static List<int>? _foldRangeMembers(int lo, int hi) {
+    if (hi < lo) return null;
+    if (hi - lo > _foldRangeMaxLength) return null;
+    final extra = <int>{};
+    for (var cp = lo; cp <= hi; cp++) {
+      if (cp >= 0xD800 && cp <= 0xDFFF) continue; // 孤立代理没有折叠
+      final fold = _caseFoldSet(cp);
+      if (fold == null) continue;
+      for (final member in fold) {
+        // 只补 BMP 成员：区间在码元层面表达，补充平面折叠对写不进来。
+        if (member >= lo && member <= hi) continue;
+        if (member > 0xFFFF) continue;
+        extra.add(member);
+      }
+    }
+    if (extra.isEmpty) return null;
+    return extra.toList()..sort();
+  }
+
+  /// [_foldRangeMembers] 的区间宽度上限（超过就不折叠，保持原样）。
+  static const int _foldRangeMaxLength = 1024;
 
   /// 单元是否可能匹配空串（保守：无法证明非空时按可空处理）。
   ///
@@ -1368,7 +1580,9 @@ class RegexCompat {
       final c = p[i];
       if (c == r'\') {
         flush();
-        final end = i + 2 <= p.length ? i + 2 : p.length;
+        // 翻译后的 `\p{…}` / `\u{…}` / `\Q…\E` 可能比 2 个字符长，待定单元
+        // 必须整段取（否则 `\p{Nd}*+` 会把 `\p` 当单元，产出非法模式）。
+        final end = _escapeEnd(p, i);
         pendingStart = i;
         pendingText = p.substring(i, end);
         i = end;

@@ -269,9 +269,68 @@ void main() {
       expect(at(r'(?U:\w)\w').hasMatch('ää'), isFalse);
     });
 
-    test(r'字符类内混用 \W 显式失败（Java 支持，Dart 无语法位置）', () {
-      expect(() => RegexCompat.translate(r'(?U)[a\W]'),
+    test(r'字符类内混用 \W：改写成并集 / 前瞻约束（Java 支持，Dart 无类内语法位置）', () {
+      // [a\W] = [a] ∪ (词集合的补)
+      expect(at(r'(?U)[a\W]').hasMatch('a'), isTrue);
+      expect(at(r'(?U)[a\W]').hasMatch('!'), isTrue);
+      expect(at(r'(?U)[a\W]').hasMatch('ä'), isFalse); // ä 是词字符
+      // [\w\W] / [^\W] 仍是「任意字符」与「词字符」
+      expect(at(r'(?U)[\w\W]').hasMatch('·'), isTrue);
+      expect(at(r'(?U)[\w\W]').hasMatch(' '), isTrue);
+      expect(at(r'(?U)[\w\W]').hasMatch('\u{1F600}'), isTrue);
+      // [^a\W] = 词字符 ∩ 非 a
+      expect(at(r'(?U)[^a\W]').hasMatch('ä'), isTrue);
+      expect(at(r'(?U)[^a\W]').hasMatch('a'), isFalse);
+      expect(at(r'(?U)[^a\W]').hasMatch('·'), isFalse);
+    });
+
+    test(r'u / U 作用域内的 i 折叠非 ASCII 区间（补折叠成员）', () {
+      // Java 的类内区间逐个成员折叠，折叠结果不必落在区间内。
+      expect(at(r'(?iU)[ä-ö]').hasMatch('Ä'), isTrue);
+      expect(at(r'(?iU)[ä-ö]').hasMatch('Ö'), isTrue);
+      expect(at(r'(?iU)[ä-ö]').hasMatch('ü'), isFalse);
+      // 区间外的大写形态不引入（ü→Ü 不在折叠结果里）。
+      expect(at(r'(?iU)[ä-ö]').hasMatch('Ü'), isFalse);
+    });
+
+    test(r'通用类别与二元属性交给 Dart 原生属性类', () {
+      final l = RegexCompat.translate(r'\p{L}');
+      expect(l.pattern, r'\p{L}');
+      // 属性类必须按码点语义跑：补充平面一个码点算一个成员。
+      expect(l.unicode, isTrue);
+      expect(at(r'\p{L}').hasMatch('汉'), isTrue);
+      expect(at(r'\p{L}').hasMatch('1'), isFalse);
+      expect(at(r'\p{Lu}').hasMatch('A'), isTrue);
+      expect(at(r'\p{Lu}').hasMatch('a'), isFalse);
+      expect(at(r'\p{Lu}').firstMatch('\u{10400}')?.end, 2);
+      // `Is` 前缀按 Java 口径去掉，名字换成 Dart 侧接受的形态。
+      expect(RegexCompat.translate(r'\p{IsAlphabetic}').pattern,
+          r'\p{Alphabetic}');
+      expect(at(r'\p{IsAlphabetic}').hasMatch('ä'), isTrue);
+      expect(RegexCompat.translate(r'\p{IsDigit}').pattern, r'\p{Nd}');
+      expect(at(r'\p{IsDigit}').hasMatch('\u0663'), isTrue);
+      expect(RegexCompat.translate(r'\p{IsTitlecase}').pattern, r'\p{Lt}');
+      expect(RegexCompat.translate(r'\P{IsLetter}').pattern, r'\P{L}');
+      // 类内、量词作用域同样成立。
+      expect(at(r'[\p{Lu}]').hasMatch('A'), isTrue);
+      expect(at(r'\p{L}+').firstMatch('中文abc1')?.group(0), '中文abc');
+      // Dart 侧没有的二元属性继续显式失败。
+      expect(() => RegexCompat.translate(r'\p{IsGraphemeLink}'),
           throwsA(isA<RegexCompatUnsupportedException>()));
+    });
+
+    test(r'Java POSIX 字符类是 US-ASCII 口径', () {
+      expect(RegexCompat.translate(r'\p{Alpha}').pattern,
+          r'[\u0041-\u005a\u0061-\u007a]');
+      // 与同名 Unicode 二元属性区分：`\p{Alpha}` 不认变音字母。
+      expect(at(r'\p{Alpha}').hasMatch('ä'), isFalse);
+      expect(at(r'\p{Alpha}').hasMatch('z'), isTrue);
+      expect(at(r'\p{Lower}').hasMatch('z'), isTrue);
+      expect(at(r'\p{Lower}').hasMatch('Z'), isFalse);
+      expect(at(r'\p{XDigit}').hasMatch('F'), isTrue);
+      expect(at(r'\p{Space}').hasMatch('\u00a0'), isFalse); // 不是 Unicode 空白
+      expect(at(r'[\p{Alpha}\p{Digit}]').hasMatch('7'), isTrue);
+      expect(at(r'\P{Lower}').hasMatch('Z'), isTrue);
     });
   });
 }
