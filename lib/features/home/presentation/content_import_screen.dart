@@ -11,6 +11,9 @@ import '../../../core/local/ohos_folder_import_hint.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/local/import_permission.dart';
 import '../../../core/local/local_content_manager.dart';
+import '../../../core/local/remote_book_updater.dart';
+import '../../../core/scraper/media_api_service.dart';
+import '../../../core/services/source_repository.dart';
 import '../../../core/local/saf_bridge.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/models/plugin_config.dart';
@@ -288,6 +291,8 @@ class _ContentImportScreenState extends State<ContentImportScreen> {
                           openLocalEntry(context, e);
                         case 'rename':
                           unawaited(renameLocalEntry(context, e));
+                        case 'refresh':
+                          unawaited(_refreshFromOrigin(e));
                         case 'delete':
                           unawaited(deleteLocalEntry(context, e));
                       }
@@ -309,6 +314,15 @@ class _ContentImportScreenState extends State<ContentImportScreen> {
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
+                      if ((e.originFileUrl ?? '').isNotEmpty)
+                        PopupMenuItem<String>(
+                          value: 'refresh',
+                          child: ListTile(
+                            leading: const Icon(Icons.sync_rounded),
+                            title: Text(l10n.refresh),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
                       PopupMenuItem<String>(
                         value: 'delete',
                         child: ListTile(
@@ -323,6 +337,38 @@ class _ContentImportScreenState extends State<ContentImportScreen> {
         ],
       ),
     );
+  }
+
+  /// 从来源更新一本本地书（N29-15）：重下远端文件、归档重新解压、记录按
+  /// 归档身份替换。来源被删除或文件已不可取时给出明确失败提示。
+  Future<void> _refreshFromOrigin(LocalContentEntry entry) async {
+    final LocalContentManager manager = context.read<LocalContentManager>();
+    final SourceRepository repo = context.read<SourceRepository>();
+    final MediaApiService api = context.read<MediaApiService>();
+    final String? sourceId = entry.originSourceId;
+    final PluginConfig? source =
+        (sourceId == null || sourceId.isEmpty) ? null : repo.getById(sourceId);
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    if (source == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.importFailed(l10n.sourceDeleted))),
+      );
+      return;
+    }
+    try {
+      await RemoteBookUpdater.refresh(
+        entry: entry,
+        manager: manager,
+        download: (String url, String savePath) =>
+            api.downloadWebFileTo(source, url, savePath),
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.importFailed('$e'))),
+      );
+    }
   }
 
   Widget _formatRow(String text, IconData icon) => Padding(
