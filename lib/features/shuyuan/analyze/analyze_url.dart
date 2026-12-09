@@ -3,6 +3,7 @@
 /// 并执行 HTTP 请求（含 GBK 等字符集解码与重定向跟随）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -1698,6 +1699,22 @@ class AnalyzeUrl {
       // `encodedForm`（表单）或 body 原文。
       final requestUrl = _requestUrl;
       final requestWatch = Stopwatch()..start();
+      // 总调用截止（审计 UN12）：整体时限覆盖建连、写入、首字节、读取与重试
+      // 预算；到点主动 cancel 在飞请求，不让连接和回调继续跑。
+      // 有阶段截止时以它为准（resolver 登记在 ctx 上），否则用默认预算。
+      final DateTime callDeadline =
+          activeCtx?.phaseDeadline ?? DateTime.now().add(httpCallBudget);
+      final CancelToken callCancel = CancelToken();
+      final Duration callRemain = callDeadline.difference(DateTime.now());
+      final Timer callTimer = Timer(
+        callRemain.isNegative ? Duration.zero : callRemain,
+        () {
+          if (!callCancel.isCancelled) {
+            callCancel.cancel('总调用超时: $url');
+          }
+        },
+      );
+      try {
       while (true) {
         try {
           final m = method?.toUpperCase();
@@ -1712,11 +1729,13 @@ class AnalyzeUrl {
               urlNoQuery.isEmpty ? url : urlNoQuery,
               data: payload,
               options: buildOptions(),
+              cancelToken: callCancel,
             );
           } else if (m == 'HEAD') {
             response = await dio.head<List<int>>(
               requestUrl,
               options: buildOptions(),
+              cancelToken: callCancel,
             );
           } else if (m != null && m != 'GET') {
             // okhttp3 垫片的 PUT/DELETE/PATCH/OPTIONS：legado 用真实 OkHttp
@@ -1729,15 +1748,22 @@ class AnalyzeUrl {
               requestUrl,
               data: payload,
               options: buildOptions(httpMethod: m),
+              cancelToken: callCancel,
             );
           } else {
             response = await dio.get<List<int>>(
               requestUrl,
               options: buildOptions(),
+              cancelToken: callCancel,
             );
           }
           break;
         } on DioException catch (e) {
+          // 总截止到点主动取消：不再走重试（令牌已失效，重试只会立刻再抛）。
+          if (callCancel.isCancelled) {
+            throw Exception(
+                '书源请求超出总调用截止（${httpCallBudget.inSeconds}s 或阶段预算）: $url');
+          }
           // HTTP 412 风控（缺站点会话 Cookie）：先访问站点根域取首页下发的
           // 种子 Cookie（浏览器同款会话建立方式），并把新 Cookie 并入请求头，
           // 再原请求重试一次。站点根按上下文去重；取不到 Cookie 不重试。
@@ -1782,6 +1808,11 @@ class AnalyzeUrl {
           attempt += 1;
           if (attempt > retry) rethrow;
         }
+      }
+      } finally {
+        // 成功/失败/重试耗尽都停掉定时器：它持有 CancelToken，留着会继续
+        // 计时并在稍后 cancel 一个已经结束的调用（噪声日志）。
+        callTimer.cancel();
       }
 
       final bytes = Uint8List.fromList(response.data ?? <int>[]);
@@ -1938,6 +1969,17 @@ class AnalyzeUrl {
   /// 显式可配置项：调用方传入阶段截止时间时取更早者（共享同一截止语义），
   /// 触发截断时写日志，避免把「超预算」误当成「检查完成」。
   static Duration loginCheckBudget = const Duration(seconds: 60);
+
+  /// 单次 HTTP 调用的**总**时限（审计 UN12）。
+  ///
+  /// Dio 的 `connectTimeout`/`receiveTimeout` 分别只管建连与「两个数据块之间」
+  /// 的间隔：服务端慢速滴灌（每 10 秒一个字节）可以让一次调用拖到分钟级，
+  /// 外层 Future 超时也不会真正取消底层连接。这里给整次调用（含重试）一个
+  /// 上限，到点主动 cancel 在飞请求。
+  ///
+  /// 取 90 秒：比 resolver 阶段预算（120s）短，留出重放与收尾的余量；源声明
+  /// 的超长分页请求仍受阶段预算约束。
+  static Duration httpCallBudget = const Duration(seconds: 90);
 
   /// 入口级 loginCheck（legado WebBook 五个 await 入口的 `check` 语义）：
   /// 书源声明 loginCheckJs 时，对**首响应**求值一次并返回可能被改写的响应体。
