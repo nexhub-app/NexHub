@@ -85,8 +85,9 @@ class RemoteBookUpdater {
         throw StateError('更新后的归档里已找不到「${entry.archiveEntryPath}」');
       }
       keepPath = matched.path;
+      // 只换 path，id 不动：id 是阅读进度/书签/阅读器设置的键，保持不变
+      // 才能让这些数据跟着书走（见 LocalContentManager.add 的同款说明）。
       final LocalContentEntry updated = entry.copyWith(
-        id: matched.path,
         path: matched.path,
         addedAt: DateTime.now().millisecondsSinceEpoch,
       );

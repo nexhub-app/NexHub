@@ -880,7 +880,9 @@ class LocalContentManager extends ChangeNotifier {
             : (existing.coverUrl ??
                 await computeLocalCover(existing.path, existing.kind));
         _items[existingIndex] = existing.copyWith(
-          id: relocated ? entry.id : null,
+          // id 保持稳定：它是阅读进度、书签、阅读器设置的键。归档换目录时
+          // 只换 path，进度与缓存继续跟着这本走（不再产生「换了新文件，
+          // 进度丢一半」的半迁移状态）。
           path: relocated ? entry.path : null,
           title: entry.title.isEmpty ? existing.title : entry.title,
           kind: entry.kind,
