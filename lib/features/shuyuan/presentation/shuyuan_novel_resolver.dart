@@ -370,6 +370,14 @@ class ShuyuanNovelResolver
     // 源 URL / jsLib（引擎首次 eval 前预执行）/ `source.<field>` 快照。
     ctx.bindSource(bookSource);
     _seedReaderProgress(ctx, vars);
+    // 协作取消（审计 U32）：调用方在 vars 里带 `__cancelToken` 时，说明这次
+    // 调用属于一次「可取消的批量」（如跨源搜索）。置一个探针，由 AnalyzeUrl
+    // 在等待响应时轮询——换关键词或退出页面就不再继续打源站。
+    final int cancelToken = int.tryParse(vars['__cancelToken'] ?? '') ?? 0;
+    if (cancelToken > 0) {
+      ctx.cancelProbe = () =>
+          ShuyuanLoadCancel.isCancelled('search_session', cancelToken);
+    }
 
     return ShuyuanSourceContext.run(ctx, () async {
       final replayWatch = Stopwatch()..start();

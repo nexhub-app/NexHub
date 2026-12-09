@@ -36,6 +36,7 @@ import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/source_failure_report.dart';
 import '../../features/media_server/media_server_search_section.dart';
+import '../../features/shuyuan/analyze/load_cancel.dart';
 import '../../../core/comic/comic_progress_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
 import '../../../core/novel/novel_chinese_converter.dart';
@@ -119,6 +120,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   bool _loadingMore = false;
   /// 搜索代际：每次新搜索递增；过期搜索的迟到结果按代际丢弃，防止串台。
   int _searchGen = 0;
+
+  /// 本轮搜索的协作取消令牌（审计 U32）：换关键词/退出页面时取消在飞请求，
+  /// 不再让旧关键词继续打源站。
+  int _cancelToken = 0;
   /// 本轮搜索的并发闸门：勾选的源可能几十个，一次性全量并发会同时拉起几十套
   /// JS 运行时 / WebView，CPU 与内存瞬时打满导致界面卡顿。闸门把同时在检索的
   /// 源压到 [_sourceConcurrency]，其余排队，结果仍逐源到达即显示。
@@ -217,6 +222,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
 
   @override
   void dispose() {
+    // 退出搜索页：取消所有在飞请求（代际 +1，探针立刻返回 true）。
+    ShuyuanLoadCancel.cancel('search_session');
     LayoutSettingsStore.instance.removeListener(_onLayoutStoreChanged);
     _cancelResultsFlush();
     _controller.dispose();
@@ -312,6 +319,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       return;
     }
     final int gen = ++_searchGen;
+    // 新一轮搜索：代际 +1 会顺带取消上一轮还在飞的请求。
+    _cancelToken = ShuyuanLoadCancel.begin('search_session');
     // 本轮并发闸门与节流刷新都重置：旧代际的排队任务/待刷新一律作废。
     _cancelResultsFlush();
     _searchLimiter = ConcurrencyLimiter(_sourceConcurrency);
@@ -593,6 +602,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         vars: <String, String>{
           'keyword': keyword,
           'page': '$page',
+          // 特殊键（非占位符）：解析器据此设取消探针，见 load_cancel.dart。
+          '__cancelToken': '$_cancelToken',
         },
       );
       return narrow(items);

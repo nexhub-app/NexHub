@@ -152,6 +152,11 @@ class ShuyuanSourceContext {
   /// 预算」共享同一截止语义，而不是各自拍一个独立超时（审计 U29-18/R29-12）。
   DateTime? phaseDeadline;
 
+  /// 协作取消探针（审计 U32）：解析入口在「可取消的调用」（如跨源搜索）
+  /// 上设置，[AnalyzeUrl] 在等待响应期间轮询它，返回 true 即取消在飞请求。
+  /// 放在上下文里是因为 ctx 随 Zone 传到最底层的 AnalyzeUrl，不必逐层传参。
+  bool Function()? cancelProbe;
+
   /// 确定性重放的时间锚点（毫秒时间戳）。
   ///
   /// 同一阶段的重放轮里，脚本里的 `Date.now()` 必须返回同一个值：否则

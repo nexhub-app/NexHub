@@ -1727,6 +1727,17 @@ class AnalyzeUrl {
           }
         },
       );
+      // 协作取消（审计 U32）：搜索换关键词/退出页面时上层只置一个探针，
+      // 这里轮询它并取消在飞请求——不用把 CancelToken 逐层传下来。
+      final bool Function()? cancelProbe = activeCtx?.cancelProbe;
+      Timer? probeTimer;
+      if (cancelProbe != null) {
+        probeTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+          if (!callCancel.isCancelled && cancelProbe()) {
+            callCancel.cancel('已取消（搜索已切换或页面已退出）: $url');
+          }
+        });
+      }
       try {
       while (true) {
         try {
@@ -1826,6 +1837,7 @@ class AnalyzeUrl {
         // 成功/失败/重试耗尽都停掉定时器：它持有 CancelToken，留着会继续
         // 计时并在稍后 cancel 一个已经结束的调用（噪声日志）。
         callTimer.cancel();
+        probeTimer?.cancel();
       }
 
       final bytes = Uint8List.fromList(response.data ?? <int>[]);
