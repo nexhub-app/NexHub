@@ -28,6 +28,19 @@ import '../model/xiaoshuo_book_chapter.dart';
 import '../model/book_source.dart';
 import 'source_context.dart';
 
+/// 请求超出「总调用截止」（审计 UN12 / U32）。
+///
+/// 单独成类型而不是抛通用 Exception：分页这类批量调用需要把「预算用完」
+/// 与「这一页真失败」区分开——前者截断目录（保留已拿到的部分），后者按
+/// legado 语义整体失败。字符串匹配异常消息太脆，给个类型。
+class ShuyuanDeadlineExceededException implements Exception {
+  ShuyuanDeadlineExceededException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class AnalyzeUrl {
   String url;
   String? baseUrl;
@@ -1761,7 +1774,7 @@ class AnalyzeUrl {
         } on DioException catch (e) {
           // 总截止到点主动取消：不再走重试（令牌已失效，重试只会立刻再抛）。
           if (callCancel.isCancelled) {
-            throw Exception(
+            throw ShuyuanDeadlineExceededException(
                 '书源请求超出总调用截止（${httpCallBudget.inSeconds}s 或阶段预算）: $url');
           }
           // HTTP 412 风控（缺站点会话 Cookie）：先访问站点根域取首页下发的

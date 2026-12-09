@@ -539,6 +539,12 @@ class WebBook {
   /// 一行会让超长目录被当成读完了。
   bool lastTocTruncated = false;
 
+  /// 当前阶段预算是否已耗尽（resolver 登记在 ctx 上；无 ctx/无截止视为未耗尽）。
+  static bool _phaseBudgetExhausted() {
+    final deadline = ShuyuanSourceContext.current?.phaseDeadline;
+    return deadline != null && !DateTime.now().isBefore(deadline);
+  }
+
   Future<List<XiaoshuoBookChapter>> getChapterList({
     required XiaoshuoBookSource source,
     required XiaoshuoBook book,
@@ -768,13 +774,30 @@ class WebBook {
         // `getStrResponseAwait` 不捕获），目录整体失败而不是静默返回前缀页。
         // 空 body 不算失败：仍进入页解析（nextTocUrl 可由 JS/常量生成），
         // 只有本页既无章节又无下一页时才结束。
+        if (_phaseBudgetExhausted()) {
+          // 阶段预算用完：把已拿到的页当「截断目录」收口，而不是让某一页
+          // 抛出去把整份目录判失败（审计 U32：分页要有协作停止点）。
+          tocPageLimitHit = true;
+          AppLog.instance.w('[书源目录] 分页超出阶段预算，已停止：'
+              '${source.bookSourceName} / 已抓 $tocPagesFetched 页');
+          break;
+        }
         final pageAnalyze = AnalyzeUrl(
           url: nextUrl,
           baseUrl: source.bookSourceUrl,
           source: source,
           ruleData: book,
         );
-        final pageBody = await pageAnalyze.getStrResponse();
+        final String pageBody;
+        try {
+          pageBody = await pageAnalyze.getStrResponse();
+        } on ShuyuanDeadlineExceededException {
+          // 中途到点：同截断语义，保住已解析的页。
+          tocPageLimitHit = true;
+          AppLog.instance.w('[书源目录] 分页请求超出总截止，已停止：'
+              '${source.bookSourceName} / 已抓 $tocPagesFetched 页');
+          break;
+        }
 
         final pageNextUrls = <String>[];
         final pageChapters = await BookChapterList.analyzeChapterList(
@@ -810,13 +833,22 @@ class WebBook {
         urls,
         await _downloadThreadCount(),
         (url) async {
+          if (_phaseBudgetExhausted()) return const <XiaoshuoBookChapter>[];
           final pageAnalyze = AnalyzeUrl(
             url: url,
             baseUrl: source.bookSourceUrl,
             source: source,
             ruleData: book,
           );
-          final pageBody = await pageAnalyze.getStrResponse();
+          final String pageBody;
+          try {
+            pageBody = await pageAnalyze.getStrResponse();
+          } on ShuyuanDeadlineExceededException {
+            // 并发分支里到点：该页按「跳过」处理并把整体标记为截断，
+            // 不因为预算耗尽把整份目录判失败。
+            tocPageLimitHit = true;
+            return const <XiaoshuoBookChapter>[];
+          }
           // 审计 TC04：空响应体与串行分页同口径——仍进入规则层，由规则
           // 命中情况与最终空目录判定决定失败形态，不在并发分支提前丢弃页面。
           return await BookChapterList.analyzeChapterList(
