@@ -101,16 +101,20 @@ class _ImportNovelScreenState extends State<ImportNovelScreen> {
             // 整批入库；中途失败时回收未登记的产物（已登记的条目仍指向
             // 自己的文件，靠 registeredPathsUnder 保留）。
             try {
-              for (final path in extraction.files) {
+              for (final item in extraction.entries) {
+                // 展示名与书名解析都按归档内相对路径（PE206）：不同子目录的
+                // 同名文件不再在书架里撞名，也保留来源归档身份供重导识别。
                 final parsed =
-                    LocalNovelParser.analyzeNameAuthor(p.basename(path));
+                    LocalNovelParser.analyzeNameAuthor(item.displayName);
                 await context.read<LocalContentManager>().add(LocalContentEntry(
-                      id: path,
+                      id: item.path,
                       title: parsed.name,
-                      path: path,
+                      path: item.path,
                       kind: LocalMediaKind.text,
                       addedAt: DateTime.now().millisecondsSinceEpoch,
                       author: parsed.author,
+                      archivePath: archivePath,
+                      archiveEntryPath: item.entryPath,
                     ));
                 importedCount++;
               }

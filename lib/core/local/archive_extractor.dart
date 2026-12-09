@@ -7,13 +7,15 @@
 library;
 
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:koni_archive/io.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'archive_entry.dart';
 import 'local_content_manager.dart' show isImageFile;
+
+export 'archive_entry.dart';
 
 /// 单张图片解压内存上限（50MB），防解压炸弹。漫画页通常远小于此。
 const int _kMaxImageBytes = 50 << 20;
@@ -134,11 +136,18 @@ const int _kMaxNovelFileBytes = 256 << 20;
 /// 文件绝对路径。调用方在入库完成（保留选中项）或取消后调用
 /// [cleanupNovelArchiveExtraction] 回收未使用产物。
 class NovelArchiveExtraction {
-  const NovelArchiveExtraction({required this.dir, required this.files});
+  const NovelArchiveExtraction({required this.dir, required this.entries});
 
   final String dir;
-  final List<String> files;
+
+  /// 按归档内相对路径自然排序的条目（含相对路径，供选择列表区分同名文件）。
+  final List<NovelArchiveEntry> entries;
+
+  /// 解压后的绝对路径列表（保持既有调用方的用法）。
+  List<String> get files => <String>[for (final e in entries) e.path];
 }
+
+
 
 /// 解压归档内的小说文件（.txt/.epub）到应用支持目录的持久化子目录，
 /// 返回本次解压的目录与文件列表（压缩包批量导入）。
@@ -167,7 +176,7 @@ Future<NovelArchiveExtraction> extractNovelFilesFromArchive(String path) async {
       '${p.basename(path)}_${path.hashCode}${_archiveVersionSuffix(path)}',
     ));
     await outDir.create(recursive: true);
-    final out = <String>[];
+    final out = <NovelArchiveEntry>[];
     try {
       for (final entry in entries) {
         final bytes =
@@ -178,14 +187,14 @@ Future<NovelArchiveExtraction> extractNovelFilesFromArchive(String path) async {
           '${entry.path.hashCode}_${p.basename(entry.path)}',
         ));
         await target.writeAsBytes(bytes);
-        out.add(target.path);
+        out.add(NovelArchiveEntry(path: target.path, entryPath: entry.path));
       }
     } on Object {
       // 部分写入失败：整个本次目录回滚，避免留下无法识别归属的半成品。
       await _deleteQuietly(outDir);
       rethrow;
     }
-    return NovelArchiveExtraction(dir: outDir.path, files: out);
+    return NovelArchiveExtraction(dir: outDir.path, entries: out);
   } finally {
     await archive.close();
   }

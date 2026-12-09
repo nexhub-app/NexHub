@@ -588,6 +588,18 @@ class LocalContentEntry {
   /// 下载来源：该书源文件列表里对应文件的 URL，用于区分同书多文件。
   final String? originFileUrl;
 
+  /// 来源归档身份（审计 PE206）：归档下载 URL / 本地路径 / SAF URI。
+  /// 单文件导入为 null。与 [archiveEntryPath] 一起构成「同一本书」的身份，
+  /// 归档更新换目录后重导仍认得出是同一本。
+  final String? archivePath;
+
+  /// 归档内相对路径（如 `卷二/第03章.txt`）：同归档不同子目录的同名条目靠它区分。
+  final String? archiveEntryPath;
+
+  /// 是否来自归档解压（类型位，供删除/重导/清理逻辑区分单文件与归档条目）。
+  bool get fromArchive =>
+      archivePath != null && archivePath!.isNotEmpty && archiveEntryPath != null;
+
   /// 导入时的文件大小与修改时间（毫秒）。用于「同路径重导入」判断文件内容
   /// 是否变过（审计 X13）：仅路径相同不代表内容相同，重导入后封面/字数等
   /// 派生数据要按新文件重算。旧记录没有这两个字段，视为未知。
@@ -608,6 +620,8 @@ class LocalContentEntry {
     this.originFileUrl,
     this.sizeBytes,
     this.modifiedAt,
+    this.archivePath,
+    this.archiveEntryPath,
   });
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -624,6 +638,8 @@ class LocalContentEntry {
         'originFileUrl': originFileUrl,
         'sizeBytes': sizeBytes,
         'modifiedAt': modifiedAt,
+        'archivePath': archivePath,
+        'archiveEntryPath': archiveEntryPath,
       };
 
   factory LocalContentEntry.fromJson(Map<String, dynamic> json) => LocalContentEntry(
@@ -642,6 +658,8 @@ class LocalContentEntry {
         originFileUrl: json['originFileUrl'] as String?,
         sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
         modifiedAt: (json['modifiedAt'] as num?)?.toInt(),
+        archivePath: json['archivePath'] as String?,
+        archiveEntryPath: json['archiveEntryPath'] as String?,
       );
 
   /// 浅拷贝并覆盖部分字段（用于重命名等）。
@@ -659,6 +677,8 @@ class LocalContentEntry {
     String? originFileUrl,
     int? sizeBytes,
     int? modifiedAt,
+    String? archivePath,
+    String? archiveEntryPath,
   }) =>
       LocalContentEntry(
         id: id ?? this.id,
@@ -674,6 +694,8 @@ class LocalContentEntry {
         originFileUrl: originFileUrl ?? this.originFileUrl,
         sizeBytes: sizeBytes ?? this.sizeBytes,
         modifiedAt: modifiedAt ?? this.modifiedAt,
+        archivePath: archivePath ?? this.archivePath,
+        archiveEntryPath: archiveEntryPath ?? this.archiveEntryPath,
       );
 }
 
@@ -809,7 +831,15 @@ class LocalContentManager extends ChangeNotifier {
   }
 
   Future<void> add(LocalContentEntry entry) async {
-    final existingIndex = _items.indexWhere((e) => e.path == entry.path);
+    // 身份匹配（审计 PE206）：路径相同即为同一条；归档条目还要认「同一归档的
+    // 同一条目」——归档内容更新后会落到新目录（目录名带版本后缀），路径变了
+    // 但书还是那本，必须更新而不是新增一条重复书。
+    final existingIndex = _items.indexWhere((e) =>
+        e.path == entry.path ||
+        (entry.fromArchive &&
+            e.archivePath != null &&
+            e.archivePath == entry.archivePath &&
+            e.archiveEntryPath == entry.archiveEntryPath));
     if (existingIndex >= 0) {
       // 已存在同路径：不重复添加，但若旧记录缺封面（图片类）或缺聚合文件列表
       // （早期版本 add 丢弃 filePaths 的历史缺陷），借这次重新导入补全，兑现
@@ -839,7 +869,9 @@ class LocalContentManager extends ChangeNotifier {
           (entry.author != null &&
               entry.author!.isNotEmpty &&
               entry.author != existing.author);
-      final bool changed = contentChanged || metaChanged;
+      // 换目录也算一次变化：文件位置变了，标题/封面/入库时间都要跟着刷新。
+      final bool relocated = _items[existingIndex].path != entry.path;
+      final bool changed = contentChanged || metaChanged || relocated;
       if (needFilePaths || needCover || needOrigin || changed) {
         // 内容变了（或类型变了）→ 封面必须重算，不能沿用旧缓存；
         // 只是补绑来源则保留已有封面，避免无谓重算。
@@ -848,6 +880,8 @@ class LocalContentManager extends ChangeNotifier {
             : (existing.coverUrl ??
                 await computeLocalCover(existing.path, existing.kind));
         _items[existingIndex] = existing.copyWith(
+          id: relocated ? entry.id : null,
+          path: relocated ? entry.path : null,
           title: entry.title.isEmpty ? existing.title : entry.title,
           kind: entry.kind,
           // 内容/元信息变化视作一次新的导入：刷新入库时间，书架按时间排序
@@ -863,9 +897,21 @@ class LocalContentManager extends ChangeNotifier {
           originFileUrl: needOrigin ? entry.originFileUrl : existing.originFileUrl,
           sizeBytes: currentStat.$1 ?? entry.sizeBytes ?? existing.sizeBytes,
           modifiedAt: currentStat.$2 ?? entry.modifiedAt ?? existing.modifiedAt,
+          archivePath: entry.archivePath ?? existing.archivePath,
+          archiveEntryPath: entry.archiveEntryPath ?? existing.archiveEntryPath,
         );
         await _persist();
         notifyListeners();
+        // 归档更新换了目录：旧解压产物已无人引用，删掉避免目录无限堆积。
+        if (relocated &&
+            !isDocUri(existing.path) &&
+            !_items.any((e) => e.path == existing.path)) {
+          try {
+            await File(existing.path).delete();
+          } on Object {
+            // 删除失败只影响磁盘占用，不影响记录已指向新文件。
+          }
+        }
       }
       return;
     }

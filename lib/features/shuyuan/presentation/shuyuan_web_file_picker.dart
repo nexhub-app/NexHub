@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 
 import '../../../core/local/archive_extractor.dart'
     show
+        NovelArchiveEntry,
         NovelArchiveExtraction,
         cleanupNovelArchiveExtraction,
         extractNovelFilesFromArchive;
@@ -32,25 +33,28 @@ import '../analyze/web_file_naming.dart';
 class _WebFileImportStage {
   const _WebFileImportStage.unsupported()
       : bookPath = null,
-        archivePaths = null,
+        archiveEntries = null,
         extraction = null;
 
   const _WebFileImportStage.book(String path)
       : bookPath = path,
-        archivePaths = null,
+        archiveEntries = null,
         extraction = null;
 
-  const _WebFileImportStage.archive(List<String> paths, this.extraction)
+  const _WebFileImportStage.archive(
+      List<NovelArchiveEntry> entries, this.extraction)
       : bookPath = null,
-        archivePaths = paths;
+        archiveEntries = entries;
 
   final String? bookPath;
-  final List<String>? archivePaths;
+
+  /// 归档解压出的条目（带归档内相对路径，选择列表据此区分同名文件）。
+  final List<NovelArchiveEntry>? archiveEntries;
 
   /// 归档解压产物（取消 / 入库完成后据此回收未选文件）。
   final NovelArchiveExtraction? extraction;
 
-  bool get isUnsupported => bookPath == null && archivePaths == null;
+  bool get isUnsupported => bookPath == null && archiveEntries == null;
 }
 
 /// 下载并入库源文件列表中的一项（不打开书籍，停留原页面）。
@@ -98,21 +102,23 @@ Future<LocalContentEntry?> downloadShuyuanWebFile(
 
   String? importPath = stage.bookPath;
   final NovelArchiveExtraction? extraction = stage.extraction;
-  final List<String>? archivePaths = stage.archivePaths;
+  final List<NovelArchiveEntry>? archiveEntries = stage.archiveEntries;
   // 复用目录里**已被书库引用**的文件：同一归档再次导入时，上一次选中的书
   // 还指向这个目录，本次没选它也不能删（否则老条目变死链）。
   final Set<String> registeredInDir = extraction == null
       ? const <String>{}
       : context.read<LocalContentManager>().registeredPathsUnder(extraction.dir);
-  if (importPath == null && archivePaths != null && archivePaths.isNotEmpty) {
-    if (archivePaths.length == 1) {
-      importPath = archivePaths.first;
+  NovelArchiveEntry? pickedEntry;
+  if (importPath == null && archiveEntries != null && archiveEntries.isNotEmpty) {
+    if (archiveEntries.length == 1) {
+      pickedEntry = archiveEntries.first;
     } else {
-      final int? index = await _pickArchiveEntry(context, archivePaths, l10n);
-      if (index != null && index >= 0 && index < archivePaths.length) {
-        importPath = archivePaths[index];
+      final int? index = await _pickArchiveEntry(context, archiveEntries, l10n);
+      if (index != null && index >= 0 && index < archiveEntries.length) {
+        pickedEntry = archiveEntries[index];
       }
     }
+    importPath = pickedEntry?.path;
   }
   if (importPath == null || !context.mounted) {
     // 取消选择（或页面已退出）：本次解压产物没有归属，回收未登记的部分。
@@ -130,6 +136,9 @@ Future<LocalContentEntry?> downloadShuyuanWebFile(
       originSourceId: source.id,
       originContentId: contentId,
       originFileUrl: file.url,
+      // 归档身份：远程归档地址 + 归档内相对路径（PE206）。
+      archivePath: pickedEntry == null ? null : file.url,
+      archiveEntryPath: pickedEntry?.entryPath,
     );
   } on Object {
     // 入库失败：解压产物同样没有归属，回收未登记的部分后再抛出。
@@ -250,7 +259,7 @@ Future<_WebFileImportStage> _downloadToLocal(
     try {
       final NovelArchiveExtraction extraction =
           await extractNovelFilesFromArchive(archive.path);
-      return _WebFileImportStage.archive(extraction.files, extraction);
+      return _WebFileImportStage.archive(extraction.entries, extraction);
     } finally {
       try {
         await archive.delete();
@@ -297,8 +306,15 @@ Future<LocalContentEntry> _registerEntry(
   required String originSourceId,
   required String originContentId,
   required String originFileUrl,
+  String? archivePath,
+  String? archiveEntryPath,
 }) async {
-  final String displayBase = webArchiveEntryDisplayName(p.basename(path));
+  // 归档条目优先用归档内相对路径做展示名（不同子目录同名文件不再同名），
+  // 单文件 / 旧路径退回「去哈希前缀」的旧规则。
+  final String displayBase =
+      (archiveEntryPath != null && archiveEntryPath.trim().isNotEmpty)
+          ? archiveEntryPath
+          : webArchiveEntryDisplayName(p.basename(path));
   final ({String name, String? author}) parsed =
       LocalNovelParser.analyzeNameAuthor(displayBase);
   final LocalContentEntry entry = LocalContentEntry(
@@ -311,6 +327,8 @@ Future<LocalContentEntry> _registerEntry(
     originSourceId: originSourceId,
     originContentId: originContentId,
     originFileUrl: originFileUrl,
+    archivePath: archivePath,
+    archiveEntryPath: archiveEntryPath,
   );
   await context.read<LocalContentManager>().add(entry);
   return entry;
@@ -376,7 +394,7 @@ Future<WebFileItem?> _pickFile(
 /// 归档内多本书时选择一本（返回下标；取消为 null）。
 Future<int?> _pickArchiveEntry(
   BuildContext context,
-  List<String> paths,
+  List<NovelArchiveEntry> entries,
   AppLocalizations l10n,
 ) {
   return showModalBottomSheet<int>(
@@ -405,11 +423,11 @@ Future<int?> _pickArchiveEntry(
           Flexible(
             child: ListView.builder(
               shrinkWrap: true,
-              itemCount: paths.length,
+              itemCount: entries.length,
               itemBuilder: (BuildContext ctx, int i) => ListTile(
                 leading: const Icon(Icons.menu_book_rounded),
                 title: Text(
-                  webArchiveEntryDisplayName(p.basename(paths[i])),
+                  entries[i].displayName,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
