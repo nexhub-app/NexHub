@@ -63,6 +63,7 @@ import '../shuyuan_adapter.dart';
 import '../shuyuan_explore_info_store.dart';
 import '../shuyuan_explore_kinds_store.dart';
 import '../web_book/related_books.dart';
+import '../analyze/load_cancel.dart';
 import '../web_book/web_book.dart';
 import 'shuyuan_interactive.dart';
 import 'shuyuan_callback_host.dart';
@@ -1982,6 +1983,8 @@ class ShuyuanNovelResolver
     final chapters = await _webBook.getChapterList(
       source: bookSource,
       book: book,
+      // 协作取消键：详情页退出时 cancel 同一个键，分页立刻停。
+      cancelKey: ShuyuanLoadCancel.keyFor(source.id, id),
       // 目录入口等价 legado TocViewModel/ReadBookLoadDelegate：更新目录前
       // 执行一次 preUpdateJs。
       runPerJs: true,

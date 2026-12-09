@@ -87,6 +87,7 @@ import '../../downloads/presentation/download_list_screen.dart';
 import '../../manga/presentation/comic_reader_screen.dart';
 import '../../novel/presentation/novel_reader_screen.dart';
 import '../../player/presentation/video_player_screen.dart';
+import '../../shuyuan/analyze/load_cancel.dart';
 import '../../shuyuan/analyze/web_file_local_binding.dart';
 import '../../shuyuan/model/source_callback_result.dart';
 import '../../shuyuan/presentation/shuyuan_callback_host.dart';
@@ -177,6 +178,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   String? _tocSourceId;
   String? _tocNovelId;
 
+  /// 目录加载的协作取消键（审计 U32）：页面退出时 cancel，分页循环随即停止，
+  /// 不再在后台把剩下的几十页抓完。
+  String? _chapterCancelKey;
+
   // ───────────────────────── 抽象与开关 ─────────────────────────
 
   /// 源真实类型：决定解析路由与页面能力。
@@ -232,6 +237,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   @override
   void dispose() {
+    final String? cancelKey = _chapterCancelKey;
+    if (cancelKey != null) ShuyuanLoadCancel.cancel(cancelKey);
     _chapterThrottleTimer?.cancel();
     _chapterThrottleTimer = null;
     _bangumiSubjectId?.dispose();
@@ -346,6 +353,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 记录当前小说的身份，供下方目录更新时写回共享目录源（NovelTocStore）。
     _tocSourceId = sid;
     _tocNovelId = id;
+    _chapterCancelKey = ShuyuanLoadCancel.keyFor(sid, id);
     final PluginConfig? source = repo.getById(sid);
     if (source == null) {
       _episodesFuture =

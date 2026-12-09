@@ -17,6 +17,7 @@ import '../../../core/novel/novel_chinese_converter.dart';
 import '../../../core/scraper/verification_detector.dart';
 import '../../../core/utils/app_log.dart';
 import '../analyze/analyze_rule.dart';
+import '../analyze/load_cancel.dart';
 import '../analyze/analyze_url.dart';
 import '../model/book_source.dart';
 import '../model/search_book.dart';
@@ -550,8 +551,16 @@ class WebBook {
     required XiaoshuoBook book,
     void Function(List<XiaoshuoBookChapter>)? onBatch,
     bool runPerJs = false,
+    /// 协作取消键（审计 U32）：调用方用 `ShuyuanLoadCancel.keyFor` 生成，
+    /// 页面退出时 cancel 同一个键，分页循环在下一页前就会停下。
+    String? cancelKey,
   }) async {
     lastTocTruncated = false;
+    final int cancelAt =
+        cancelKey == null ? 0 : ShuyuanLoadCancel.begin(cancelKey);
+    bool stopRequested() =>
+        _phaseBudgetExhausted() ||
+        (cancelKey != null && ShuyuanLoadCancel.isCancelled(cancelKey, cancelAt));
     AppLog.instance.i('[书源目录] getChapterList 开始 bookUrl=${book.bookUrl}');
     // 变量贯通：注入搜索/发现阶段暂存的本书变量（书可能来自详情缓存或
     // 上层裸建，统一按 bookUrl 兜底补齐，供 @get/java.get 求值）。
@@ -774,11 +783,11 @@ class WebBook {
         // `getStrResponseAwait` 不捕获），目录整体失败而不是静默返回前缀页。
         // 空 body 不算失败：仍进入页解析（nextTocUrl 可由 JS/常量生成），
         // 只有本页既无章节又无下一页时才结束。
-        if (_phaseBudgetExhausted()) {
-          // 阶段预算用完：把已拿到的页当「截断目录」收口，而不是让某一页
-          // 抛出去把整份目录判失败（审计 U32：分页要有协作停止点）。
+        if (stopRequested()) {
+          // 阶段预算用完 / 页面已退出：把已拿到的页当「截断目录」收口，
+          // 而不是让某一页抛出去把整份目录判失败（审计 U32）。
           tocPageLimitHit = true;
-          AppLog.instance.w('[书源目录] 分页超出阶段预算，已停止：'
+          AppLog.instance.w('[书源目录] 分页被停止（预算耗尽或已取消）：'
               '${source.bookSourceName} / 已抓 $tocPagesFetched 页');
           break;
         }
@@ -833,7 +842,7 @@ class WebBook {
         urls,
         await _downloadThreadCount(),
         (url) async {
-          if (_phaseBudgetExhausted()) return const <XiaoshuoBookChapter>[];
+          if (stopRequested()) return const <XiaoshuoBookChapter>[];
           final pageAnalyze = AnalyzeUrl(
             url: url,
             baseUrl: source.bookSourceUrl,
