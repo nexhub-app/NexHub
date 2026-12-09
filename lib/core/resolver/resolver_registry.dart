@@ -280,9 +280,12 @@ class _LazyShuyuanResolver
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) {
-    return _ensureInner()
-        .resolve(source, apiName, vars: vars, onProgress: onProgress);
+    return _ensureInner().resolve(source, apiName,
+        vars: vars,
+        onProgress: onProgress,
+        onTruncated: onTruncated);
   }
 
   /// 渲染后 HTML 回灌转发：委托真正的书源解析器（[ShuyuanNovelResolver]）解析，

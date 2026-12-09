@@ -289,6 +289,7 @@ class WebViewResolver implements SourceResolver {
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     final base = ConfigLoader.instance.getActiveMirror(source);
     final url =

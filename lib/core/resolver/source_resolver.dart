@@ -19,5 +19,10 @@ abstract class SourceResolver {
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+
+    /// 可选完成回调：本次解析的结果是否「不完整」（如超长目录被页数上限或
+    /// 阶段预算截断）。UI 据此显示「目录未完整」提示，而不是让用户以为
+    /// 后面本来就没有章节。无此概念的解析器忽略即可。
+    void Function(bool truncated)? onTruncated,
   });
 }

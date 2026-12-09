@@ -343,10 +343,12 @@ class ShuyuanNovelResolver
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) {
     return _serialized(
       source.id,
-      () => _resolveNow(source, apiName, vars: vars, onProgress: onProgress),
+      () => _resolveNow(source, apiName,
+          vars: vars, onProgress: onProgress, onTruncated: onTruncated),
     );
   }
 
@@ -355,6 +357,7 @@ class ShuyuanNovelResolver
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     final shuyuanSource = ShuyuanAdapter.fromPluginConfig(source);
     if (shuyuanSource == null) {
@@ -405,7 +408,7 @@ class ShuyuanNovelResolver
           final dispatchWatch = Stopwatch()..start();
           try {
             out = await _dispatch(source, bookSource, apiName, vars,
-                onProgress: onProgress);
+                onProgress: onProgress, onTruncated: onTruncated);
           } on Object {
             if (_hasPendingReplay(ctx, openBrowsers: isCallback) &&
                 _replayAllowed(pass, deadline)) {
@@ -560,6 +563,7 @@ class ShuyuanNovelResolver
     String apiName,
     Map<String, String> vars, {
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     switch (apiName) {
       case 'search':
@@ -585,7 +589,7 @@ class ShuyuanNovelResolver
       case 'chapters':
       case 'episodes':
         return await _handleChapterList(source, bookSource, vars,
-            onProgress: onProgress);
+            onProgress: onProgress, onTruncated: onTruncated);
       case 'content':
         return await _handleContent(source, bookSource, vars);
       case 'video':
@@ -1941,6 +1945,7 @@ class ShuyuanNovelResolver
     XiaoshuoBookSource bookSource,
     Map<String, String> vars, {
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     final id = vars['id'] ?? vars['detailUrl'] ?? '';
     if (id.isEmpty) {
@@ -2003,10 +2008,12 @@ class ShuyuanNovelResolver
     _rememberChapters(id, chapters, bookSource.bookSourceUrl);
     AppLog.instance.i('[书源目录] _handleChapterList 完成 章节数=${chapters.length}');
     if (_webBook.lastTocTruncated) {
-      // 截断不是「读完了」：显式留痕，避免用户以为后面没有章节。
+      // 截断不是「读完了」：既留日志，也通知上层出提示条，避免用户以为
+      // 后面本来就没有章节。
       AppLog.instance
           .w('[书源目录] 结果被安全上限截断（部分目录）：${source.name} / $id');
     }
+    onTruncated?.call(_webBook.lastTocTruncated);
     return episodesFromChapters(
       chapters.where((c) => !c.isVolume).toList(),
       isComic: source.type == SourceType.mangaSource,

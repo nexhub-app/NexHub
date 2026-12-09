@@ -678,6 +678,7 @@ class MediaApiService {
     String? renderedHtml,
     String? renderedUrl,
     void Function(List<Episode>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     final apiName = source.routes.containsKey('toc') ? 'toc' : 'chapters';
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
@@ -697,6 +698,7 @@ class MediaApiService {
           onProgress: onProgress == null
               ? null
               : (batch) => onProgress(batch.cast<Episode>()),
+          onTruncated: onTruncated,
         );
     return _asEpisodes(r);
   }

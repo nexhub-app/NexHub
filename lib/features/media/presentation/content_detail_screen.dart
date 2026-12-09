@@ -182,6 +182,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   /// 不再在后台把剩下的几十页抓完。
   String? _chapterCancelKey;
 
+  /// 本次目录是否被截断（页数上限 / 阶段预算 / 用户离开）：用于显示
+  /// 「目录未完整」提示条，避免用户把半份目录当成「这本书就这么多章」。
+  bool _chaptersTruncated = false;
+
   // ───────────────────────── 抽象与开关 ─────────────────────────
 
   /// 源真实类型：决定解析路由与页面能力。
@@ -375,6 +379,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
     _chapters = const <Episode>[];
     _chaptersFromCache = false;
+    _chaptersTruncated = false;
     _chaptersLoading = _isNovel;
     // 文件类书源（bookSourceType=3）没有章节目录：详情阶段取下载链接，
     // 读按钮改开文件列表（md3 BookInfoViewModel.loadWebFile）。
@@ -413,6 +418,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             renderedHtml: _renderedHtml,
             renderedUrl: _renderedUrl,
             onProgress: _throttledChapterBatch,
+            onTruncated: (bool truncated) {
+              if (!mounted) return;
+              setState(() => _chaptersTruncated = truncated);
+            },
           ),
         SourceType.animeSource ||
         SourceType.videoSource ||
@@ -1801,6 +1810,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final bool showWarning = episodes.isNotEmpty &&
         (_verificationError != null ||
             _chaptersFromCache ||
+            _chaptersTruncated ||
             (inlineError != null && _chaptersLoading));
 
     return ContentDetailTabbedShell(
