@@ -3,74 +3,80 @@
 /// toggle/select 的选中项、text 输入内容存在这里；exploreUrl / viewName /
 /// action 脚本求值时都以 `infoMap` 绑定注入。legado 以书源 URL 为键，本实现
 /// 同样如此（不用内部 PluginConfig.id，保证书源迁移后状态仍可用）。
+///
+/// 存储按源分键（`<ns>:<sourceKey>`，审计 X29）：一个源的状态写坏不会让
+/// 其它源的发现选项一起丢。
 library;
 
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
+import 'source_prefs_shard.dart';
 
 class ShuyuanExploreInfoStore {
   ShuyuanExploreInfoStore._();
 
-  static const String _storageKey = 'shuyuan_explore_info_v1';
+  static const String _ns = 'shuyuan_explore_info_v2';
 
-  static Map<String, Map<String, String>>? _cache;
+  /// 旧版单 JSON 键（迁移后删除）。
+  static const String _legacyKey = 'shuyuan_explore_info_v1';
+
+  static const SourcePrefsShard _shard = SourcePrefsShard(_ns);
+
+  static final Map<String, Map<String, String>> _cache =
+      <String, Map<String, String>>{};
+
+  static bool _migrated = false;
+
+  static Future<void> _ensureMigrated() async {
+    if (_migrated) return;
+    _migrated = true;
+    await _shard.migrateLegacy(_legacyKey);
+  }
 
   /// 丢弃某个键（书源地址）的发现选项状态：源被编辑/换地址后旧分类勾选不再适用。
   static Future<void> forget(String key) async {
     if (key.isEmpty) return;
-    final all = await _loadAll();
-    if (all.remove(key) == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(all));
-  }
-
-  static Future<Map<String, Map<String, String>>> _loadAll() async {
-    if (_cache != null) return _cache!;
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_storageKey);
-    if (raw == null || raw.isEmpty) {
-      _cache = <String, Map<String, String>>{};
-      return _cache!;
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      final out = <String, Map<String, String>>{};
-      if (decoded is Map) {
-        decoded.forEach((k, v) {
-          if (v is Map) {
-            out[k.toString()] = {
-              for (final e in v.entries)
-                e.key.toString(): e.value?.toString() ?? '',
-            };
-          }
-        });
-      }
-      _cache = out;
-    } catch (_) {
-      _cache = <String, Map<String, String>>{};
-    }
-    return _cache!;
+    _cache.remove(key);
+    await _shard.remove(key);
   }
 
   static Future<Map<String, String>> load(String sourceKey) async {
-    final all = await _loadAll();
-    return Map<String, String>.from(all[sourceKey] ?? const {});
+    final cached = _cache[sourceKey];
+    if (cached != null) return Map<String, String>.from(cached);
+    await _ensureMigrated();
+    final raw = await _shard.readRaw(sourceKey);
+    if (raw == null || raw.isEmpty) {
+      return _cache[sourceKey] = <String, String>{};
+    }
+    final out = <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          out[k.toString()] = v?.toString() ?? '';
+        });
+      }
+    } catch (_) {
+      // 单源数据坏掉只丢这一源。
+    }
+    _cache[sourceKey] = out;
+    return Map<String, String>.from(out);
   }
 
   static Future<void> save(String sourceKey, Map<String, String> infoMap) async {
-    final all = await _loadAll();
     if (infoMap.isEmpty) {
-      all.remove(sourceKey);
-    } else {
-      all[sourceKey] = Map<String, String>.from(infoMap);
+      _cache.remove(sourceKey);
+      await _shard.remove(sourceKey);
+      return;
     }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_storageKey, jsonEncode(all));
+    final copy = Map<String, String>.from(infoMap);
+    _cache[sourceKey] = copy;
+    await _shard.writeRaw(sourceKey, jsonEncode(copy));
   }
 
   /// 测试隔离用：清空内存缓存。
   static void resetCacheForTest() {
-    _cache = null;
+    _cache.clear();
+    _migrated = false;
   }
 }

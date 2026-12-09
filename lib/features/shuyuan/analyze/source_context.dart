@@ -31,6 +31,7 @@ import 'java_extensions.dart';
 import '../model/xiaoshuo_book.dart';
 import 'webview_fetcher.dart';
 import '../model/book_source.dart';
+import '../source_prefs_shard.dart';
 import '../shuyuan_variable_store.dart';
 
 /// 一次待结算的重放调用（RJ02）：脚本里第 [seq] 次宿主调用，属于
@@ -1774,10 +1775,10 @@ class ShuyuanSourceContext {
   Future<void> refreshCookiesFromStore() async {
     if (cookiesDirty) return;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cookieStoreKey);
-      if (raw == null || raw.isEmpty) return;
-      _cookieCache = _decodeCookieStore(raw);
+      final entry = await _readCookieEntry(sourceId);
+      if (entry == null) return;
+      _cookieCache ??= <String, Map<String, Map<String, String>>>{};
+      _cookieCache![sourceId] = entry;
       final mine = _cookieCache![sourceId];
       // 以 store 为权威做全量对齐：旧实现只增改，登录窗删除
       // 的 Cookie 仍留在本实例内存里继续发送。会话条目（`s=1`）不落盘，
@@ -1812,14 +1813,56 @@ class ShuyuanSourceContext {
     } catch (_) {}
   }
 
-  // ── cookie 覆盖层持久化（per sourceId） ──
+  // ── cookie 覆盖层持久化（per sourceId，按源分键，审计 X29） ──
+  /// 旧版单 JSON 键：只读用于一次性迁移，迁移后删除。
   static const String _cookieStoreKey = 'shuyuan_source_cookies_v1';
+  static const SourcePrefsShard _cookieShard =
+      SourcePrefsShard('shuyuan_source_cookies_v2');
   static Map<String, Map<String, Map<String, String>>>? _cookieCache;
 
-  // ── cache 持久化（per sourceId，legado CacheManager 对等） ──
-  // 形如 {sourceId: {key: {v: value, d: deadlineMs}}}；d=0 表示永久。
+  // ── cache 持久化（per sourceId，legado CacheManager 对等，按源分键） ──
+  // 每条形如 {sourceId: {key: {v: value, d: deadlineMs}}}；d=0 表示永久。
+  /// 旧版单 JSON 键：只读用于一次性迁移，迁移后删除。
   static const String _cacheStoreKey = 'shuyuan_source_cache_v1';
+  static const SourcePrefsShard _cacheShard =
+      SourcePrefsShard('shuyuan_source_cache_v2');
   static Map<String, Map<String, Map<String, dynamic>>>? _cacheStore;
+
+  static bool _storesMigrated = false;
+
+  /// 一次性把两个旧单 JSON 拆到分键（每个源一条），之后只按源读写。
+  static Future<void> _migrateLegacyStoresIfNeeded() async {
+    if (_storesMigrated) return;
+    _storesMigrated = true;
+    await _cookieShard.migrateLegacy(_cookieStoreKey);
+    await _cacheShard.migrateLegacy(_cacheStoreKey);
+  }
+
+  /// 读取某源的 cookie 覆盖层条目（分键内仍是 `{sourceId: 条目}` 的旧形状，
+  /// 复用既有解码逻辑，迁移与运行期同一格式）。
+  static Future<Map<String, Map<String, String>>?> _readCookieEntry(
+      String sourceId) async {
+    await _migrateLegacyStoresIfNeeded();
+    final raw = await _cookieShard.readRaw(sourceId);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return _decodeCookieStore(raw)[sourceId];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, Map<String, dynamic>>?> _readCacheEntry(
+      String sourceId) async {
+    await _migrateLegacyStoresIfNeeded();
+    final raw = await _cacheShard.readRaw(sourceId);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return _decodeCacheStore(raw)[sourceId];
+    } catch (_) {
+      return null;
+    }
+  }
 
   // ── 登录信息持久化（per sourceId，legado BaseSource.putLoginInfo/
   // putLoginHeader 的 CacheManager 落盘对等） ──
@@ -1905,12 +1948,11 @@ class ShuyuanSourceContext {
   static Future<ShuyuanSourceContext> forSource(String sourceId) async {
     final ctx = ShuyuanSourceContext(sourceId);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cookieStoreKey);
-      if (raw != null && raw.isNotEmpty) {
-        _cookieCache ??= _decodeCookieStore(raw);
-        final mine = _cookieCache![sourceId];
-        if (mine != null) ctx.cookies.addAll(mine);
+      final entry = await _readCookieEntry(sourceId);
+      if (entry != null) {
+        _cookieCache ??= <String, Map<String, Map<String, String>>>{};
+        _cookieCache![sourceId] = entry;
+        ctx.cookies.addAll(entry);
       }
     } catch (_) {}
     // 登录表单值 / 登录头（legado：重启后仍在）。
@@ -1928,10 +1970,10 @@ class ShuyuanSourceContext {
     } catch (_) {}
     // cache.put 持久化条目（legado CacheManager：带 deadline 落库）。
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cacheStoreKey);
-      if (raw != null && raw.isNotEmpty) {
-        _cacheStore ??= _decodeCacheStore(raw);
+      final entry = await _readCacheEntry(sourceId);
+      if (entry != null) {
+        _cacheStore ??= <String, Map<String, Map<String, dynamic>>>{};
+        _cacheStore![sourceId] = entry;
         final mine = _cacheStore![sourceId];
         if (mine != null) {
           final now = DateTime.now().millisecondsSinceEpoch;
@@ -1965,11 +2007,23 @@ class ShuyuanSourceContext {
   /// await），未预热时只会看到空覆盖层，登录后的 Cookie / 登录头不会进图片请求。
   static Future<void> warmCookieCache() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       if (_cookieCache == null) {
-        final raw = prefs.getString(_cookieStoreKey);
-        if (raw != null && raw.isNotEmpty) {
-          _cookieCache = _decodeCookieStore(raw);
+        // 分键后没有「整表」可一次读入：逐个源预热（prefs 已在内存里，
+        // 单次 jsonDecode 很小；图片头钩子是同步调用，必须提前备好）。
+        await _migrateLegacyStoresIfNeeded();
+        final keys = await _cookieShard.keys();
+        if (keys.isNotEmpty) {
+          final warmed = <String, Map<String, Map<String, String>>>{};
+          for (final key in keys) {
+            final raw = await _cookieShard.readRaw(key);
+            if (raw == null || raw.isEmpty) continue;
+            try {
+              warmed.addAll(_decodeCookieStore(raw));
+            } catch (_) {
+              // 单源坏数据跳过，不影响其它源。
+            }
+          }
+          _cookieCache = warmed;
         }
       }
       if (_loginCache == null) {
@@ -2024,7 +2078,6 @@ class ShuyuanSourceContext {
     if (cookiesDirty) {
       cookiesDirty = false;
       try {
-        final prefs = await SharedPreferences.getInstance();
         _cookieCache ??= {};
         // 会话 cookie（`s=1`）只在内存里回放，落盘跳过——否则会话凭据会
         // 跨重启继续发送（审计 RJ112）。属性随条目一起保存，重启后
@@ -2042,7 +2095,8 @@ class ShuyuanSourceContext {
                   'expires': e.value['expires']!,
               }
         };
-        await prefs.setString(_cookieStoreKey, jsonEncode(_cookieCache));
+        await _cookieShard.writeRaw(
+            sourceId, jsonEncode({sourceId: _cookieCache![sourceId]}));
       } catch (e) {
         cookiesDirty = true;
         AppLog.instance.w('[书源状态] Cookie 持久化失败（下轮重试）：$e');
@@ -2051,7 +2105,6 @@ class ShuyuanSourceContext {
     if (!cacheDirty) return;
     cacheDirty = false;
     try {
-      final prefs = await SharedPreferences.getInstance();
       _cacheStore ??= {};
       _cacheStore![sourceId] = {
         for (final e in cache.entries)
@@ -2070,7 +2123,9 @@ class ShuyuanSourceContext {
               'b': e.value,
             },
       };
-      await prefs.setString(_cacheStoreKey, jsonEncode(_cacheStore));
+      await _migrateLegacyStoresIfNeeded();
+      await _cacheShard
+          .writeRaw(sourceId, jsonEncode({sourceId: _cacheStore![sourceId]}));
     } catch (e) {
       cacheDirty = true;
       AppLog.instance.w('[书源状态] 脚本缓存持久化失败（下轮重试）：$e');
@@ -2081,23 +2136,15 @@ class ShuyuanSourceContext {
   /// 登录态不应继续留在本地）。
   static Future<void> forget(String sourceId) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cookieStoreKey);
-      if (raw != null && raw.isNotEmpty) {
-        _cookieCache = _decodeCookieStore(raw)..remove(sourceId);
-        await prefs.setString(_cookieStoreKey, jsonEncode(_cookieCache));
-      }
+      _cookieCache?.remove(sourceId);
+      await _cookieShard.remove(sourceId);
     } catch (_) {}
     try {
       await ShuyuanVariableStore.save(sourceId, const <String, String>{});
     } catch (_) {}
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cacheStoreKey);
-      if (raw != null && raw.isNotEmpty) {
-        _cacheStore = _decodeCacheStore(raw)..remove(sourceId);
-        await prefs.setString(_cacheStoreKey, jsonEncode(_cacheStore));
-      }
+      _cacheStore?.remove(sourceId);
+      await _cacheShard.remove(sourceId);
     } catch (_) {}
     try {
       final raw = await _readLoginStoreRaw();

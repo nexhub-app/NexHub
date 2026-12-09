@@ -9,39 +9,52 @@
 /// - 条目带引擎语义版本：解析/脚本兼容修复后升级版本号，旧条目按未命中
 ///   处理，避免历史坏结果（如 jsLib 解析失败时的脚本兜底项）被永久回放；
 /// - 脚本失败不写缓存；`refresh: true` 由调用方清除后重抓。
+///
+/// 存储按源分键（`<ns>:<key>`，审计 X29）：一个源的缓存写坏只影响那一条。
 library;
 
 import 'dart:convert';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../../core/models/explore_kind.dart';
 import '../../core/utils/app_log.dart';
+import 'source_prefs_shard.dart';
 
 class ShuyuanExploreKindsStore {
-  static const String _prefsKey = 'shuyuan_explore_kinds_v1';
+  static const String _ns = 'shuyuan_explore_kinds_v2';
+
+  /// 旧版单 JSON 键（迁移后删除）。
+  static const String _legacyKey = 'shuyuan_explore_kinds_v1';
 
   /// 条目格式/引擎语义版本。JS 运行时或兼容层的修复可能改变同一
   /// exploreUrl 的求值结果，升级时递增即可让旧缓存整体失效一次。
   static const int _schemaVersion = 2;
 
-  /// 内存快照（同一会话内多个源复用；写入后同步更新）。
-  static Map<String, dynamic>? _cache;
+  static const SourcePrefsShard _shard = SourcePrefsShard(_ns);
 
-  static Future<Map<String, dynamic>> _loadAll() async {
-    final cached = _cache;
-    if (cached != null) return cached;
-    Object? decoded;
+  /// 内存快照：`key → 条目 JSON`（同一会话内多个源复用；写入后同步更新）。
+  static final Map<String, Object?> _cache = <String, Object?>{};
+
+  static bool _migrated = false;
+
+  static Future<void> _ensureMigrated() async {
+    if (_migrated) return;
+    _migrated = true;
+    await _shard.migrateLegacy(_legacyKey);
+  }
+
+  static Future<Object?> _readOne(String key) async {
+    if (_cache.containsKey(key)) return _cache[key];
+    await _ensureMigrated();
+    final raw = await _shard.readRaw(key);
+    if (raw == null || raw.isEmpty) return _cache[key] = null;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_prefsKey);
-      if (raw != null && raw.isNotEmpty) decoded = jsonDecode(raw);
+      return _cache[key] = jsonDecode(raw);
     } catch (e) {
-      AppLog.instance.w('[发现页缓存] 读取失败: $e');
+      // 单源缓存坏掉：当作未命中重抓，不牵连同 namespace 下其它源。
+      AppLog.instance.w('[发现页缓存] 单源读取失败，按未命中处理: $e');
+      await _shard.remove(key);
+      return _cache[key] = null;
     }
-    return _cache = decoded is Map
-        ? Map<String, dynamic>.from(decoded)
-        : <String, dynamic>{};
   }
 
   /// 读取 [key] 的缓存；exploreUrl 与写入时不一致视为失效（返回 null）。
@@ -49,8 +62,7 @@ class ShuyuanExploreKindsStore {
     String key, {
     required String exploreUrl,
   }) async {
-    final all = await _loadAll();
-    final entry = all[key];
+    final entry = await _readOne(key);
     if (entry is! Map) return null;
     if (entry['v'] != _schemaVersion) return null;
     if ('${entry['url'] ?? ''}' != exploreUrl) return null;
@@ -77,20 +89,24 @@ class ShuyuanExploreKindsStore {
     String exploreUrl,
     List<ExploreKind> kinds,
   ) async {
-    final all = await _loadAll();
     if (kinds.isEmpty) {
       // 空结果不落盘（下次展开重跑脚本），并清掉可能的旧条目。
-      if (all.remove(key) != null) await _flush(all);
+      await clear(key);
       return;
     }
-    all[key] = <String, dynamic>{
+    final entry = <String, dynamic>{
       'v': _schemaVersion,
       'url': exploreUrl,
       'kinds': <Map<String, dynamic>>[
         for (final k in kinds) _normalizeStyleKeys(k.toJson())
       ],
     };
-    await _flush(all);
+    _cache[key] = entry;
+    try {
+      await _shard.writeRaw(key, jsonEncode(entry));
+    } catch (e) {
+      AppLog.instance.w('[发现页缓存] 写入失败: $e');
+    }
   }
 
   /// legado `FlexChildStyle` 的字段名是 `layout_flexBasisPercent`，而宿主
@@ -108,18 +124,12 @@ class ShuyuanExploreKindsStore {
   }
 
   static Future<void> clear(String key) async {
-    final all = await _loadAll();
-    if (all.remove(key) != null) await _flush(all);
+    _cache[key] = null;
+    await _shard.remove(key);
   }
 
-  static Future<void> _flush(Map<String, dynamic> all) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(all));
-    } catch (e) {
-      AppLog.instance.w('[发现页缓存] 写入失败: $e');
-    }
+  static void resetCacheForTest() {
+    _cache.clear();
+    _migrated = false;
   }
-
-  static void resetCacheForTest() => _cache = null;
 }
