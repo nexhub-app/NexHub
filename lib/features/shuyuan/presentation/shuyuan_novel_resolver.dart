@@ -2539,15 +2539,24 @@ class ShuyuanNovelResolver
     ctx?.searchRequests.clear();
     ctx?.copiedTexts.clear();
 
+    // 书身份（审计 X18/X20）：**bookUrl 才是身份键**（源身份由当前 source
+    // 提供）。带 bookUrl 的事件按缓存/seed 还原书对象（缺失则造最小壳，
+    // 与旧行为一致）；没有 bookUrl 的源级回调绑定 null——legado `callBackSource`
+    // 同样拿不到书，发一个 name 为空的「恒真 book」会让脚本的 `if (book)`
+    // 分支走错。当前入口都带 bookUrl，因此对现有源零影响。
     final bookUrl = vars['bookUrl'] ?? vars['id'] ?? '';
-    final book = _bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
-        _seedFor(bookUrl, bookSource.bookSourceUrl) ??
-        XiaoshuoBook(bookUrl: bookUrl, name: '');
-    if (book.name.isEmpty) book.name = vars['bookName'] ?? '';
-    if (book.author.isEmpty) book.author = vars['author'] ?? '';
+    final XiaoshuoBook? book = bookUrl.isEmpty
+        ? null
+        : (_bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
+            _seedFor(bookUrl, bookSource.bookSourceUrl) ??
+            XiaoshuoBook(bookUrl: bookUrl, name: ''));
+    if (book != null) {
+      if (book.name.isEmpty) book.name = vars['bookName'] ?? '';
+      if (book.author.isEmpty) book.author = vars['author'] ?? '';
+    }
     final chapterUrl = vars['chapterUrl'] ?? '';
     XiaoshuoBookChapter? chapter;
-    if (chapterUrl.isNotEmpty) {
+    if (book != null && chapterUrl.isNotEmpty) {
       // 与付费同口径：优先复用目录期章节实体（index/变量/大变量齐全），
       // 只有未命中缓存时才按调用方参数造一个（legado SourceCallBack 把
       // 调用方传入的 chapter 原样绑定）。
@@ -2576,7 +2585,7 @@ class ShuyuanNovelResolver
     // 界面调用方拿不到书对象，这里按事件补齐。
     final String event = vars['event'] ?? '';
     final String? resultText = vars['result'] ??
-        (event == 'clickCopyTocUrl' ? book.tocUrl : null);
+        (event == 'clickCopyTocUrl' ? book?.tocUrl : null);
     // 事件时限分档（基准 SourceCallBack 的三个入口各有时限）：书籍/进度
     // 事件整次回调 60 秒、源级事件 30 秒，按钮事件沿用引擎按次预算。
     // 求值同步执行，设置与恢复之间不会有别的求值插入。
@@ -2624,7 +2633,7 @@ class ShuyuanNovelResolver
       error: error,
       openRequests: openRequests,
       copiedTexts: copiedTexts,
-      tocUrl: book.tocUrl ?? '',
+      tocUrl: book?.tocUrl ?? '',
     );
   }
 
