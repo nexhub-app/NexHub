@@ -64,7 +64,15 @@ class RemoteBookUpdater {
     NovelArchiveExtraction? extraction;
     String? keepPath;
     try {
-      await download(archiveSource, archiveTmp.path);
+      // 归档来源可能是远端 URL（书源下载）也可能是本地路径（本地导入的归档）：
+      // 后者直接用文件系统复制，不走下载器（下载器只认 http(s)）。
+      final bool remote = archiveSource.startsWith('http://') ||
+          archiveSource.startsWith('https://');
+      if (remote) {
+        await download(archiveSource, archiveTmp.path);
+      } else {
+        await File(archiveSource).copy(archiveTmp.path);
+      }
       extraction = await extractNovelFilesFromArchive(archiveTmp.path);
       NovelArchiveEntry? matched;
       for (final e in extraction.entries) {
