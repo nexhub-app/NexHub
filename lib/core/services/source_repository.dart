@@ -1024,6 +1024,23 @@ class SourceRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 备份导入 / 云端恢复后重载：清空内存（导入源 / 状态覆盖 / 排序 / 屏蔽
+  /// 集合）后按磁盘重读。
+  ///
+  /// 不重载的后果：源列表仍是旧内存快照，用户「恢复成功却看不到导入的源」，
+  /// 且后续任一写操作会把旧列表覆盖回磁盘，等于把刚恢复的源冲掉。
+  Future<void> reloadFromStorage() async {
+    _imported.clear();
+    _configs.clear();
+    _suppressedBuiltins.clear();
+    _stateOverrides.clear();
+    _customOrder.clear();
+    _sortMode = SourceSortMode.custom;
+    await loadBuiltins();
+    await loadImported();
+    notifyListeners();
+  }
+
   /// 启动时从资源包加载内置源（assets/plugins/builtin/<name>.json）。
   ///
   /// 缺失或解析失败的文件（如尚未补回的内置源）将被静默跳过，

@@ -58,6 +58,27 @@ class FilePrefsBackend implements PrefsBackend {
     return File(p.join(dir.path, '${_safeName(key)}.json.bak'));
   }
 
+  /// 列出目录内已持久化的键（已剔除 `.json.bak` / `.json.tmp` 中间文件）。
+  ///
+  /// 供备份导出使用：收藏 / 历史 / 下载任务只存在本后端，不在 Hive box
+  /// 也不在 SharedPreferences，不做目录枚举就会被备份漏掉。
+  Future<List<String>> keys() async {
+    final List<String> keys = <String>[];
+    try {
+      final dir = await _dir();
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = p.basename(entity.path);
+        if (!name.endsWith('.json')) continue;
+        keys.add(name.substring(0, name.length - '.json'.length));
+      }
+    } on Object catch (e) {
+      AppLog.instance.w('文件偏好目录枚举失败: $e');
+    }
+    keys.sort();
+    return keys;
+  }
+
   @override
   Future<String?> get(String key) async {
     final File file;

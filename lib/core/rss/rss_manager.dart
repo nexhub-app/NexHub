@@ -112,6 +112,13 @@ class RssManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 备份导入 / 云端恢复后重载（先清空再读，确保备份为空时也清掉旧订阅）。
+  Future<void> reload() async {
+    _feeds.clear();
+    _standaloneGroups.clear();
+    await init();
+  }
+
   /// 添加订阅源。
   ///
   /// [url] RSS/Atom 链接；[title] 自定义标题（可选，缺省时从 feed 获取）；

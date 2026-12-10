@@ -15,7 +15,8 @@
 /// 启动时打开的 box 严格 1:1 —— 任何 box 增删只需改 storage_boxes.dart。
 ///
 /// Round 2（完整重设计）能力：
-/// - 增量同步：记录每 box 内容 sha256，仅上传变化的 box / 偏好。
+/// - 变化检测：记录每 box / 偏好 / 文件型偏好的内容 sha256，无变化则跳过上传；
+///   有变化时上传整包快照（恢复只读最新一份，增量分片会导致换机恢复缺数据）。
 /// - 冲突解决：拉取前预览本地与云端冲突项，按 box 选择保留云端或本地。
 /// - 状态明细：记录上次备份 / 恢复的时间、成功与否、数据条数、范围。
 library;
@@ -119,7 +120,7 @@ class CloudSyncConfig {
   /// 上次恢复（下载）明细。
   final SyncStatusEntry? lastRestore;
 
-  /// 各 box（及 `__prefs__`）的内容 sha256，用于增量同步。
+  /// 各 box（及 `__prefs__` / `__file_prefs__`）的内容 sha256，用于变化检测。
   final Map<String, String>? boxHashes;
 
   /// 小说导出完成后自动把 EPUB 产物上传到 WebDAV `nexhub/exports/`。
@@ -287,6 +288,8 @@ class CloudSyncService extends ChangeNotifier {
   static const String _remoteDir = '/nexhub';
   static const int _maxBackups = 5;
   static const String _prefsHashKey = '__prefs__';
+  static const String _filePrefsHashKey = '__file_prefs__';
+  static const String _prefsByCatHashKey = '__prefs_by_category__';
 
   CloudSyncConfig _config = const CloudSyncConfig();
   String? _password;
@@ -399,10 +402,37 @@ class CloudSyncService extends ChangeNotifier {
     return s.length > 60 ? '${s.substring(0, 60)}…' : s;
   }
 
+  /// 文件型偏好的预览：值是整份 JSON 列表，直接截断没可读性，改报条数。
+  String _filePrefsPreview(String raw) {
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is List) return '${parsed.length} 项';
+    } on Object {
+      // 非 JSON 列表：按普通文本预览
+    }
+    return _preview(raw);
+  }
+
+  /// 大块 JSON 偏好（导入源 / RSS / 收藏）的预览：只报条目数或短文本。
+  String _blobPreview(dynamic raw) {
+    if (raw is List) return '${raw.length} 项';
+    if (raw is Map) return '${raw.length} 项';
+    if (raw is! String) return _preview(raw);
+    try {
+      final parsed = jsonDecode(raw);
+      if (parsed is List) return '${parsed.length} 项';
+      if (parsed is Map) return '${parsed.length} 项';
+    } on Object {
+      // 非 JSON：按普通文本预览
+    }
+    return _preview(raw);
+  }
+
   /// 计算给定 box（及偏好）的当前内容哈希。
   Future<Map<String, String>> _computeHashes(
     Set<String> boxNames,
     bool includePrefs,
+    Set<BackupCategory>? categories,
   ) async {
     final hashes = <String, String>{};
     for (final name in boxNames) {
@@ -423,14 +453,42 @@ class CloudSyncService extends ChangeNotifier {
       }
       hashes[_prefsHashKey] = _sha256(jsonEncode(prefsData));
     }
+    // 文件型偏好（收藏 / 历史 / 下载任务）单独一份哈希：它们既不在 Hive
+    // box 也不在 SharedPreferences，漏掉就会「内容变了却判定无变化」。
+    // 空集合也记哈希 —— 让旧基线（无该键）能识别为「需补一次整包快照」。
+    final filePrefs = await collectFilePrefs(categories);
+    hashes[_filePrefsHashKey] = _sha256(jsonEncode(filePrefs));
+    // 分类级偏好（导入源 / RSS / 收藏 / 进度等）：未勾「设置与偏好」时，
+    // 全量 preferences 不上传，必须单独跟踪这部分的变化。
+    // 勾了「设置与偏好」时全量 preferences 已覆盖它们，不再重复打包（省体积），
+    // 两边哈希口径保持一致才能避免「每次同步都判定有变化」。
+    final byCat = includePrefs
+        ? const <String, Map<String, dynamic>>{}
+        : await _collectScopedPrefs(categories);
+    hashes[_prefsByCatHashKey] = _sha256(jsonEncode(byCat));
     return hashes;
+  }
+
+  /// 收集所选分类对应的 SharedPreferences 子集（无 scope 时覆盖全部分类）。
+  Future<Map<String, Map<String, dynamic>>> _collectScopedPrefs(
+    Set<BackupCategory>? categories,
+  ) async {
+    final cats = categories ??
+        BackupCategory.values.toSet().difference(
+              <BackupCategory>{BackupCategory.other},
+            );
+    final prefs = await SharedPreferences.getInstance();
+    return collectPrefsByCategory(cats, prefs);
   }
 
   /// 立即同步：导出本地 → 打包 ZIP → 上传到 WebDAV。
   ///
   /// [scope] 为 null 时导出全部；否则只导出选中分类对应的 box（含「设置与偏好」
   /// 时才包含 SharedPreferences）。
-  /// 增量：仅上传相对上次同步发生变化的 box / 偏好；无变化则直接成功（标记无变化）。
+  ///
+  /// 内容判定：用各 box / 偏好 / 文件型偏好的 sha256 判断「有没有变化」，无变化
+  /// 直接成功（标记无变化）。一旦有变化就上传**整包快照**——恢复只读最新一份
+  /// ZIP，增量分片会让换机恢复拿到残缺数据。
   Future<bool> syncNow({Set<BackupCategory>? scope}) async {
     if (_syncing) return false;
     if (_config.url.isEmpty || _password == null) {
@@ -446,7 +504,8 @@ class CloudSyncService extends ChangeNotifier {
         scope == null || scope.contains(BackupCategory.settings);
     try {
       final prevHashes = _config.boxHashes ?? const <String, String>{};
-      final currentHashes = await _computeHashes(resolvedBoxes, includePrefs);
+      final currentHashes =
+          await _computeHashes(resolvedBoxes, includePrefs, scope);
 
       final changedBoxes = <String>{};
       for (final name in resolvedBoxes) {
@@ -454,8 +513,19 @@ class CloudSyncService extends ChangeNotifier {
       }
       final prefsChanged = includePrefs &&
           prevHashes[_prefsHashKey] != currentHashes[_prefsHashKey];
+      final filePrefsChanged =
+          prevHashes[_filePrefsHashKey] != currentHashes[_filePrefsHashKey];
+      final prefsByCatChanged =
+          prevHashes[_prefsByCatHashKey] != currentHashes[_prefsByCatHashKey];
+      // 旧版本基线没有文件型偏好哈希：说明云端历史 ZIP 是增量分片、且缺
+      // 收藏 / 历史 / 下载任务。此时无论内容有无变化都补打一次整包快照。
+      final baselineOutdated = !prevHashes.containsKey(_filePrefsHashKey);
 
-      if (changedBoxes.isEmpty && !prefsChanged) {
+      if (changedBoxes.isEmpty &&
+          !prefsChanged &&
+          !filePrefsChanged &&
+          !prefsByCatChanged &&
+          !baselineOutdated) {
         // 无变化：记录「无变化」状态，保留既有哈希基线。
         final ts = DateTime.now().millisecondsSinceEpoch;
         _config = _config.copyWith(
@@ -474,9 +544,13 @@ class CloudSyncService extends ChangeNotifier {
         return true;
       }
 
+      // 整包快照：每个 ZIP 都包含所选范围内的全部 box / 偏好。
+      // 曾按「仅变化的 box」打包，但恢复只读最新一份 ZIP → 换机恢复拿到的
+      // 是残缺的增量分片。体积换正确性，恢复路径不再依赖历史文件。
       final archive = await _exportToArchive(
-        boxNames: changedBoxes,
-        includePrefs: prefsChanged,
+        boxNames: resolvedBoxes,
+        includePrefs: includePrefs,
+        categories: scope,
       );
       final zipBytes = ZipEncoder().encode(archive);
       if (zipBytes == null) {
@@ -509,22 +583,18 @@ class CloudSyncService extends ChangeNotifier {
       // 清理旧备份（保留最近 5 份）
       await _cleanupOldBackups(dio);
 
-      // 统计上传条数 + 更新哈希基线
+      // 统计上传条数 + 更新哈希基线（整包上传：范围即 resolvedBoxes）
       var itemCount = 0;
-      for (final name in changedBoxes) {
+      for (final name in resolvedBoxes) {
         if (Hive.isBoxOpen(name)) itemCount += Hive.box(name).length;
       }
-      if (prefsChanged) {
+      if (includePrefs) {
         final prefs = await SharedPreferences.getInstance();
         itemCount += prefs.getKeys().length;
       }
-      final newHashes = <String, String>{...prevHashes};
-      for (final name in changedBoxes) {
-        newHashes[name] = currentHashes[name]!;
-      }
-      if (prefsChanged) {
-        newHashes[_prefsHashKey] = currentHashes[_prefsHashKey]!;
-      }
+      final filePrefs = await collectFilePrefs(scope);
+      itemCount += filePrefs.length;
+      final newHashes = <String, String>{...prevHashes, ...currentHashes};
 
       _config = _config.copyWith(
         lastSyncTimestamp: timestamp,
@@ -532,7 +602,7 @@ class CloudSyncService extends ChangeNotifier {
           timestamp: timestamp,
           success: true,
           itemCount: itemCount,
-          scope: changedBoxes.toList(),
+          scope: resolvedBoxes.toList(),
         ),
         boxHashes: newHashes,
       );
@@ -623,6 +693,71 @@ class CloudSyncService extends ChangeNotifier {
               key: rk,
               localPreview: _preview(localEnc),
               remotePreview: _preview(remoteEnc),
+            ));
+          }
+        }
+      }
+      // 分类级偏好（导入源 / RSS / 收藏与进度的旧式 prefs）：同样整键比对。
+      // 这类值是整份 JSON（导入源可达数百 KB），预览只报条数不打印全文。
+      final byCatFile = archive.findFile(kCloudPrefsByCategoryEntry);
+      if (byCatFile?.content is List<int>) {
+        final remoteByCat =
+            jsonDecode(utf8.decode(byCatFile!.content as List<int>));
+        if (remoteByCat is Map<String, dynamic>) {
+          final prefs = await SharedPreferences.getInstance();
+          for (final catEntry in remoteByCat.entries) {
+            BackupCategory? cat;
+            for (final c in BackupCategory.values) {
+              if (c.name == catEntry.key) {
+                cat = c;
+                break;
+              }
+            }
+            if (cat == null) continue;
+            if (scope != null && !scope.contains(cat)) continue;
+            final data = catEntry.value;
+            if (data is! Map) continue;
+            for (final kv in data.entries) {
+              final key = kv.key.toString();
+              final remoteVal = kv.value;
+              final localVal = prefs.get(key);
+              if (localVal == null) continue; // 本地没有，非冲突
+              if (_valuesEqual(localVal, remoteVal)) continue;
+              byBox.putIfAbsent(key, () => <SyncConflict>[]).add(SyncConflict(
+                boxName: key,
+                category: cat,
+                key: key,
+                localPreview: _blobPreview(localVal),
+                remotePreview: _blobPreview(remoteVal),
+              ));
+            }
+          }
+        }
+      }
+      // 文件型偏好（收藏 / 历史 / 下载任务）：整键比对，差异算一条冲突，
+      // 让用户能在冲突面板里对这些「不在 box 里」的数据也做出选择。
+      final filePrefsFile = archive.findFile(kCloudFilePrefsEntry);
+      if (filePrefsFile?.content is List<int>) {
+        final remoteObj =
+            jsonDecode(utf8.decode(filePrefsFile!.content as List<int>));
+        if (remoteObj is Map<String, dynamic>) {
+          final localFilePrefs = await collectFilePrefs(scope);
+          for (final entry in remoteObj.entries) {
+            final key = entry.key;
+            final remoteVal = entry.value;
+            if (remoteVal is! String) continue;
+            final category =
+                backupCategoryForPrefKey(key) ?? BackupCategory.other;
+            if (scope != null && !scope.contains(category)) continue;
+            final localVal = localFilePrefs[key];
+            if (localVal == null) continue; // 云端独有，非冲突
+            if (_valuesEqual(localVal, remoteVal)) continue;
+            byBox.putIfAbsent(key, () => <SyncConflict>[]).add(SyncConflict(
+              boxName: key,
+              category: category,
+              key: key,
+              localPreview: _filePrefsPreview(localVal),
+              remotePreview: _filePrefsPreview(remoteVal),
             ));
           }
         }
@@ -832,10 +967,12 @@ class CloudSyncService extends ChangeNotifier {
     }
   }
 
-  /// 导出指定 box 为 ZIP 归档（hive_boxes.json + 可选 preferences.json）。
+  /// 导出指定 box 为 ZIP 归档（hive_boxes.json + 可选 preferences.json
+  /// + 可选 file_prefs.json）。
   Future<Archive> _exportToArchive({
     required Set<String> boxNames,
     required bool includePrefs,
+    Set<BackupCategory>? categories,
   }) async {
     final archive = Archive();
     final hiveData = <String, dynamic>{};
@@ -867,6 +1004,30 @@ class CloudSyncService extends ChangeNotifier {
         prefsBytes.length,
         prefsBytes,
       ));
+    }
+    // 3. 文件型偏好 → JSON（收藏 / 历史 / 下载任务；与上面两处存储无关）
+    final filePrefs = await collectFilePrefs(categories);
+    if (filePrefs.isNotEmpty) {
+      final fpBytes = Uint8List.fromList(utf8.encode(jsonEncode(filePrefs)));
+      archive.addFile(ArchiveFile(
+        kCloudFilePrefsEntry,
+        fpBytes.length,
+        fpBytes,
+      ));
+    }
+    // 4. 分类级偏好 → JSON：用户导入的源、RSS 订阅、收藏/进度的旧式 prefs
+    //    都在 SharedPreferences，未勾「设置与偏好」时全量 preferences 不打包，
+    //    必须按分类单独带一份，否则「只备份源与订阅」等于没备份源。
+    if (!includePrefs) {
+      final byCat = await _collectScopedPrefs(categories);
+      if (byCat.isNotEmpty) {
+        final bcBytes = Uint8List.fromList(utf8.encode(jsonEncode(byCat)));
+        archive.addFile(ArchiveFile(
+          kCloudPrefsByCategoryEntry,
+          bcBytes.length,
+          bcBytes,
+        ));
+      }
     }
     return archive;
   }
@@ -950,12 +1111,9 @@ class CloudSyncService extends ChangeNotifier {
     }
     // 2. 合并 / 覆盖 SharedPreferences
     final prefsFile = archive.findFile('preferences.json');
-    if (prefsFile != null) {
-      if (categories != null &&
-          !categories.contains(BackupCategory.settings)) {
-        return _ImportResult(
-            appliedItems: appliedItems, remoteHashes: remoteHashes);
-      }
+    final prefsAllowed =
+        categories == null || categories.contains(BackupCategory.settings);
+    if (prefsFile != null && prefsAllowed) {
       final content = prefsFile.content as List<int>;
       final raw = jsonDecode(utf8.decode(content)) as Map<String, dynamic>;
       final prefs = await SharedPreferences.getInstance();
@@ -987,6 +1145,45 @@ class CloudSyncService extends ChangeNotifier {
         }
       }
       remoteHashes[_prefsHashKey] = _sha256(jsonEncode(raw));
+    }
+    // 2b. 分类级偏好（导入源 / RSS / 收藏与进度旧式 prefs）
+    //     冲突面板以「偏好键名」为单位给出选择：false = 保留本地，跳过该键。
+    final byCatFile = archive.findFile(kCloudPrefsByCategoryEntry);
+    if (byCatFile != null) {
+      final raw = jsonDecode(utf8.decode(byCatFile.content as List<int>));
+      if (raw is Map<String, dynamic>) {
+        final filtered = <String, dynamic>{};
+        for (final catEntry in raw.entries) {
+          final data = catEntry.value;
+          if (data is! Map) continue;
+          final kept = <String, dynamic>{};
+          for (final kv in data.entries) {
+            if (conflictChoices?[kv.key.toString()] == false) continue;
+            kept[kv.key.toString()] = kv.value;
+          }
+          filtered[catEntry.key] = kept;
+        }
+        await applyPrefsByCategory(filtered, categories: categories);
+        remoteHashes[_prefsByCatHashKey] = _sha256(jsonEncode(raw));
+      }
+    }
+    // 3. 文件型偏好（收藏 / 历史 / 下载任务）：单独存储，单独写回。
+    //    [conflictChoices] 以偏好键名为单位（与冲突面板里的条目一一对应），
+    //    false = 采用本地（跳过该键）。
+    final filePrefsFile = archive.findFile(kCloudFilePrefsEntry);
+    if (filePrefsFile != null) {
+      final raw = jsonDecode(utf8.decode(filePrefsFile.content as List<int>));
+      if (raw is Map<String, dynamic>) {
+        final selected = <String, String>{};
+        for (final entry in raw.entries) {
+          if (entry.value is! String) continue;
+          if (conflictChoices?[entry.key] == false) continue;
+          selected[entry.key] = entry.value as String;
+        }
+        await applyFilePrefs(selected, categories: categories);
+        appliedItems += countFilePrefEntries(selected);
+        remoteHashes[_filePrefsHashKey] = _sha256(jsonEncode(raw));
+      }
     }
     return _ImportResult(
         appliedItems: appliedItems, remoteHashes: remoteHashes);

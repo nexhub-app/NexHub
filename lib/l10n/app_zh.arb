@@ -1173,7 +1173,7 @@
   "dataImportExport": "导入/导出",
   "dataImportExportTitle": "导入/导出",
   "importData": "导入数据",
-  "importDataDesc": "导入订阅、插件和进度",
+  "importDataDesc": "导入订阅、插件和进度（JSON / ZIP）",
   "exportData": "导出数据",
   "exportDataDesc": "导出所有数据到文件",
   "exportSubscription": "导出订阅",

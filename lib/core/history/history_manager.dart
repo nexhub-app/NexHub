@@ -249,6 +249,12 @@ class HistoryManager extends ChangeNotifier {
     unawaited(_backfillMissingCovers());
   }
 
+  /// 备份导入 / 云端恢复后重载磁盘数据（清空缓存再读，避免旧缓存回写覆盖）。
+  Future<void> reload() async {
+    _cache.clear();
+    await init();
+  }
+
   /// 获取某模块的历史列表（按浏览时间倒序）。
   ///
   /// 过滤掉已软删除（[HistoryEntry.hidden] == true）的条目，使其不再出现在

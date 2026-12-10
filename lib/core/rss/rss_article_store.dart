@@ -172,6 +172,14 @@ class RssArticleStore {
     _loaded = true;
   }
 
+  /// 备份导入 / 云端恢复后重载（清空内存与懒加载标记再读）。
+  Future<void> reload() async {
+    _feedCache.clear();
+    _states.clear();
+    _loaded = false;
+    await init();
+  }
+
   // ---- 订阅源条目缓存（断网可看列表） ----
 
   /// 写入某订阅源最近一次抓到的条目（有序），并 upsert 每篇状态记录

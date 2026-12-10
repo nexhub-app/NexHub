@@ -407,6 +407,25 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 备份导入 / 云端恢复后重载任务列表（仅内存缓存，不扫孤立记录）。
+  ///
+  /// 有任务正在下载时直接跳过：清空列表会让进行中的任务脱离调度跟踪，
+  /// 这种情况留给下次启动读取即可。
+  Future<void> reloadTasks() async {
+    if (_tasks.any((DownloadTask t) => t.isActive)) return;
+    final List<DownloadTask> loaded = <DownloadTask>[];
+    try {
+      loaded.addAll(await storage.loadAll());
+    } on Object catch (e) {
+      AppLog.instance.w('[下载] 备份恢复后重载任务失败（保留原列表）: $e');
+      return;
+    }
+    _tasks
+      ..clear()
+      ..addAll(loaded);
+    notifyListeners();
+  }
+
   /// 注册网络变化监听：仅 WiFi 模式下，WiFi 恢复后自动重启挂起任务。
   void _registerConnectivityListener() {
     _connectivitySub?.cancel();

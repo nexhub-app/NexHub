@@ -464,6 +464,17 @@ class FavoritesManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 备份导入 / 云端恢复后重载磁盘数据。
+  ///
+  /// 必须清空内存缓存再读：[init] 是「追加进缓存」语义，重复调用会翻倍；
+  /// 而缓存不刷新更危险——下次任意写操作会用旧缓存把刚导入的数据覆盖回旧值。
+  Future<void> reload() async {
+    _cache.clear();
+    _groups.clear();
+    _loadFailed = false;
+    await init();
+  }
+
   /// 获取某模块的收藏列表（按收藏时间倒序）。
   List<FavoriteEntry> favoritesFor(SourceType type) =>
       List.unmodifiable(_bucket(type)?.reversed.toList() ?? const <FavoriteEntry>[]);

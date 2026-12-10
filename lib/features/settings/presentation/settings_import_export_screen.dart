@@ -12,8 +12,15 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
 
+import '../../../core/download/download_manager.dart';
+import '../../../core/favorites/favorites_manager.dart';
+import '../../../core/history/history_manager.dart';
 import '../../../core/platform/file_exporter.dart';
+import '../../../core/rss/rss_manager.dart';
+import '../../../core/rss/rss_article_store.dart';
+import '../../../core/services/source_repository.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/services/backup_archive.dart';
 import '../../../core/utils/app_log.dart';
@@ -74,7 +81,8 @@ class _SettingsImportExportScreenState
     try {
       result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: const <String>['json'],
+        // json = 本地导出；zip = 云端备份（从 WebDAV 下载的原始文件）。
+        allowedExtensions: const <String>['json', 'zip'],
       );
     } on Object catch (e) {
       // 原生选择器失败（如鸿蒙插件异常）不应冒泡为未捕获异常。
@@ -93,8 +101,8 @@ class _SettingsImportExportScreenState
 
     _snack(l10n.importDataParsing);
     try {
-      final text = await File(filePath).readAsString();
-      final bundle = decodeBackupBundle(text);
+      final bytes = await File(filePath).readAsBytes();
+      final bundle = decodeBackupBytes(bytes);
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
       if (bundle == null || !isValidBackupBundle(bundle)) {
@@ -163,6 +171,8 @@ class _SettingsImportExportScreenState
     if (confirmed != true || !mounted) return;
     try {
       await applyBackupBundle(bundle, merge: merge);
+      if (!mounted) return;
+      await refreshAfterBackupRestore(context);
       if (!mounted) return;
       _snack(l10n.importDataSuccess);
     } on Object {
@@ -471,6 +481,60 @@ class _SettingsImportExportScreenState
         ],
       ),
     );
+  }
+}
+
+/// 恢复类操作（本地导入 / 云端拉取）完成后刷新受影响的单例缓存。
+///
+/// 源列表、RSS 订阅、收藏、历史、下载任务都是「内存缓存 + 磁盘」两份：
+/// 备份改写磁盘后内存里仍是旧数据，不刷新则界面看不到恢复结果，且之后任意
+/// 写操作会用旧缓存把刚恢复的数据覆盖回去。管理器未注册时静默跳过。
+Future<void> refreshAfterBackupRestore(BuildContext context) async {
+  // 先同步取齐 Provider（此后不再触碰 context，避免跨 async 缺口）。
+  final favorites = Provider.of<FavoritesManager?>(context, listen: false);
+  final history = Provider.of<HistoryManager?>(context, listen: false);
+  final downloads = Provider.of<DownloadManager?>(context, listen: false);
+  final sources = Provider.of<SourceRepository?>(context, listen: false);
+  final rss = Provider.of<RssManager?>(context, listen: false);
+  if (sources != null) {
+    try {
+      await sources.reloadFromStorage();
+    } on Object catch (e) {
+      AppLog.instance.w('[备份恢复] 重载源列表失败: $e');
+    }
+  }
+  if (rss != null) {
+    try {
+      await rss.reload();
+    } on Object catch (e) {
+      AppLog.instance.w('[备份恢复] 重载 RSS 订阅失败: $e');
+    }
+  }
+  try {
+    await RssArticleStore.instance.reload();
+  } on Object catch (e) {
+    AppLog.instance.w('[备份恢复] 重载 RSS 条目缓存失败: $e');
+  }
+  if (favorites != null) {
+    try {
+      await favorites.reload();
+    } on Object catch (e) {
+      AppLog.instance.w('[备份恢复] 刷新收藏缓存失败: $e');
+    }
+  }
+  if (history != null) {
+    try {
+      await history.reload();
+    } on Object catch (e) {
+      AppLog.instance.w('[备份恢复] 刷新历史缓存失败: $e');
+    }
+  }
+  if (downloads != null) {
+    try {
+      await downloads.reloadTasks();
+    } on Object catch (e) {
+      AppLog.instance.w('[备份恢复] 刷新下载任务失败: $e');
+    }
   }
 }
 

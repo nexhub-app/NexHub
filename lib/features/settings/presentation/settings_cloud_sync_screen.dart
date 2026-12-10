@@ -379,6 +379,8 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     setState(() => _pulling = false);
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
+      await refreshAfterBackupRestore(context);
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.cloudSyncSyncSuccess)),
       );
@@ -442,6 +444,8 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     setState(() => _pulling = false);
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
+      await refreshAfterBackupRestore(context);
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.cloudSyncSyncSuccess)),
       );

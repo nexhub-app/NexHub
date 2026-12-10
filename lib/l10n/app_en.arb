@@ -1186,7 +1186,7 @@
   "dataImportExport": "Import/Export",
   "dataImportExportTitle": "Import/Export",
   "importData": "Import Data",
-  "importDataDesc": "Import subscriptions, plugins and progress",
+  "importDataDesc": "Import subscriptions, plugins and progress (JSON / ZIP)",
   "exportData": "Export Data",
   "exportDataDesc": "Export all data to file",
   "exportSubscription": "Export Subscriptions",

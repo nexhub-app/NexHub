@@ -21,11 +21,14 @@ library;
 
 import 'dart:convert';
 
+import 'package:archive/archive.dart';
 import 'package:hive/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../storage/file_prefs_backend.dart';
 import '../storage/platform_path_compat.dart';
 import '../storage/storage_boxes.dart';
+import '../utils/app_log.dart';
 
 /// 备份内容分类（用户可见粒度）。
 enum BackupCategory {
@@ -58,19 +61,24 @@ const Map<BackupCategory, List<String>> kBackupCategoryBoxes =
     'sources',
     'book_sources',
     'rss_feeds',
-    'rss_feed_cache_v1',
     'article_feeds',
     'source_mirrors',
     'chapter_fetch_times',
     'source_library_bookmarks',
     'source_library_subs',
+    // 按源隔离的手动密钥（受保护请求鉴权）：不带就走不了需要鉴权的源。
+    'source_keys',
   ],
   BackupCategory.bookmark: <String>[
     'favorites',
     'comic_bookmarks',
     'novel_bookmarks',
     'bangumi_subject_links',
-    'rss_article_state_v1',
+    // 漫画阅读器收藏的图片、小说划线笔记、读者编辑过的正文：都是用户产生
+    // 的内容，不能因为「没归类」就永远进不了备份。
+    'image_favorites',
+    'novel_highlights',
+    'novel_content_edits',
   ],
   BackupCategory.progress: <String>[
     'media_progress',
@@ -78,9 +86,20 @@ const Map<BackupCategory, List<String>> kBackupCategoryBoxes =
     'novel_progress',
     'media_watched',
     'media_playback_position',
+    // 阅读 / 观看统计（按作品 + 按天）
+    'reading_stats_v1',
+    'reading_daily_v1',
   ],
   BackupCategory.settings: <String>[
     'settings',
+    // 媒体服务器档案、字幕记忆、各类翻译缓存：都属于「配置产物」，
+    // 与设置一起走，避免默认分类勾选时被静默丢弃。
+    'media_servers',
+    'subtitle_memory',
+    'novel_translations',
+    'comic_translations',
+    'subtitle_translations',
+    'text_translations',
   ],
   BackupCategory.download: <String>[
     'download_tasks',
@@ -89,7 +108,7 @@ const Map<BackupCategory, List<String>> kBackupCategoryBoxes =
     'danmaku_cache',
   ],
   BackupCategory.other: <String>[
-    // 当前所有命名 box 均已归类；此处保留以便未来扩展。
+    // 空表：勾选「其它」时由 [resolveBoxNames] 动态并入未归类的 box。
   ],
 };
 
@@ -104,12 +123,28 @@ const Map<BackupCategory, List<String>> kBackupCategoryBoxes =
 const Map<BackupCategory, List<String>> kBackupExtraPrefsKeys =
     <BackupCategory, List<String>>{
   BackupCategory.source: <String>[
-    'source_builtin_overrides_v1', // 内置源用户修改
+    'source_builtin_overrides_v1', // 内置源用户修改 / 屏蔽
     'browse_article_feeds_v1', // 文章型源
     'rss_feeds_v1', // RSS 订阅（与 box rss_feeds 分开存的旧式数据）
+    'rss_groups_v1', // RSS 独立分组注册表
+    // RSS 条目缓存与「已读 / 收藏 / 全文」状态（SharedPreferences，不是 Hive box）
+    'rss_feed_cache_v1',
+    'rss_article_state_v1',
+    // 用户导入的源与源状态/排序：真实数据都在 SharedPreferences，
+    // 不列入本分类时「只勾源与订阅」备份会丢掉全部导入源。
+    'imported_sources_v1',
+    'source_state_overrides_v1',
+    'source_order_v1',
+    // 登录态与网络覆盖：源能不能用高度依赖这些（hosts/SNI/DNS/代理、Cookie、
+    // 无痕开关、自定义镜像），放「其它」等于默认勾选时全部丢失。
+    'http_cookies',
+    'source_network_overrides',
+    'source_custom_mirrors',
+    'source_stealth',
   ],
   BackupCategory.bookmark: <String>[
     'favorites_v1', // 用户收藏（旧 SharedPreferences 实现）
+    'favorite_groups_v1', // 收藏分组
   ],
   BackupCategory.progress: <String>[
     'history_v1', // 浏览历史
@@ -127,12 +162,8 @@ const Map<BackupCategory, List<String>> kBackupExtraPrefsKeys =
     // 全量 SharedPreferences 由 `preferences` 字段承载，本分类不再额外打包。
   ],
   BackupCategory.other: <String>[
-    // 兜底：备份一些懒加载的重要 prefs（cookie / 网络覆盖 / 镜像 / 无痕开关），
-    // 即使勾选「其它」也能保存登录状态与个性化配置。
-    'http_cookies',
-    'source_network_overrides',
-    'source_custom_mirrors',
-    'source_stealth',
+    // 登录态与网络覆盖已归入「源与订阅」（见上）；此处保留空表，
+    // 未来新增的未归类 prefs 按需补进来。
   ],
 };
 
@@ -141,10 +172,21 @@ const String kBackupFormat = 'nexhub-backup';
 const int kBackupVersion = 1;
 
 /// 把分类集合解析为需要导出的 box 名集合。
+///
+/// 勾选「其它」时自动并入 [kStorageBoxNames] 里尚未归类的新 box —— 未来新增
+/// 的 box 不必同时改分类表就能被「其它」兜住，杜绝「加了 box 备份却漏了它」。
 Set<String> resolveBoxNames(Set<BackupCategory> categories) {
   final names = <String>{};
   for (final c in categories) {
     names.addAll(kBackupCategoryBoxes[c] ?? const <String>[]);
+  }
+  if (categories.contains(BackupCategory.other)) {
+    final categorized = <String>{
+      for (final list in kBackupCategoryBoxes.values) ...list,
+    };
+    names.addAll(
+      kStorageBoxNames.where((b) => !categorized.contains(b)),
+    );
   }
   return names;
 }
@@ -210,7 +252,10 @@ Future<void> _setSharedPrefValue(SharedPreferences prefs, String key, dynamic ra
 ///
 /// 命中规则：[kBackupExtraPrefsKeys] 中精确字符串原样匹配；末尾为 `*` 则视为
 /// 前缀通配（匹配所有 `startsWith(prefix)` 的键）。
-Future<Map<String, Map<String, dynamic>>> _collectPrefsByCategory(
+///
+/// 云同步也用它：ZIP 里以 `prefs_by_category.json` 承载，未勾选「设置与偏好」
+/// 时也能带走源 / 收藏 / 进度各自的偏好。
+Future<Map<String, Map<String, dynamic>>> collectPrefsByCategory(
   Set<BackupCategory> categories,
   SharedPreferences prefs,
 ) async {
@@ -237,6 +282,123 @@ Future<Map<String, Map<String, dynamic>>> _collectPrefsByCategory(
   return out;
 }
 
+/// 判断某个偏好键归属哪个分类（精确名或末尾 `*` 通配）。
+BackupCategory? backupCategoryForPrefKey(String key) {
+  for (final entry in kBackupExtraPrefsKeys.entries) {
+    for (final pattern in entry.value) {
+      if (pattern.endsWith('*')) {
+        final prefix = pattern.substring(0, pattern.length - 1);
+        if (key.startsWith(prefix)) return entry.key;
+      } else if (pattern == key) {
+        return entry.key;
+      }
+    }
+  }
+  return null;
+}
+
+/// 收集走 [FilePrefsBackend] 的偏好（原样 JSON 字符串）。
+///
+/// 收藏 / 收藏分组 / 历史 / 下载任务存放在应用目录 `prefs_files/` 下的独立
+/// JSON 文件里，既不在 Hive box 也不在 SharedPreferences —— 早期备份只打包
+/// 这两处，这批数据从未进过备份（换机恢复后收藏、历史、下载记录全空）。
+///
+/// [categories] 为 null 表示全部；未登记分类的键只在 `other` 中打包。
+Future<Map<String, String>> collectFilePrefs(
+  Set<BackupCategory>? categories,
+) async {
+  final out = <String, String>{};
+  final backend = FilePrefsBackend();
+  final keys = await backend.keys();
+  for (final key in keys) {
+    final cat = backupCategoryForPrefKey(key) ?? BackupCategory.other;
+    if (categories != null && !categories.contains(cat)) continue;
+    try {
+      final raw = await backend.get(key);
+      if (raw != null) out[key] = raw;
+    } on Object catch (e) {
+      AppLog.instance.w('[备份] 读取文件偏好 $key 失败: $e');
+    }
+  }
+  return out;
+}
+
+/// 把 bundle 中的文件型偏好写回磁盘（[categories] 非空时只写对应分类）。
+///
+/// 每个键的值就是该类数据的完整快照（整列表 JSON），因此"覆盖"语义天然
+/// 成立：写入即整体替换，不会留下旧条目。
+///
+/// 写前统一走 [normalizeImportedPrefValue]：下载任务里指向外来平台的
+/// `localPath` 会在本机成为死条目（打开即失败），必须按跨平台规则剔除/修正。
+Future<void> applyFilePrefs(
+  dynamic raw, {
+  Set<BackupCategory>? categories,
+}) async {
+  if (raw is! Map) return;
+  final backend = FilePrefsBackend();
+  for (final entry in raw.entries) {
+    final key = entry.key.toString();
+    final value = entry.value;
+    if (value is! String) continue;
+    final cat = backupCategoryForPrefKey(key) ?? BackupCategory.other;
+    if (categories != null && !categories.contains(cat)) continue;
+    final dynamic normalized = normalizeImportedPrefValue(key, value);
+    if (normalized is! String) continue;
+    try {
+      await backend.set(key, normalized);
+    } on Object catch (e) {
+      AppLog.instance.w('[备份] 写入文件偏好 $key 失败: $e');
+    }
+  }
+}
+
+/// 把 bundle 中按分类打包的额外偏好写回（[categories] 非空时只写对应分类）。
+Future<void> applyPrefsByCategory(
+  dynamic raw, {
+  Set<BackupCategory>? categories,
+}) async {
+  if (raw is! Map) return;
+  final prefs = await SharedPreferences.getInstance();
+  for (final entry in raw.entries) {
+    final catName = entry.key.toString();
+    BackupCategory? cat;
+    for (final c in BackupCategory.values) {
+      if (c.name == catName) {
+        cat = c;
+        break;
+      }
+    }
+    if (cat == null) continue;
+    if (categories != null && !categories.contains(cat)) continue;
+    final data = entry.value;
+    if (data is! Map) continue;
+    for (final kv in data.entries) {
+      await _setSharedPrefValue(prefs, kv.key.toString(), kv.value);
+    }
+  }
+}
+
+/// 统计文件型偏好里的实际条目数（值是 JSON 列表按长度累加）。
+int countFilePrefEntries(dynamic raw) {
+  if (raw is! Map) return 0;
+  var total = 0;
+  for (final value in raw.values) {
+    if (value is String) {
+      try {
+        final parsed = jsonDecode(value);
+        if (parsed is List) {
+          total += parsed.length;
+          continue;
+        }
+      } on Object {
+        // 非 JSON：按单条计
+      }
+    }
+    total += 1;
+  }
+  return total;
+}
+
 /// 构建备份 bundle（仅含选中分类的 box；选中设置时含 SharedPreferences）。
 ///
 /// [categories] 为空集合时返回空 bundle（调用方应先校验非空）。
@@ -252,7 +414,8 @@ Future<Map<String, Map<String, dynamic>>> _collectPrefsByCategory(
 /// "prefs_by_category": { // 每分类下的额外 prefs 键
 /// "<category>": { "<prefKey>": <value>, ... },
 /// ...
-/// }
+/// },
+/// "file_prefs": { "<prefKey>": "<整份 JSON 字符串>", ... } // 文件型偏好
 /// }
 /// ```
 Future<Map<String, dynamic>> buildBackupBundle({
@@ -283,11 +446,13 @@ Future<Map<String, dynamic>> buildBackupBundle({
     bundle['preferences'] = prefsData;
   }
   bundle['prefs_by_category'] =
-      await _collectPrefsByCategory(categories, prefs);
+      await collectPrefsByCategory(categories, prefs);
+  final filePrefs = await collectFilePrefs(categories);
+  if (filePrefs.isNotEmpty) bundle['file_prefs'] = filePrefs;
   return bundle;
 }
 
-/// 统计 bundle 中待恢复的数据条数（各 box 条目数 + SharedPreferences 条目数）。
+/// 统计 bundle 中待恢复的数据条数（各 box 条目数 + 偏好条目数）。
 int countBundleEntries(Map<String, dynamic> bundle) {
   var total = 0;
   final boxes = bundle['boxes'];
@@ -299,6 +464,13 @@ int countBundleEntries(Map<String, dynamic> bundle) {
   }
   final prefs = bundle['preferences'];
   if (prefs is Map) total += prefs.length;
+  final byCat = bundle['prefs_by_category'];
+  if (byCat is Map) {
+    for (final v in byCat.values) {
+      if (v is Map) total += v.length;
+    }
+  }
+  total += countFilePrefEntries(bundle['file_prefs']);
   return total;
 }
 
@@ -341,10 +513,9 @@ Future<void> applyBackupBundle(
   }
 
   final prefsRaw = bundle['preferences'];
-  if (prefsRaw is Map<String, dynamic>) {
-    if (categories != null && !categories.contains(BackupCategory.settings)) {
-      return;
-    }
+  final prefsAllowed =
+      categories == null || categories.contains(BackupCategory.settings);
+  if (prefsRaw is Map<String, dynamic> && prefsAllowed) {
     final prefs = await SharedPreferences.getInstance();
     for (final entry in prefsRaw.entries) {
       final dynamic v = normalizeImportedPrefValue(entry.key, entry.value);
@@ -371,26 +542,11 @@ Future<void> applyBackupBundle(
   }
 
   final prefsByCatRaw = bundle['prefs_by_category'];
-  if (prefsByCatRaw is Map<String, dynamic>) {
-    for (final entry in prefsByCatRaw.entries) {
-      final catName = entry.key;
-      BackupCategory? cat;
-      for (final c in BackupCategory.values) {
-        if (c.name == catName) {
-          cat = c;
-          break;
-        }
-      }
-      if (cat == null) continue;
-      if (categories != null && !categories.contains(cat)) continue;
-      final data = entry.value;
-      if (data is! Map) continue;
-      final prefs = await SharedPreferences.getInstance();
-      for (final kv in data.entries) {
-        await _setSharedPrefValue(prefs, kv.key.toString(), kv.value);
-      }
-    }
-  }
+  await applyPrefsByCategory(prefsByCatRaw, categories: categories);
+
+  // 文件型偏好（收藏 / 历史 / 下载任务）：与 Hive box、SharedPreferences
+  // 完全分开的一套存储，必须单独写回。
+  await applyFilePrefs(bundle['file_prefs'], categories: categories);
 }
 
 /// 校验 bundle 是否为本应用备份格式。
@@ -412,4 +568,92 @@ Map<String, dynamic>? decodeBackupBundle(String text) {
     // 解析失败
   }
   return null;
+}
+
+/// 云端备份 ZIP 的内部条目名（由 [CloudSyncService] 打包，见其导出实现）。
+const String kCloudHiveEntry = 'hive_boxes.json';
+const String kCloudPrefsEntry = 'preferences.json';
+const String kCloudFilePrefsEntry = 'file_prefs.json';
+const String kCloudPrefsByCategoryEntry = 'prefs_by_category.json';
+
+/// 字节流是否为 ZIP（`PK\x03\x04` 魔数）。
+bool isZipBytes(List<int> bytes) =>
+    bytes.length >= 4 &&
+    bytes[0] == 0x50 &&
+    bytes[1] == 0x4B &&
+    bytes[2] == 0x03 &&
+    bytes[3] == 0x04;
+
+/// 把 ZIP 归档转换为 bundle，兼容两种打包方式：
+/// - 本地导出 bundle JSON 被压进 ZIP（任意 `.json` 条目，`format` = [kBackupFormat]）；
+/// - 云端备份 ZIP（`hive_boxes.json` + 可选 `preferences.json`，无 format 字段）。
+///
+/// 无法识别时返回 null。
+Map<String, dynamic>? bundleFromArchive(Archive archive) {
+  // 1. ZIP 内直接带本地 bundle JSON：按原样返回（保留分类内 prefs 等字段）。
+  for (final file in archive.files) {
+    if (!file.isFile) continue;
+    final name = file.name.toLowerCase();
+    if (!name.endsWith('.json')) continue;
+    if (name.endsWith(kCloudHiveEntry) ||
+        name.endsWith(kCloudPrefsEntry) ||
+        name.endsWith(kCloudFilePrefsEntry) ||
+        name.endsWith(kCloudPrefsByCategoryEntry)) {
+      continue;
+    }
+    final content = file.content;
+    if (content is! List<int>) continue;
+    final bundle =
+        decodeBackupBundle(utf8.decode(content, allowMalformed: true));
+    if (isValidBackupBundle(bundle)) return bundle;
+  }
+  // 2. 云端备份 ZIP：box 数据在 hive_boxes.json，偏好单独一份。
+  final hiveFile = archive.findFile(kCloudHiveEntry);
+  if (hiveFile == null) return null;
+  final hiveContent = hiveFile.content;
+  if (hiveContent is! List<int>) return null;
+  final boxes = jsonDecode(utf8.decode(hiveContent, allowMalformed: true));
+  if (boxes is! Map<String, dynamic>) return null;
+  // archive 3.x 的 lastModTime 是「秒」级时间戳。
+  final bundle = <String, dynamic>{
+    'format': kBackupFormat,
+    'version': kBackupVersion,
+    'createdAt': hiveFile.lastModTime * 1000,
+    'boxes': boxes,
+  };
+  final prefsFile = archive.findFile(kCloudPrefsEntry);
+  final prefsContent = prefsFile?.content;
+  if (prefsContent is List<int>) {
+    final prefs = jsonDecode(utf8.decode(prefsContent, allowMalformed: true));
+    if (prefs is Map<String, dynamic>) bundle['preferences'] = prefs;
+  }
+  final filePrefsContent = archive.findFile(kCloudFilePrefsEntry)?.content;
+  if (filePrefsContent is List<int>) {
+    final filePrefs =
+        jsonDecode(utf8.decode(filePrefsContent, allowMalformed: true));
+    if (filePrefs is Map<String, dynamic>) bundle['file_prefs'] = filePrefs;
+  }
+  final prefsByCatContent =
+      archive.findFile(kCloudPrefsByCategoryEntry)?.content;
+  if (prefsByCatContent is List<int>) {
+    final byCat =
+        jsonDecode(utf8.decode(prefsByCatContent, allowMalformed: true));
+    if (byCat is Map<String, dynamic>) bundle['prefs_by_category'] = byCat;
+  }
+  return bundle;
+}
+
+/// 从备份文件原始字节解析 bundle。
+///
+/// 同时接受本地导出的 JSON 与云端备份 ZIP（用户从 WebDAV 下载后手动导入）。
+Map<String, dynamic>? decodeBackupBytes(List<int> bytes) {
+  if (bytes.isEmpty) return null;
+  if (isZipBytes(bytes)) {
+    try {
+      return bundleFromArchive(ZipDecoder().decodeBytes(bytes));
+    } on Object {
+      return null;
+    }
+  }
+  return decodeBackupBundle(utf8.decode(bytes, allowMalformed: true));
 }
