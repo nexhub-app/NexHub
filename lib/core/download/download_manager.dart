@@ -1284,14 +1284,27 @@ class DownloadManager extends ChangeNotifier {
         result = await handler.download(
           task,
           onProgress: (downloaded, total, chapterProgress) {
+            // 已暂停：迟到进度不再写回，否则卡片会一边显示「已暂停」
+            // 一边继续涨进度（看起来像没暂停成功）。
+            if (_pauseTokens[task.id] == true) return;
             _updateTask(task.id,
                 downloadedChapters: downloaded,
                 totalChapters: total,
                 chapterProgress: chapterProgress);
           },
-          isCancelled: () => _cancelledTaskIds.contains(task.id),
+          // 暂停复用取消通道：handler 在章间检查，命中即抛
+          // DownloadCancelledException，由下方分支区分「暂停」与「取消」。
+          isCancelled: () =>
+              _cancelledTaskIds.contains(task.id) ||
+              _pauseTokens[task.id] == true,
         );
       } on DownloadCancelledException {
+        // 暂停：保留已下载的章节与分片，状态停在 paused，不走清理路径。
+        if (_pauseTokens.remove(task.id) == true) {
+          AppLog.instance.i('[下载暂停] ${item.title} (${task.id})');
+          _updateTask(task.id, status: DownloadStatus.paused);
+          return;
+        }
         // 用户取消：清理半成品，不标记失败/完成，不写 meta.json（修复 132）。
         AppLog.instance.i('[下载取消] ${item.title} (${task.id})');
         await _cleanupCancelledTask(task);
