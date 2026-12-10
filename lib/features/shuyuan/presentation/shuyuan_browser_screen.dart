@@ -249,9 +249,42 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
     }
     return stub;
   }
-  window.java = window.java || forward('java');
-  window.source = window.source || forward('source');
-  window.cache = window.cache || forward('cache');
+  // 先落一份「一定存在」的桩：页面脚本常在解析阶段就同步调用
+  // `source.getVariable(...)` / `java.xxx(...)`，桥本体（Proxy / prompt 探测）
+  // 任一环节抛错都会让这些名字变成 undefined → 页面直接
+  // `ReferenceError: 'source' is not defined`。桩先占位，桥能装则升级。
+  function stub(prefix) {
+    var names = prefix === 'source'
+        ? ['getKey', 'getName', 'getTag', 'getVariable', 'setVariable',
+           'putVariable', 'get', 'put', 'getLoginInfo', 'refreshExplore',
+           'refreshJSLib']
+        : (prefix === 'cache'
+            ? ['get', 'put', 'remove', 'delete']
+            : ['ajax', 'get', 'post', 'connect', 'log', 'toast', 'longToast',
+               'base64Encode', 'base64Decode', 'md5Encode', 'md5Encode16']);
+    var o = {};
+    for (var i = 0; i < names.length; i++) {
+      o[names[i]] = function () { return ''; };
+    }
+    return o;
+  }
+  var __syStubs = {
+    source: stub('source'),
+    java: stub('java'),
+    cache: stub('cache')
+  };
+  var prefixes = ['java', 'source', 'cache'];
+  for (var p = 0; p < prefixes.length; p++) {
+    var name = prefixes[p];
+    if (window[name]) continue;
+    var value = __syStubs[name];
+    try {
+      if (typeof Proxy === 'function') value = forward(name);
+    } catch (eBridge) {
+      value = __syStubs[name];
+    }
+    window[name] = value || __syStubs[name];
+  }
   // 页面侧心跳：把桥/脚本状态写进 document.title，宿主在 onLoadStop 后读取。
   // 这是唯一不依赖 JS 通道的回传方式——prompt/callHandler 都失效时仍能定位
   // 「页面脚本有没有跑、桥有没有定义、有没有 JS 报错」。
