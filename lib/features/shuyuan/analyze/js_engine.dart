@@ -894,6 +894,10 @@ class JsEngine {
     // 引擎里没有 `source`/`java`，脚本一上来就 ReferenceError，而所有书源
     // 规则都会连带失败（用户看到的是「发现页 source is not defined」）。
     if (!_preludeInjected) _injectPrelude();
+    // 顶层求值再确认一次 `source` 还在：jsLib / 脚本可以把全局删掉或换成
+    // null（预置脚本注入成功过一次不代表一直有效），一旦缺失本条及后续所有
+    // 规则都会 ReferenceError。判据是一次极小的 eval，成本可忽略。
+    if (_evalDepth == 0 && !_sourceAvailable()) _ensureSourceGlobal();
     // 本轮已被取消（退出详情页/搜索换词）：直接短路，不再执行脚本——脚本
     // 里的分页循环每轮都会发一次请求，不短路的话退出后日志里仍不断出现
     // 「规则求值开始」，看起来像后台还在抓。
