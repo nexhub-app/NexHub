@@ -15,6 +15,7 @@ export 'package:nexhub/core/utils/page_selection_rule.dart'
 import '../network/network_config_service.dart';
 import '../history/media_watched_manager.dart';
 import '../resolver/parse_diagnostics.dart';
+import '../utils/app_log.dart';
 import '../resolver/script_resolver.dart';
 import '../scraper/http_fetcher.dart';
 import '../scraper/verification_navigator.dart';
@@ -1110,6 +1111,10 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         // 同时写入诊断本，即使不是脚本源也能看到错误原因
         final sid = _source?.id ?? 'unknown';
         ParseDiagnostics.log(sid, '❌ 加载异常: $errText');
+        // 运行日志也留一条**完整**错误：发现页只显示一行截断文案，脚本类
+        // 失败（如 ReferenceError）没有原始错误就完全没法定位。
+        AppLog.instance.e('[发现页] 加载失败 源=${_source?.name ?? '?'}($sid) '
+            '${e.runtimeType}: $e');
         // 也记下是否有诊断日志可供参考
         if (ParseDiagnostics.lastLog != null) {
           ParseDiagnostics.log(sid, '(上方为本次解析的完整轨迹)');

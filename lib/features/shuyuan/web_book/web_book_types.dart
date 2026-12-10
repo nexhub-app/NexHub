@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import '../../../core/models/explore_kind.dart';
 import '../../../core/models/novel_block.dart';
+import '../../../core/utils/app_log.dart';
 import '../analyze/analyze_url.dart';
 import '../analyze/js_engine.dart';
 import '../analyze/source_context.dart';
@@ -246,6 +247,21 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
     };
     final outcome = jsEngine.evalChecked(wrapped, bindings: bindings);
     final out = outcome.value.trim();
+    // 失败必须留下可定位的日志：发现页只显示一行 error，运行日志里再没有
+    // 内容就完全没法排查（用户反馈「日志没有内容」）。这里记错误原文 + 脚本
+    // 片段 + 引擎里 `source`/`java` 是否存在——后者能直接区分「脚本写错」
+    // 与「预置脚本没注入」。
+    if (outcome.error != null) {
+      String env = '';
+      try {
+        env = jsEngine.eval('typeof source + "/" + typeof java');
+      } catch (_) {}
+      final String head = jsCode.replaceAll(RegExp(r'\s+'), ' ').trim();
+      AppLog.instance.e('[书源发现] 分类脚本失败: ${outcome.error} '
+          '源=${ctx?.bookSourceUrl ?? ctx?.sourceId ?? '?'} '
+          '引擎全局(source/java)=$env '
+          '脚本=${head.length > 120 ? '${head.substring(0, 120)}…' : head}');
+    }
     // 脚本失败时不回写 infoMap：半途中断的脚本没有完整的 toggle/select
     // 状态（legado 同样只在脚本正常结束后保存 InfoMap）。
     if (infoMap != null && outcome.error == null) {

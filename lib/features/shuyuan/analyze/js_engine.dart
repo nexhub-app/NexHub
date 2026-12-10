@@ -156,7 +156,17 @@ const String _sourceShimPrelude = r"""
 class JsEngine {
   NexJsRuntime? _runtime;
   /// 是否已注入全局预置脚本（繁简转换 t2s()/s2t() + java.* 第一梯队）。
+  ///
+  /// 只有「注入完成且 `source` 可用」才置真；失败时下次求值重试。
   bool _preludeInjected = false;
+
+  /// 正在注入（防止 `runtime` getter 重入期间再次进来）。
+  bool _injecting = false;
+
+  /// 已尝试注入的次数（上限 [_preludeMaxAttempts]，避免每次求值都重灌 60KB）。
+  int _preludeAttempts = 0;
+
+  static const int _preludeMaxAttempts = 3;
 
   /// 上一轮 eval 中 `java.put` 写入的变量（takeJavaVars 取走并清空）。
   Map<String, String> _lastJavaVars = const {};
@@ -280,88 +290,99 @@ class JsEngine {
   /// 注入全局预置脚本：繁简转换（`t2s/s2t`）+ java.* 第一梯队桥
   /// （[javaExtensionsJsPrelude]，定义全局 `java` 对象）。
   /// QuickJS 同一运行时的全局声明跨 eval 持久，注入一次即可。
+  ///
+  /// 只有「走完全程且 `source` 真的可用」才算注入完成：任一段中途抛错时保持
+  /// 未完成状态，下一次求值会重试（上限 [_preludeMaxAttempts] 次）。旧实现
+  /// 一进来就把标记置真，首次注入撞上刚重建/已释放的运行时就会**永久**没有
+  /// 预置脚本——所有书源脚本连带 `source is not defined`，且日志只有一条
+  /// 「检查失败」看不出所以然。
   void _injectPrelude() {
-    if (_preludeInjected) return;
-    _preludeInjected = true;
-    // 第一步就发布一个可用的 `source`：书源脚本里 `source.getKey()` /
-    // `source.getVariable()` 是最常见的入口，一旦 `source` 不存在就整段
-    // ReferenceError（用户反馈「打开源/发现页报 source is not defined」）。
-    // 兜底对象是幂等的：后面真正的预置脚本会把 `global.source` 覆盖成完整实现，
-    // 覆盖失败（脚本中途抛错）时也仍留着一个能用的最小版本。
+    if (_preludeInjected || _injecting) return;
+    if (_preludeAttempts >= _preludeMaxAttempts) return;
+    _injecting = true;
+    _preludeAttempts++;
     try {
-      _runtime!.evaluate(_sourceShimPrelude);
-    } catch (e) {
-      AppLog.instance.w('[书源JS] source 预发布失败: $e');
+      // 第一步就发布一个可用的 `source`：书源脚本里 `source.getKey()` /
+      // `source.getVariable()` 是最常见的入口，一旦 `source` 不存在就整段
+      // ReferenceError（用户反馈「打开源/发现页报 source is not defined」）。
+      // 兜底对象是幂等的：后面真正的预置脚本会把 `global.source` 覆盖成完整实现，
+      // 覆盖失败（脚本中途抛错）时也仍留着一个能用的最小版本。
+      try {
+        _runtime!.evaluate(_sourceShimPrelude);
+      } catch (e) {
+        AppLog.instance.w('[书源JS] source 预发布失败: $e');
+      }
+      _injectSection('繁简转换', chineseConverterJsPrelude);
+      _injectSection('java.* 桥', javaExtensionsJsPrelude);
+      _injectSection('注入对象', sourceContextJsPrelude);
+      // 兜底：主预置脚本若在 `global.source = source` 之前中断，脚本里
+      // `source.getKey()` 会直接变成 ReferenceError。这里检测并补一个最小
+      // 可用实现，保证 `source` 永不缺失；同时留日志便于定位真因。
+      _ensureSourceGlobal();
+      // org.jsoup.Jsoup.parse + 最小 DOM/CSS 选择器（Rhino 直调 jsoup 的
+      // 脚本面）。依赖上方预置脚本已建立 global.org.jsoup.Jsoup。
+      _injectSection('jsoup DOM', jsoupDomJsPrelude);
+      _preludeInjected = _sourceAvailable();
+      if (!_preludeInjected) {
+        AppLog.instance.w('[书源JS] 预置脚本注入未完成（第 $_preludeAttempts 次），'
+            '下次求值重试');
+      }
+    } finally {
+      _injecting = false;
     }
+  }
+
+  /// 注入一段预置脚本并记录失败原因（错误文本进运行日志，便于定位）。
+  void _injectSection(String name, String code) {
     try {
-      final result = _runtime!.evaluate(chineseConverterJsPrelude);
+      final result = _runtime!.evaluate(code);
       if (result.isError) {
-        AppLog.instance.w(
-            '[书源JS] 繁简转换预置脚本注入失败: ${result.stringResult}');
+        AppLog.instance
+            .e('[书源JS] $name 预置脚本注入失败: ${result.stringResult}');
       }
     } catch (e) {
-      AppLog.instance.w('[书源JS] 繁简转换预置脚本注入异常: $e');
+      AppLog.instance.e('[书源JS] $name 预置脚本注入异常: $e');
     }
+  }
+
+  /// `source` 是否可用（判据见 [_ensureSourceGlobal]）。
+  bool _sourceAvailable() {
     try {
-      final result = _runtime!.evaluate(javaExtensionsJsPrelude);
-      if (result.isError) {
-        AppLog.instance.w('[书源JS] java.* 桥预置脚本注入失败: ${result.stringResult}');
-      }
-    } catch (e) {
-      AppLog.instance.w('[书源JS] java.* 桥预置脚本注入异常: $e');
-    }
-    try {
-      final result = _runtime!.evaluate(sourceContextJsPrelude);
-      if (result.isError) {
-        AppLog.instance.w(
-            '[书源JS] 注入对象预置脚本注入失败: ${result.stringResult}');
-      }
-    } catch (e) {
-      AppLog.instance.w('[书源JS] 注入对象预置脚本注入异常: $e');
-    }
-    // 兜底：主预置脚本若在 `global.source = source` 之前中断（例如某个
-    // `Object.defineProperty` 抛错），脚本里 `source.getKey()` 会直接变成
-    // ReferenceError（用户反馈「打开源报 source 未定义」）。这里检测并补一个
-    // 最小可用实现，保证 `source` 永不缺失；同时留日志便于定位真因。
-    _ensureSourceGlobal();
-    // org.jsoup.Jsoup.parse + 最小 DOM/CSS 选择器（Rhino 直调 jsoup 的
-    // 脚本面）。依赖上方预置脚本已建立 global.org.jsoup.Jsoup。
-    try {
-      final result = _runtime!.evaluate(jsoupDomJsPrelude);
-      if (result.isError) {
-        AppLog.instance.w(
-            '[书源JS] jsoup DOM 预置脚本注入失败: ${result.stringResult}');
-      }
-    } catch (e) {
-      AppLog.instance.w('[书源JS] jsoup DOM 预置脚本注入异常: $e');
+      final check = _runtime!.evaluate(
+          '(typeof globalThis.source === "undefined" || '
+          'globalThis.source === null) ? 1 : 0');
+      if (check.isError) return false;
+      return check.stringResult.trim() == '0';
+    } catch (_) {
+      return false;
     }
   }
 
   /// 确保 JS 全局 `source` 可用（缺失时注入 [_sourceShimPrelude]）。
   ///
-  /// 判据用三元表达式回 `1`/`0` 而不是比较 `typeof` 的字符串结果：不同运行时
-  /// （flutter_js / 鸿蒙 QuickJS 桥）对「字符串结果」是否带引号的呈现不一致，
-  /// 直接拿 `undefined` 比较会漏判，兜底看起来「没生效」。
-  /// 检查本身报错（运行时重建中/已释放）时也按缺失处理——多注入一次幂等的
+  /// 判据见 [_sourceAvailable]：三元表达式回 `1`/`0` 而不是比较 `typeof` 的
+  /// 字符串结果（不同运行时对字符串是否带引号的呈现不一致，直接比较会漏判，
+  /// 兜底看起来「没生效」）。检查本身报错时也按缺失处理——多注入一次幂等的
   /// 兜底对象，好过脚本里 `source` 直接 ReferenceError。
   void _ensureSourceGlobal() {
-    bool missing;
-    try {
-      final check = _runtime!.evaluate(
-          '(typeof globalThis.source === "undefined" || '
-          'globalThis.source === null) ? 1 : 0');
-      missing = check.isError || check.stringResult.trim() != '0';
-    } catch (e) {
-      AppLog.instance.w('[书源JS] source 可用性检查失败（按缺失处理）: $e');
-      missing = true;
-    }
-    if (!missing) return;
+    if (_sourceAvailable()) return;
     try {
       _runtime!.evaluate(_sourceShimPrelude);
-      AppLog.instance.w('[书源JS] 预置脚本未建立 source，已注入最小实现');
+      AppLog.instance
+          .w('[书源JS] 预置脚本未建立 source，已注入最小实现 ${_engineTag()}');
     } catch (e) {
-      AppLog.instance.w('[书源JS] source 兜底注入失败: $e');
+      AppLog.instance.e('[书源JS] source 兜底注入失败 ${_engineTag()}: $e');
     }
+  }
+
+  /// 日志用的引擎标识（池化引擎按源复用，排查时必须知道是哪个源）。
+  String _engineTag() {
+    final sid = ShuyuanSourceContext.current?.sourceId;
+    if (sid != null && sid.isNotEmpty) return '(源 $sid)';
+    for (final entry in _pool.entries) {
+      if (identical(entry.value, this)) return '(源 ${entry.key})';
+    }
+    return '(独立实例)';
   }
 
   /// 取走上一轮 eval 中脚本经 `java.put` 写入的变量（取后清空）。
@@ -508,6 +529,7 @@ class JsEngine {
     _runtime?.dispose();
     _runtime = null;
     _preludeInjected = false;
+    _preludeAttempts = 0;
     _jsLibApplied = null;
     _jsLibDirty = false;
     _lastBindingKeys = const <String>{};
@@ -868,6 +890,19 @@ class JsEngine {
   /// 中断句柄与 JS 侧截止清掉，否则后续求值会被残留截止直接打断。
   NexJsEvalResult _evaluatePrepared(
       String jsStr, Map<String, dynamic>? bindings) {
+    // 预置脚本没注入成功（运行时刚重建/首次注入中途出错）时补注入：否则
+    // 引擎里没有 `source`/`java`，脚本一上来就 ReferenceError，而所有书源
+    // 规则都会连带失败（用户看到的是「发现页 source is not defined」）。
+    if (!_preludeInjected) _injectPrelude();
+    // 本轮已被取消（退出详情页/搜索换词）：直接短路，不再执行脚本——脚本
+    // 里的分页循环每轮都会发一次请求，不短路的话退出后日志里仍不断出现
+    // 「规则求值开始」，看起来像后台还在抓。
+    final bool Function()? cancelProbe =
+        ShuyuanSourceContext.current?.cancelProbe;
+    if (cancelProbe != null && cancelProbe()) {
+      AppLog.instance.i('[书源JS] 本轮已取消，跳过求值 ${_brief(jsStr)}');
+      return const NexJsEvalResult('ScriptInterrupted: 本轮已取消', isError: true);
+    }
     final depth = ++_evalDepth;
     if (depth > 1) {
       AppLog.instance.w('[书源JS] 检测到重入求值 depth=$depth（上一轮尚未退出）'
@@ -877,6 +912,10 @@ class JsEngine {
     _activeEvalDeadline = deadline;
     runtime.setEvaluationDeadline(deadline);
     _pushEvalDeadline(deadline);
+    // 取消失败兜底：脚本正在同步执行时无法从 Dart 侧打断，但脚本里每次
+    // 宿主调用（java.ajax 等）都会经过 `__syCheckDeadline`——把 JS 侧截止
+    // 推到「已过期」，下一次调用即抛 ScriptInterrupted，分页循环立刻收口。
+    if (cancelProbe != null && cancelProbe()) _pushEvalDeadlinePast();
     if (jsStr.length >= 800) {
       AppLog.instance.i('[书源JS] 求值登记 depth=$depth '
           '截止=${deadline?.toIso8601String() ?? '不限'}'
@@ -917,6 +956,15 @@ class JsEngine {
     } catch (_) {
       // 注入失败保持不限：脚本照常执行（旧行为），只是没有协作中断点。
     }
+  }
+
+  /// 把 JS 侧截止推到「已过期」：脚本下一次走到 `__syCheckDeadline`
+  /// （每次 java.ajax / java.webView / 文件 / 加密调用都会走）即抛
+  /// ScriptInterrupted，用于「页面已退出但仍要立刻停手」的场景。
+  void _pushEvalDeadlinePast() {
+    try {
+      runtime.evaluate('globalThis.__syEvalDeadline = 1;');
+    } catch (_) {}
   }
 
   static bool _isInterrupted(String message) {
@@ -1493,6 +1541,7 @@ class JsEngine {
     _runtime = null;
     // 运行时重建后需重新注入预置脚本。
     _preludeInjected = false;
+    _preludeAttempts = 0;
     _jsLibApplied = null;
     _jsLibDirty = false;
     _lastBindingKeys = const <String>{};

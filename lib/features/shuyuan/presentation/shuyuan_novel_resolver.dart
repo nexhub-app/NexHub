@@ -337,6 +337,14 @@ class ShuyuanNovelResolver
   bool _replayAllowed(int pass, DateTime deadline) =>
       pass + 1 < _maxReplayPasses && DateTime.now().isBefore(deadline);
 
+  /// 本轮是否已被调用方取消（退出详情页 / 换搜索词 / 切换分类）。
+  ///
+  /// 取消探针挂在按源复用的上下文上，由 [AnalyzeUrl] 在等待响应期间轮询；
+  /// 这里在重放轮次边界再查一次，避免「请求被取消 → 脚本换下一页」的循环
+  /// 在退页后继续跑（只靠请求层取消时，脚本循环还会一轮轮重试）。
+  static bool _cancelled(ShuyuanSourceContext ctx) =>
+      ctx.cancelProbe?.call() == true;
+
   @override
   Future<dynamic> resolve(
     PluginConfig source,
@@ -415,6 +423,14 @@ class ShuyuanNovelResolver
             '源=${bookSource.bookSourceName}');
         dynamic out;
         for (var pass = 0; pass < _maxReplayPasses; pass++) {
+          // 调用方已取消（退出详情页/换搜索词）：立刻收口，不再开新一轮。
+          // 只在请求层取消是不够的——脚本里的分页循环会继续发下一轮请求，
+          // 每轮都失败退出，日志里看起来「退出后仍在抓」。
+          if (_cancelled(ctx)) {
+            AppLog.instance.i('[书源重放] 本轮已取消，停止重放 api=$apiName '
+                '轮次=$pass 已用时=${replayWatch.elapsedMilliseconds}ms');
+            throw StateError('本轮加载已取消');
+          }
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
           // 顺序表与本轮待办同生命周期：上一轮的键在 settle 后已清空，
@@ -1328,6 +1344,8 @@ class ShuyuanNovelResolver
         }
       });
     } on Object catch (e) {
+      AppLog.instance.e('[书源发现] 选项栏构建异常 源=${source.name}(${source.id}): '
+          '$e');
       return ExploreKindsResult(infoMap: infoMap, error: '$e');
     } finally {
       // toggle/select 默认值与 viewName/action 的 infoMap 变化落盘。
@@ -1359,7 +1377,9 @@ class ShuyuanNovelResolver
     }
     if (kinds.isEmpty && scriptError != null) {
       // 对齐 legado `exploreKinds()`：脚本异常生成可见错误项，而不是
-      // 伪装成「该源没有发现页」。
+      // 伪装成「该源没有发现页」。同时在运行日志留下完整错误与源标识。
+      AppLog.instance.e('[书源发现] 分类脚本异常 源=${source.name}(${source.id}): '
+          '$scriptError');
       return (
         result: ExploreKindsResult(infoMap: infoMap, error: scriptError),
         kinds: const <ExploreKind>[],

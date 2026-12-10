@@ -185,6 +185,10 @@ class ResolverRegistry {
       return await _shuyuanResolver
           .resolveExploreKinds(source, refresh: refresh);
     } on Object catch (e) {
+      // 发现页只显示一行 error，运行日志里必须留下完整错误（含源名），
+      // 否则脚本类失败（ReferenceError 等）无从排查。
+      AppLog.instance
+          .e('[书源发现] 选项栏解析失败 源=${source.name}(${source.id}): $e');
       return ExploreKindsResult(error: '$e');
     }
   }
