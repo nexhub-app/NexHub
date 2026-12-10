@@ -530,6 +530,17 @@ Future<void> openSearchResultEntry(
       return;
     }
   }
+  // 兜底：标记为本地但上面两个分支都没命中（历史记录字段缺失 / 文件已不在
+  // 原路径）时，按 id 去书库找条目直接打开，别落到在线详情页报「内容已过期」。
+  if (extra?['isLocal'] == true) {
+    final LocalContentManager manager = context.read<LocalContentManager>();
+    for (final e in manager.items) {
+      if (e.id == item.id) {
+        await openLocalEntry(context, e);
+        return;
+      }
+    }
+  }
   onOnline(item, heroTag);
 }
 
