@@ -1118,6 +1118,9 @@ class ShuyuanNovelResolver
     final infoKey = _exploreInfoKey(source, bookSource);
     final infoMap = await ShuyuanExploreInfoStore.load(infoKey);
     final beforeInfo = Map<String, String>.from(infoMap);
+    AppLog.instance.i('[书源发现] 分类列表解析开始 '
+        '源=${bookSource.bookSourceName} 需要JS=${_exploreNeedsJs(exploreUrl)} '
+        'exploreUrl=${exploreUrl.length > 80 ? '${exploreUrl.substring(0, 80)}…' : exploreUrl}');
     // 静态声明（文本 / JSON）不需要 JS 运行时，直接同步解析。
     if (!_exploreNeedsJs(exploreUrl)) {
       try {

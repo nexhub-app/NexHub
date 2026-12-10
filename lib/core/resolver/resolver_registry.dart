@@ -164,7 +164,11 @@ class ResolverRegistry {
     if (_isShuyuanSource(source)) {
       try {
         return await _shuyuanResolver.resolveExploreCategories(source);
-      } on Object {
+      } on Object catch (e) {
+        // 静默兜底会把「分类脚本炸了」伪装成「这个源没有分类」：发现页空白、
+        // 运行日志里还什么都没有。错误必须留一条。
+        AppLog.instance
+            .e('[书源发现] 分类列表解析失败 源=${source.name}(${source.id}): $e');
         return const <CategoryEntry>[];
       }
     }

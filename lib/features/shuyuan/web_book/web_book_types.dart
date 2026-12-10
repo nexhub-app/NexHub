@@ -245,8 +245,15 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
       'baseUrl': baseUrl ?? '',
       if (infoMap != null) 'infoMap': Map<String, String>.from(infoMap),
     };
+    // 求值前先记一条可定位的轨迹：发现页「什么都没有、日志也空」时，这条
+    // 至少能说明脚本有没有跑到、以及引擎里 `source` / `java` 到底在不在。
+    AppLog.instance.i('[书源发现] 分类脚本求值 长度=${jsCode.length} '
+        '源=${ctx?.bookSourceUrl ?? ctx?.sourceId ?? '-'} '
+        '引擎全局(source/java)=${_engineGlobalsProbe(jsEngine)}');
     final outcome = jsEngine.evalChecked(wrapped, bindings: bindings);
     final out = outcome.value.trim();
+    AppLog.instance.i('[书源发现] 分类脚本结果 长度=${out.length} '
+        '错误=${outcome.error ?? '无'}');
     // 失败必须留下可定位的日志：发现页只显示一行 error，运行日志里再没有
     // 内容就完全没法排查（用户反馈「日志没有内容」）。这里记错误原文 + 脚本
     // 片段 + 引擎里 `source`/`java` 是否存在——后者能直接区分「脚本写错」
@@ -289,8 +296,20 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
   }
 }
 
-/// 兼容 legado Rhino 引擎接受、但标准 JS（QuickJS）拒绝的两种写法：
+/// 引擎全局探针（日志用）：返回 `source/java` 两个全局的 typeof 结果。
 ///
+/// 发现页「没有内容且日志为空」时，这一条能直接区分「脚本自身报错」与
+/// 「预置脚本没注入（source/java 缺失）」。
+String _engineGlobalsProbe(JsEngine engine) {
+  try {
+    final v = engine.eval('typeof source + "/" + typeof java');
+    return v.isEmpty ? '?' : v;
+  } catch (_) {
+    return '?';
+  }
+}
+
+/// 兼容 legado Rhino 引擎接受、但标准 JS（QuickJS）拒绝的两种写法：
 /// 1. 不带括号的箭头参数解构：`.map([a,b] => ...)` → `.map(([a,b]) => ...)`；
 /// 2. 无分号 ASI：函数表达式 / 箭头赋值块 `}` 后换行接 `[`（数组字面量语
 ///    句）时按 Rhino 语义断句补 `;`——否则标准 JS 会把 `[` 解析成函数对象

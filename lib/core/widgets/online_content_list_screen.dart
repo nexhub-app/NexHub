@@ -273,6 +273,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     } else if (widget.sources.isNotEmpty) {
       _source = widget.sources.first;
     }
+    // 打开发现页的第一条轨迹（早于任何网络/脚本调用）：如果点开源后
+    // 连这条都没有，说明问题发生在页面打开之前（源对象构造 / 路由），
+    // 而不是解析阶段。
+    AppLog.instance.i('[发现页] 打开 源=${_source?.name ?? '?'} '
+        '(${_source?.id ?? '-'}) 书源=$_isShuyuanSource 分类tab=$_tabCount');
     _loadCategories();
     // 书源以分类为主界面，没有首页/周期表（首页是通用聚合视图）。
     if (!_isShuyuanSource) _loadHome();
@@ -431,6 +436,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     });
     try {
       final cats = await widget.fetchCategories!(_source!);
+      AppLog.instance.i('[发现页] 分类加载完成 源=${_source?.name ?? '?'} '
+          '${cats.length} 个分类');
       if (mounted) {
         setState(() {
           _categories
@@ -446,7 +453,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         _tryPreloadFirstCategory();
         _applyInitialCategory();
       }
-    } on Object {
+    } on Object catch (e) {
+      // 分类整体失败：原先静默置失败标记，发现页只剩「加载失败」而没有
+      // 任何原因。这里把异常原文写进运行日志。
+      AppLog.instance.e('[发现页] 分类加载失败 源=${_source?.name ?? '?'} '
+          '(${_source?.id ?? '-'}): $e');
       if (mounted) {
         setState(() {
           _categories.clear();
@@ -1017,6 +1028,10 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       state.autoPageCount = 0;
       state.error = null;
     }
+    // 打开发现页/切分类的第一条轨迹：此后若没有任何日志，说明卡在更前面的
+    // 环节（源配置解析、分类列表），据此可定位。
+    AppLog.instance.i('[发现页] 加载列表 源=${_source?.name ?? '?'} '
+        '(${_source?.id ?? '-'}) 分类=${state.categoryId} 页码=${state.page}');
     setState(() => state.loading = true);
     try {
       // 书源发现分类对齐 legado ExploreShowViewModel：有新增条目即停；

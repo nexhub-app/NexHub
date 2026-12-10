@@ -169,6 +169,8 @@ class MediaApiService {
     if (xiaoshuo is Map) {
       final engineEntries =
           await registry.resolveExploreCategories(source);
+      AppLog.instance.i('[发现页] 分类列表 源=${source.name}(${source.id}) '
+          '引擎解析=${engineEntries.length} 条');
       if (engineEntries.isNotEmpty) return engineEntries;
       if (xiaoshuo['exploreUrl'] is String) {
         final entries =
