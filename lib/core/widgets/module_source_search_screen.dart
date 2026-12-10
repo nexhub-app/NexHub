@@ -603,7 +603,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           'keyword': keyword,
           'page': '$page',
           // 特殊键（非占位符）：解析器据此设取消探针，见 load_cancel.dart。
-          '__cancelToken': '$_cancelToken',
+          '__cancelToken': 'search_session|$_cancelToken',
         },
       );
       return narrow(items);

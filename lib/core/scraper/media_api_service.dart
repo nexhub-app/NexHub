@@ -679,14 +679,22 @@ class MediaApiService {
     String? renderedUrl,
     void Function(List<Episode>)? onProgress,
     void Function(bool truncated)? onTruncated,
+    int? cancelToken,
   }) async {
     final apiName = source.routes.containsKey('toc') ? 'toc' : 'chapters';
+    // 取消令牌随 vars 传进解析器：解析器据此设取消探针，在飞请求可被中断
+    // （审计 U32）。0/空表示不可取消。
+    final Map<String, String> baseVars = <String, String>{
+      'id': id,
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': 'toc_session|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         apiName,
         renderedHtml,
-        vars: <String, String>{'id': id},
+        vars: baseVars,
         renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
@@ -694,7 +702,7 @@ class MediaApiService {
     final r = await registry.find(source, apiName).resolve(
           source,
           apiName,
-          vars: <String, String>{'id': id},
+          vars: baseVars,
           onProgress: onProgress == null
               ? null
               : (batch) => onProgress(batch.cast<Episode>()),

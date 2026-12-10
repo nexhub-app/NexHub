@@ -178,9 +178,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   String? _tocSourceId;
   String? _tocNovelId;
 
-  /// 目录加载的协作取消键（审计 U32）：页面退出时 cancel，分页循环随即停止，
-  /// 不再在后台把剩下的几十页抓完。
-  String? _chapterCancelKey;
+  /// 目录加载的协作取消令牌（审计 U32）：页面退出 / 重新加载时 cancel，
+  /// 在飞请求与后续分页都会停。
+  int _chapterCancelToken = 0;
 
   /// 本次目录是否被截断（页数上限 / 阶段预算 / 用户离开）：用于显示
   /// 「目录未完整」提示条，避免用户把半份目录当成「这本书就这么多章」。
@@ -241,8 +241,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   @override
   void dispose() {
-    final String? cancelKey = _chapterCancelKey;
-    if (cancelKey != null) ShuyuanLoadCancel.cancel(cancelKey);
+    // 退出页面：取消本轮目录加载（在飞请求 + 后续分页）。
+    ShuyuanLoadCancel.cancel('toc_session');
     _chapterThrottleTimer?.cancel();
     _chapterThrottleTimer = null;
     _bangumiSubjectId?.dispose();
@@ -357,7 +357,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 记录当前小说的身份，供下方目录更新时写回共享目录源（NovelTocStore）。
     _tocSourceId = sid;
     _tocNovelId = id;
-    _chapterCancelKey = ShuyuanLoadCancel.keyFor(sid, id);
+    // 每次加载重新取令牌：上一轮还没结束的分页会因代际变化立即停止。
+    _chapterCancelToken = ShuyuanLoadCancel.begin('toc_session');
     final PluginConfig? source = repo.getById(sid);
     if (source == null) {
       _episodesFuture =
@@ -418,6 +419,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             renderedHtml: _renderedHtml,
             renderedUrl: _renderedUrl,
             onProgress: _throttledChapterBatch,
+            cancelToken: _chapterCancelToken,
             onTruncated: (bool truncated) {
               if (!mounted) return;
               setState(() => _chaptersTruncated = truncated);

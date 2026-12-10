@@ -560,6 +560,7 @@ class WebBook {
         cancelKey == null ? 0 : ShuyuanLoadCancel.begin(cancelKey);
     bool stopRequested() =>
         _phaseBudgetExhausted() ||
+        (ShuyuanSourceContext.current?.cancelProbe?.call() ?? false) ||
         (cancelKey != null && ShuyuanLoadCancel.isCancelled(cancelKey, cancelAt));
     AppLog.instance.i('[书源目录] getChapterList 开始 bookUrl=${book.bookUrl}');
     // 变量贯通：注入搜索/发现阶段暂存的本书变量（书可能来自详情缓存或
