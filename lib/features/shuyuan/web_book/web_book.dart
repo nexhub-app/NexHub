@@ -839,7 +839,7 @@ class WebBook {
         tocPageLimitHit = true;
       }
       tocPagesFetched += urls.length;
-      final pageResults = await mapOrderedPool<List<XiaoshuoBookChapter>>(
+      await mapOrderedPool<List<XiaoshuoBookChapter>>(
         urls,
         await _downloadThreadCount(),
         (url) async {
@@ -861,7 +861,7 @@ class WebBook {
           }
           // 审计 TC04：空响应体与串行分页同口径——仍进入规则层，由规则
           // 命中情况与最终空目录判定决定失败形态，不在并发分支提前丢弃页面。
-          return await BookChapterList.analyzeChapterList(
+          final pageChapters = await BookChapterList.analyzeChapterList(
             bookSource: source,
             book: book,
             baseUrl: url,
@@ -871,13 +871,16 @@ class WebBook {
             getNextUrl: false,
             applyReverse: false,
           );
+          // 逐页回传：并发分支此前要等**全部页**完成才 appendBatch，超长
+          // 目录在界面上表现为「等很久后一次性出现」（用户实测反馈）。
+          appendBatch(pageChapters);
+          return pageChapters;
         },
         // legado mapAsync：任一分页失败令整个目录失败，不静默丢页。
         propagateErrors: true,
       );
-      for (final pages in pageResults) {
-        if (pages != null) appendBatch(pages);
-      }
+      // 各页已在完成时逐页 appendBatch，这里不再重复追加（否则同一页会
+      // 在批次里出现两次；终稿合并按 URL 去重，但中间态会闪重）。
     }
 
     if (tocPageLimitHit) {

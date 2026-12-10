@@ -609,6 +609,10 @@ const String sourceContextJsPrelude = r'''
       return null;
     },
   };
+  // 先发布到 global：后面还要补 defineProperty / 数值字段，任何一步抛错都
+  // 不能让 `source` 变成未定义——脚本里 `source.getKey()` 会直接 ReferenceError
+  // （用户反馈「打开源时报 source 未定义」）。后面的赋值是幂等的。
+  global.source = source;
 
   var book = {
     // legado `getVariable`：variableMap 优先，其次大变量（`?:` 链，空串也算

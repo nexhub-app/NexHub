@@ -490,6 +490,34 @@ Future<void> openSearchResultEntry(
   if (localPath != null && localPath.isNotEmpty) {
     final kind = parseLocalMediaKind(localKind);
     if (kind != null) {
+      // 单文件（导入的 txt/epub/图片/pdf）不是「作品文件夹」：按文件打开，
+      // 否则文件夹扫描一个文件路径必然空，最后落到在线详情页被判定
+      // 「内容已过期，请重新搜索」（本地导入历史点不开的根因）。
+      final bool looksLikeFile = isDocUri(localPath) ||
+          (!File(localPath).existsSync()
+              ? false
+              : FileSystemEntity.isFileSync(localPath));
+      if (looksLikeFile) {
+        final LocalContentManager manager = context.read<LocalContentManager>();
+        LocalContentEntry? found;
+        for (final e in manager.items) {
+          if (e.id == item.id || e.path == localPath) {
+            found = e;
+            break;
+          }
+        }
+        final LocalContentEntry entry = found ??
+            LocalContentEntry(
+              id: item.id,
+              title: item.title,
+              path: localPath,
+              kind: kind,
+              addedAt: DateTime.now().millisecondsSinceEpoch,
+              coverUrl: item.coverUrl,
+            );
+        await openLocalEntry(context, entry);
+        return;
+      }
       await openDownloadedWorkFolder(
         context,
         id: item.id,
