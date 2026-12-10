@@ -258,16 +258,19 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
     // 内容就完全没法排查（用户反馈「日志没有内容」）。这里记错误原文 + 脚本
     // 片段 + 引擎里 `source`/`java` 是否存在——后者能直接区分「脚本写错」
     // 与「预置脚本没注入」。
-    if (outcome.error != null) {
-      String env = '';
-      try {
-        env = jsEngine.eval('typeof source + "/" + typeof java');
-      } catch (_) {}
+    var error = outcome.error;
+    if (error != null) {
+      final String env = _engineGlobalsProbe(jsEngine);
       final String head = jsCode.replaceAll(RegExp(r'\s+'), ' ').trim();
-      AppLog.instance.e('[书源发现] 分类脚本失败: ${outcome.error} '
+      AppLog.instance.e('[书源发现] 分类脚本失败: $error '
           '源=${ctx?.bookSourceUrl ?? ctx?.sourceId ?? '?'} '
           '引擎全局(source/java)=$env '
           '脚本=${head.length > 120 ? '${head.substring(0, 120)}…' : head}');
+      // 同时把诊断塞进**界面可见的错误文案**：运行日志在某些环境里看不到
+      // （用户反馈始终“没有内容”），错误面板上直接带上引擎状态与脚本片段，
+      // 截图即可定位。
+      error = '$error｜引擎 source/java=$env'
+          '｜脚本=${head.length > 60 ? '${head.substring(0, 60)}…' : head}';
     }
     // 脚本失败时不回写 infoMap：半途中断的脚本没有完整的 toggle/select
     // 状态（legado 同样只在脚本正常结束后保存 InfoMap）。
@@ -287,7 +290,7 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
         } catch (_) {}
       }
     }
-    return (value: out, error: outcome.error);
+    return (value: out, error: error);
   } catch (e) {
     return (value: '', error: '$e');
   } finally {

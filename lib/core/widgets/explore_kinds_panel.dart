@@ -90,7 +90,9 @@ class ExploreKindsPanel extends StatelessWidget {
             ),
             Text(
               res.error!,
-              maxLines: 2,
+              // 错误文案里带诊断后缀（引擎 source/java 状态、脚本片段），
+              // 两行会被截断到看不见关键信息，放宽到 4 行。
+              maxLines: 4,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: scheme.onSurfaceVariant),

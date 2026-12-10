@@ -1122,7 +1122,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         final errText = VerificationNavigator.isVerificationError(e)
             ? AppLocalizations.of(context).errorVerification
             : shortErrorMessage(e);
-        state.error = errText;
+        // 界面可见的诊断后缀：错误类型 + 源 id，日志拿不到时也能定位。
+        state.error = '$errText｜${e.runtimeType}';
         // 同时写入诊断本，即使不是脚本源也能看到错误原因
         final sid = _source?.id ?? 'unknown';
         ParseDiagnostics.log(sid, '❌ 加载异常: $errText');
