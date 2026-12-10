@@ -209,6 +209,14 @@ class DownloadManager extends ChangeNotifier {
   /// 且不写 meta.json（修复 132：取消后不再继续下载、重启后不再复活）。
   final Set<String> _cancelledTaskIds = <String>{};
 
+  /// 正在 [_executeDownload] 里跑的任务 ID。
+  ///
+  /// 「暂停」会把处理器中止掉（Future 已结束），此时「继续」必须重新抓取才能
+  /// 真的跑起来；只把状态改回 downloading 会留下一个没有任何在途工作的
+  /// 「下载中」卡片（用户实测：暂停后即使下完了也还显示下载中）。用这个集合
+  /// 区分「暂停请求刚发出、本轮还在跑」与「已经停下」两种情形。
+  final Set<String> _inFlightTaskIds = <String>{};
+
   /// 网络变化订阅（仅 WiFi 模式下监听，用于恢复挂起任务）。
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
@@ -632,6 +640,9 @@ class DownloadManager extends ChangeNotifier {
         (task.isActive || task.status == DownloadStatus.downloading)) {
       _cancelledTaskIds.add(taskId);
     }
+    // 暂停令牌一并清掉：否则「暂停→取消」残留的令牌会让后续同名任务
+    // 一启动就被判定为暂停。
+    _pauseTokens.remove(taskId);
     _tasks[idx] = task.copyWith(status: DownloadStatus.cancelled);
 
     if (deleteFiles) {
@@ -719,28 +730,33 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// 暂停下载（旧入口，保留以兼容既有调用）。
-  Future<void> pause(String taskId) async {
-    final idx = _tasks.indexWhere((t) => t.id == taskId);
-    if (idx < 0) return;
-    _tasks[idx] = _tasks[idx].copyWith(status: DownloadStatus.paused);
-    await _persist();
-    notifyListeners();
-  }
+  Future<void> pause(String taskId) => pauseTask(taskId);
 
   /// 暂停下载任务（项 5）。
   ///
-  /// MVP 语义：取消当前下载但保留已下载分片/文件，标记为 `paused`。
-  /// 仅对 status == downloading 的任务生效，其他状态不做任何操作。
+  /// 语义：立刻停手 + 保留已下载的章节/分片，状态置 `paused`。
   ///
-  /// 引擎无原生取消能力时，下载 Future 仍会在后台跑完；当其完成时，
-  /// [_executeDownload] 会检查 [_pauseTokens] 并保持 `paused` 状态（保留产物文件），
-  /// 用户随后可通过 [resumeTask] 将其标记为 completed（若文件已落盘）或重新下载。
+  /// 与旧实现的三点差异（用户实测「点了暂停没反应 / 还在跑」）：
+  /// - **排队中（pending / 等待 WiFi）也能暂停**：从调度队列摘除并置 paused。
+  ///   旧实现只处理 `downloading`，排队任务点暂停是空操作，额度一空它照样开跑；
+  /// - 真正在跑的任务置暂停令牌：处理器在下一章/下一个请求前抛出中止，
+  ///   在飞请求由 [DownloadAbort] 探针取消，不用等当前章节跑完；
+  /// - 状态立刻改为 paused（UI 即时反馈），迟到的进度回调被丢弃。
   Future<void> pauseTask(String taskId) async {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx < 0) return;
     final task = _tasks[idx];
-    if (task.status != DownloadStatus.downloading) return;
-    _pauseTokens[taskId] = true;
+    if (task.status == DownloadStatus.paused ||
+        task.status == DownloadStatus.completed ||
+        task.status == DownloadStatus.cancelled) {
+      return;
+    }
+    final bool queued = _pending.any((q) => q.task.id == taskId);
+    final bool waiting = _waitingForWifi.any((q) => q.task.id == taskId);
+    if (queued) _pending.removeWhere((q) => q.task.id == taskId);
+    if (waiting) _waitingForWifi.removeWhere((q) => q.task.id == taskId);
+    // 还没真正开始跑的任务摘出队列即停；在跑的任务才需要中止令牌。
+    if (!queued && !waiting) _pauseTokens[taskId] = true;
     _tasks[idx] = task.copyWith(status: DownloadStatus.paused);
     await _persist();
     notifyListeners();
@@ -748,29 +764,26 @@ class DownloadManager extends ChangeNotifier {
 
   /// 恢复下载任务（项 5）。
   ///
-  /// MVP 语义：从断点续传或重新开始。仅对 status == paused 的任务生效。
-  /// 若暂停期间下载已在后台完成（localPath 存在），直接标记为 completed；
-  /// 否则标记为 downloading，让在途下载继续或等待重试。
+  /// 「继续」必须让下载真的跑起来：暂停时处理器已被中止（那一轮的 Future 已经
+  /// 结束），只把状态改回 `downloading` 会留下一张永远 0 进度增长、永远
+  /// 「下载中」的卡片。因此：
+  /// - 本轮仍在执行（暂停请求刚发出、处理器还没退出）→ 只改回 downloading，
+  ///   在途那一轮继续跑；
+  /// - 已经停下 → 重新拉详情/目录并按原选中章节重新调度，产物按「已存在的
+  ///   文件/话目录」跳过（增量续传，见各 handler）。
   Future<void> resumeTask(String taskId) async {
     final idx = _tasks.indexWhere((t) => t.id == taskId);
     if (idx < 0) return;
     final task = _tasks[idx];
     if (task.status != DownloadStatus.paused) return;
     _pauseTokens.remove(taskId);
-
-    // 若下载已在暂停期间完成（localPath 文件存在），直接标记为 completed。
-    if (task.localPath != null && await fs.exists(task.localPath!)) {
-      _tasks[idx] = task.copyWith(
-        status: DownloadStatus.completed,
-        downloadedChapters: task.totalChapters,
-        completedAt: task.completedAt ??
-            DateTime.now().millisecondsSinceEpoch,
-      );
-    } else {
+    if (_inFlightTaskIds.contains(taskId)) {
       _tasks[idx] = task.copyWith(status: DownloadStatus.downloading);
+      await _persist();
+      notifyListeners();
+      return;
     }
-    await _persist();
-    notifyListeners();
+    await _restartTask(_tasks[idx]);
   }
 
   /// 重试失败的任务（项 5）。
@@ -787,38 +800,62 @@ class DownloadManager extends ChangeNotifier {
     if (idx < 0) return;
     final task = _tasks[idx];
     if (task.status != DownloadStatus.failed) return;
-    if (task.sourceId == null || task.contentId == null) {
-      _updateTask(taskId,
-          status: DownloadStatus.failed, error: 'Missing source/content id');
-      return;
-    }
+    // 失败重试与「暂停后继续」走同一条重新调度路径（重取详情/目录 → 过滤回
+    // 原选中章节 → 重新入队），避免两处逻辑各自演化。
+    await _restartTask(task);
+  }
 
+  /// 把已停下的任务（暂停 / 失败）重新调度：重取详情与目录，按原选中章节再跑。
+  ///
+  /// 只被 [resumeTask]（暂停后继续）与 [retryTask]（失败重试）共享：两者都需要
+  /// 「重新抓一次元数据 → 过滤回原章节 → 入队」。调用前任务必须已不在执行中
+  /// （[_inFlightTaskIds] 不含它），否则会出现同一任务两份在途下载。
+  Future<bool> _restartTask(DownloadTask task) async {
+    final idx = _tasks.indexWhere((t) => t.id == task.id);
+    if (idx < 0) return false;
+    if (task.sourceId == null) {
+      _updateTask(task.id,
+          status: DownloadStatus.failed, error: 'Missing source id');
+      return false;
+    }
     final source = sourceRepo.getById(task.sourceId!);
     if (source == null) {
-      _updateTask(taskId,
+      _updateTask(task.id,
           status: DownloadStatus.failed, error: 'Source not found');
-      return;
+      return false;
     }
-
+    // 先落 pending：重新抓详情期间卡片显示「等待中」，不要停在 paused 上
+    // 让人以为「继续」没有生效。
+    _tasks[idx] = _tasks[idx].copyWith(
+      status: DownloadStatus.pending,
+      error: null,
+      chapterProgress: 0,
+    );
+    await _persist();
+    notifyListeners();
     try {
-      final item = await service.fetchDetail(source, task.contentId!);
+      final item = await service.fetchDetail(source, task.contentId);
       final chapters = await _fetchChaptersForRetry(
         source, item, task.sourceType, idFallback: task.contentId);
-      // 过滤回原任务选中的章节（保留全局序号），标题不匹配时兜底全量。
-      final List<Episode> retryChapters =
-          _selectRetryChapters(chapters, task);
-      _tasks[idx] = task.copyWith(
+      final List<Episode> selected = _selectRetryChapters(chapters, task);
+      final int idx2 = _tasks.indexWhere((t) => t.id == task.id);
+      if (idx2 < 0) {
+        // 重新抓取期间任务被删除/取消：不要再调度。
+        return false;
+      }
+      _tasks[idx2] = _tasks[idx2].copyWith(
         status: DownloadStatus.pending,
         error: null,
-        downloadedChapters: 0,
+        totalChapters: selected.length,
       );
       await _persist();
       notifyListeners();
-      _scheduleDownload(_tasks[idx], item, retryChapters);
+      _scheduleDownload(_tasks[idx2], item, selected);
+      return true;
     } catch (e) {
-      _updateTask(taskId,
-          status: DownloadStatus.failed, error: e.toString());
-      AppLog.instance.e('[重试失败] ${task.title} (${task.id}): $e');
+      _updateTask(task.id, status: DownloadStatus.failed, error: e.toString());
+      AppLog.instance.e('[重新调度失败] ${task.title} (${task.id}): $e');
+      return false;
     }
   }
 
@@ -1227,7 +1264,25 @@ class DownloadManager extends ChangeNotifier {
     // 鸿蒙：有下载在跑时申请后台保活（dataTransfer），退后台不被冻结。
     // 在首个 await 前持有，队列交接时新任务先持有、旧任务后释放，不会 stop/start 抖动。
     BackgroundTask.acquire();
+    // 排队/等 WiFi 期间用户已暂停或取消：不要再启动。
+    // 旧实现无条件把状态改成 downloading，用户点暂停后任务照样开跑
+    //（「下载无法立即暂停」的另一半原因）。
+    if (_stoppedSinceQueued(task.id)) {
+      _running--;
+      BackgroundTask.release();
+      _pumpQueue();
+      notifyListeners();
+      return;
+    }
     if (_settings.wifiOnly && !await _isWifiConnected()) {
+      if (_stoppedSinceQueued(task.id)) {
+        // WiFi 探测期间被暂停：直接停在暂停态，不进等待队列。
+        _running--;
+        BackgroundTask.release();
+        _pumpQueue();
+        notifyListeners();
+        return;
+      }
       _running--;
       BackgroundTask.release();
       _updateTask(task.id, status: DownloadStatus.waitingForWifi);
@@ -1235,14 +1290,49 @@ class DownloadManager extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (_stoppedSinceQueued(task.id)) {
+      _running--;
+      BackgroundTask.release();
+      _pumpQueue();
+      notifyListeners();
+      return;
+    }
     _updateTask(task.id, status: DownloadStatus.downloading);
+    _inFlightTaskIds.add(task.id);
     try {
       await _executeDownload(task, item, chapters);
     } finally {
+      _inFlightTaskIds.remove(task.id);
       _running--;
       _pumpQueue();
       BackgroundTask.release();
+      // 收尾校正：状态还挂在「下载中」但这一轮已经结束（暂停→继续的竞态里
+      // 「继续」把状态改回 downloading，而处理器那一轮已经退出）→ 重新调度，
+      // 否则卡片会永远停在下载中且没有任何在途工作。
+      _reconcileOrphanDownloading(task.id);
     }
+  }
+
+  /// 收尾校正：没有在途轮次却仍是 `downloading` 的任务重新调度一次。
+  void _reconcileOrphanDownloading(String taskId) {
+    if (_inFlightTaskIds.contains(taskId)) return;
+    if (_pauseTokens[taskId] == true) return;
+    if (_cancelledTaskIds.contains(taskId)) return;
+    final int idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx < 0) return;
+    if (_tasks[idx].status != DownloadStatus.downloading) return;
+    AppLog.instance.w('[下载] 状态停在下载中但没有在途任务，重新调度: $taskId');
+    unawaited(_restartTask(_tasks[idx]));
+  }
+
+  /// 任务是否在排队期间已被暂停/取消（含「暂停令牌但仍未开始」的竞态）。
+  bool _stoppedSinceQueued(String taskId) {
+    if (_pauseTokens[taskId] == true) return true;
+    if (_cancelledTaskIds.contains(taskId)) return true;
+    final idx = _tasks.indexWhere((t) => t.id == taskId);
+    if (idx < 0) return true;
+    final s = _tasks[idx].status;
+    return s == DownloadStatus.paused || s == DownloadStatus.cancelled;
   }
 
   /// 从等待队列取出下一个下载（若并发额度允许）。
@@ -1324,15 +1414,24 @@ class DownloadManager extends ChangeNotifier {
               _pauseTokens[task.id] == true,
         ));
       } on DownloadCancelledException {
-        // 暂停：保留已下载的章节与分片，状态停在 paused，不走清理路径。
-        if (_pauseTokens.remove(task.id) == true) {
-          AppLog.instance.i('[下载暂停] ${item.title} (${task.id})');
-          _updateTask(task.id, status: DownloadStatus.paused);
+        // 用户取消：清理半成品，不标记失败/完成，不写 meta.json（修复 132）。
+        if (_cancelledTaskIds.contains(task.id)) {
+          AppLog.instance.i('[下载取消] ${item.title} (${task.id})');
+          await _cleanupCancelledTask(task);
           return;
         }
-        // 用户取消：清理半成品，不标记失败/完成，不写 meta.json（修复 132）。
-        AppLog.instance.i('[下载取消] ${item.title} (${task.id})');
-        await _cleanupCancelledTask(task);
+        // 暂停：保留已下载的章节与分片，状态停在 paused，不走清理路径。
+        _pauseTokens.remove(task.id);
+        final int cur = _tasks.indexWhere((t) => t.id == task.id);
+        if (cur >= 0 && _tasks[cur].status == DownloadStatus.downloading) {
+          // 处理器中止的瞬间用户已点「继续」：保持「下载中」，本轮就此收尾，
+          // 由 [_reconcileOrphanDownloading] 重新调度（避免状态停在下载中
+          // 却没有任何在途任务）。
+          AppLog.instance.i('[下载暂停→继续] ${item.title} (${task.id})');
+          return;
+        }
+        AppLog.instance.i('[下载暂停] ${item.title} (${task.id})');
+        _updateTask(task.id, status: DownloadStatus.paused);
         return;
       }
       final localPath = result.workPath;
@@ -1370,24 +1469,12 @@ class DownloadManager extends ChangeNotifier {
         AppLog.instance.w('[下载封面] 封面地址非远程 URL，跳过保存: ${item.coverUrl}');
       }
 
-      // 暂停检查：若用户在下载过程中暂停，保留已下载文件但状态保持 paused。
-      if (_pauseTokens[task.id] == true) {
-        _pauseTokens.remove(task.id);
-        final pausedTask = task.copyWith(
-          status: DownloadStatus.paused,
-          downloadedChapters: task.totalChapters,
-          localPath: localPath,
-          chapterFilePaths: chapterFiles,
-          chapterIds: chapterIdsForRun,
-          completedAt: DateTime.now().millisecondsSinceEpoch,
-          localCoverPath: localCoverPath,
-          coverUrl: localCoverPath ?? coverUrl ?? item.coverUrl,
-        );
-        _updateTaskRaw(pausedTask);
-        await _writeMetaJson(pausedTask);
-        await _persist();
-        notifyListeners();
-        return;
+      // 暂停竞态：处理器已经跑完（产物齐全）时用户才点暂停——这一刻「暂停」
+      // 已经没有意义，直接按已完成收口。旧实现会把它留在 paused + 100%，
+      // 卡片上看起来「暂停了却下完了」，再点继续还要重下一遍。
+      if (_pauseTokens.remove(task.id) != null) {
+        AppLog.instance.i('[下载完成] ${item.title} (${task.id}) '
+            '完成时命中暂停请求，按已完成处理');
       }
 
       final completed = task.copyWith(

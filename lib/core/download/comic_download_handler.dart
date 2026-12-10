@@ -71,6 +71,14 @@ class ComicDownloadHandler implements DownloadHandler {
           titlePart.isEmpty ? _pad(seq) : '${_pad(seq)}_$titlePart',
         );
         await fs.createDir(chDir);
+        // 断点续传：上一轮已完成的话（进度计数之内）直接跳过，只补没下完的
+        // （暂停后「继续」不必把整本重下一遍）。
+        if (i < task.downloadedChapters && await _dirHasFiles(chDir)) {
+          chapterPaths[i] = chDir;
+          writtenTotal++;
+          onProgress?.call(i + 1, chapters.length, 0.0);
+          continue;
+        }
         final images = await service.fetchImages(
           source,
           comicId: comicId,
@@ -79,6 +87,9 @@ class ComicDownloadHandler implements DownloadHandler {
         final idxList = [for (var j = 0; j < images.length; j++) j];
         var writtenThis = 0;
         await runPool(concurrency, idxList, (j) async {
+          // 每张图前再查一次暂停/取消：话内是并行池，只在话间检查时
+          // 一话几十张图要下载很久，点了暂停看起来仍在跑（用户实测）。
+          _throwIfCancelled(isCancelled);
           final bytes = await _fetchImageBytes(
             images[j],
             referer: _subresourceReferer(ch.url, images[j]),
@@ -116,6 +127,20 @@ class ComicDownloadHandler implements DownloadHandler {
       // 话序号取「全局序号」：单话/分批下载时文件名与整本下载一致，
       // 避免第二批下载用本地 1..N 覆盖第一批文件（内容在管理器里对不上）。
       final seq = ch.number ?? (i + 1);
+      // 文件名 = 序号_章节标题.cbz（标题含非法文件名字符时清洗）。
+      final String titlePart = _sanitizeTitle(
+          task.chapterTitles.length > i ? task.chapterTitles[i] : '');
+      final String cbzName = titlePart.isEmpty
+          ? '${_pad(seq)}.cbz'
+          : '${_pad(seq)}_$titlePart.cbz';
+      final cbzPath = fs.join(basePath, cbzName);
+      // 断点续传：cbz 是整话一次写出（写完才落盘），文件在即这一话已完成。
+      if (await fs.exists(cbzPath)) {
+        chapterPaths[i] = cbzPath;
+        wroteChapters++;
+        onProgress?.call(i + 1, chapters.length, 0.0);
+        continue;
+      }
       final images = await service.fetchImages(
         source,
         comicId: comicId,
@@ -124,6 +149,9 @@ class ComicDownloadHandler implements DownloadHandler {
       final pageBytes = List<Uint8List?>.filled(images.length, null);
       final idxList = [for (var j = 0; j < images.length; j++) j];
       await runPool(concurrency, idxList, (j) async {
+        // 每页前查暂停/取消（同 folder 分支：话内并行池只在池边界检查会让
+        // 「暂停」看起来没生效）。
+        _throwIfCancelled(isCancelled);
         pageBytes[j] = await _fetchImageBytes(
           images[j],
           referer: _subresourceReferer(ch.url, images[j]),
@@ -165,14 +193,6 @@ class ComicDownloadHandler implements DownloadHandler {
         continue;
       }
       final cbzBytes = CbzBuilder.build(pages: chPages);
-      // 文件名 = 序号_章节标题.cbz（标题含非法文件名字符时清洗）。
-      final String titlePart = _sanitizeTitle(task.chapterTitles.length > i
-          ? task.chapterTitles[i]
-          : '');
-      final String cbzName = titlePart.isEmpty
-          ? '${_pad(seq)}.cbz'
-          : '${_pad(seq)}_$titlePart.cbz';
-      final cbzPath = fs.join(basePath, cbzName);
       await fs.writeBytes(cbzPath, cbzBytes);
       chapterPaths[i] = cbzPath;
       wroteChapters++;
@@ -191,6 +211,16 @@ class ComicDownloadHandler implements DownloadHandler {
   void _throwIfCancelled(DownloadCancelledCheck? isCancelled) {
     if (isCancelled?.call() ?? false) {
       throw const DownloadCancelledException();
+    }
+  }
+
+  /// 话目录里是否已有落盘图片（断点续传判据）。
+  Future<bool> _dirHasFiles(String dir) async {
+    try {
+      if (!await fs.exists(dir)) return false;
+      return (await fs.listFiles(dir)).isNotEmpty;
+    } on Object {
+      return false;
     }
   }
 

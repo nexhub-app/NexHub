@@ -69,6 +69,14 @@ class HistoryEntry {
   /// [HistoryEntry.fromMediaItem] 重建，标记自动复位。
   final bool coverFetchFailed;
 
+  /// 本地内容标记（等价 [MediaItem.extra]）。
+  ///
+  /// 本地导入/下载的内容没有「在线源」可回查，打开时全靠 `localPath` /
+  /// `filePaths` / `localKind` / `isLocal` 这几个键分流到本地阅读器。旧实现
+  /// 不持久化它们 → 从历史点开时条目退化成普通在线条目，落到在线详情页报
+  /// 「内容已过期，请重新搜索」（本地导入内容在历史里打不开的根因）。
+  final Map<String, dynamic>? extra;
+
   const HistoryEntry({
     required this.id,
     required this.title,
@@ -86,6 +94,7 @@ class HistoryEntry {
     this.hidden = false,
     this.kind,
     this.coverFetchFailed = false,
+    this.extra,
   });
 
   factory HistoryEntry.fromMediaItem(
@@ -106,6 +115,7 @@ class HistoryEntry {
         status: item.status,
         director: item.director,
         actors: item.actors,
+        extra: item.extra,
       );
 
   MediaItem toMediaItem() => MediaItem(
@@ -119,6 +129,7 @@ class HistoryEntry {
         status: status,
         director: director,
         actors: actors,
+        extra: extra,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -137,6 +148,9 @@ class HistoryEntry {
         'localCoverPath': localCoverPath,
         'hidden': hidden,
         if (kind != null) 'kind': kind,
+        // 本地内容标记（localPath/filePaths/localKind/isLocal）：有值才写。
+        // 必须持久化——历史里点开本地内容全靠它分流到本地阅读器。
+        if (extra != null && extra!.isNotEmpty) 'extra': extra,
         // 失败标记低频且非默认值，仅置位时落盘，避免膨胀全部条目。
         if (coverFetchFailed) 'coverFetchFailed': true,
       };
@@ -160,9 +174,21 @@ class HistoryEntry {
         hidden: json['hidden'] as bool? ?? false,
         kind: json['kind'] as String?,
         coverFetchFailed: json['coverFetchFailed'] as bool? ?? false,
+        extra: switch (json['extra']) {
+          final Map<String, dynamic> m => m,
+          final Map<dynamic, dynamic> m => Map<String, dynamic>.from(m),
+          _ => null,
+        },
       );
 
-  HistoryEntry copyWith({String? localCoverPath, bool? hidden, bool? coverFetchFailed, SourceType? sourceType}) => HistoryEntry(
+  HistoryEntry copyWith({
+    String? localCoverPath,
+    bool? hidden,
+    bool? coverFetchFailed,
+    SourceType? sourceType,
+    Map<String, dynamic>? extra,
+  }) =>
+      HistoryEntry(
         id: id,
         title: title,
         coverUrl: coverUrl,
@@ -178,6 +204,7 @@ class HistoryEntry {
         localCoverPath: localCoverPath ?? this.localCoverPath,
         hidden: hidden ?? this.hidden,
         coverFetchFailed: coverFetchFailed ?? this.coverFetchFailed,
+        extra: extra ?? this.extra,
       );
 }
 
@@ -372,6 +399,9 @@ class HistoryManager extends ChangeNotifier {
       // 重读自动复原可见（与 fromMediaItem 的 hidden=false 语义一致）。
       hidden: false,
       coverFetchFailed: noCover && prev.coverFetchFailed,
+      // 本地标记同样继承：阅读器/书架重建条目时只带 id/标题，不带 extra，
+      // 不继承就会把「这本是本地内容」的信息丢掉，历史里再点开就找不到了。
+      extra: (fresh.extra?.isNotEmpty ?? false) ? fresh.extra : prev.extra,
     );
   }
 

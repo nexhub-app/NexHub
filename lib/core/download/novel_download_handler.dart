@@ -101,11 +101,24 @@ class NovelDownloadHandler implements DownloadHandler {
     // 接管，消除旧实现「抓取报 100% → 写盘又回到 0%」的进度回跳。
     const fetchSpan = 0.8;
     const writeSpan = 1.0 - fetchSpan;
+    // 断点续传：上一轮已完成并落盘的章（进度计数之内）直接跳过抓取——
+    // 暂停后「继续」不必把整本书重新抓一遍。EPUB 要把全章内容拼成整本，
+    // 仍走全量抓取。
+    final List<String> reusedPaths = List<String>.filled(chapters.length, '');
+    if (format != DownloadFormat.epub) {
+      for (var i = 0; i < chapters.length && i < task.downloadedChapters; i++) {
+        final seq = chapters[i].number ?? (i + 1);
+        final path =
+            fs.join(workDir, '${_pad5(seq)}_${_sanitize(chapters[i].title)}.txt');
+        if (await fs.exists(path)) reusedPaths[i] = path;
+      }
+    }
     final List<List<NovelBlock>?> fetched =
         List<List<NovelBlock>?>.filled(chapters.length, null);
     final idxList = [for (var i = 0; i < chapters.length; i++) i];
     Future<void> fetchAllChapters() => runPool(concurrency, idxList, (i) async {
       _throwIfCancelled(isCancelled);
+      if (reusedPaths[i].isNotEmpty) return;
       final ch = chapters[i];
       try {
         final nextUrl = i + 1 < chapters.length ? chapters[i + 1].url : null;
@@ -145,6 +158,14 @@ class NovelDownloadHandler implements DownloadHandler {
     var anyContent = false;
     for (var i = 0; i < chapters.length; i++) {
       _throwIfCancelled(isCancelled);
+      // 断点续传：上一轮已落盘的章直接沿用其文件，不再抓取/重写。
+      if (reusedPaths[i].isNotEmpty) {
+        chapterFilePaths[i] = reusedPaths[i];
+        anyContent = true;
+        reportOverallProgress(onProgress,
+            fetchSpan + writeSpan * (i + 1) / chapters.length, chapters.length);
+        continue;
+      }
       final ch = chapters[i];
       final blocks = fetched[i] ?? const <NovelBlock>[];
       final seq = ch.number ?? (i + 1);

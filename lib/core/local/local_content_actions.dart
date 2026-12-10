@@ -472,6 +472,28 @@ Future<void> openSearchResultEntry(
   final localKind = extra == null ? null : extra['localKind'] as String?;
   final filePaths =
       extra == null ? null : extra['filePaths'] as List<String>?;
+  // 下载聚合（每话一个图片目录）：filePaths 是「话目录」而不是归档文件，
+  // 不能走下面按归档解压的分支（会把目录当成 cbz 解压失败 → 打不开）。
+  if (extra?['chapterDirs'] == true &&
+      filePaths != null &&
+      filePaths.isNotEmpty) {
+    _pushComicReader(
+      context,
+      LocalContentEntry(
+        id: item.id,
+        title: item.title,
+        path: filePaths.first,
+        kind: LocalMediaKind.images,
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+        coverUrl: item.coverUrl,
+        filePaths: filePaths,
+      ),
+      GeneralSettingsStore.instance.settings.rememberPosition,
+      localChapterDirs: filePaths,
+      chapters: buildLocalChapterList(filePaths),
+    );
+    return;
+  }
   // 聚合文件夹（多文件=多章/话/集）：复用统一路由进入阅读器/播放器。
   if (filePaths != null && filePaths.isNotEmpty) {
     final kind = parseLocalMediaKind(localKind);
@@ -530,15 +552,32 @@ Future<void> openSearchResultEntry(
       return;
     }
   }
-  // 兜底：标记为本地但上面两个分支都没命中（历史记录字段缺失 / 文件已不在
-  // 原路径）时，按 id 去书库找条目直接打开，别落到在线详情页报「内容已过期」。
-  if (extra?['isLocal'] == true) {
+  // 兜底：本地条目但上面分支都没命中——没有本地标记（旧历史记录）、或文件
+  // 已经不在原路径。按 id（其次标题）去本地库找条目直接打开，别落到在线
+  // 详情页（源 id 为空时详情页会直接抛 `item missing source id`）。
+  final bool looksLocal = extra?['isLocal'] == true ||
+      item.sourceId == null ||
+      item.sourceId!.isEmpty;
+  if (looksLocal) {
     final LocalContentManager manager = context.read<LocalContentManager>();
-    for (final e in manager.items) {
-      if (e.id == item.id) {
-        await openLocalEntry(context, e);
-        return;
+    LocalContentEntry? hit;
+    for (final LocalContentEntry e in manager.items) {
+      if (e.id == item.id || (localPath != null && e.path == localPath)) {
+        hit = e;
+        break;
       }
+    }
+    if (hit == null && (item.sourceId == null || item.sourceId!.isEmpty)) {
+      for (final LocalContentEntry e in manager.items) {
+        if (e.title == item.title) {
+          hit = e;
+          break;
+        }
+      }
+    }
+    if (hit != null) {
+      await openLocalEntry(context, hit);
+      return;
     }
   }
   onOnline(item, heroTag);
@@ -609,6 +648,7 @@ void _pushComicReader(
   String? localCbzPath,
   String? localPdfPath,
   List<String>? localArchivePaths,
+  List<String>? localChapterDirs,
   List<Episode> chapters = const <Episode>[],
 }) {
   Navigator.of(context).push(
@@ -623,6 +663,7 @@ void _pushComicReader(
         localCbzPath: localCbzPath,
         localPdfPath: localPdfPath,
         localArchivePaths: localArchivePaths,
+        localChapterDirs: localChapterDirs,
         restoreProgress: remember,
       ),
     ),

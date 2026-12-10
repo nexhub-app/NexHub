@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
-import '../../../core/local/local_content_manager.dart';
 import '../../../core/local/local_content_actions.dart';
 import '../../../core/models/bookshelf_filter.dart';
 import '../../../core/models/media_item.dart';
@@ -79,45 +78,18 @@ class ComicHomeScreen extends StatelessWidget {
           ),
         ),
         onItemTap: (MediaItem item) async {
-          // 修复：本地导入/下载的漫画优先走阅读器本地模式，不再误跳在线详情页。
-          final extra = item.extra;
-          final localPath = extra == null ? null : extra['localPath'] as String?;
-          final localKind = extra == null ? null : extra['localKind'] as String?;
-          final filePaths =
-              extra == null ? null : extra['filePaths'] as List<String>?;
-          // B 阶段：聚合文件夹（多文件=多话），复用统一路由进入阅读器（目录/上下话可用）。
-          if (filePaths != null && filePaths.isNotEmpty) {
-            final kind = parseLocalMediaKind(localKind);
-            if (kind != null) {
-              openLocalAggregatedEntry(
-                context,
-                id: item.id,
-                title: item.title,
-                kind: kind,
-                filePaths: filePaths,
-              );
-              return;
-            }
-          }
-          // 已下载漫画 / 本地漫画目录：直接扫描作品文件夹（与导入目录同一套扫描），
-          // 多话归档 / 散图都能解析全部内容、可切换话；也覆盖本地单文件导入。
-          if (localPath != null && localPath.isNotEmpty) {
-            final LocalMediaKind? kind = parseLocalMediaKind(localKind);
-            if (kind == LocalMediaKind.images ||
-                kind == LocalMediaKind.pdf) {
-              await openDownloadedWorkFolder(
-                context,
-                id: item.id,
-                title: item.title,
-                sourceId: item.sourceId ?? '',
-                coverUrl: item.coverUrl,
-                workDir: localPath,
-                kind: kind!,
-              );
-              return;
-            }
-          }
-          AppNavigator.openContentDetail(context, item: item);
+          // 本地导入/下载的漫画优先走阅读器本地模式；其余条目走在线详情页。
+          // 统一交给 [openSearchResultEntry]：它按 `localPath` / `filePaths` /
+          // `chapterDirs` / `isLocal` 分流，并在本地路径缺失（旧历史记录没有
+          // 这些字段）时按 id 回本地库找条目——旧实现各自维护一套分支，末了
+          // 一律 `openContentDetail`，于是「从历史点开本地导入的漫画」必然落到
+          // 在线详情页报内容已过期 / item missing source id。
+          await openSearchResultEntry(
+            context,
+            item: item,
+            onOnline: (it, tag) =>
+                AppNavigator.openContentDetail(context, item: it, heroTag: tag),
+          );
         },
       ),
       onlineBody: OnlineSourceBrowserScreen(

@@ -627,6 +627,39 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   bool get _isAggregatedLocal =>
       widget.localChapterPaths != null && widget.localChapterPaths!.isNotEmpty;
 
+  /// 写历史时带的「本地标记」（在线模式返回 null）。
+  ///
+  /// 历史条目只存 id/标题；不带本地路径信息时，从「历史」点回来会被当成在线
+  /// 条目去请求详情页 → 报「内容已过期」。这里按当前打开的本地形态记录，
+  /// 由 `openSearchResultEntry` 用同一形态重新打开。
+  Map<String, dynamic>? get _localHistoryExtra {
+    final List<String>? paths = widget.localChapterPaths;
+    if (paths != null && paths.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'filePaths': paths,
+      };
+    }
+    final String? txt = widget.localTextPath;
+    if (txt != null && txt.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'localPath': txt,
+      };
+    }
+    final String? epub = widget.localEpubPath;
+    if (epub != null && epub.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'localPath': epub,
+      };
+    }
+    return null;
+  }
+
   /// 源 `ruleContent.title` 产生的章节名（legado 回写 BookChapter.title）。
   /// 按目录下标覆盖显示；未命中的章节保持目录名。
   final Map<int, String> _contentChapterTitles = <int, String>{};
@@ -5306,6 +5339,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         sourceType: SourceType.novelSource,
         coverUrl: widget.coverUrl,
         detailUrl: widget.detailUrl,
+        // 本地模式：把本地路径/形态记进历史，否则从历史点开会被当成在线条目
+        // 去请求详情页，报「内容已过期」。
+        extra: _localHistoryExtra,
       );
       unawaited(history.addHistory(
         item,

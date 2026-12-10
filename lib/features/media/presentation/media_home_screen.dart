@@ -9,9 +9,7 @@ import '../../../core/services/media_server/media_server_auth.dart';
 import '../../../core/services/media_server/media_server_client.dart';
 import '../../../core/widgets/bookshelf_content.dart';
 import '../../../core/local/local_content_actions.dart'
-    show openDownloadedWorkFolder, openSearchResultEntry;
-import '../../../core/local/local_content_manager.dart'
-    show LocalMediaKind;
+    show openSearchResultEntry;
 import '../../../core/widgets/library_shell.dart';
 import '../../../core/widgets/module_source_search_screen.dart';
 import '../../../core/widgets/online_source_browser_screen.dart';
@@ -122,24 +120,16 @@ class MediaHomeScreen extends StatelessWidget {
               return;
             }
           }
-          // 修复（影视段）：本地导入/下载的视频优先走本地播放，不跳在线详情页。
-          final extra = item.extra;
-          final localPath = extra == null ? null : extra['localPath'] as String?;
-          final localKind = extra == null ? null : extra['localKind'] as String?;
-          // 已下载视频 / 本地视频目录：直接扫描作品文件夹（与导入目录同一套扫描），
-          // 多集都能解析全部内容、可上下集切换；单文件导入回退单集播放。
-          if (localPath != null && localPath.isNotEmpty && localKind == 'video') {
-            await openDownloadedWorkFolder(
-              context,
-              id: item.id,
-              title: item.title,
-              sourceId: item.sourceId ?? '',
-              workDir: localPath,
-              kind: LocalMediaKind.video,
-            );
-            return;
-          }
-          AppNavigator.openContentDetail(context, item: item);
+          // 本地导入/下载的视频优先走本地播放；其余条目走在线详情页。
+          // 统一交给 [openSearchResultEntry]（按 localPath/filePaths/isLocal 分流，
+          // 本地路径缺失时按 id 回本地库找条目）。旧实现在 extra 为空时直接
+          // openContentDetail，旧历史记录点开就落到在线详情页报内容已过期。
+          await openSearchResultEntry(
+            context,
+            item: item,
+            onOnline: (it, tag) =>
+                AppNavigator.openContentDetail(context, item: it, heroTag: tag),
+          );
         },
       ),
       onlineBody: Consumer<MediaServerAuth>(

@@ -826,6 +826,59 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _isAggregatedLocal =>
       widget.localArchivePaths != null && widget.localArchivePaths!.isNotEmpty;
 
+  /// 写历史时带的「本地标记」（在线模式返回 null）。
+  ///
+  /// 历史条目只存 id/标题；不带本地路径信息时，从「历史」点回来会被当成在线
+  /// 条目去请求详情页 → 报「内容已过期」。这里把当前打开的本地形态原样记下，
+  /// 由 `openSearchResultEntry` 按同一形态重新打开。
+  Map<String, dynamic>? get _localHistoryExtra {
+    if (!_isLocalMode) return null;
+    final List<String>? dirs = widget.localChapterDirs;
+    if (dirs != null && dirs.isNotEmpty) {
+      // 下载聚合（每话一个图片目录）≠ 归档文件，单独标记避免被当 cbz 解压。
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'chapterDirs': true,
+        'filePaths': dirs,
+      };
+    }
+    final List<String>? archives = widget.localArchivePaths;
+    if (archives != null && archives.isNotEmpty) {
+      final bool isPdf = archives.first.toLowerCase().endsWith('.pdf');
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': isPdf ? 'pdf' : 'images',
+        'filePaths': archives,
+      };
+    }
+    final String? cbz = widget.localCbzPath;
+    if (cbz != null && cbz.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'localPath': cbz,
+      };
+    }
+    final String? pdf = widget.localPdfPath;
+    if (pdf != null && pdf.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'pdf',
+        'localPath': pdf,
+      };
+    }
+    final List<String>? images = widget.localImages;
+    if (images != null && images.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'localPath': images.first,
+      };
+    }
+    return <String, dynamic>{'isLocal': true};
+  }
+
   /// 段式连续模型（跨章无缝续读）是否生效。
   ///
   /// 满足条件：webtoon（条漫）连续模式 + [ReaderPreferences.seamlessReading] 开启 +
@@ -2814,6 +2867,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         sourceType: SourceType.mangaSource,
         coverUrl: widget.coverUrl,
         detailUrl: widget.detailUrl,
+        // 本地模式：把本地路径/形态记进历史，否则从历史点开会被当成在线条目。
+        extra: _localHistoryExtra,
       );
       unawaited(history.addHistory(
         item,
