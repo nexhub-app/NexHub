@@ -83,13 +83,29 @@ enum _JsLibState {
 /// 主预置脚本没能建立 `global.source` 时的最小兜底（见 [_injectPrelude]）。
 ///
 /// 只提供脚本最常用的读接口：getKey / getTag / getVariable / get / getLoginInfo
-/// 读上下文，putVariable / put 写入 `__syRuleWrites`（由引擎排空回写）。
+/// 读上下文；写接口除写入 `__syRuleWrites` 覆盖层外，还按预置脚本同款格式登记
+/// `__syop_*` 操作（`__javaVars`），保证 `putVariable/put` 的写入能随本轮排空
+/// 真正落库——只写覆盖层会在下一次求值（ctx 重新注入）时丢掉。
 const String _sourceShimPrelude = r"""
 (function (g) {
   if (typeof g.source !== 'undefined') return;
   function ctx() { return g.__shuyuanCtx || {}; }
   function writes() {
     return g.__syRuleWrites || (g.__syRuleWrites = { vars: {}, cache: {}, cacheDel: [] });
+  }
+  function op(name, a, b) {
+    try {
+      if (typeof g.__syCheckDeadline === 'function') g.__syCheckDeadline();
+      var v = g.__javaVars;
+      if (!v || typeof v !== 'object') { v = {}; g.__javaVars = v; }
+      var n = (g.__syShimSeq = (g.__syShimSeq || 0) + 1);
+      v['__syop_' + n] = JSON.stringify({
+        op: name,
+        a: a == null ? '' : a,
+        b: b == null ? '' : b,
+        n: n
+      });
+    } catch (e) {}
   }
   g.source = {
     getKey: function () { var c = ctx(); return c.sourceKey || c.sourceId || ''; },
@@ -107,16 +123,29 @@ const String _sourceShimPrelude = r"""
       var v = (ctx().sourceVars || {})[key];
       return v == null ? '' : v;
     },
-    setVariable: function (v) { writes().vars['__variable'] = v == null ? '' : String(v); },
+    setVariable: function (v) {
+      var s = v == null ? '' : String(v);
+      writes().vars['__variable'] = s;
+      op('sourceVar', '__variable', s);
+    },
     putVariable: function (k, v) {
       var w = writes();
-      if (arguments.length < 2) { w.vars['__variable'] = k == null ? '' : String(k); }
-      else { w.vars[String(k)] = v == null ? '' : String(v); }
+      if (arguments.length < 2) {
+        var s = k == null ? '' : String(k);
+        w.vars['__variable'] = s;
+        op('sourceVar', '__variable', s);
+      } else {
+        var key = String(k);
+        var val = v == null ? '' : String(v);
+        w.vars[key] = val;
+        op('sourceVar', key, val);
+      }
     },
     get: function (k) { var v = (ctx().sourceVars || {})['__v:' + String(k)]; return v == null ? '' : v; },
     put: function (k, v) {
       var s = v == null ? '' : String(v);
       writes().vars['__v:' + String(k)] = s;
+      op('sourceVar', '__v:' + String(k), s);
       return s;
     },
     getLoginInfo: function (k) { var v = (ctx().loginInfo || {})[String(k)]; return v == null ? '' : v; }
@@ -254,6 +283,16 @@ class JsEngine {
   void _injectPrelude() {
     if (_preludeInjected) return;
     _preludeInjected = true;
+    // 第一步就发布一个可用的 `source`：书源脚本里 `source.getKey()` /
+    // `source.getVariable()` 是最常见的入口，一旦 `source` 不存在就整段
+    // ReferenceError（用户反馈「打开源/发现页报 source is not defined」）。
+    // 兜底对象是幂等的：后面真正的预置脚本会把 `global.source` 覆盖成完整实现，
+    // 覆盖失败（脚本中途抛错）时也仍留着一个能用的最小版本。
+    try {
+      _runtime!.evaluate(_sourceShimPrelude);
+    } catch (e) {
+      AppLog.instance.w('[书源JS] source 预发布失败: $e');
+    }
     try {
       final result = _runtime!.evaluate(chineseConverterJsPrelude);
       if (result.isError) {
@@ -284,15 +323,7 @@ class JsEngine {
     // `Object.defineProperty` 抛错），脚本里 `source.getKey()` 会直接变成
     // ReferenceError（用户反馈「打开源报 source 未定义」）。这里检测并补一个
     // 最小可用实现，保证 `source` 永不缺失；同时留日志便于定位真因。
-    try {
-      final check = _runtime!.evaluate('typeof globalThis.source');
-      if (check.stringResult.trim() == 'undefined') {
-        AppLog.instance.w('[书源JS] 预置脚本未定义 source，已注入最小实现');
-        _runtime!.evaluate(_sourceShimPrelude);
-      }
-    } catch (e) {
-      AppLog.instance.w('[书源JS] source 可用性检查失败: $e');
-    }
+    _ensureSourceGlobal();
     // org.jsoup.Jsoup.parse + 最小 DOM/CSS 选择器（Rhino 直调 jsoup 的
     // 脚本面）。依赖上方预置脚本已建立 global.org.jsoup.Jsoup。
     try {
@@ -303,6 +334,33 @@ class JsEngine {
       }
     } catch (e) {
       AppLog.instance.w('[书源JS] jsoup DOM 预置脚本注入异常: $e');
+    }
+  }
+
+  /// 确保 JS 全局 `source` 可用（缺失时注入 [_sourceShimPrelude]）。
+  ///
+  /// 判据用三元表达式回 `1`/`0` 而不是比较 `typeof` 的字符串结果：不同运行时
+  /// （flutter_js / 鸿蒙 QuickJS 桥）对「字符串结果」是否带引号的呈现不一致，
+  /// 直接拿 `undefined` 比较会漏判，兜底看起来「没生效」。
+  /// 检查本身报错（运行时重建中/已释放）时也按缺失处理——多注入一次幂等的
+  /// 兜底对象，好过脚本里 `source` 直接 ReferenceError。
+  void _ensureSourceGlobal() {
+    bool missing;
+    try {
+      final check = _runtime!.evaluate(
+          '(typeof globalThis.source === "undefined" || '
+          'globalThis.source === null) ? 1 : 0');
+      missing = check.isError || check.stringResult.trim() != '0';
+    } catch (e) {
+      AppLog.instance.w('[书源JS] source 可用性检查失败（按缺失处理）: $e');
+      missing = true;
+    }
+    if (!missing) return;
+    try {
+      _runtime!.evaluate(_sourceShimPrelude);
+      AppLog.instance.w('[书源JS] 预置脚本未建立 source，已注入最小实现');
+    } catch (e) {
+      AppLog.instance.w('[书源JS] source 兜底注入失败: $e');
     }
   }
 
@@ -919,6 +977,9 @@ class JsEngine {
           // settle 后会重放本轮，届时库可用再执行主脚本。
           return const NexJsEvalResult('jsLib 未就绪或执行失败', isError: true);
         }
+        // 库脚本可能覆盖/抹掉全局 source（重声明同名变量、`source = null` 等）：
+        // 每次应用库后确认一次，避免后续脚本 `source.xxx` 直接 ReferenceError。
+        _ensureSourceGlobal();
       }
     }
     if (bindings != null) {

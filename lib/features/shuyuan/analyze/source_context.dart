@@ -794,6 +794,9 @@ class ShuyuanSourceContext {
       return m[str(k)] !== undefined ? m[str(k)] : '';
     }
   };
+  // 立刻发布到页面全局：下面是 cache / java 与写缓冲接线，任一环节抛错
+  // 都不能让页面里的规则脚本读到「source 未定义」（用户反馈的实际报错）。
+  try { window.source = source; } catch (eSource) {}
   var cache = {
     get: function (k) {
       var key = str(k);

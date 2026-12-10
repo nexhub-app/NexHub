@@ -612,6 +612,12 @@ class MediaApiService {
     return r as MediaItem;
   }
 
+  /// 剧集/分集列表（影视、动漫、音频源）。
+  ///
+  /// [cancelToken]：详情页退出时中断在飞请求（与漫画/小说目录同一套机制）。
+  /// 不传 = 不可取消（后台任务，如下载重试时的目录抓取）。
+  /// [cancelScope]：取消代际所属的会话名，必须与调用方 `begin()/cancel()`
+  /// 用的键一致（否则会拿别的会话的代际做比较，一加载就被判为已取消）。
   Future<List<Episode>> fetchEpisodes(
     PluginConfig source,
     String id, {
@@ -619,17 +625,23 @@ class MediaApiService {
     String? detailUrl,
     String? renderedHtml,
     String? renderedUrl,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
+    void Function(List<Episode>)? onProgress,
   }) async {
+    final Map<String, String> vars = <String, String>{
+      'id': id,
+      if (title != null) 'title': title,
+      if (detailUrl != null) 'detailUrl': detailUrl,
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'episodes',
         renderedHtml,
-        vars: <String, String>{
-          'id': id,
-          if (title != null) 'title': title,
-          if (detailUrl != null) 'detailUrl': detailUrl,
-        },
+        vars: vars,
         renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
@@ -637,28 +649,33 @@ class MediaApiService {
     final r = await registry.find(source, 'episodes').resolve(
           source,
           'episodes',
-          vars: <String, String>{
-            'id': id,
-            if (title != null) 'title': title,
-            if (detailUrl != null) 'detailUrl': detailUrl,
-          },
+          vars: vars,
+          onProgress: onProgress == null
+              ? null
+              : (batch) => onProgress(batch.cast<Episode>()),
         );
     return _asEpisodes(r);
   }
 
   /// 漫画章节列表（复用 Episode 结构承载 id/title/url）。
+  ///
+  /// [onProgress]：渐进批次回调。目录是多页（`nextTocUrl` 分页 / 并发多页）
+  /// 时解析器每抓完一页就回传该页增量，详情页据此「先显示部分章节、后台续抓」，
+  /// 不必等整份目录抓完（超长目录用户等不到，退出就变成「抓了一半就断」）。
   Future<List<Episode>> fetchChapters(
     PluginConfig source,
     String id, {
     String? renderedHtml,
     String? renderedUrl,
     int? cancelToken,
+    String cancelScope = 'toc_session',
+    void Function(List<Episode>)? onProgress,
   }) async {
     final Map<String, String> vars = <String, String>{
       'id': id,
       // 取消令牌：退出详情页时在飞请求可被中断（与小说目录同一套机制）。
       if (cancelToken != null && cancelToken > 0)
-        '__cancelToken': 'toc_session|$cancelToken',
+        '__cancelToken': '$cancelScope|$cancelToken',
     };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
@@ -674,6 +691,9 @@ class MediaApiService {
           source,
           'chapters',
           vars: vars,
+          onProgress: onProgress == null
+              ? null
+              : (batch) => onProgress(batch.cast<Episode>()),
         );
     return _asEpisodes(r);
   }
@@ -691,6 +711,7 @@ class MediaApiService {
     void Function(List<Episode>)? onProgress,
     void Function(bool truncated)? onTruncated,
     int? cancelToken,
+    String cancelScope = 'toc_session',
   }) async {
     final apiName = source.routes.containsKey('toc') ? 'toc' : 'chapters';
     // 取消令牌随 vars 传进解析器：解析器据此设取消探针，在飞请求可被中断
@@ -698,7 +719,7 @@ class MediaApiService {
     final Map<String, String> baseVars = <String, String>{
       'id': id,
       if (cancelToken != null && cancelToken > 0)
-        '__cancelToken': 'toc_session|$cancelToken',
+        '__cancelToken': '$cancelScope|$cancelToken',
     };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
@@ -994,8 +1015,16 @@ class MediaApiService {
     String bookId, {
     String? renderedHtml,
     String? renderedUrl,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
   }) async {
-    final vars = <String, String>{'id': bookId, 'bookUrl': bookId};
+    final vars = <String, String>{
+      'id': bookId,
+      'bookUrl': bookId,
+      // 网盘目录同样可能多页/多请求：退出详情页时一并中断。
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
     final dynamic r;
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       r = await _resolveFromRenderedHtml(

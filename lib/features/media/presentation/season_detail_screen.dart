@@ -18,6 +18,7 @@ import '../../verification/presentation/webview_verification_screen.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import '../../../core/widgets/translatable_text.dart';
+import '../../shuyuan/analyze/load_cancel.dart';
 
 /// 季详情页：展示某季的剧集网格，点击进入 [VideoPlayerScreen]。
 ///
@@ -54,10 +55,21 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
   /// 渲染回灌页面的最终地址（验证/跳转后）：相对链接按它解析。
   String? _renderedUrl;
 
+  /// 本轮剧集抓取的取消代际（退出本页即在飞请求与后续分页全部停手）。
+  int _episodesCancelToken = 0;
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    // 退出季详情页：取消本轮剧集抓取（此前该页没有任何取消通道，退出后
+    // 仍在后台继续请求剧集列表）。
+    ShuyuanLoadCancel.cancel('season_session');
+    super.dispose();
   }
 
   void _load() {
@@ -78,11 +90,15 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
       );
       return;
     }
+    // 每次加载重新取代际：上一轮还没结束的抓取会因代际变化立即停止。
+    _episodesCancelToken = ShuyuanLoadCancel.begin('season_session');
     final future = service.fetchEpisodes(source, id,
         title: widget.season.title,
         detailUrl: widget.season.detailUrl,
         renderedHtml: _renderedHtml,
-        renderedUrl: _renderedUrl);
+        renderedUrl: _renderedUrl,
+        cancelToken: _episodesCancelToken,
+        cancelScope: 'season_session');
     _episodesFuture = future;
     // 监听错误以捕获验证异常；通过 then 转为 Future<void> 避免 catchError
     // 返回类型不匹配的告警。原 future 仍由 FutureBuilder 消费。

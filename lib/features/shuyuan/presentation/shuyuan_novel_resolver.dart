@@ -383,6 +383,11 @@ class ShuyuanNovelResolver
     if (cancelToken > 0) {
       ctx.cancelProbe =
           () => ShuyuanLoadCancel.isCancelled(cancelScope, cancelToken);
+    } else {
+      // 没有取消令牌的调用（后台下载、正文抓取等）必须把探针清掉：ctx 按源
+      // 复用，上一轮详情页退出后留下的探针会一直判定「已取消」，把后续所有
+      // 请求都打断（表现为「目录/正文永远抓不到」）。
+      ctx.cancelProbe = null;
     }
 
     return ShuyuanSourceContext.run(ctx, () async {

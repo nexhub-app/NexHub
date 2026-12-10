@@ -8,8 +8,10 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-// OHOS ArkWeb 没有 useWideViewPort，等价开关是 Web 组件的 layoutMode；
-// 该字段来自鸿蒙适配包，由 tool/ohos/ohos_src.patch 在鸿蒙构建前注入。
+// `LayoutMode` 未随主库导出（仅内部注解生成器使用），直接引文件；
+// OHOS ArkWeb 没有 useWideViewPort，等价开关是 Web 组件的 layoutMode。
+// ignore: implementation_imports, depend_on_referenced_packages
+import 'package:flutter_inappwebview_platform_interface/src/types/layout_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
@@ -213,23 +215,39 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
   window.fqRun = window.run;
   window.legado = window.run;
   function forward(prefix) {
-    if (typeof Proxy !== 'function') return {};
-    return new Proxy({}, {
-      get: function (target, prop) {
-        if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') {
-          return undefined;
-        }
-        return function () {
-          var args = Array.prototype.slice.call(arguments).map(function (v) {
-            return typeof v === 'undefined' ? null : v;
-          });
-          var payload;
-          try { payload = JSON.stringify(args); } catch (e) { payload = '[]'; }
-          return call(prefix + '.' + prop + '.apply(null,' + payload + ')');
-        };
-      },
-      set: function () { return true; }
-    });
+    if (typeof Proxy === 'function') {
+      return new Proxy({}, {
+        get: function (target, prop) {
+          if (typeof prop !== 'string' || prop === 'then' || prop === 'toJSON') {
+            return undefined;
+          }
+          return function () {
+            var args = Array.prototype.slice.call(arguments).map(function (v) {
+              return typeof v === 'undefined' ? null : v;
+            });
+            var payload;
+            try { payload = JSON.stringify(args); } catch (e) { payload = '[]'; }
+            return call(prefix + '.' + prop + '.apply(null,' + payload + ')');
+          };
+        },
+        set: function () { return true; }
+      });
+    }
+    // 没有 Proxy 的老引擎：至少把常用方法名给出（返回空串），免得页面脚本
+    // 因为「source.getVariable is not a function」直接抛错、整页白掉。
+    var names = prefix === 'source'
+        ? ['getKey', 'getName', 'getTag', 'getVariable', 'setVariable',
+           'putVariable', 'get', 'put', 'getLoginInfo', 'refreshExplore',
+           'refreshJSLib', 'putConcurrent']
+        : (prefix === 'cache'
+            ? ['get', 'put', 'remove', 'delete']
+            : ['ajax', 'get', 'post', 'connect', 'log', 'toast', 'longToast',
+               'base64Encode', 'base64Decode', 'md5Encode', 'md5Encode16']);
+    var stub = {};
+    for (var i = 0; i < names.length; i++) {
+      stub[names[i]] = function () { return ''; };
+    }
+    return stub;
   }
   window.java = window.java || forward('java');
   window.source = window.source || forward('source');
@@ -444,6 +462,14 @@ class _ShuyuanBrowserScreenState extends State<ShuyuanBrowserScreen> {
                     // 不会被排成 980px 桌面版）；桌面形态才启用宽视口 + 概览。
                     useWideViewPort: _desktopForm,
                     loadWithOverviewMode: _desktopForm,
+                    // ArkWeb 没有 useWideViewPort，布局宽度由 layoutMode 决定。
+                    // FIT_CONTENT 的真实语义是「Web 组件尺寸跟随网页内容的渲染
+                    // 宽高」——壳页面没写死宽度时内容按默认 980px 桌面宽排版，
+                    // 视口不再等于组件宽度（meta viewport 失效），段评/筛选页
+                    // 会排成桌面版并在面板里被裁剪、触摸映射错位。NONE 才是
+                    // 「组件自身宽高 = 页面视口」，与 Android
+                    // useWideViewPort=false 同口径。
+                    layoutMode: LayoutMode.NONE,
                     textZoom: 100,
                     supportZoom: true,
                     builtInZoomControls: true,

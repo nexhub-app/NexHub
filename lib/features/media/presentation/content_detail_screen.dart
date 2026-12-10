@@ -263,6 +263,22 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     );
   }
 
+  /// 立即失败的早退分支（缺 source id / 源已被删除）。
+  ///
+  /// 两个细节：
+  /// - `_chaptersLoading` 要一起复位，否则章节区一直转圈；
+  /// - 错误 Future 必须**立刻**有监听者：孤立 `Future.error` 在没有任何监听时
+  ///   会被当成未捕获异常上报（用户日志里的 `Uncaught zone error: Exception:
+  ///   item missing source id` 就是它）。这里挂一个吞掉错误的旁路监听，
+  ///   原 Future 仍照常把错误交给 FutureBuilder。
+  void _failEarly(Object error) {
+    _chaptersLoading = false;
+    _chapters = const <Episode>[];
+    final Future<List<Episode>> failed = Future<List<Episode>>.error(error);
+    unawaited(failed.catchError((Object _) => const <Episode>[]));
+    _episodesFuture = failed;
+  }
+
   /// 在上抛 Bangumi subjectId 给底栏「同步」按钮（独立于 Bangumi 标签页，
   /// 保证未访问 Bangumi 标签时按钮也可见）。
   Future<void> _resolveBangumiForSync() async {
@@ -350,8 +366,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final String? sid = widget.item.sourceId;
     final String id = widget.item.id;
     if (sid == null || sid.isEmpty) {
-      _episodesFuture =
-          Future<List<Episode>>.error(Exception('item missing source id'));
+      _failEarly(Exception('item missing source id'));
       return;
     }
     // 记录当前小说的身份，供下方目录更新时写回共享目录源（NovelTocStore）。
@@ -361,8 +376,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     _chapterCancelToken = ShuyuanLoadCancel.begin('toc_session');
     final PluginConfig? source = repo.getById(sid);
     if (source == null) {
-      _episodesFuture =
-          Future<List<Episode>>.error(Exception('source not found: $sid'));
+      _failEarly(Exception('source not found: $sid'));
       return;
     }
 
@@ -381,7 +395,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     _chapters = const <Episode>[];
     _chaptersFromCache = false;
     _chaptersTruncated = false;
-    _chaptersLoading = _isNovel;
+    // 所有类型都进入「目录加载中」：目录按页/分批回传，页面先显示已到的
+    // 章节、底部转圈表示还在续抓（旧实现只有小说这样，漫画/影视要等整份
+    // 目录抓完才出内容，用户等不到就退出，看起来像「抓了一半断掉」）。
+    _chaptersLoading = true;
     // 文件类书源（bookSourceType=3）没有章节目录：详情阶段取下载链接，
     // 读按钮改开文件列表（md3 BookInfoViewModel.loadWebFile）。
     _webFileSource = _isNovel && service.isWebFileSource(source);
@@ -391,7 +408,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       _chaptersLoading = false;
       _episodesFuture = service
           .fetchWebFiles(source, id,
-              renderedHtml: _renderedHtml, renderedUrl: _renderedUrl)
+              renderedHtml: _renderedHtml,
+              renderedUrl: _renderedUrl,
+              cancelToken: _chapterCancelToken)
           .then((List<WebFileItem> files) {
         if (mounted) setState(() => _webFiles = files);
         return const <Episode>[];
@@ -416,6 +435,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             renderedHtml: _renderedHtml,
             renderedUrl: _renderedUrl,
             cancelToken: _chapterCancelToken,
+            // 分页目录逐页回传：先出首页章节，后台继续抓后续页。
+            onProgress: _throttledChapterBatch,
           ),
         SourceType.novelSource => service.fetchNovelChapters(
             source,
@@ -439,6 +460,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             detailUrl: widget.item.detailUrl,
             renderedHtml: _renderedHtml,
             renderedUrl: _renderedUrl,
+            // 退出详情页同样中断剧集抓取（此前只有漫画/小说目录接了取消令牌，
+            // 影视源多页分集抓取在退页后还会继续跑）。
+            cancelToken: _chapterCancelToken,
+            onProgress: _throttledChapterBatch,
           ),
       };
 
@@ -582,10 +607,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     }
   }
 
-  /// 渐进批次节流（仅小说）。
+  /// 渐进批次节流（小说 / 漫画 / 影视通用）。
   ///
-  /// 超长目录（如 1416 章 / 71 页）每页都会触发 onProgress，逐次 setState
-  /// 会导致明显掉帧。这里把批次合并到 300ms 窗口内最多触发一次重建。
+  /// 目录按页或按批回传（超长小说目录、漫画分页目录），每批都会触发 onProgress，
+  /// 逐次 setState 会导致明显掉帧。这里把批次合并到 300ms 窗口内最多触发一次重建。
   void _throttledChapterBatch(List<Episode> batch) {
     // 最终目录已落地（或已失败）后的迟到批次一律丢弃：book 级 index/顺序
     // 只在合并层终编，批次用的是抓取序，晚到会把终稿覆盖回旧序
@@ -1653,8 +1678,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           final bool waiting =
               snap.connectionState == ConnectionState.waiting;
 
-          // 等待中且无任何渐进数据 → 加载指示；有渐进数据则直接渲染（首屏快显）。
-          if (waiting && _chapters.isEmpty) {
+          // 首屏不整页转圈：目录（含分页）抓取期间先把详情页画出来（封面/简介
+          // 来自列表项，无需等待），章节区由 `loadingMore` 显示「加载中」，
+          // 首批章节到达后动态追加。旧实现等整份目录才渲染，超长目录用户
+          // 等不到就退出，看起来像「目录没抓完就断了」。
+          if (waiting && _chapters.isEmpty && !_chaptersLoading) {
             return const Center(child: CircularProgressIndicator());
           }
 
