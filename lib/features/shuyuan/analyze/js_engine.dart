@@ -80,6 +80,50 @@ enum _JsLibState {
   failed,
 }
 
+/// 主预置脚本没能建立 `global.source` 时的最小兜底（见 [_injectPrelude]）。
+///
+/// 只提供脚本最常用的读接口：getKey / getTag / getVariable / get / getLoginInfo
+/// 读上下文，putVariable / put 写入 `__syRuleWrites`（由引擎排空回写）。
+const String _sourceShimPrelude = r"""
+(function (g) {
+  if (typeof g.source !== 'undefined') return;
+  function ctx() { return g.__shuyuanCtx || {}; }
+  function writes() {
+    return g.__syRuleWrites || (g.__syRuleWrites = { vars: {}, cache: {}, cacheDel: [] });
+  }
+  g.source = {
+    getKey: function () { var c = ctx(); return c.sourceKey || c.sourceId || ''; },
+    getTag: function () { var m = ctx().sourceMeta || {}; return m.bookSourceName == null ? '' : String(m.bookSourceName); },
+    getVariable: function (k) {
+      var w = writes();
+      var t = (ctx().temporaryVars || {});
+      if (k == null || k === '') {
+        return w.vars['__variable'] !== undefined ? w.vars['__variable']
+            : (t['__variable'] !== undefined ? t['__variable'] : ((ctx().sourceVars || {})['__variable'] || ''));
+      }
+      var key = String(k);
+      if (w.vars[key] !== undefined) return w.vars[key];
+      if (t[key] !== undefined) return t[key];
+      var v = (ctx().sourceVars || {})[key];
+      return v == null ? '' : v;
+    },
+    setVariable: function (v) { writes().vars['__variable'] = v == null ? '' : String(v); },
+    putVariable: function (k, v) {
+      var w = writes();
+      if (arguments.length < 2) { w.vars['__variable'] = k == null ? '' : String(k); }
+      else { w.vars[String(k)] = v == null ? '' : String(v); }
+    },
+    get: function (k) { var v = (ctx().sourceVars || {})['__v:' + String(k)]; return v == null ? '' : v; },
+    put: function (k, v) {
+      var s = v == null ? '' : String(v);
+      writes().vars['__v:' + String(k)] = s;
+      return s;
+    },
+    getLoginInfo: function (k) { var v = (ctx().loginInfo || {})[String(k)]; return v == null ? '' : v; }
+  };
+})(globalThis);
+""";
+
 class JsEngine {
   NexJsRuntime? _runtime;
   /// 是否已注入全局预置脚本（繁简转换 t2s()/s2t() + java.* 第一梯队）。
@@ -235,6 +279,19 @@ class JsEngine {
       }
     } catch (e) {
       AppLog.instance.w('[书源JS] 注入对象预置脚本注入异常: $e');
+    }
+    // 兜底：主预置脚本若在 `global.source = source` 之前中断（例如某个
+    // `Object.defineProperty` 抛错），脚本里 `source.getKey()` 会直接变成
+    // ReferenceError（用户反馈「打开源报 source 未定义」）。这里检测并补一个
+    // 最小可用实现，保证 `source` 永不缺失；同时留日志便于定位真因。
+    try {
+      final check = _runtime!.evaluate('typeof globalThis.source');
+      if (check.stringResult.trim() == 'undefined') {
+        AppLog.instance.w('[书源JS] 预置脚本未定义 source，已注入最小实现');
+        _runtime!.evaluate(_sourceShimPrelude);
+      }
+    } catch (e) {
+      AppLog.instance.w('[书源JS] source 可用性检查失败: $e');
     }
     // org.jsoup.Jsoup.parse + 最小 DOM/CSS 选择器（Rhino 直调 jsoup 的
     // 脚本面）。依赖上方预置脚本已建立 global.org.jsoup.Jsoup。

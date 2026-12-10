@@ -647,14 +647,25 @@ class MediaApiService {
   }
 
   /// 漫画章节列表（复用 Episode 结构承载 id/title/url）。
-  Future<List<Episode>> fetchChapters(PluginConfig source, String id,
-      {String? renderedHtml, String? renderedUrl}) async {
+  Future<List<Episode>> fetchChapters(
+    PluginConfig source,
+    String id, {
+    String? renderedHtml,
+    String? renderedUrl,
+    int? cancelToken,
+  }) async {
+    final Map<String, String> vars = <String, String>{
+      'id': id,
+      // 取消令牌：退出详情页时在飞请求可被中断（与小说目录同一套机制）。
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': 'toc_session|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'chapters',
         renderedHtml,
-        vars: <String, String>{'id': id},
+        vars: vars,
         renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
@@ -662,7 +673,7 @@ class MediaApiService {
     final r = await registry.find(source, 'chapters').resolve(
           source,
           'chapters',
-          vars: <String, String>{'id': id},
+          vars: vars,
         );
     return _asEpisodes(r);
   }

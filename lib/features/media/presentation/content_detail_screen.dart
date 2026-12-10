@@ -410,9 +410,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     } else {
       // 目录 / 剧集抓取：小说额外接入渐进批次回调（超长目录首屏快显）。
       _episodesFuture = switch (_sourceType) {
-        SourceType.mangaSource =>
-          service.fetchChapters(source, id,
-              renderedHtml: _renderedHtml, renderedUrl: _renderedUrl),
+        SourceType.mangaSource => service.fetchChapters(
+            source,
+            id,
+            renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
+            cancelToken: _chapterCancelToken,
+          ),
         SourceType.novelSource => service.fetchNovelChapters(
             source,
             id,

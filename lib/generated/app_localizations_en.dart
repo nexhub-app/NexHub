@@ -2175,7 +2175,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importData => 'Import Data';
 
   @override
-  String get importDataDesc => 'Import subscriptions, plugins and progress';
+  String get importDataDesc =>
+      'Import subscriptions, plugins and progress (JSON / ZIP)';
 
   @override
   String get exportData => 'Export Data';

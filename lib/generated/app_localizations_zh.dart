@@ -2136,7 +2136,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importData => '导入数据';
 
   @override
-  String get importDataDesc => '导入订阅、插件和进度';
+  String get importDataDesc => '导入订阅、插件和进度（JSON / ZIP）';
 
   @override
   String get exportData => '导出数据';

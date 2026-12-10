@@ -38,6 +38,7 @@ import '../novel/novel_reader_preferences.dart';
 import 'comic_download_handler.dart';
 import 'download_file_system.dart';
 import 'download_format_preferences.dart';
+import 'download_abort.dart';
 import 'download_handler.dart';
 import 'download_settings.dart';
 import 'saf_download_file_system.dart';
@@ -1298,9 +1299,14 @@ class DownloadManager extends ChangeNotifier {
         return;
       }
 
+      // 暂停/取消探针：让书源请求在等待响应时就能被中断，而不是等下一个
+      // 章节循环才生效（用户实测「点了暂停还在跑」）。
+      bool abortRequested() =>
+          _pauseTokens[task.id] == true ||
+          _cancelledTaskIds.contains(task.id);
       final DownloadResult result;
       try {
-        result = await handler.download(
+        result = await DownloadAbort.run(abortRequested, () => handler.download(
           task,
           onProgress: (downloaded, total, chapterProgress) {
             // 已暂停：迟到进度不再写回，否则卡片会一边显示「已暂停」
@@ -1316,7 +1322,7 @@ class DownloadManager extends ChangeNotifier {
           isCancelled: () =>
               _cancelledTaskIds.contains(task.id) ||
               _pauseTokens[task.id] == true,
-        );
+        ));
       } on DownloadCancelledException {
         // 暂停：保留已下载的章节与分片，状态停在 paused，不走清理路径。
         if (_pauseTokens.remove(task.id) == true) {

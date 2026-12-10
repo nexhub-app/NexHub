@@ -14,6 +14,7 @@ import 'concurrent_rate_limiter.dart';
 import 'package:dio/io.dart';
 import 'package:enough_convert/big5.dart' show Big5Codec;
 import 'package:fast_gbk/fast_gbk.dart';
+import '../../../core/download/download_abort.dart';
 import '../../../core/utils/app_log.dart';
 import 'analyze_rule.dart';
 import 'charset_registry.dart';
@@ -1730,11 +1731,17 @@ class AnalyzeUrl {
       // 协作取消（审计 U32）：搜索换关键词/退出页面时上层只置一个探针，
       // 这里轮询它并取消在飞请求——不用把 CancelToken 逐层传下来。
       final bool Function()? cancelProbe = activeCtx?.cancelProbe;
+      // 下载暂停/取消同样要能中断在飞请求：下载探针挂在 Zone 上，只有
+      // 下载执行体内发起的请求看得到（不误伤用户同时浏览的其它页面）。
+      final bool watchDownloadAbort = DownloadAbort.hasProbeHere();
       Timer? probeTimer;
-      if (cancelProbe != null) {
+      if (cancelProbe != null || watchDownloadAbort) {
         probeTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-          if (!callCancel.isCancelled && cancelProbe()) {
+          if (callCancel.isCancelled) return;
+          if (cancelProbe?.call() ?? false) {
             callCancel.cancel('已取消（搜索已切换或页面已退出）: $url');
+          } else if (watchDownloadAbort && DownloadAbort.requestedHere()) {
+            callCancel.cancel('已取消（下载已暂停或移除）: $url');
           }
         });
       }

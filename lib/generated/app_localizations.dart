@@ -4157,7 +4157,7 @@ abstract class AppLocalizations {
   /// No description provided for @importDataDesc.
   ///
   /// In en, this message translates to:
-  /// **'Import subscriptions, plugins and progress'**
+  /// **'Import subscriptions, plugins and progress (JSON / ZIP)'**
   String get importDataDesc;
 
   /// No description provided for @exportData.
