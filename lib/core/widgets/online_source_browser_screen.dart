@@ -28,6 +28,7 @@ import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/explore_kinds_panel.dart';
 import '../../../core/widgets/source_age_dot.dart';
+import '../../../features/shuyuan/presentation/shuyuan_browser_screen.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/services/source_group_store.dart';
 
@@ -610,6 +611,19 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
   }
 
   void _openKindUrl(PluginConfig source, ExploreKind kind) {
+    // 源把整个发现页声明成 `<useweb>` HTML（如书城导航布局）：url 字段
+    // 承载完整 HTML，交源页面浏览器渲染，而不是当普通 URL 打开。
+    if (kind.recognizedType == ExploreKindType.webview) {
+      final html = kind.url ?? '';
+      if (html.isEmpty) return;
+      unawaited(ShuyuanBrowserScreen.openUsewebPage(
+        context,
+        source: source,
+        html: html,
+        title: kind.title,
+      ));
+      return;
+    }
     final url = kind.url;
     if (url == null || url.isEmpty) return;
     final title = kind.title.isNotEmpty ? kind.title : url;

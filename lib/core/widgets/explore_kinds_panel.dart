@@ -191,6 +191,15 @@ class ExploreKindsPanel extends StatelessWidget {
           child: _label(context, item.displayName,
               icon: Icons.keyboard_arrow_right_rounded),
         );
+      case ExploreKindType.webview:
+        // 源把整个发现页声明成 `<useweb>` HTML：作为一个整行入口，点击
+        // 交给源页面浏览器渲染（url 字段承载完整 HTML）。
+        return _shell(
+          context,
+          onTap: () => onOpenUrl(kind),
+          child: _label(context, item.displayName,
+              icon: Icons.explore_outlined, staticStyle: true),
+        );
       case ExploreKindType.url:
         return _shell(
           context,

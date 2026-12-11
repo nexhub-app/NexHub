@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/models/plugin_config.dart';
+import '../../../core/navigation/app_page_route.dart';
 import '../../../core/network/runtime/webview_source_network.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/resolver/resolver_registry.dart';
@@ -40,6 +41,35 @@ class ShuyuanBrowserOutcome {
 }
 
 class ShuyuanBrowserScreen extends StatefulWidget {
+  /// 打开源自带的 `<useweb>HTML</useweb>` 发现页（整页浏览，非底部面板）。
+  ///
+  /// 源脚本把整个发现页声明成 HTML 时，该 HTML 作为选项项的 url 字段回传。
+  /// 这里剥掉 `<useweb>` 包裹并交给通用源页面浏览器渲染（含 source 桥）。
+  static Future<ShuyuanBrowserOutcome?> openUsewebPage(
+    BuildContext context, {
+    required PluginConfig source,
+    required String html,
+    String title = '',
+  }) {
+    final String raw = html.trim();
+    final String body = raw.toLowerCase().startsWith('<useweb>')
+        ? raw.substring('<useweb>'.length)
+        : raw;
+    final String page = body.toLowerCase().endsWith('</useweb>')
+        ? body.substring(0, body.length - '</useweb>'.length)
+        : body;
+    return Navigator.of(context).push<ShuyuanBrowserOutcome>(
+      AppPageRoute<ShuyuanBrowserOutcome>(
+        builder: (_) => ShuyuanBrowserScreen(
+          url: source.site.baseUrl,
+          html: page,
+          title: title,
+          source: source,
+        ),
+      ),
+    );
+  }
+
   const ShuyuanBrowserScreen({
     super.key,
     required this.url,

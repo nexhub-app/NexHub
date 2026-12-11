@@ -376,6 +376,16 @@ String _applyRhinoSyntaxCompat(String src) {
   return out.toString();
 }
 
+/// 整段 `<useweb>HTML</useweb>` 发现页 → 单一 webview 分类项。
+///
+/// 源可把整个发现页声明成 HTML（此源「书城导航」布局返回 75KB），旧实现
+/// 把 HTML 当 `名称::URL` 文本解析成一条巨型分类项，界面只显示 1 项且无错。
+ExploreKind? _usewebKind(String raw) {
+  final s = raw.trim();
+  if (!s.toLowerCase().startsWith('<useweb>')) return null;
+  return ExploreKind(title: '书城导航', type: 'useweb', url: s);
+}
+
 /// 代码区（跳过字符串/注释/正则）内的花括号配对：`}` 下标 → `{` 下标。
 Map<int, int> _jsBracePairs(String src, List<(int, int)> ranges) {
   final pairs = <int, int>{};
@@ -591,6 +601,9 @@ List<ExploreKind> parseExploreKinds(
 }) {
   var ruleStr = exploreUrl.trim();
   if (ruleStr.isEmpty) return const <ExploreKind>[];
+  // 整段 HTML 直接传入（或由下方 <js> 求值得到）：识别为单一 webview 项。
+  ExploreKind? webviewKind = _usewebKind(ruleStr);
+  if (webviewKind != null) return <ExploreKind>[webviewKind];
   final jsBody = _extractWholeJsBody(ruleStr);
   if (jsBody != null) {
     final outcome =
@@ -602,6 +615,8 @@ List<ExploreKind> parseExploreKinds(
     final raw = outcome.value;
     if (raw.isEmpty || raw == '[]') return const <ExploreKind>[];
     ruleStr = raw.trim();
+    webviewKind = _usewebKind(ruleStr);
+    if (webviewKind != null) return <ExploreKind>[webviewKind];
   }
   if (ruleStr.startsWith('[')) {
     return _parseKindsJson(ruleStr);

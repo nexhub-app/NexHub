@@ -1485,6 +1485,9 @@ class ShuyuanNovelResolver
   }) async {
     final literal = _literalViewName(viewName);
     if (literal != null) return literal;
+    if (viewName.trim().toLowerCase().startsWith('<useweb>')) {
+      return '书城导航';
+    }
     final engine = JsEngine.forSource(source.id);
     // 选项栏脚本同样直接 eval（不经规则求值管线）：求值前先确保
     // `source` / `java` 已就绪，避免整块选项栏因一行 ReferenceError 全灭。

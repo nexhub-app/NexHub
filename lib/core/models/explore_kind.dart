@@ -8,7 +8,7 @@
 library;
 
 /// 选项类型（未知类型的条目在 UI 上按静态文本展示；缺失 type 视为 url）。
-enum ExploreKindType { url, text, button, toggle, select }
+enum ExploreKindType { url, text, button, toggle, select, webview }
 
 /// 单条选项在 6 栅格行里的 flex 布局参数（legado FlexChildStyle）。
 class ExploreKindStyle {
@@ -147,6 +147,9 @@ class ExploreKind {
         '' || 'url' => ExploreKindType.url,
         'text' => ExploreKindType.text,
         'button' => ExploreKindType.button,
+        // 源脚本返回 `<useweb>HTML</useweb>` 的完整发现页：由选项栏用
+        // 源页面浏览器渲染（不是常规可浏览分类）。
+        'useweb' => ExploreKindType.webview,
         'toggle' => ExploreKindType.toggle,
         'select' => ExploreKindType.select,
         _ => null,
