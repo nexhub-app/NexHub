@@ -1786,7 +1786,15 @@ class ShuyuanNovelResolver
     };
     final ctx = ShuyuanSourceContext.current;
     if (ctx != null && moduleArgs.isNotEmpty) {
-      ctx.beginTemporaryVars(moduleArgs);
+      // 整串槽位（RJ01）：基准里无参 `source.getVariable()` 读的是整段 args，
+      // 键值 Map 替代不了它。NexHub 的模块参数本身就以 Map 声明（源 JSON 的
+      // `params`），其 JSON 形态就是可原样回读的整串——脚本
+      // `JSON.parse(source.getVariable())` 能拿回同一份键值，写回仍走持久源变量，
+      // 临时层只活到本次请求结束。
+      ctx.beginTemporaryVars(<String, String>{
+        ...moduleArgs,
+        '__variable': jsonEncode(moduleArgs),
+      });
     }
     try {
       return await _handleExploreInner(source, bookSource, vars);

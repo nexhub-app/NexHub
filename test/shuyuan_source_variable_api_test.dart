@@ -33,4 +33,28 @@ void main() {
       expect(engine.eval('String(source.getVariable("k1"))'), 'v1');
     });
   });
+
+  test('临时层带整串：无参 getVariable() 读到本次模块参数', () async {
+    final ctx = ShuyuanSourceContext('src-var-api3')
+      ..bookSourceUrl = 'https://example.com'
+      ..sourceVars['__variable'] = '{"stale":"1"}';
+    await ShuyuanSourceContext.run(ctx, () async {
+      final engine = JsEngine();
+      // 发现/首页请求：模块参数以键值 + 整串（JSON）两种形态进入临时层。
+      ctx.beginTemporaryVars(<String, String>{
+        'category': 'kr',
+        '__variable': '{"category":"kr"}',
+      });
+      try {
+        expect(
+            engine.eval('String(source.getVariable())'), '{"category":"kr"}');
+        expect(engine.eval('JSON.parse(source.getVariable()).category'), 'kr');
+        expect(engine.eval('String(source.getVariable("category"))'), 'kr');
+      } finally {
+        ctx.endTemporaryVars();
+      }
+      // 退出作用域：临时层不写回，整串回落到持久值。
+      expect(engine.eval('String(source.getVariable())'), '{"stale":"1"}');
+    });
+  });
 }

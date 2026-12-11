@@ -163,6 +163,20 @@ class SourceProbeService {
           checkedAt: DateTime.now(),
         );
       }
+      // 源声明了搜索校验关键字（`ruleSearch.checkKeyWord`）时，返回结果里必须
+      // 至少有一条命中它：搜索结果全是无关条目说明规则取错了字段（或被源站
+      // 换成了占位结果），这类源在真实搜索里同样不可信，按失败上报。
+      final String? checkKeyWord = _checkKeyWordOf(source);
+      if (checkKeyWord != null &&
+          !_matchesCheckKeyWord(items, checkKeyWord)) {
+        return SourceProbeResult(
+          status: SourceProbeStatus.failed,
+          latencyMs: ms,
+          checkedAt: DateTime.now(),
+          message: 'checkKeyWord: $checkKeyWord',
+          sampleCount: items.length,
+        );
+      }
       return SourceProbeResult(
         status: SourceProbeStatus.ok,
         latencyMs: ms,
@@ -192,6 +206,36 @@ class SourceProbeService {
         message: message,
       );
     }
+  }
+
+  /// 源声明的搜索校验关键字（`ruleSearch.checkKeyWord`，书源 JSON 原文）。
+  ///
+  /// 直接读 selectors 里的原始声明，不经 feature 层模型，避免 core 反向依赖；
+  /// 规则脚本形态（`@js:` / `<js>`）不在此求值（检测链路没有书源求值上下文），
+  /// 视为未声明。
+  String? _checkKeyWordOf(PluginConfig source) {
+    final Object? xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return null;
+    final Object? ruleSearch = xiaoshuo['ruleSearch'];
+    if (ruleSearch is! Map) return null;
+    final Object? raw = ruleSearch['checkKeyWord'];
+    if (raw == null) return null;
+    final String text = raw.toString().trim();
+    if (text.isEmpty) return null;
+    if (text.startsWith('@js:') || text.startsWith('<js>')) return null;
+    return text;
+  }
+
+  /// 返回结果里是否至少有一条命中校验关键字（书名或作者包含即算命中，
+  /// 忽略大小写）。
+  bool _matchesCheckKeyWord(List<MediaItem> items, String keyword) {
+    final String kw = keyword.toLowerCase();
+    for (final MediaItem item in items) {
+      if (item.title.toLowerCase().contains(kw)) return true;
+      final String author = (item.author ?? '').toLowerCase();
+      if (author.isNotEmpty && author.contains(kw)) return true;
+    }
+    return false;
   }
 
   /// 批量检测。[onResult] 逐源回调（先到达先回调）。
