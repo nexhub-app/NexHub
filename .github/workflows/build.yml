@@ -503,6 +503,17 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - name: 确保 unzip 可用（Windows 镜像缺失时补装）
+        # 新版 windows runner 镜像未自带 unzip，subosito/flutter-action 的
+        # setup.sh 解压 Flutter 压缩包时会以 127 失败；这里先补齐。
+        shell: bash
+        run: |
+          if command -v unzip >/dev/null 2>&1; then
+            echo "unzip 已存在：$(command -v unzip)"
+          else
+            choco install unzip -y --no-progress || true
+            command -v unzip >/dev/null 2>&1 || echo "::warning::unzip 仍不可用"
+          fi
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.0'
