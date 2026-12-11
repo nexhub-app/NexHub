@@ -99,8 +99,13 @@ class VideoLinkSniffer {
     // 2) 通用嗅探兜底：加载播放页，靠嗅探链路捕获真实直链。
     final pageUrl = _absolutePageUrl(source, episodeUrl);
     if (pageUrl == null) return null;
+    // 请求头与视频路由同一聚合口径（防盗链 → 站点 → 路由）：只带 site.headers
+    // 时，声明了路由级鉴权头 / 防盗链头的源在嗅探链路上会拿到 403 空页
+    // （审计 §68.2.1）。本链路固定解析视频地址，路由名取 `video`。
+    final sniffHeaders = source.effectiveRequestHeaders('video');
     return _resolveViaWebView(
-      service, source, episodeUrl, pageUrl, source.site.headers,
+      service, source, episodeUrl, pageUrl,
+      sniffHeaders.isEmpty ? null : sniffHeaders,
       timeout: timeout,
     );
   }

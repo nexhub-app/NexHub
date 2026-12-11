@@ -1733,6 +1733,21 @@ class PluginConfig {
     return url;
   }
 
+  /// 某路由实际应携带的请求头（源级聚合口径的唯一实现）。
+  ///
+  /// 合并顺序与声明式直连一致：防盗链声明头 → 站点级 `site.headers` → 路由级
+  /// `routes[api].headers`（后者覆盖同名键）。防盗链 UA 不并入：可见验证页与
+  /// 无头渲染各自钉浏览器 UA，塞进请求头反而会被站点判成非浏览器（600010）。
+  ///
+  /// 无头静默抓取 / 可见验证页此前只传 `site.headers`：声明了路由级鉴权头或
+  /// 防盗链头的源，在这两条链路上会拿到 403 / 登录墙空壳（审计 §68.2.1）。
+  Map<String, String> effectiveRequestHeaders(String apiName) =>
+      <String, String>{
+        ...?antiHotlinking.headers,
+        ...?site.headers,
+        ...?routes[apiName]?.headers,
+      };
+
   /// 路由 body 模板占位符直替：`{var}` → 原始值（不做 URL 编码——body 不是
   /// URL）。body 本身是花括号密集的 JSON，清理未命中占位符时**不能**沿用
   /// URL 的 `\{[^}]*\}` 贪婪清理（会把整个 JSON 体当占位符吞掉），只清理

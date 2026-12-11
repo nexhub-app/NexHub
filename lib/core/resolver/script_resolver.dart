@@ -518,11 +518,18 @@ class ScriptResolver implements SourceResolver {
             // （图片由站点 JS 在滚动进视口时才写入 DOM 的页面）。
             final wantsScroll = meta['__webviewScroll'] == true;
             await WebviewSourceNetwork.instance.applyForSource(source);
+            // 渲染链路与可见验证页同口径：源的防盗链/站点/路由声明头起手，
+            // meta 声明的请求头覆盖同名键。只传 meta 头会让声明了站点级或
+            // 路由级鉴权头的源在渲染链路拿到 403 空壳（审计 §68.2.1）。
+            final renderHeaders = <String, String>{
+              ...source.effectiveRequestHeaders(apiName),
+              ...fetchHeaders,
+            };
             String? rendered;
             try {
               rendered = await SilentHtmlCapture.capture(
                 fetchUrl,
-                headers: fetchHeaders.isNotEmpty ? fetchHeaders : null,
+                headers: renderHeaders.isEmpty ? null : renderHeaders,
                 userAgent: source.webviewConfig.extraUserAgent,
                 scrollToLoad: wantsScroll,
               );
@@ -539,7 +546,7 @@ class ScriptResolver implements SourceResolver {
                 sourceId: source.id,
                 apiName: apiName,
                 url: fetchUrl,
-                headers: source.site.headers,
+                headers: renderHeaders.isEmpty ? null : renderHeaders,
               );
             }
             final processResult = await engine
@@ -599,7 +606,7 @@ class ScriptResolver implements SourceResolver {
                   sourceId: source.id,
                   apiName: apiName,
                   url: fetchUrl,
-                  headers: source.site.headers,
+                  headers: renderHeaders.isEmpty ? null : renderHeaders,
                 );
               }
             }

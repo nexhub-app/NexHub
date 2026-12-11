@@ -345,11 +345,14 @@ class WebViewResolver implements SourceResolver {
       // --proxy-server 启动参数的 WebView2 环境（hosts/DoH 全量经本地正向代理，
       // 见 WebviewSourceNetwork）。apply/release 均为 best-effort，失败不阻断。
       await WebviewSourceNetwork.instance.applyForSource(source);
+      // 请求头按「防盗链 → 站点 → 路由」聚合：只带 site.headers 会让声明了
+      // 路由级鉴权头 / 防盗链头的源在这条无头渲染链路上拿到 403 空壳（审计 §68.2.1）。
+      final requestHeaders = source.effectiveRequestHeaders(apiName);
       final renderedHtml = await (() async {
         try {
           return await SilentHtmlCapture.capture(
             url,
-            headers: source.site.headers,
+            headers: requestHeaders.isEmpty ? null : requestHeaders,
           );
         } finally {
           await WebviewSourceNetwork.instance.releaseForSource();
@@ -385,7 +388,7 @@ class WebViewResolver implements SourceResolver {
         sourceId: source.id,
         apiName: apiName,
         url: url,
-        headers: source.site.headers,
+        headers: source.effectiveRequestHeaders(apiName),
       );
     }
     final jsExtractor = _pickJsExtractor(source, apiName);
@@ -396,11 +399,13 @@ class WebViewResolver implements SourceResolver {
         apiName: apiName,
         url: url,
         jsExtractor: jsExtractor,
-        headers: source.site.headers,
+        headers: source.effectiveRequestHeaders(apiName),
       );
     }
     // 兜底：无 jsExtractor 脚本时走纯验证流程。
-    throw WebViewRequiredException(url, headers: source.site.headers);
+    throw WebViewRequiredException(
+        url,
+        headers: source.effectiveRequestHeaders(apiName));
   }
 
   /// 是否为「脚本消费回灌 HTML」的源：顶层脚本源，或 hybrid + 该路由
@@ -449,9 +454,12 @@ class WebViewResolver implements SourceResolver {
   ) async {
     try {
       final net = NetworkConfigService.instance.effectiveFor(source);
+      final headers = source.effectiveRequestHeaders(apiName);
       final html = await HttpFetcher.instance.getHtml(
         url,
-        headers: source.site.headers,
+        headers: headers.isEmpty ? null : headers,
+        // 防盗链 referer 与直连同一口径（声明优先，缺省用目标地址）。
+        referer: source.antiHotlinking.referer ?? url,
         net: net,
       );
       // getHtml 命中挑战会直接抛 VerificationRequiredException；返回非空正文还需
