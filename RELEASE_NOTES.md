@@ -1,10 +1,10 @@
-# NexHub v4.0.0-beta.6
+# NexHub v4.0.0-beta.7
 
 > 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— 源即插件 · 共创社区。
 
 这是 NexHub 的四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）。NexHub **不内置任何内容源**，所有内容都来自你自行导入的「源」。
 
-> ⚠️ **这是 4.0.0 的第六个测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.5 共 60 个提交——搜索重做（并发闸门 / 结果合并去重与分档排序 / 书源分页 / 失败可见）、源可用性检测与失败源批量清理、书源引擎在日韩字符集 / jsoup / ECDSA / 重放顺序 / 变量与缓存上的最后一批对齐。**基础功能完整、可安全升级**。
+> ⚠️ **这是 4.0.0 的第七个测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.6 共 63 个提交——发现页错误可见与预置脚本自愈、目录/搜索可取消与渐进加载、下载暂停真正生效且流式落盘、本地归档身份与来源刷新、备份一次补齐（收藏/历史/下载/源/订阅 + 云 ZIP 导入 + 整包快照），以及书源选择器与请求超时的又一批对齐。**基础功能完整、可安全升级**。
 >
 > - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；书源新增字段按宽松语义解析，旧源 JSON 无需修改；沿用同一签名密钥可直接覆盖安装。
 > - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个预发布 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
@@ -36,6 +36,25 @@
 **签名密钥**：自 v0.3.0 起使用同一固定签名密钥（经 CI Secret 注入，不入库），可直接覆盖安装；更早的随机签名旧包需先卸载一次再装。v0.2.12 曾引入固定签名，v0.3.1 起改为 CI 注入（密钥本体一致）。
 
 ## 📝 更新日志（倒序 · 最新在前）
+
+### 📝 更新日志（v4.0.0-beta.6 → v4.0.0-beta.7）
+
+> 🧪 **预发布测试版**。63 个提交，仍是 `feature/legado-booksource-compat` 分支；稳定性、取消语义、本地内容与备份为主。无破坏性数据变更；源状态/发现缓存改分键存储，首次读取自动迁移。
+
+- **发现页**：`<useweb>` 整页 HTML 布局支持；唯一分类错误提升为真实错误态；错误文案自带诊断；分类缓存损坏自愈；命中缓存补日志；全链路轨迹日志。
+- **预置脚本**：求值前复查并补注入 `source` / `java`，修复首次求值或重启后「source 未定义」导致整页空白；页面桥先落桩再升级；`b1a3067d` 锁定首次求值即注入。
+- **目录 / 搜索取消**：`ShuyuanLoadCancel` 以（源, 书）代际号取消（非布尔标记，重开不被上次误伤）；`WebBook.getChapterList(cancelKey:)` 串行/并发两处停止点；详情页 dispose 即取消；分页按阶段预算停止并保留已解析页；目录截断经 `onTruncated` 显示提示条；搜索用 `cancelProbe` + `vars['__cancelToken']`，换词/退出即取消在飞请求。
+- **下载**：暂停中断在飞请求、进度不回写、继续续传；`AnalyzeUrl.downloadToFile` 用 `dio.download` 流式写 `.part` + 原子改名 + 失败清理；`webFileDownload` 有 `savePath` 走流式；归档同样先 `.part` 再解压删除。
+- **本地内容**：`NovelArchiveEntry` 归档身份（归档路径 + 归档内相对路径 + 显示名）；`LocalContentEntry` 增 `archivePath/archiveEntryPath/fromArchive` 与 `sizeBytes/modifiedAt`；同路径重导入刷新记录；`classifyLocalFile` 统一判型（名 → 路径 → MIME）；`RemoteBookUpdater` 支持从来源刷新（归档按条目路径替换）；归档解压目录按内容版本命名、失败整目录回滚、清理保留已登记条目。
+- **备份**：`backup_archive` 支持 ZIP 魔数识别与云端结构转换（`isZipBytes` / `bundleFromArchive` / `decodeBackupBytes`）；`file_prefs` 段纳入收藏/历史/下载任务；云 ZIP 增 `file_prefs.json` 与 `prefs_by_category.json`；`syncNow` 改整包快照；`previewConflicts` 覆盖文件型偏好；恢复后 `refreshAfterBackupRestore` 刷新 Source/RSS/Favorites/History/Download 内存；默认六类覆盖全部 32 个 box。
+- **选择器**：jsoup 补 `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`；`[^prefix]`、`[attr~=正则]`、`pre/plaintext/textarea` 保留空白；`:contains` 搜索词折叠空白（含 NBSP、去零宽）；`:header` / `:first` / `:last` / `@abs:` 两路径统一；解析失败选择器改为恒不命中。
+- **页码判定**：`supportsPageSelectionRuleUrl` 抽到 `core/utils/page_selection_rule.dart`；`_maskRuleJs` 增补正则字面量掩码（区分除号），修复 `/page/` 误判。
+- **正则方言**：中途 `i` / `s` / `m` / `d` 标志展开；`\Q..\E` 与占有量词顺序、字符类首 `]`、`\uXXXX` 跳过。
+- **请求与超时**：`httpCallBudget`（90s）跨重试总截止 + 每次调用 `CancelToken`/`Timer`；转发代理 flush 上界 15s；超时不再重发 POST；`sendTimeout` 与取消句柄。
+- **源状态分键**：`source_prefs_shard.dart` 把变量 / 发现选项 / 发现缓存 / Cookie / 页面缓存改「一源一键」（`..._v2`），`migrateLegacy` 一次性拆分，旧键仅作迁移常量。
+- **其它规则项**：`__webview` 与批量 `__fetchUrls` 明确互斥；meta 缺 `__processor` 立即收口、预取命中验证墙 rethrow；内置源视频缓存请求头重算、`resolveFromHtml(pageUrl:)` 回灌补 `detailUrl`；无书回调绑定 null；书源导入即合并 `customOrder`。
+- **文档**：developer-guide 中英补「书源规则选择器能力速查」；平台支持与 ECH 说明按实际产物修正（Android/鸿蒙/Windows 带 ECH 原生库，macOS/Linux 无随包产物，iOS 回落直连）。
+- **测试**：对拍 70 条选择器 + 23 条 JS 语义 + 20 条源变量 + 27 条页码判定；新增备份 ZIP、归档身份、分键存储、目录取消等单测；官方依赖集 `dart analyze lib` 0 error。
 
 ### 📝 更新日志（v4.0.0-beta.5 → v4.0.0-beta.6）
 

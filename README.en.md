@@ -30,7 +30,7 @@ All-in-one media aggregator (Anime / Manga / Novel / Video) — an open-source r
 
 </div>
 
-> Latest release: **v4.0.0-beta.6 (pre-release beta)**. The previous stable release is **v3.6.0** (seamless novel reading and video-driven orientation). This beta is built from the not-yet-merged source-compatibility branch and overhauls search with source availability probing.
+> Latest release: **v4.0.0-beta.7 (pre-release beta)**. The previous stable release is **v3.6.0** (seamless novel reading and video-driven orientation). This beta is built from the not-yet-merged source-compatibility branch and focuses on discovery stability, cancellable TOC/search and complete backups.
 >
 > 📱 **HarmonyOS / OpenHarmony is officially supported**: fully usable on arm64 devices; an unsigned iOS build is also provided. See [Platform Support & HarmonyOS Notes](./docs/PLATFORM_SUPPORT.en.md).
 >

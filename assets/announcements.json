@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.7-announce",
+    "date": "2026-12-11",
+    "title": "NexHub 4.0.0-beta.7 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.7 (pre-release beta)",
+    "body": "4.0 第七个测试版：发现页报错能看懂、坏缓存会自愈；目录边解析边显示、退出详情页与换搜索词都会立即停止在跑请求；下载暂停真正生效并改流式落盘；本地归档可换目录、可从来源刷新；备份一次补齐——收藏 / 历史 / 下载 / 源 / 订阅都进备份，云端 ZIP 可直接导入。",
+    "bodyEn": "The seventh 4.0 beta: discovery errors are readable and corrupt caches self-heal; the TOC streams as it parses and leaving the detail page or changing search keywords stops in-flight work; download pause works and writes stream to disk; local archives survive folder moves and can refresh from source; backups are complete — favorites / history / downloads / sources / feeds are included and cloud ZIPs import directly.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.6-announce",
     "date": "2026-12-06",
     "title": "NexHub 4.0.0-beta.6 预发布测试版",

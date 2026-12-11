@@ -1,10 +1,10 @@
-# NexHub v4.0.0-beta.6
+# NexHub v4.0.0-beta.7
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the sixth test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 60 commits relative to v4.0.0-beta.5 — a search overhaul (concurrency gate, merged/deduplicated results with tiered ranking, book-source paging, visible failures), source availability probing with batch cleanup of failed sources, and the final alignment pass over Japanese/Korean charsets, jsoup, ECDSA, replay order, variables and caches. **Core features are complete and upgrading is safe.**
+> ⚠️ **This is the seventh test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 63 commits relative to v4.0.0-beta.6 — visible discovery errors with preset self-healing, cancellable and progressive TOC/search, real download pause with streaming writes, archive identity plus source refresh for local content, a completed backup story (favorites / history / downloads / sources / feeds, cloud ZIP import, whole snapshots), and another alignment pass over selectors and request deadlines. **Core features are complete and upgrading is safe.**
 >
 > - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; new book source fields are parsed with lenient semantics, so old source JSON needs no modification; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
@@ -36,6 +36,25 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 **Signing key**: Since v0.3.0 a single fixed signing key has been used (injected via CI Secret, not stored in the repo), so you can reinstall over the top; older random-signed packages must be uninstalled once first. v0.2.12 introduced a fixed signature, and v0.3.1 switched to CI injection (the key itself is identical).
 
 ## 📝 Changelog (reverse order · newest first)
+
+### 📝 Changelog (v4.0.0-beta.6 → v4.0.0-beta.7)
+
+> 🧪 **Pre-release beta.** 63 commits, still from the `feature/legado-booksource-compat` branch; stability, cancellation semantics, local content and backups. No breaking data changes; source state and discovery caches use per-source keys and migrate on first read.
+
+- **Discovery**: `<useweb>` full-document layouts; a single failing category becomes a real error state; error text carries diagnostics; corrupt category caches self-heal; cache hits are logged; end-to-end trace logs.
+- **Preset scripts**: `source` / `java` are re-checked and re-injected before each evaluation, fixing blank discovery pages after "source is not defined" on first evaluation or restart; page bridges install stubs before upgrading; a test locks first-evaluation injection.
+- **TOC / search cancellation**: `ShuyuanLoadCancel` cancels by generation keyed on (source, book) — not a boolean, so reopening is not affected by a previous cancel; `WebBook.getChapterList(cancelKey:)` stops in both serial and concurrent paths; leaving the detail page cancels immediately; paging stops against the stage budget and keeps parsed pages; truncation surfaces through `onTruncated`; search uses `cancelProbe` and `vars['__cancelToken']`, so changing keywords or leaving cancels in-flight work.
+- **Downloads**: pause aborts in-flight requests, progress is not written back, resume continues; `AnalyzeUrl.downloadToFile` streams to `.part` with atomic rename and failure cleanup; `webFileDownload` streams when `savePath` is present; archives extract after `.part` completes.
+- **Local content**: `NovelArchiveEntry` identity (archive path + entry path + display name); `LocalContentEntry` gains `archivePath/archiveEntryPath/fromArchive` and `sizeBytes/modifiedAt`; re-importing the same path refreshes the record; `classifyLocalFile` unifies classification (name → path → MIME); `RemoteBookUpdater` refreshes from source (archives replace by entry path); extraction folders are versioned by content, roll back on failure and keep registered entries on cleanup.
+- **Backups**: `backup_archive` recognises ZIP magic and converts the cloud structure (`isZipBytes` / `bundleFromArchive` / `decodeBackupBytes`); a `file_prefs` section covers favorites / history / download tasks; cloud ZIPs add `file_prefs.json` and `prefs_by_category.json`; `syncNow` uploads whole snapshots; `previewConflicts` includes file preferences; `refreshAfterBackupRestore` reloads Source/RSS/Favorites/History/Download caches; the six default categories cover all 32 boxes.
+- **Selectors**: jsoup gains `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`; `[^prefix]`, `[attr~=regex]` and `pre/plaintext/textarea` whitespace preservation; `:contains` normalises the search text (NBSP counts, zero-width dropped); `:header` / `:first` / `:last` / `@abs:` behave identically on both paths; selectors that fail to parse match nothing.
+- **Page detection**: `supportsPageSelectionRuleUrl` moved to `core/utils/page_selection_rule.dart`; `_maskRuleJs` masks regex literals (distinguishing division), fixing `/page/` false positives.
+- **Regex dialect**: mid-pattern `i` / `s` / `m` / `d` expansion; `\Q..\E` and possessive quantifier ordering, leading `]` in classes, `\uXXXX` skipping.
+- **Requests and timeouts**: `httpCallBudget` (90s) across retries plus per-call `CancelToken`/`Timer`; forwarding proxy flushes within 15s; timeouts no longer re-send POSTs; `sendTimeout` and cancellation handles.
+- **Per-source state**: `source_prefs_shard.dart` gives variables / discovery options / discovery caches / cookies / page caches one key per source (`..._v2`) with a one-off `migrateLegacy`; legacy keys remain as migration constants only.
+- **Other rule items**: `__webview` and batch `__fetchUrls` are explicitly mutually exclusive; missing meta `__processor` stops immediately and prefetch hits on a verification wall rethrow; built-in sources recompute video cache headers and `resolveFromHtml(pageUrl:)` falls back to `detailUrl`; callbacks without a book bind null; imports merge `customOrder` immediately.
+- **Docs**: selector cheat sheets added to both language versions of the developer guide; platform support and ECH notes corrected against actual artifacts (Android / HarmonyOS / Windows ship native ECH libraries, macOS / Linux do not, iOS falls back to direct connections).
+- **Tests**: 70 selector parity cases, 23 JS semantics, 20 source-variable, 27 page-detection cases; new tests for backup ZIPs, archive identity, sharded storage and TOC cancellation; `dart analyze lib` reports 0 errors against official dependencies.
 
 ### 📝 Changelog (v4.0.0-beta.5 → v4.0.0-beta.6)
 

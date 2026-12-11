@@ -1,16 +1,16 @@
-# NexHub v4.0.0-beta.6 (pre-release)
+# NexHub v4.0.0-beta.7 (pre-release)
 
 > All-in-one media aggregator (anime / manga / novels / video) — Source-as-Plugin · co-created community.
 
 ---
 
-## The sixth 4.0 test build
+## The seventh 4.0 test build
 
-beta.6 builds on beta.5: a **search overhaul** (multi-source result merging, ranking, paging and stall control) plus **source availability probing** (batch probe with failed-source cleanup), while the book-source engine tightens charsets, jsoup, ECDSA, replay ordering and variable semantics. 60 commits since v4.0.0-beta.5.
+beta.7 targets the rough edges: **discovery pages no longer go silently blank** (readable errors, self-healing caches), **TOC and search can actually stop** (leaving the page or changing keywords cancels immediately), **download pause really pauses**, **local archives and source refresh work**, and **backups are finally complete** (favorites / history / downloads / sources / feeds are included, and cloud ZIP restores directly). 63 commits since v4.0.0-beta.6.
 
-> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.6.
-> - **Compatibility**: existing sources, bookshelves / favorites / reading progress are unaffected; engine changes are semantic alignment, so old sources need no edits.
-> - **Beta note**: when reporting, attach Runtime Log → Export log file.
+> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.7.
+> - **Compatibility**: existing sources, bookshelves / favorites / reading progress are unaffected; per-source state and discovery caches now use per-source keys and migrate automatically on first read.
+> - **Beta note**: when reporting, use Settings → Advanced → Runtime Log → Export log file. Discovery errors now carry diagnostic text, so a screenshot helps too.
 
 > ⚠️ **This app ships with no content sources.** It is empty on first launch. Import at least one source JSON before you can see anything. Sources are shared by the community; assess their compliance and legality yourself.
 
@@ -18,47 +18,57 @@ beta.6 builds on beta.5: a **search overhaul** (multi-source result merging, ran
 
 ## ✨ What's new
 
-### 🔎 Search overhaul
+### 🧩 Discovery pages and source stability
 
-- **No more stalls**: multi-source search now uses a concurrency gate (4 lanes on mobile, 6 on desktop) plus 120 ms result-merge throttling, so a large source list no longer spikes CPU or memory and the list is not re-sorted for every arriving source.
-- **Result merging**: entries are deduplicated across pages and sources, duplicates merge their origins (traceable to which sources returned them); ranking is tiered by work > author > tag, a hit on the selected field pins results to the top, ties fall back to origin count and merge order; a 1000-entry cap evicts by score / origin count / recency, and local entries are never evicted.
-- **Book-source search paging**: book sources now take part in paging via `{{page}}` templates (previously judged non-pageable and only page 1 was fetched); when an appended page is non-empty but entirely duplicates, that source leaves the pageable set so it cannot loop on the same page.
-- **Visible failures**: a failing source no longer masquerades as "no results" — the banner opens a list of source names and reasons (selectable text), and a distinct empty state covers the all-failed case.
+- **No more silent blanks**: discovery script failures show "source + first cause" directly, and whole-page failures get a dedicated error state with retry; messages carry diagnostics so you do not need the log to understand them.
+- **Preset self-healing**: fixed `source` / `java` globals occasionally being undefined on first evaluation or after a restart (which blanked the whole discovery page); globals are re-checked and re-injected before every evaluation, and the embedded page bridge installs stubs before upgrading, so pages no longer throw "source is not defined".
+- **Cache self-healing**: corrupt or empty discovery category caches are refetched instead of sticking on a blank page; cache hits are logged too.
+- **`<useweb>` layouts**: discovery pages accept a full HTML document as layout (bookstore navigation sources), including pages without the prefix marker.
+- **No-book context**: callbacks without a book identity bind `null` instead of sending an empty book shell.
 
-### 🩺 Source availability probe (new)
+### 📚 TOC and search: stoppable
 
-- The source manager gained "Probe availability": enabled sources in the current category each run one real search, 4 concurrent, stoppable at any time; verdicts stay as badges on source rows and survive restarts.
-- Three states: **available** (with latency) / **reachable but empty** / **unavailable** (timeout, site verification required, parse error).
-- **Batch cleanup of failed sources**: failures are grouped by reason; group headers and individual rows can be selected, then disabled or deleted in one go (deletion asks for confirmation and clears probe records); sources left untested after cancelling are never disabled based on past results.
-- Source rows gained a generic badge slot and a "Probe availability" menu item; results subscribe per source so batch refreshes do not rebuild the whole page.
+- **Progressive TOC**: the detail page streams chapters as they parse instead of waiting for the whole list.
+- **Stop on exit**: leaving the detail page immediately aborts in-flight TOC paging; paging stops cooperatively against the stage budget instead of polling in the background.
+- **Truncation notice**: when the TOC is capped by page limit or time budget, a warning bar explains it instead of silently shortening.
+- **Cancellable search**: changing keywords or leaving the search page cancels the previous round's in-flight requests.
 
-### 🧩 Book-source engine: the last alignment pass before RC
+### ⬇️ Downloads and local content
 
-- **Charsets**: Shift_JIS / EUC-JP / EUC-KR / CP949 codecs (pure Dart) with Java aliases; unmappable characters become `?` and bad bytes are replaced before continuing, so pages no longer turn into garbage.
-- **jsoup**: `:hasText` / `:containsWholeText` / `:matchText` text pseudo-classes added and `:empty` corrected; HTML5 semicolon-less entities and `&nbsp;` follow the reference semantics; empty elements no longer emit closing tags; parsed documents gain `html/body` wrappers and stray table tags are unwrapped; DOM writes (text / tagName / removeAttr / empty / replaceWith / wrap / unwrap / clone) apply to real nodes.
-- **ECDSA**: signing and verification for prime256v1 / secp384r1 / secp521r1 / secp256k1 / prime192v1 with PKCS#8 / SEC1 private keys, X.509 public keys and DER encoding; unknown curves or algorithms throw explicitly.
-- **Replay order**: replay settles in script call order across ajax / WebView / interactive steps; requests issued before `initUrl` are kept and settled per the reference; the replay clock is frozen so signature-bearing sources stop generating a new request key every round and converge.
-- **Variables**: source variables use the whole-string form as the authority (key-level reads/writes interoperate with the whole string), book-level big variables split at a 10000-character threshold, and the login-info Map gained `size / clear / putAll / keySet / values / entrySet` and friends.
-- **Network and cache**: `get/post/head` throw on HTTP errors instead of returning an empty body; HEAD probing inherits the resolved request identity (auth headers, retry, charset); Cookie Secure / Path / expiry and session layering; script cache capped at 256 entries / 1 MiB per source with oldest-first eviction; image cache keys are isolated per book / chapter and image decoding goes through a structured byte channel.
-- **Import and rules**: lenient imports with TOC / progress / cache ordering aligned; meta declarations parsed in tag order and positional pseudo-classes applied per segment; boolean fields distinguish missing from explicitly invalid; Book type only swaps media bits and grouping follows numeric semantics.
+- **Pause/resume works**: pausing aborts in-flight requests and progress is no longer written back; resume continues from where it stopped.
+- **Streaming writes**: network file downloads stream to `.part` and rename atomically when done, so large files no longer sit in memory; partial files are cleaned on failure.
+- **Better archive entries**: local archives keep their archive identity and in-archive relative path, so moving folders no longer creates dead entries; re-importing the same path refreshes the record instead of duplicating it.
+- **Refresh from source**: imported items with a source URL gain "Refresh" in import history, re-fetching and replacing in place (archive items by in-archive path).
+- **Open and classify**: local single files open directly; classification is unified as name → path → MIME and covers mobi / azw3; missing local result fields fall back to the id.
+- **Archive lifecycle**: extraction folders are versioned by content, failures roll back the whole folder, and cleanup keeps registered entries so a previous import is never deleted by accident.
 
-### 🖥 UI and embedded pages
+### ☁️ Backup and restore (completed)
 
-- **Embedded page JS bridge**: inline icons in source content can open the site's own HTML, and scripts in that page evaluate back in the same book-source engine scope (reusing bound script globals and deterministic replay), so comment pages are no longer blank.
-- **HarmonyOS embedded page layout**: fixed "desktop-sized page / flat and unselectable"; panels lay out to the component width, with height and corner radius read from the source declaration and MD3 alignment.
-- **Scope hints**: comic / novel settings panels note "applies to this work only", the player explains scope on "reset this video's settings", and entry descriptions now say "Global default:".
-- **Selection toolbar**: horizontal scrolling performance improved (the repaint boundary moved outside the scroll view) and the comment entry moved forward so it is visible without scrolling.
-- **Unified failure display**: search and discovery failures share "load failed + source·first cause + details + retry".
-- **Other**: source age rating is a colour dot before the name; home widgets deduplicate and hide adult entries under age restrictions; crash logs include the runtime log preceding the crash and mirror native crash scenes.
+- **Cloud ZIP imports directly**: backup import accepts ZIP, detects the cloud structure and converts it into a restorable bundle.
+- **No more partial snapshots**: cloud sync uploads whole snapshots, so restoring cannot miss data that simply had not changed recently.
+- **Favorites / history / download tasks included**: these lived in file-based preferences and were never backed up; they are now packaged by category and appear in conflict previews.
+- **Sources and feeds included**: imported sources, enable/hidden/discovery toggles, ordering, RSS feeds and read state, cookies and network overrides are all backed up; ticking "other" merges uncategorised data automatically.
+- **Effective immediately after restore**: source library, RSS, favorites, history and download tasks reload their in-memory caches without a restart; local paths from other platforms are dropped.
+- **Coverage gap fixed**: the six default categories now cover every storage box (highlights, content edits, image favorites, reading stats, media servers, subtitle memory and others previously fell through).
 
-### 🐛 Other fixes
+### 🎯 Source rule details
 
-- On HarmonyOS, chapter parsing on the detail page now yields the main thread in batches, fixing long parses being killed for blocking; the source-list search box no longer dismisses the keyboard after typing; probe stop takes effect immediately; local item deletion distinguishes "delete record" from "delete file"; progressive TOC batches merge by chapter URL so late old batches cannot overwrite the final version; the main playlist no longer treats variant URLs as body content.
+- **jsoup selectors**: added `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`; `[^prefix]` and `[attr~=regex]` supported; `pre/plaintext/textarea` preserve raw whitespace; `:contains` normalises whitespace like the reference (NBSP counts, zero-width dropped).
+- **Path parity**: `:header` / `:first` / `:last` / `@abs:` behave the same on the rule side and the JS side; a selector that fails to parse now matches nothing instead of everything.
+- **Page detection**: regex literals such as `/page/` are no longer mistaken for the host `page` variable, removing dead paging entries.
+- **Regex dialect**: mid-pattern `i` / `s` / `m` / `d` flags, `\Q..\E` quantifier order, leading `]` in character classes and similar edges.
+- **Requests and timeouts**: HTTP calls gain an overall deadline across retries, send timeouts and cancellation tokens; the forwarding proxy flushes with an upper bound; timeouts no longer re-send POSTs.
+- **Per-source state**: source variables, discovery options, discovery caches, cookies and page caches use one key per source instead of a single shared blob; legacy keys migrate on first read.
+- **Other**: `__webview` and batch `__fetchUrls` are explicitly mutually exclusive; missing meta processors stop immediately and prefetch hits on a verification wall rethrow; built-in sources recompute video cache headers and fall back to `detailUrl` on rendered HTML.
+
+### 📄 Docs
+
+- Selector cheat sheets added to both language versions of the developer guide; platform support and ECH notes corrected against actual artifacts; source-author docs updated for selectors and placeholders.
 
 ### 🧪 Tests & limits
 
-- New tests cover search merging / concurrency gate / probing / replay order / charsets / parser parity; `dart analyze lib` reports 0 errors.
-- A few charsets (Shift_JIS is treated as Windows-31J) and Java capabilities remain intentional approximations; WebView / embedded page paths need on-device verification; `flutter_js` has no interrupt handle for pure-computation loops.
+- New and updated parity tests and unit tests (70 selector cases, 23 JS semantics, 20 source-variable, 27 page-detection, backup ZIP, archive identity, sharded storage); `dart analyze lib` reports 0 errors against official dependencies.
+- A few paths (archive folder moves, WebDAV source refresh) still lack end-to-end automation and need on-device checks; QuickJS pure-computation loops still cannot be interrupted.
 
 ---
 
