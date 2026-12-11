@@ -18,6 +18,7 @@ import 'package:provider/provider.dart';
 import '../../../core/models/explore_kind.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/utils/app_log.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_glass_bar.dart';
@@ -579,6 +580,10 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       return;
     }
     final service = context.read<MediaApiService>();
+    // 发现页选项栏的**实际入口**：之前只在 OnlineContentListScreen 加了日志，
+    // 而在线 tab 点开源走的是这里（先展开选项栏），所以真机上一行日志都没有。
+    AppLog.instance.i('[发现页] 展开源选项栏 源=${source.name}(${source.id}) '
+        'refresh=$refresh');
     setState(() {
       _loading.add(source.id);
       if (refresh) _kinds.remove(source.id);
@@ -586,8 +591,14 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
     try {
       final result =
           await service.resolveExploreKinds(source, refresh: refresh);
+      AppLog.instance.i('[发现页] 选项栏结果 源=${source.name}(${source.id}) '
+          '条目=${result.items.length} 错误=${result.error ?? '无'}');
       if (!mounted) return;
       setState(() => _kinds[source.id] = result);
+    } on Object catch (e, st) {
+      AppLog.instance.eWithStack(
+          '[发现页] 选项栏加载异常 源=${source.name}(${source.id})', e, st);
+      rethrow;
     } finally {
       if (mounted) {
         setState(() => _loading.remove(source.id));
@@ -639,12 +650,18 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
 
   Future<void> _runKindAction(PluginConfig source, ExploreKind kind) async {
     final service = context.read<MediaApiService>();
+    AppLog.instance.i('[发现页] 执行选项动作 源=${source.name}(${source.id}) '
+        '标题=${kind.title} action=${kind.action ?? '-'}');
     final ExploreKindActionResult result;
     try {
       result = await service.executeExploreKindAction(source, kind);
-    } catch (_) {
+    } catch (e, st) {
       // 对齐 legado evalButtonClick：action 脚本异常只记日志、不向界面抛出；
-      // 这里静默返回，后续改选/展开等操作不受影响。
+      // 这里静默返回，后续改选/展开等操作不受影响。**但日志必须留**——此前
+      // catch (_) 把异常吞得一点痕迹都没有，报错完全无从定位。
+      AppLog.instance.eWithStack(
+          '[发现页] 选项动作失败 源=${source.name}(${source.id}) '
+          '标题=${kind.title}', e, st);
       return;
     }
     if (!mounted) return;
