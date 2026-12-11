@@ -1388,6 +1388,25 @@ class ShuyuanNovelResolver
         kinds: const <ExploreKind>[],
       );
     }
+    // `getExploreKinds` 在「脚本失败且无其它分类」时会造一条 `ERROR:<msg>`
+    // 项返回：kinds 非空、result.error 却为空，上层只看到「条目=1 错误=无」，
+    // 真正的错误被埋在条目标题里、诊断后缀进不了日志。提升为真实错误态。
+    if (scriptError != null &&
+        kinds.isNotEmpty &&
+        kinds.every((ExploreKind k) =>
+            k.title.toLowerCase().startsWith('error:'))) {
+      AppLog.instance.e('[书源发现] 分类脚本异常（唯一错误项） '
+          '源=${source.name}(${source.id}): $scriptError');
+      return (
+        result: ExploreKindsResult(infoMap: infoMap, error: scriptError),
+        kinds: const <ExploreKind>[],
+      );
+    }
+    if (scriptError != null) {
+      // 部分分类成功时错误项会被 UI 省略：至少留一条日志。
+      AppLog.instance.w('[书源发现] 分类脚本异常（部分成功） '
+          '源=${source.name}(${source.id}): $scriptError');
+    }
     final items = await _materializeKinds(source, bookSource, kinds, infoMap);
     return (
       result: ExploreKindsResult(items: items, infoMap: infoMap),
