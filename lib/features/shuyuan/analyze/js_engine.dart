@@ -287,6 +287,15 @@ class JsEngine {
     return _runtime!;
   }
 
+  /// 取运行时（不存在则创建），但**不**触发预置注入。
+  ///
+  /// 预置注入流程自身必须用这个入口：走 [runtime] getter 会形成
+  /// 「getter → _injectPrelude → getter」递归，且 `_runtime!` 在首次求值时
+  /// 为 null 会抛异常——异常被注入流程的 catch 吞掉后，`_preludeInjected`
+  /// 仍为假、`_preludeAttempts` 却被白白消耗，重试次数耗尽后预置脚本
+  /// 永不注入，`source` 就永远缺失（发现页报 source is not defined）。
+  NexJsRuntime _ensureRuntime() => _runtime ??= createJsRuntime();
+
   /// 注入全局预置脚本：繁简转换（`t2s/s2t`）+ java.* 第一梯队桥
   /// （[javaExtensionsJsPrelude]，定义全局 `java` 对象）。
   /// QuickJS 同一运行时的全局声明跨 eval 持久，注入一次即可。
@@ -302,13 +311,16 @@ class JsEngine {
     _injecting = true;
     _preludeAttempts++;
     try {
+      // 先确保运行时存在：本方法可能在 `runtime` getter 之外的入口被调用
+      // （求值前的补注入），此时 `_runtime` 可能还是 null。
+      final NexJsRuntime rt = _ensureRuntime();
       // 第一步就发布一个可用的 `source`：书源脚本里 `source.getKey()` /
       // `source.getVariable()` 是最常见的入口，一旦 `source` 不存在就整段
       // ReferenceError（用户反馈「打开源/发现页报 source is not defined」）。
       // 兜底对象是幂等的：后面真正的预置脚本会把 `global.source` 覆盖成完整实现，
       // 覆盖失败（脚本中途抛错）时也仍留着一个能用的最小版本。
       try {
-        _runtime!.evaluate(_sourceShimPrelude);
+        rt.evaluate(_sourceShimPrelude);
       } catch (e) {
         AppLog.instance.w('[书源JS] source 预发布失败: $e');
       }
@@ -327,6 +339,10 @@ class JsEngine {
         AppLog.instance.w('[书源JS] 预置脚本注入未完成（第 $_preludeAttempts 次），'
             '下次求值重试');
       }
+    } catch (e) {
+      // 运行时创建失败：不算「已尝试完」，下一次求值重建后再试。
+      _preludeAttempts--;
+      AppLog.instance.e('[书源JS] 预置脚本注入失败（运行时不可用）: $e');
     } finally {
       _injecting = false;
     }
@@ -335,7 +351,7 @@ class JsEngine {
   /// 注入一段预置脚本并记录失败原因（错误文本进运行日志，便于定位）。
   void _injectSection(String name, String code) {
     try {
-      final result = _runtime!.evaluate(code);
+      final result = _ensureRuntime().evaluate(code);
       if (result.isError) {
         AppLog.instance
             .e('[书源JS] $name 预置脚本注入失败: ${result.stringResult}');
@@ -347,9 +363,11 @@ class JsEngine {
 
   /// `source` 是否可用（判据见 [_ensureSourceGlobal]）。
   bool _sourceAvailable() {
+    // 运行时还没创建：不算「缺失」——[runtime] getter 首次建立时会注入预置。
+    final NexJsRuntime? rt = _runtime;
+    if (rt == null) return true;
     try {
-      final check = _runtime!.evaluate(
-          '(typeof globalThis.source === "undefined" || '
+      final check = rt.evaluate('(typeof globalThis.source === "undefined" || '
           'globalThis.source === null) ? 1 : 0');
       if (check.isError) return false;
       return check.stringResult.trim() == '0';
@@ -365,9 +383,13 @@ class JsEngine {
   /// 兜底看起来「没生效」）。检查本身报错时也按缺失处理——多注入一次幂等的
   /// 兜底对象，好过脚本里 `source` 直接 ReferenceError。
   void _ensureSourceGlobal() {
+    // 运行时不存在时不在这里创建：交给 [runtime] getter 走完整首轮注入，
+    // 避免「只补了 source 桩、完整预置（java/jsoup）没注入」的半成品状态。
+    final NexJsRuntime? rt = _runtime;
+    if (rt == null) return;
     if (_sourceAvailable()) return;
     try {
-      _runtime!.evaluate(_sourceShimPrelude);
+      rt.evaluate(_sourceShimPrelude);
       AppLog.instance
           .w('[书源JS] 预置脚本未建立 source，已注入最小实现 ${_engineTag()}');
     } catch (e) {
