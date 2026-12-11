@@ -304,6 +304,7 @@ class ShuyuanSourceContext {
       ...ajaxBytesPending,
     };
     final webviewKeys = webviewPending.toSet();
+    final fileOpKeys = fileOpPending.toSet();
     final interactiveKeys = <String>{
       ...browserAwaitPending,
       ...verificationPending,
@@ -313,6 +314,7 @@ class ShuyuanSourceContext {
     for (final step in replayOrder) {
       final live = switch (step.kind) {
         'webview' => webviewKeys.contains(step.key),
+        'fileOp' => fileOpKeys.contains(step.key),
         'interactive' => interactiveKeys.contains(step.key),
         _ => ajaxKeys.contains(step.key),
       };
@@ -331,6 +333,14 @@ class ShuyuanSourceContext {
     ];
     if (restAjax.isNotEmpty) {
       segs.add(ShuyuanReplaySegment('ajax', restAjax.toSet()));
+    }
+    // fileOp 未登记序号时（历史队列残留）按本地同步运算补一段。
+    final restFileOp = [
+      for (final k in fileOpKeys)
+        if (!covered.contains('fileOp\u0000$k')) k,
+    ];
+    if (restFileOp.isNotEmpty) {
+      segs.add(ShuyuanReplaySegment('fileOp', restFileOp.toSet()));
     }
     final restWebview = [
       for (final k in webviewKeys)
@@ -1188,6 +1198,10 @@ class ShuyuanSourceContext {
             fileOpPending.add(a);
             fileOpArgs[a] = b;
           }
+          // 同样登记到重放序列：基准这几条桥是**同步**调用（调用点即完成），
+          // 只登记队列会让「纯文件脚本」排不进任何分段——settle 段循环为空、
+          // 结算永不执行，重放到预算耗尽（审计 §65.3.1）。
+          _markReplayOrder(_opSeqOf(op), 'fileOp', a);
         case 'refreshKinds':
           // 按求值上下文分派（审计 UN32）：登录脚本里的 refreshExplore 等价
           // legado `SourceLoginJsExtensions.refreshExplore` → reUiView，要重建
@@ -2492,7 +2506,9 @@ class ShuyuanSourceContext {
     }
     // 文件/归档族本地运算（解压/取包内条目/文本解码）：纯本地同步，
     // 不占网络预算；计入 fetched 让调用方的重放循环继续一轮。
-    fetched += await _settleFileOps(ctx);
+    // 分段结算时由 `settleShuyuanReplay` 的 fileOp 段负责，这里只在整批调用
+    // （[onlyKeys] 为空，含 analyze_url 的直连结算）兜底。
+    if (onlyKeys == null) fetched += await settleFileOps(ctx);
     return fetched;
   }
 
@@ -2585,10 +2601,20 @@ class ShuyuanSourceContext {
     return -7;
   }
 
-  static Future<int> _settleFileOps(ShuyuanSourceContext ctx) async {
-    if (ctx.fileOpPending.isEmpty) return 0;
-    final keys = List<String>.from(ctx.fileOpPending);
-    ctx.fileOpPending.clear();
+  /// 结算文件/归档族本地运算（同步桥语义：调用点即完成）。
+  ///
+  /// [onlyKeys] 非空时只结算这一段（RJ02 分段结算 + 审计 §65.3.1），其余留在
+  /// 队列给其它段；纯文件脚本此前不进任何分段，队列永远不清，占位符永久空。
+  static Future<int> settleFileOps(
+    ShuyuanSourceContext ctx, {
+    Set<String>? onlyKeys,
+  }) async {
+    final keys = [
+      for (final k in ctx.fileOpPending)
+        if (onlyKeys == null || onlyKeys.contains(k)) k,
+    ];
+    if (keys.isEmpty) return 0;
+    ctx.fileOpPending.removeWhere(keys.contains);
     for (final key in keys) {
       final raw = ctx.fileOpArgs.remove(key) ?? '';
       ctx.fileOpResults[key] = await _runFileOp(key, raw);

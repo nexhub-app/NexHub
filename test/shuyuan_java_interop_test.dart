@@ -126,6 +126,34 @@ with (im) {
         '{"a":1,"b":"x"}');
   });
 
+  test('Arrays：越界抛错与元素级 equals', () {
+    final e = engine();
+    String errOf(String call) => e
+        .evalChecked('try { $call; "" } catch (err) { String(err) }')
+        .value;
+    // 越界不再静默补零/截断（对齐 java.util.Arrays 的异常口径）。
+    expect(errOf('Packages.java.util.Arrays.copyOfRange([1,2,3], -1, 2)'),
+        contains('ArrayIndexOutOfBoundsException'));
+    expect(errOf('Packages.java.util.Arrays.copyOfRange([1,2,3], 2, 1)'),
+        contains('IllegalArgumentException'));
+    expect(errOf('Packages.java.util.Arrays.fill([1,2,3], 0, 9, 0)'),
+        contains('ArrayIndexOutOfBoundsException'));
+    expect(errOf('Packages.java.util.Arrays.fill([1,2,3], 2, 1, 0)'),
+        contains('IllegalArgumentException'));
+    // 合法区间与整数组填充保持原样。
+    expect(
+        e.eval('String(Packages.java.util.Arrays.copyOfRange([1,2,3], 1, 3))'),
+        '2,3');
+    expect(e.eval('(function(){var a=[1,2,3];'
+        'Packages.java.util.Arrays.fill(a, 1, 2, 9);'
+        'return String(a);})()'), '1,9,3');
+    // equals 按元素比较：字符串数组不再被 `& 0xff` 折成同一值。
+    expect(e.eval('Packages.java.util.Arrays.equals(["ab"], ["cd"])'), 'false');
+    expect(e.eval('Packages.java.util.Arrays.equals(["ab"], ["ab"])'), 'true');
+    expect(e.eval('Packages.java.util.Arrays.equals([1,2], [1,2])'), 'true');
+    expect(e.eval('Packages.java.util.Arrays.equals([1,2], [1,3])'), 'false');
+  });
+
   test('hutool：Base64/DigestUtil/StrUtil', () {
     final e = engine();
     expect(e.eval('Packages.cn.hutool.core.codec.Base64.encode("中文")'),

@@ -215,6 +215,15 @@ class AsymmetricCryptoHost {
     if (i >= em.length || i - 2 < 8) {
       throw const _AsymError('BadPaddingException: Decryption error');
     }
+    // type 1（验签块）整段填充必须是 0xff：JCE 由 provider 校验完整填充串，
+    // 伪造的块只要长度够就能通过会让脚本拿到的明文与基准不同（审计 §66.3.2）。
+    if (type == 1) {
+      for (var j = 2; j < i; j++) {
+        if (em[j] != 0xff) {
+          throw const _AsymError('BadPaddingException: Decryption error');
+        }
+      }
+    }
     return Uint8List.sublistView(em, i + 1);
   }
 

@@ -1833,13 +1833,50 @@ final String _jsoupDomBody = r'''
   }
 
   // ── 入口 ──
+  function attachAll(node) {
+    attachProto(node);
+    if (node.__children) {
+      for (var i = 0; i < node.__children.length; i++) attachAll(node.__children[i]);
+    }
+    return node;
+  }
+
   Jsoup.parse = function (html, baseUri) {
-    var doc = attachProto(parseHtml(html, baseUri));
+    var doc = attachAll(parseHtml(html, baseUri));
     doc.__baseUri = String(baseUri == null ? "" : baseUri);
     return normalizeDoc(doc);
   };
   Jsoup.parseBodyFragment = function (html, baseUri) {
-    return Jsoup.parse(html, baseUri);
+    // jsoup `parseBodyFragment`：仍创建 Document 外壳（#document→html→head/body），
+    // 但片段按 **body 上下文**解析——title/meta/link/style 等一律留在 body，
+    // 不做 head/body 分类。不能用 parse 代替：parse 会把这些标签提进 head，
+    // 按片段结构写的规则（`body > title` / `head` 下取值）结果就与基准不同
+    // （审计 §65.3.4）。
+    var doc = new SyNode("doc", "#document", {});
+    doc.__baseUri = String(baseUri == null ? "" : baseUri);
+    var htmlEl = newEl("html", doc);
+    var head = newEl("head", htmlEl);
+    var body = newEl("body", htmlEl);
+    htmlEl.__children = [head, body];
+    doc.__children = [htmlEl];
+    var frag = parseFragmentNodes(html);
+    for (var i = 0; i < frag.length; i++) {
+      var n = frag[i];
+      // 片段里自带的外壳标签（html/head/body）在 body 上下文中被忽略，只保留其子节点。
+      if (n.__kind === "el" &&
+          (n.__tag === "html" || n.__tag === "head" || n.__tag === "body")) {
+        var kids = n.__children.slice();
+        for (var j = 0; j < kids.length; j++) {
+          kids[j].__parent = body;
+          body.__children.push(kids[j]);
+        }
+        continue;
+      }
+      n.__parent = body;
+      body.__children.push(n);
+    }
+    doc.__baseUri = String(baseUri == null ? "" : baseUri);
+    return normalizeDoc(attachAll(doc));
   };
 
 })(globalThis);

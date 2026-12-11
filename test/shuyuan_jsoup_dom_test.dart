@@ -108,6 +108,19 @@ void main() {
             'Packages.org.jsoup.Jsoup.parse("<div><i>A</i></div>")'
             '.select("i").text()'),
         'A');
+    // 片段语义：外壳仍在，但 title/meta 等一律留在 body，不提到 head。
+    expect(
+        e.eval('org.jsoup.Jsoup.parseBodyFragment('
+            '"<title>T</title><p>A</p>").select("body > title").size()'),
+        '1');
+    expect(
+        e.eval('org.jsoup.Jsoup.parseBodyFragment('
+            '"<title>T</title><p>A</p>").select("head > title").size()'),
+        '0');
+    expect(
+        e.eval('org.jsoup.Jsoup.parse('
+            '"<title>T</title><p>A</p>").select("head > title").size()'),
+        '1');
   });
 
   test('connect().get() 与 java.get().parse() 返回可查询 Document', () {

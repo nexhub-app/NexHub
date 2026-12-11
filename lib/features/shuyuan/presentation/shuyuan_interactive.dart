@@ -433,6 +433,12 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanReplay(
           deadline: deadline,
           onlyKeys: seg.keys,
         );
+      case 'fileOp':
+        // 文件/归档族本地运算：基准是同步桥，调用点即完成，按脚本顺序结算。
+        fetched += await ShuyuanSourceContext.settleFileOps(
+          ctx,
+          onlyKeys: seg.keys,
+        );
       case 'interactive':
         final r = await settleShuyuanInteractive(
           ctx,

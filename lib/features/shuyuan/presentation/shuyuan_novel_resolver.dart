@@ -2375,11 +2375,15 @@ class ShuyuanNovelResolver
     }
     final ctx = ShuyuanSourceContext.current;
     if (ctx != null) {
-      // 排空宿主 UI 动作（浏览器/验证码）；动作本身失败不影响脚本已执行的事实。
-      await settleShuyuanInteractive(
+      // 结算脚本留下的全部待办：基准里 `java.ajax/Jsoup.connect`、`java.webView`、
+      // 文件桥都是同步桥，点击动作返回前已经跑完；只排空浏览器/验证码会让
+      // 这三类留下空占位，动作却返回 true（审计 §65.3.2）。预算与普通解析
+      // 阶段一致（[_replayBudget]），超时按失败收口，不会无限等。
+      await _settleReplay(
         ctx,
         bookSource,
-        pluginSource: source,
+        source,
+        deadline: DateTime.now().add(_replayBudget),
         openBrowsers: true,
       );
     }

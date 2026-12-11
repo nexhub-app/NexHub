@@ -6310,43 +6310,125 @@ const String javaExtensionsJsPrelude = r'''
 
   // ── java.util.Arrays ──
   var JavaArrays = jmark(function JavaArrays() {}, 'java.util.Arrays');
+  function juAioobe(msg) {
+    return new Error('java.lang.ArrayIndexOutOfBoundsException: ' + msg);
+  }
+  // 数组元素原样取值：`juBytes` 会把每个元素 `& 0xff`，用于 `equals` 会把
+  // 字符串/对象数组全部折成数字（审计 §66.3.4）。
+  function juElemArray(v) {
+    if (v == null) return null;
+    if (typeof v === 'object' && typeof v.length === 'number') {
+      var out = [];
+      for (var i = 0; i < v.length; i++) out.push(v[i]);
+      return out;
+    }
+    return null;
+  }
+  function juElemEquals(x, y) {
+    if (x === y) return true;
+    if (x == null || y == null) return false;
+    if (typeof x === 'object' && typeof y === 'object' &&
+        typeof x.equals === 'function') {
+      try { return !!x.equals(y); } catch (e) { return false; }
+    }
+    return false;
+  }
+  // Java `Arrays.copyOfRange(a, from, to)`：`to < from` 抛 IllegalArgumentException，
+  // `from < 0` / `from > a.length` 抛 ArrayIndexOutOfBoundsException（System.arraycopy
+  // 的口径）；越界不再静默补零（审计 §66.3.3）。
   JavaArrays.copyOfRange = function (src, from, to) {
     var a = juBytes(src);
+    var f = from | 0;
+    var t = to | 0;
+    if (t < f) {
+      throw new Error('java.lang.IllegalArgumentException: ' + f + ' > ' + t);
+    }
+    if (f < 0 || f > a.length) {
+      throw juAioobe('arraycopy: source index ' + f +
+          ' out of bounds for length ' + a.length);
+    }
     var out = [];
-    for (var i = from; i < to; i++) {
-      out.push(i >= 0 && i < a.length ? signedByte(a[i]) : 0);
+    for (var i = f; i < t; i++) {
+      out.push(i < a.length ? signedByte(a[i]) : 0);
     }
     return out;
   };
   JavaArrays.copyOf = function (src, len) {
     var a = juBytes(src);
+    var n = len | 0;
+    if (n < 0) {
+      throw new Error('java.lang.NegativeArraySizeException: ' + n);
+    }
     var out = [];
-    for (var i = 0; i < len; i++) {
+    for (var i = 0; i < n; i++) {
       out.push(i < a.length ? signedByte(a[i]) : 0);
     }
     return out;
   };
   // Java `Arrays.fill(a, v)` / `Arrays.fill(a, from, to, v)`：按参数个数分派，
-  // 区间写只改 [from, to)，不能把整数组填满。
+  // 区间写只改 [from, to)，不能把整数组填满。区间越界与 Java 同口径抛错
+  // （`from > to` → IllegalArgumentException，其余越界 → ArrayIndexOutOfBounds，
+  // 审计 §66.3.3）。
   JavaArrays.fill = function (arr) {
     if (!arr || typeof arr.length !== 'number') return arr;
     if (arguments.length >= 4) {
       var from = arguments[1] | 0;
       var to = arguments[2] | 0;
       var val = arguments[3];
-      var start = from < 0 ? 0 : from;
-      var end = to > arr.length ? arr.length : to;
-      for (var i = start; i < end; i++) arr[i] = val;
+      if (from > to) {
+        throw new Error('java.lang.IllegalArgumentException: fromIndex(' + from +
+            ') > toIndex(' + to + ')');
+      }
+      if (from < 0 || to > arr.length) {
+        throw juAioobe('range [' + from + ', ' + to +
+            ') out of bounds for length ' + arr.length);
+      }
+      for (var i = from; i < to; i++) arr[i] = val;
       return arr;
     }
     var v = arguments[1];
     for (var j = 0; j < arr.length; j++) arr[j] = v;
     return arr;
   };
+  // Java `Arrays.equals`：`byte[]/int[]` 等数值数组按值比较，字符串/对象数组
+  // 按元素 `equals`（字符串值相等、对象身份相等）。旧实现把所有元素 `& 0xff`
+  // 后比字节，`Arrays.equals(["ab"], ["cd"])` 会误判为真（审计 §66.3.4）。
   JavaArrays.equals = function (a, b) {
-    var x = juBytes(a), y = juBytes(b);
+    if (a === b) return true;
+    var x = juElemArray(a);
+    var y = juElemArray(b);
+    if (x == null || y == null) {
+      // 非数组（或被 jsBytes 编码的字符串）退回字节比较，保持旧行为。
+      var bx = juBytes(a), by = juBytes(b);
+      if (bx.length !== by.length) return false;
+      for (var k = 0; k < bx.length; k++) if (bx[k] !== by[k]) return false;
+      return true;
+    }
     if (x.length !== y.length) return false;
-    for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    var numeric = true;
+    var byteLike = true;
+    for (var i = 0; i < x.length; i++) {
+      if (typeof x[i] !== 'number' || typeof y[i] !== 'number') {
+        numeric = false;
+        break;
+      }
+      // 字节数组在沙箱里两种形态并存：base64 解码给 0..255，`jsBytes` 给 -128..127。
+      // 全落在字节域时按 `& 0xff` 比较（与旧行为一致），超出范围按 int 直比。
+      if (x[i] < -128 || x[i] > 255 || y[i] < -128 || y[i] > 255) {
+        byteLike = false;
+      }
+    }
+    for (var j = 0; j < x.length; j++) {
+      if (numeric) {
+        if (byteLike) {
+          if ((x[j] & 0xff) !== (y[j] & 0xff)) return false;
+        } else if (x[j] !== y[j]) {
+          return false;
+        }
+      } else if (!juElemEquals(x[j], y[j])) {
+        return false;
+      }
+    }
     return true;
   };
   JavaArrays.toString = function (a) {
@@ -7924,7 +8006,12 @@ const String javaExtensionsJsPrelude = r'''
     throw new Error('Jsoup.parse: 需要在书源上下文中运行');
   };
   JsoupShim.parseBodyFragment = function (html, baseUri) {
-    return JsoupShim.parse(html, baseUri);
+    var J = global.org && global.org.jsoup && global.org.jsoup.Jsoup;
+    if (J && typeof J.parseBodyFragment === 'function') {
+      return J.parseBodyFragment(html, baseUri);
+    }
+    if (J && typeof J.parse === 'function') return J.parse(html, baseUri);
+    throw new Error('Jsoup.parseBodyFragment: 需要在书源上下文中运行');
   };
   var JsoupConnection = {
     Method: {

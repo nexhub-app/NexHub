@@ -165,6 +165,10 @@ class BookReview {
         chapter: chapter,
         baseUrl: base,
         redirectUrl: analyze.lastFinalUrl ?? analyze.url,
+        // 回复条目沿用列表阶段的段落锚点：按段落收窄请求后，回复规则里通常
+        // 没有段号，缺省值丢失会让整批回复段落为空、气泡计数与列表不一致
+        // （审计 §65.3.3）。
+        defaultParagraph: target.paragraph,
       );
     } catch (e) {
       AppLog.instance.w('[段评] 回复列表请求失败: 源=${bookSource.bookSourceName} → $e');

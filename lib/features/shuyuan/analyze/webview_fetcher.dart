@@ -318,13 +318,16 @@ class ShuyuanWebviewFetcher {
           debugPrint('[书源webView] 加载超时，放弃本次抓取：$startUrl');
           return null;
         }
-        if (renderGone) {
-          debugPrint('[书源webView] 渲染进程退出，放弃本次抓取：$mainFrameError');
-          return null;
-        }
         if (matchedUrl == null) {
           await Future<void>.delayed(tuning.renderSettle);
         }
+      }
+
+      // 任一加载路径在求值前都必须确认渲染进程还活着（审计 §66.3.1）：
+      // 崩溃页 / 半截 DOM 不能当成正常结果交给规则层或回灌缓存。
+      if (renderGone) {
+        debugPrint('[书源webView] 渲染进程退出，放弃本次抓取：$mainFrameError');
+        return null;
       }
 
       String? evaluated;
@@ -395,6 +398,12 @@ class ShuyuanWebviewFetcher {
       }
       final pageUrl = (await c.getUrl())?.toString() ?? '';
       final finalUrl = pageUrl.isNotEmpty ? pageUrl : startUrl;
+      // 求值期间渲染进程崩溃同样按失败返回（审计 §66.3.1）：否则会拿崩溃前的
+      // 半截 DOM 或空串冒充结果，上层当成解析成功、还可能写进回灌缓存。
+      if (renderGone) {
+        debugPrint('[书源webView] 求值期间渲染进程退出：$mainFrameError');
+        return null;
+      }
       final out = matchedUrl ??
           ((evaluated != null && evaluated.isNotEmpty)
               ? evaluated
