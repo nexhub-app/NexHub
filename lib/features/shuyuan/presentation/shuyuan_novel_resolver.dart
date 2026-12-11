@@ -1467,6 +1467,9 @@ class ShuyuanNovelResolver
     final literal = _literalViewName(viewName);
     if (literal != null) return literal;
     final engine = JsEngine.forSource(source.id);
+    // 选项栏脚本同样直接 eval（不经规则求值管线）：求值前先确保
+    // `source` / `java` 已就绪，避免整块选项栏因一行 ReferenceError 全灭。
+    engine.ensureGlobals();
     // legado 的 viewName 与 action 共用同一个 live InfoMap；NexHub 旧实现把
     // 副本传进脚本，脚本里的 `infoMap.put(...)` 副作用直接丢失。这里同时
     // 回传求值结果与脚本改过的 map，由宿主合并回 [infoMap]。
@@ -1545,6 +1548,9 @@ class ShuyuanNovelResolver
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
     final engine = JsEngine.forSource(source.id);
+    // action 脚本（如 fqClassicSelect(source, java, infoMap, "group")）直接
+    // eval，求值前先确保预置全局就绪。
+    engine.ensureGlobals();
     try {
       return await ShuyuanSourceContext.run(ctx, () async {
         ctx.clearStageCaches();
@@ -2321,6 +2327,7 @@ class ShuyuanNovelResolver
     if (script.isEmpty) return false;
     try {
       final engine = JsEngine.forSource(source.id);
+      engine.ensureGlobals();
       engine.eval(script, bindings: <String, dynamic>{
         'result': vars['result'] ?? '',
       });

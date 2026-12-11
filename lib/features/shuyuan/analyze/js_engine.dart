@@ -88,7 +88,10 @@ enum _JsLibState {
 /// 真正落库——只写覆盖层会在下一次求值（ctx 重新注入）时丢掉。
 const String _sourceShimPrelude = r"""
 (function (g) {
-  if (typeof g.source !== 'undefined') return;
+  // `null` 也算缺失：脚本里 `source = null` 之后 typeof 得到 "object"，
+  // 只判 undefined 会让兜底静默跳过，后面 `source.getVariable(...)` 直接
+  // TypeError: cannot read property of null。
+  if (typeof g.source !== 'undefined' && g.source !== null) return;
   function ctx() { return g.__shuyuanCtx || {}; }
   function writes() {
     return g.__syRuleWrites || (g.__syRuleWrites = { vars: {}, cache: {}, cacheDel: [] });
@@ -405,6 +408,21 @@ class JsEngine {
       if (identical(entry.value, this)) return '(源 ${entry.key})';
     }
     return '(独立实例)';
+  }
+
+  /// 显式确保 `source` / `java` 等预置全局可用（幂等）。
+  ///
+  /// 给「直接 eval 一段源脚本」的入口用（发现分类脚本、源页面桥、选项栏
+  /// action）：这些调用不像规则求值那样有上下文兜底，一旦运行时里缺预置，
+  /// 脚本第一句就是 `ReferenceError: source is not defined`，且上层只看到
+  /// 一行错误文本、没有日志。这里在求值前把状态摆正，并允许重置重试预算
+  /// （入口调用频次低，不会被滥用）。
+  void ensureGlobals() {
+    if (!_preludeInjected) {
+      _preludeAttempts = 0;
+      _injectPrelude();
+    }
+    if (!_sourceAvailable()) _ensureSourceGlobal();
   }
 
   /// 取走上一轮 eval 中脚本经 `java.put` 写入的变量（取后清空）。
@@ -746,13 +764,31 @@ class JsEngine {
     return evalChecked(jsStr, bindings: bindings).value;
   }
 
+  /// 求值 + 「预置全局缺失」自愈。
+  ///
+  /// 报 `source/java is not defined` 说明这一份运行时里没有预置脚本（注入
+  /// 时机竞态、脚本把全局抹成 null 等）。书源脚本本身没写错，不该把这次
+  /// 求值判死：重建运行时、重新注入预置后重试一次。只重试一次，避免把
+  /// 真实脚本错误变成死循环。
+  NexJsEvalResult _evaluateHealing(
+      String jsStr, Map<String, dynamic>? bindings) {
+    var result = _evaluatePrepared(jsStr, bindings);
+    if (result.isError && _looksLikeMissingPrelude(result.stringResult)) {
+      AppLog.instance.w('[书源JS] 检测到预置全局缺失（${result.stringResult}），'
+          '重建运行时后重试一次 ${_engineTag()}');
+      _rebuildRuntime();
+      result = _evaluatePrepared(jsStr, bindings);
+    }
+    return result;
+  }
+
   /// 与 [eval] 相同，但保留错误信息（失败时 [JsEvalOutcome.error] 非空）。
   JsEvalOutcome evalChecked(
     String jsStr, {
     Map<String, dynamic>? bindings,
   }) {
     try {
-      final result = _evaluatePrepared(jsStr, bindings);
+      final result = _evaluateHealing(jsStr, bindings);
       if (result.isError) {
         final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 执行失败: ${_brief(jsStr)} → $msg');
@@ -809,7 +845,7 @@ class JsEngine {
           '{k:"s", v: String(globalThis.__syStructRaw)});\n'
           '}\n'
           'globalThis.__syStructOut';
-      final result = _evaluatePrepared(wrapped, bindings);
+      final result = _evaluateHealing(wrapped, bindings);
       if (result.isError) {
         final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 结构化求值失败: ${_brief(jsStr)} → $msg');
@@ -870,7 +906,7 @@ class JsEngine {
           'var __r=eval("${_escapeJs(jsStr)}");'
           'return (typeof __r==="undefined"||__r===null)?null:String(__r);'
           '})()})';
-      final result = _evaluatePrepared(wrapped, bindings);
+      final result = _evaluateHealing(wrapped, bindings);
       if (result.isError) {
         final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 执行失败: ${_brief(jsStr)} → $msg');
@@ -996,6 +1032,21 @@ class JsEngine {
   static bool _isInterrupted(String message) {
     final text = message.toLowerCase();
     return text.contains('interrupted') || text.contains('scriptinterrupted');
+  }
+
+  /// 错误是否代表「预置全局缺失」（source / java 未定义）。
+  ///
+  /// 只认 `<名字> is not defined` 形态且要求是独立标识符：脚本自己写错变量名
+  /// 不会恰好叫这两个名字，避免把真实脚本错误误判成注入问题、白白重建一次
+  /// 运行时。各运行时的引号风格不同（V8 无引号、QuickJS 带单引号、鸿蒙原生
+  /// 桥可能带双引号），比较前统一去掉引号。
+  static final RegExp _missingGlobalPattern =
+      RegExp(r'\b(source|java)\b\s+is not defined', caseSensitive: false);
+
+  static bool _looksLikeMissingPrelude(String message) {
+    final String text =
+        message.toLowerCase().replaceAll(RegExp("[\"'`]"), '');
+    return _missingGlobalPattern.hasMatch(text);
   }
 
   NexJsEvalResult _evaluatePreparedInner(

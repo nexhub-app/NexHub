@@ -69,5 +69,22 @@ void main() {
         engine.dispose();
       }
     });
+
+    test('ensureGlobals 在全局被抹掉后能立刻恢复（不经求值兜底）', () {
+      final engine = JsEngine();
+      try {
+        if (!quickJsAvailable(engine)) return;
+        engine.eval('source = null; java = null;');
+        // 直接调用（不经过 eval 的自愈路径）。
+        engine.ensureGlobals();
+        expect(engine.eval('typeof source'), 'object');
+        expect(engine.eval('typeof java'), 'object');
+        // 幂等：再调一次不改变结果、不抛错。
+        engine.ensureGlobals();
+        expect(engine.eval('typeof source.getVariable'), 'function');
+      } finally {
+        engine.dispose();
+      }
+    });
   });
 }

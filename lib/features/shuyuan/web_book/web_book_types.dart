@@ -250,6 +250,10 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
     AppLog.instance.i('[书源发现] 分类脚本求值 长度=${jsCode.length} '
         '源=${ctx?.bookSourceUrl ?? ctx?.sourceId ?? '-'} '
         '引擎全局(source/java)=${_engineGlobalsProbe(jsEngine)}');
+    // 求值前先把预置全局摆正：发现分类脚本多数第一句就是
+    // `fqDiscovery(source, java, …)`，运行时里缺预置时会直接
+    // ReferenceError: source is not defined（且上层只看到一行文本）。
+    jsEngine.ensureGlobals();
     final outcome = jsEngine.evalChecked(wrapped, bindings: bindings);
     final out = outcome.value.trim();
     AppLog.instance.i('[书源发现] 分类脚本结果 长度=${out.length} '
