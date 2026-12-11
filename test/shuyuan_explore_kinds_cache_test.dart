@@ -135,6 +135,29 @@ void main() {
     expect(miss, isNull);
   });
 
+  test('单条巨型标题缓存按未命中处理（整页 HTML 曾被误当分类写盘）', () async {
+    final prefs = await SharedPreferences.getInstance();
+    // v3 当前格式，但内容是历史坏数据：整页 HTML 被当成一条分类。
+    await prefs.setString(
+      'shuyuan_explore_kinds_v2:https://x.test/big',
+      jsonEncode(<String, dynamic>{
+        'v': 3,
+        'url': 'https://x.test/big',
+        'kinds': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'title': '<useweb><!doctype html><html>${'x' * 300}</html>',
+            'type': 'url',
+          },
+        ],
+      }),
+    );
+    ShuyuanExploreKindsStore.resetCacheForTest();
+
+    final miss = await ShuyuanExploreKindsStore.load('https://x.test/big',
+        exploreUrl: 'https://x.test/big');
+    expect(miss, isNull);
+  });
+
   test('缓存按 exploreUrl 失效，字段完整往返', () async {
     const kind = ExploreKind(
       title: '开关',

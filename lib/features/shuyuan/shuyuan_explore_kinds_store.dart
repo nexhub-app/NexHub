@@ -27,7 +27,10 @@ class ShuyuanExploreKindsStore {
 
   /// 条目格式/引擎语义版本。JS 运行时或兼容层的修复可能改变同一
   /// exploreUrl 的求值结果，升级时递增即可让旧缓存整体失效一次。
-  static const int _schemaVersion = 2;
+  ///
+  /// v3：`<useweb>` 整页 HTML 曾按文本解析成 1 条巨型分类项并被写盘，
+  /// 之后每次打开都直接回放该坏条目（脚本不再执行、也无任何日志）。
+  static const int _schemaVersion = 3;
 
   static const SourcePrefsShard _shard = SourcePrefsShard(_ns);
 
@@ -77,6 +80,15 @@ class ShuyuanExploreKindsStore {
       // legado 视空白缓存为未命中（重新跑脚本）；历史版本可能把一次网络
       // 抖动产生的空数组固化下来，这里一并按未命中处理以实现自愈。
       if (kinds.isEmpty) return null;
+      // 单条「巨型标题」缓存是坏数据：早期版本把整页 HTML 当成一条分类
+      // 写盘，之后每次打开都回放它（脚本不执行、界面只显示 1 项）。
+      // 按未命中处理，让本轮重新跑脚本。
+      if (kinds.length == 1 && kinds.first.title.length > 200) {
+        AppLog.instance.w('[发现页缓存] 单条巨型标题缓存，按未命中处理 '
+            '(标题 ${kinds.first.title.length} 字)');
+        await _shard.remove(key);
+        return _cache[key] = null;
+      }
       return kinds;
     } catch (e) {
       AppLog.instance.w('[发现页缓存] 解析失败: $e');

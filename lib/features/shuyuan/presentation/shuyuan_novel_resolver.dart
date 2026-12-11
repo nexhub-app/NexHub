@@ -1311,6 +1311,13 @@ class ShuyuanNovelResolver
           final items =
               await _materializeKinds(source, bookSource, cached, infoMap);
           infoCommitted = true;
+          // 缓存命中不跑脚本：此前这条路径没有任何日志，真机表现为「条目=1
+          // 错误=无、且 [书源发现] 一条不出」，完全看不出走了缓存。
+          final String firstTitle =
+              items.isEmpty ? '-' : items.first.kind.title;
+          AppLog.instance.i('[书源发现] 选项栏命中缓存 源=${source.name} '
+              '条目=${items.length} '
+              '首项=${firstTitle.length > 40 ? '${firstTitle.substring(0, 40)}…(${firstTitle.length}字)' : firstTitle}');
           return ExploreKindsResult(items: items, infoMap: infoMap);
         }
         JsEngine.resetReplayCachesFor(source.id);
