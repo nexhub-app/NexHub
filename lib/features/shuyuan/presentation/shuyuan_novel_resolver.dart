@@ -1408,6 +1408,15 @@ class ShuyuanNovelResolver
           '源=${source.name}(${source.id}): $scriptError');
     }
     final items = await _materializeKinds(source, bookSource, kinds, infoMap);
+    // 条目数与首项明细：发现页「只有 1 项」时，必须能一眼看出那条是什么
+    // （整段 HTML 被当成一项？只返回一个分类？错误项被过滤？）。
+    if (items.isNotEmpty) {
+      final ExploreKind first = items.first.kind;
+      final String t = first.title;
+      AppLog.instance.i('[书源发现] 分类条目 共=${items.length} '
+          '首项=${t.length > 40 ? '${t.substring(0, 40)}…(${t.length}字)' : t} '
+          '类型=${first.type} url=${first.url == null ? '无' : '${first.url!.length}字'}');
+    }
     return (
       result: ExploreKindsResult(items: items, infoMap: infoMap),
       kinds: kinds,

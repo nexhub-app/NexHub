@@ -257,7 +257,8 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
     final outcome = jsEngine.evalChecked(wrapped, bindings: bindings);
     final out = outcome.value.trim();
     AppLog.instance.i('[书源发现] 分类脚本结果 长度=${out.length} '
-        '错误=${outcome.error ?? '无'}');
+        '错误=${outcome.error ?? '无'} '
+        '前缀=${out.length > 60 ? '${out.substring(0, 60).replaceAll(RegExp(r'\s+'), ' ')}…' : out.replaceAll(RegExp(r'\s+'), ' ')}');
     // 失败必须留下可定位的日志：发现页只显示一行 error，运行日志里再没有
     // 内容就完全没法排查（用户反馈「日志没有内容」）。这里记错误原文 + 脚本
     // 片段 + 引擎里 `source`/`java` 是否存在——后者能直接区分「脚本写错」
@@ -621,8 +622,22 @@ List<ExploreKind> parseExploreKinds(
   if (ruleStr.startsWith('[')) {
     return _parseKindsJson(ruleStr);
   }
-  return _parseKindsText(ruleStr,
+  final textKinds = _parseKindsText(ruleStr,
       infoMap: infoMap, baseUrl: baseUrl, onScriptError: onScriptError);
+  // 安全网：只有 1 条且标题看着像一整段 HTML（源把发现页当 HTML 返回，
+  // 但没有 `<useweb>` 前缀，或被按 `&&`/换行拆剩一段）——按页面渲染，
+  // 别让用户看到一条几百字的「分类」。
+  if (textKinds.length == 1) {
+    final String t = textKinds.first.title;
+    final String tl = t.toLowerCase();
+    if (t.length > 200 &&
+        (tl.contains('<html') || tl.contains('<!doctype') || tl.contains('<body'))) {
+      return <ExploreKind>[
+        ExploreKind(title: '书城导航', type: 'useweb', url: ruleStr),
+      ];
+    }
+  }
+  return textKinds;
 }
 
 List<ExploreKind> _parseKindsJson(String raw) {
