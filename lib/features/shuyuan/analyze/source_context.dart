@@ -1901,7 +1901,14 @@ class ShuyuanSourceContext {
   static Map<String, Map<String, dynamic>>? _loginCache;
 
   /// 安全存储可用性（null = 未探测）。
+  ///
+  /// 失败只影响**这一次**读写：读失败后不把 `false` 永久缓存，否则启动早期
+  /// 的一次插件未就绪（鸿蒙特有过）会让整个进程生命周期都退回明文，凭据长期
+  /// 落在 SharedPreferences 里。代价是每次写入多试一次安全存储。
   static bool? _loginSecureAvailable;
+
+  /// 安全存储不可用的告警只记一次，避免每次读写都刷日志。
+  static bool _loginSecureWarned = false;
 
   static const FlutterSecureStorage _loginSecure =
       FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
@@ -1914,9 +1921,8 @@ class ShuyuanSourceContext {
         _loginSecureAvailable = true;
         if (secure != null && secure.isNotEmpty) return secure;
       } catch (e) {
-        _loginSecureAvailable = false;
-        AppLog.instance
-            .w('[书源状态] 安全存储不可用，登录信息按明文保存（兼容模式）：$e');
+        _loginSecureAvailable = null; // 下次仍重试，不永久降级
+        _warnSecureOnce('[书源状态] 安全存储不可用，登录信息按明文保存（兼容模式）：$e');
       }
     }
     try {
@@ -1931,8 +1937,8 @@ class ShuyuanSourceContext {
           _loginSecureAvailable = true;
           AppLog.instance.i('[书源状态] 登录信息已迁移到安全存储');
         } on Object catch (e) {
-          _loginSecureAvailable = false;
-          AppLog.instance.w('[书源状态] 登录信息迁移失败（保留明文）：$e');
+          _loginSecureAvailable = null;
+          _warnSecureOnce('[书源状态] 登录信息迁移失败（保留明文）：$e');
         }
       }
       return legacy;
@@ -1953,13 +1959,19 @@ class ShuyuanSourceContext {
         } catch (_) {}
         return;
       } catch (e) {
-        _loginSecureAvailable = false;
-        AppLog.instance
-            .w('[书源状态] 安全存储写入失败，退回明文保存（兼容模式）：$e');
+        _loginSecureAvailable = null;
+        _warnSecureOnce('[书源状态] 安全存储写入失败，退回明文保存（兼容模式）：$e');
       }
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_loginStoreKey, payload);
+  }
+
+  /// 安全存储降级告警：同一进程只留一条，但每条都带上失败原因。
+  static void _warnSecureOnce(String message) {
+    if (_loginSecureWarned) return;
+    _loginSecureWarned = true;
+    AppLog.instance.w(message);
   }
 
   /// 创建上下文并装载持久化状态（cookie 覆盖层 + 源变量 + 登录信息）。
