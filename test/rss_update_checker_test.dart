@@ -15,7 +15,7 @@ class _StubRssManager extends RssManager {
   Map<String, ParsedFeed> feedResponses = <String, ParsedFeed>{};
 
   @override
-  Future<ParsedFeed> fetchFeed(RssFeed feed) async {
+  Future<ParsedFeed> fetchFeed(RssFeed feed, {bool force = false}) async {
     final parsed = feedResponses[feed.id];
     if (parsed != null) return parsed;
     throw Exception('No stub response for feed ${feed.id}');
@@ -359,7 +359,8 @@ void main() {
           _makeParsedFeed(<String>['itemA', 'itemB', 'itemC']);
       await checker.checkAllFeeds();
 
-      expect(checker.newCountFor(feedId), 3);
+      // 未读上限 = 列表长度的一半（防止轮换/全量更新刷屏）：3 条 → 记 2。
+      expect(checker.newCountFor(feedId), 2);
     });
   });
 }

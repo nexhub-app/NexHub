@@ -184,7 +184,12 @@ class RssArticleStore {
 
   /// 写入某订阅源最近一次抓到的条目（有序），并 upsert 每篇状态记录
   /// （保留已有的 read/favorite/content，仅刷新元数据）。
+  ///
+  /// 写前先 [init]：本方法由更新检测在启动时调用，往往早于任何订阅页打开；
+  /// 此前不加载就落盘，会用「只含当前订阅源」的内存副本覆盖整份状态，
+  /// 把其他订阅源的已读 / 收藏 / 全文缓存全部抹掉。
   Future<void> cacheFeed(String feedId, List<RssItem> items) async {
+    await init();
     _feedCache[feedId] = items;
     for (final item in items) {
       _upsert(feedId, item);
@@ -214,6 +219,7 @@ class RssArticleStore {
 
   /// 标记已读（内存同步更新，后台持久化）。
   Future<void> markRead(String feedId, RssItem item) async {
+    await init();
     final k = RssArticleRecord.key(feedId, item.url, item.title);
     final prev = _states[k] ?? _recordFromItem(feedId, item);
     _states[k] = prev.copyWith(
@@ -225,6 +231,7 @@ class RssArticleStore {
 
   /// 切换收藏，返回切换后的状态。
   Future<bool> toggleFavorite(String feedId, RssItem item) async {
+    await init();
     final k = RssArticleRecord.key(feedId, item.url, item.title);
     final prev = _states[k] ?? _recordFromItem(feedId, item);
     final next = !prev.favorite;
@@ -235,6 +242,7 @@ class RssArticleStore {
 
   /// 按已有记录切换收藏（收藏页用）。
   Future<bool> toggleFavoriteByRecord(RssArticleRecord rec) async {
+    await init();
     final k = RssArticleRecord.key(rec.feedId, rec.itemUrl, rec.title);
     _states[k] = rec.copyWith(favorite: !rec.favorite);
     await _persistState();
@@ -243,6 +251,7 @@ class RssArticleStore {
 
   /// 批量标记某订阅源全部条目为已读。
   Future<void> markAllRead(String feedId, List<RssItem> items) async {
+    await init();
     final now = DateTime.now().millisecondsSinceEpoch;
     for (final item in items) {
       final k = RssArticleRecord.key(feedId, item.url, item.title);
@@ -269,6 +278,7 @@ class RssArticleStore {
   static const Duration _fullTextMinInterval = Duration(minutes: 10);
   Future<bool> fetchFullText(String feedId, RssItem item) async {
     if (item.url.isEmpty) return false;
+    await init();
     final k = RssArticleRecord.key(feedId, item.url, item.title);
     final prev = _states[k];
     if (prev?.content != null && prev!.content!.isNotEmpty) {

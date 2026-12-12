@@ -3923,7 +3923,7 @@ abstract class AppLocalizations {
   /// No description provided for @rssNotificationEnabledSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Poll subscriptions periodically while in foreground'**
+  /// **'Periodically check subscribed feeds for new content'**
   String get rssNotificationEnabledSubtitle;
 
   /// No description provided for @rssUpdateInterval.
@@ -18912,7 +18912,7 @@ abstract class AppLocalizations {
   /// RSS update notification setting: subtitle noting platform support
   ///
   /// In en, this message translates to:
-  /// **'Send OS notification on new articles (Android/iOS/Linux/macOS)'**
+  /// **'Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)'**
   String get rssSystemNotificationSubtitle;
 
   /// No description provided for @articleMargin.
@@ -20858,6 +20858,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Chapter parse yield batch updated'**
   String get chapterYieldEverySaved;
+
+  /// Summary text of an RSS update notification when there is exactly one new item
+  ///
+  /// In en, this message translates to:
+  /// **'1 new item'**
+  String get rssNewContentOne;
+
+  /// No description provided for @rssNewContentMany.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} new items'**
+  String rssNewContentMany(int count);
+
+  /// No description provided for @rssNewContentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'RSS updates: {count} new items'**
+  String rssNewContentTitle(int count);
+
+  /// No description provided for @rssNewContentMore.
+  ///
+  /// In en, this message translates to:
+  /// **'…and {count} more'**
+  String rssNewContentMore(int count);
+
+  /// No description provided for @rssArticleUntitled.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled'**
+  String get rssArticleUntitled;
+
+  /// No description provided for @rssNotificationChannelDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify when subscribed feeds publish new content'**
+  String get rssNotificationChannelDesc;
+
+  /// No description provided for @rssNotificationHintBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.'**
+  String get rssNotificationHintBackground;
+
+  /// No description provided for @rssBackgroundStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Background check'**
+  String get rssBackgroundStatus;
+
+  /// No description provided for @rssBackgroundScheduled.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled with the system, about every {interval}'**
+  String rssBackgroundScheduled(String interval);
+
+  /// No description provided for @rssBackgroundOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: turn on “System notification” and subscribe to at least one feed'**
+  String get rssBackgroundOff;
+
+  /// No description provided for @rssBackgroundFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t schedule — tap to retry'**
+  String get rssBackgroundFailed;
+
+  /// No description provided for @rssBackgroundIntervalRaised.
+  ///
+  /// In en, this message translates to:
+  /// **'The system requires an interval of at least {interval}; that is now in effect'**
+  String rssBackgroundIntervalRaised(String interval);
+
+  /// No description provided for @rssLastCheckAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Last check: {time}, {count} new'**
+  String rssLastCheckAt(String time, int count);
+
+  /// No description provided for @rssLastCheckNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Not checked yet'**
+  String get rssLastCheckNever;
+
+  /// No description provided for @rssIntervalMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} minutes'**
+  String rssIntervalMinutes(int count);
 }
 
 class _AppLocalizationsDelegate

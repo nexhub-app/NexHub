@@ -1127,7 +1127,7 @@
   "rssNotificationsDesc": "检测订阅源新条目",
   "rssNotificationsTitle": "RSS 更新通知",
   "rssNotificationEnabled": "启用更新检测",
-  "rssNotificationEnabledSubtitle": "前台定期轮询已订阅源",
+  "rssNotificationEnabledSubtitle": "定时检查已订阅源有没有新内容",
   "rssUpdateInterval": "检测间隔",
   "interval15m": "15 分钟",
   "interval30m": "30 分钟",
@@ -5761,7 +5761,7 @@
   "@rssSystemNotification": {
     "description": "RSS 更新通知设置：是否发送系统通知开关"
   },
-  "rssSystemNotificationSubtitle": "有新文章时发送系统通知（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）",
+  "rssSystemNotificationSubtitle": "有新文章时发系统通知，并显示文章标题；开启后应用未打开时也会按时检查（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）",
   "@rssSystemNotificationSubtitle": {
     "description": "RSS 更新通知设置：副标题，说明平台支持范围"
   },
@@ -6510,5 +6510,75 @@
   "chapterYieldEvery": "章节列表分批让出",
   "chapterYieldEveryDesc": "解析目录时每 N 章让出一次界面刷新，避免加载详情页卡顿",
   "chapterYieldEveryHint": "输入 1–1000 的整数",
-  "chapterYieldEverySaved": "章节解析让出批量已更新"
+  "chapterYieldEverySaved": "章节解析让出批量已更新",
+  "rssNewContentOne": "1 条新内容",
+  "@rssNewContentOne": {
+    "description": "RSS 更新通知：恰好一条新内容时的汇总文案"
+  },
+  "rssNewContentMany": "{count} 条新内容",
+  "@rssNewContentMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentTitle": "RSS 更新：{count} 条新内容",
+  "@rssNewContentTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentMore": "…另有 {count} 条",
+  "@rssNewContentMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssArticleUntitled": "无标题",
+  "rssNotificationChannelDesc": "RSS 订阅源有新内容时通知",
+  "rssNotificationHintBackground": "应用打开时定时检查；退到后台或未打开时，由系统按间隔唤醒检查并发通知（受系统省电策略影响，可能延后）。检测到新条目会在订阅源卡片显示未读数。",
+  "rssBackgroundStatus": "后台检测",
+  "rssBackgroundScheduled": "已交给系统调度，约每 {interval}",
+  "@rssBackgroundScheduled": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssBackgroundOff": "未启用：需同时打开「系统通知」并至少订阅一个源",
+  "rssBackgroundFailed": "登记后台检测失败，点此重试",
+  "rssBackgroundIntervalRaised": "系统要求间隔不短于 {interval}，已按此生效",
+  "@rssBackgroundIntervalRaised": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssLastCheckAt": "上次检测：{time}，新增 {count} 条",
+  "@rssLastCheckAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssLastCheckNever": "尚未检测过",
+  "rssIntervalMinutes": "{count} 分钟",
+  "@rssIntervalMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

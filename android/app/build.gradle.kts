@@ -103,4 +103,6 @@ dependencies {
     // （版本需 >= flutter_local_notifications 元数据要求的最低值，2.1.5 满足）。
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.webkit:webkit:1.12.0")
+    // RSS 后台检测：系统定时任务（应用未打开也按时检查）。见 RssCheckWorker.kt。
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 }

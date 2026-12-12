@@ -1140,7 +1140,7 @@
   "rssNotificationsDesc": "Detect new items in subscriptions",
   "rssNotificationsTitle": "RSS Update Notifications",
   "rssNotificationEnabled": "Enable update detection",
-  "rssNotificationEnabledSubtitle": "Poll subscriptions periodically while in foreground",
+  "rssNotificationEnabledSubtitle": "Periodically check subscribed feeds for new content",
   "rssUpdateInterval": "Check interval",
   "interval15m": "15 minutes",
   "interval30m": "30 minutes",
@@ -5802,7 +5802,7 @@
   "@rssSystemNotification": {
     "description": "RSS update notification setting: toggle to send OS notification"
   },
-  "rssSystemNotificationSubtitle": "Send OS notification on new articles (Android/iOS/Linux/macOS)",
+  "rssSystemNotificationSubtitle": "Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)",
   "@rssSystemNotificationSubtitle": {
     "description": "RSS update notification setting: subtitle noting platform support"
   },
@@ -6550,5 +6550,75 @@
   "chapterYieldEvery": "Chapter list yield batch",
   "chapterYieldEveryDesc": "Yield once every N chapters while parsing the chapter list to avoid detail-page freezes",
   "chapterYieldEveryHint": "Enter an integer from 1 to 1000",
-  "chapterYieldEverySaved": "Chapter parse yield batch updated"
+  "chapterYieldEverySaved": "Chapter parse yield batch updated",
+  "rssNewContentOne": "1 new item",
+  "@rssNewContentOne": {
+    "description": "Summary text of an RSS update notification when there is exactly one new item"
+  },
+  "rssNewContentMany": "{count} new items",
+  "@rssNewContentMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentTitle": "RSS updates: {count} new items",
+  "@rssNewContentTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentMore": "…and {count} more",
+  "@rssNewContentMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssArticleUntitled": "Untitled",
+  "rssNotificationChannelDesc": "Notify when subscribed feeds publish new content",
+  "rssNotificationHintBackground": "Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.",
+  "rssBackgroundStatus": "Background check",
+  "rssBackgroundScheduled": "Scheduled with the system, about every {interval}",
+  "@rssBackgroundScheduled": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssBackgroundOff": "Off: turn on “System notification” and subscribe to at least one feed",
+  "rssBackgroundFailed": "Couldn't schedule — tap to retry",
+  "rssBackgroundIntervalRaised": "The system requires an interval of at least {interval}; that is now in effect",
+  "@rssBackgroundIntervalRaised": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssLastCheckAt": "Last check: {time}, {count} new",
+  "@rssLastCheckAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssLastCheckNever": "Not checked yet",
+  "rssIntervalMinutes": "{count} minutes",
+  "@rssIntervalMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

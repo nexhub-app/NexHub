@@ -2013,7 +2013,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rssNotificationEnabled => '启用更新检测';
 
   @override
-  String get rssNotificationEnabledSubtitle => '前台定期轮询已订阅源';
+  String get rssNotificationEnabledSubtitle => '定时检查已订阅源有没有新内容';
 
   @override
   String get rssUpdateInterval => '检测间隔';
@@ -9922,7 +9922,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get rssSystemNotificationSubtitle =>
-      '有新文章时发送系统通知（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）';
+      '有新文章时发系统通知，并显示文章标题；开启后应用未打开时也会按时检查（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）';
 
   @override
   String get articleMargin => '左右边距';
@@ -10964,4 +10964,64 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chapterYieldEverySaved => '章节解析让出批量已更新';
+
+  @override
+  String get rssNewContentOne => '1 条新内容';
+
+  @override
+  String rssNewContentMany(int count) {
+    return '$count 条新内容';
+  }
+
+  @override
+  String rssNewContentTitle(int count) {
+    return 'RSS 更新：$count 条新内容';
+  }
+
+  @override
+  String rssNewContentMore(int count) {
+    return '…另有 $count 条';
+  }
+
+  @override
+  String get rssArticleUntitled => '无标题';
+
+  @override
+  String get rssNotificationChannelDesc => 'RSS 订阅源有新内容时通知';
+
+  @override
+  String get rssNotificationHintBackground =>
+      '应用打开时定时检查；退到后台或未打开时，由系统按间隔唤醒检查并发通知（受系统省电策略影响，可能延后）。检测到新条目会在订阅源卡片显示未读数。';
+
+  @override
+  String get rssBackgroundStatus => '后台检测';
+
+  @override
+  String rssBackgroundScheduled(String interval) {
+    return '已交给系统调度，约每 $interval';
+  }
+
+  @override
+  String get rssBackgroundOff => '未启用：需同时打开「系统通知」并至少订阅一个源';
+
+  @override
+  String get rssBackgroundFailed => '登记后台检测失败，点此重试';
+
+  @override
+  String rssBackgroundIntervalRaised(String interval) {
+    return '系统要求间隔不短于 $interval，已按此生效';
+  }
+
+  @override
+  String rssLastCheckAt(String time, int count) {
+    return '上次检测：$time，新增 $count 条';
+  }
+
+  @override
+  String get rssLastCheckNever => '尚未检测过';
+
+  @override
+  String rssIntervalMinutes(int count) {
+    return '$count 分钟';
+  }
 }

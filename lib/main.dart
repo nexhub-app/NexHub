@@ -13,6 +13,7 @@ import 'core/debug/crash_log.dart';
 import 'core/utils/app_log.dart';
 import 'features/splash/splash_screen.dart';
 import 'core/player/audio_playback_service.dart';
+import 'core/rss/rss_background.dart';
 import 'core/rss/rss_notification_service.dart';
 import 'core/theme/app_tokens.dart';
 import 'core/theme/system_wallpaper_color.dart';
@@ -168,4 +169,14 @@ void main() {
     unawaited(CrashLog.record('未捕获异常', error.toString(), stack: stack));
     debugPrint('Uncaught zone error: $error\n$stack');
   });
+}
+
+/// RSS 后台检测的 Dart 入口：应用未运行时，系统定时任务拉起一个无界面引擎，
+/// 按名字执行本函数（安卓 `DartEntrypoint` / 鸿蒙 `DartExecutor` 都只认根库
+/// `package:nexhub/main.dart` 里的顶层函数，所以必须写在这里）。
+///
+/// 必须保留 [pragma]：没有它 release 构建会把本函数裁掉，原生按名字找不到。
+@pragma('vm:entry-point')
+void rssBackgroundDispatcher() {
+  installRssBackgroundDispatcher();
 }

@@ -2051,7 +2051,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rssNotificationEnabledSubtitle =>
-      'Poll subscriptions periodically while in foreground';
+      'Periodically check subscribed feeds for new content';
 
   @override
   String get rssUpdateInterval => 'Check interval';
@@ -10203,7 +10203,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rssSystemNotificationSubtitle =>
-      'Send OS notification on new articles (Android/iOS/Linux/macOS)';
+      'Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)';
 
   @override
   String get articleMargin => 'Margin';
@@ -11283,4 +11283,66 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chapterYieldEverySaved => 'Chapter parse yield batch updated';
+
+  @override
+  String get rssNewContentOne => '1 new item';
+
+  @override
+  String rssNewContentMany(int count) {
+    return '$count new items';
+  }
+
+  @override
+  String rssNewContentTitle(int count) {
+    return 'RSS updates: $count new items';
+  }
+
+  @override
+  String rssNewContentMore(int count) {
+    return '…and $count more';
+  }
+
+  @override
+  String get rssArticleUntitled => 'Untitled';
+
+  @override
+  String get rssNotificationChannelDesc =>
+      'Notify when subscribed feeds publish new content';
+
+  @override
+  String get rssNotificationHintBackground =>
+      'Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.';
+
+  @override
+  String get rssBackgroundStatus => 'Background check';
+
+  @override
+  String rssBackgroundScheduled(String interval) {
+    return 'Scheduled with the system, about every $interval';
+  }
+
+  @override
+  String get rssBackgroundOff =>
+      'Off: turn on “System notification” and subscribe to at least one feed';
+
+  @override
+  String get rssBackgroundFailed => 'Couldn\'t schedule — tap to retry';
+
+  @override
+  String rssBackgroundIntervalRaised(String interval) {
+    return 'The system requires an interval of at least $interval; that is now in effect';
+  }
+
+  @override
+  String rssLastCheckAt(String time, int count) {
+    return 'Last check: $time, $count new';
+  }
+
+  @override
+  String get rssLastCheckNever => 'Not checked yet';
+
+  @override
+  String rssIntervalMinutes(int count) {
+    return '$count minutes';
+  }
 }

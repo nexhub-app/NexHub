@@ -4,30 +4,97 @@
 /// 上发送 RSS 更新 OS 通知；**平台降级**——Web 与 Windows 无官方后端，跳过 OS 通知、
 /// 仅保留应用内未读 badge（与 `RssUpdateChecker` 既有「不依赖 flutter_local_notifications」
 /// 的设计一致，避免 Windows 上初始化崩溃）。
+///
+/// 通知只在这里经插件发出，前提是本 isolate 是界面所在的那个（应用在前台或
+/// 进程仍存活）。应用未运行时由原生侧按同一份 [RssNotificationContent] 兜底发，
+/// 见 rss_background.dart。
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../../generated/app_localizations.dart';
 import '../platform/platform_service.dart';
+import '../settings/general_settings.dart';
+import 'rss_notification_content.dart';
+import 'rss_update_checker.dart';
 
 /// RSS 更新系统通知服务（单例）。
 class RssNotificationService {
   RssNotificationService._();
   static final RssNotificationService instance = RssNotificationService._();
 
+  /// 聚合通知的 id：每轮检测覆盖上一条，不在通知栏堆积。
+  static const int _notificationId = 1001;
+  static const String _channelId = 'rss_updates';
+
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
+  /// 界面语言文案的提供方，由 app 层在首帧后登记。
+  static AppLocalizations Function()? l10nProvider;
+
+  /// 点击通知后待处理的跳转目标（`rss` / `rss:<feedId>`），取走即清空。
+  static String? _pendingRoute;
+
+  /// 上一次被消费的跳转目标及其时间：冷启动时插件可能把同一次点击先后
+  /// 经「启动详情」和「点击回调」各送一遍，靠它去重。
+  static String? _lastConsumedRoute;
+  static DateTime? _lastConsumedAt;
+
   /// RSS 更新系统通知（OS 通知）。
   ///
   /// 封装 `flutter_local_notifications`：在支持的平台（Android / iOS / Linux /
-  /// macOS / 鸿蒙）上发送 RSS 更新 OS 通知；**平台降级**——Web 与 Windows 无
+  /// macOS）上发送 RSS 更新 OS 通知；**平台降级**——Web 与 Windows 无
   /// 官方后端，跳过 OS 通知、仅保留应用内未读 badge（与 `RssUpdateChecker`
   /// 既有「不依赖 flutter_local_notifications」的设计一致，避免 Windows 上
   /// 初始化崩溃）。
   bool get _supported => !kIsWeb && !PlatformService.instance.isWindows;
+
+  /// 隐私「隐藏通知内容」开启时，通知不显示文章标题与条数。
+  bool get hideContent =>
+      GeneralSettingsStore.instance.settings.hideNotificationContent;
+
+  /// 当前界面语言的通知文案。
+  ///
+  /// 优先级：app 层登记的界面语言 → 应用内语言设置（Hive `settings` 盒的
+  /// `app_locale`，主 isolate 已打开；后台 isolate 按需打开）→ 系统语言。
+  Future<AppLocalizations> l10n() async {
+    try {
+      final AppLocalizations? fromContext = l10nProvider?.call();
+      if (fromContext != null) return fromContext;
+    } on Object {
+      // 界面还没就绪：继续按语言设置解析。
+    }
+    final Locale? override = await _localeOverride();
+    return lookupAppLocalizations(
+      supportedL10nLocale(override ?? PlatformDispatcher.instance.locale),
+    );
+  }
+
+  Future<Locale?> _localeOverride() async {
+    const String boxName = 'settings';
+    try {
+      if (!Hive.isBoxOpen(boxName)) {
+        // 后台 isolate：与主 isolate 用同一份应用文档目录。
+        final String dir = (await getApplicationDocumentsDirectory()).path;
+        await Hive.initFlutter(dir);
+        await Hive.openBox<dynamic>(boxName);
+      }
+      final Object? raw = Hive.box<dynamic>(boxName).get('app_locale');
+      return switch (raw) {
+        'zh' => const Locale('zh'),
+        'en' => const Locale('en'),
+        _ => null,
+      };
+    } on Object {
+      return null;
+    }
+  }
 
   /// 初始化通知插件与 Android 通知渠道。无后端平台安全跳过。
   Future<void> init() async {
@@ -39,25 +106,35 @@ class RssNotificationService {
       linux: LinuxInitializationSettings(defaultActionName: '打开'),
     );
     try {
-      await _plugin.initialize(settings);
-      await _plugin
+      await _plugin.initialize(
+        settings,
+        onDidReceiveNotificationResponse: _onNotificationResponse,
+      );
+      final AndroidFlutterLocalNotificationsPlugin? android = _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.createNotificationChannel(
-            const AndroidNotificationChannel(
-              'rss_updates',
-              'RSS 更新',
-              description: 'RSS 订阅源有新内容时通知',
-              importance: Importance.defaultImportance,
-            ),
-          );
+              AndroidFlutterLocalNotificationsPlugin>();
+      final l10n = await this.l10n();
+      await android?.createNotificationChannel(
+        AndroidNotificationChannel(
+          _channelId,
+          l10n.rssNotificationsTitle,
+          description: l10n.rssNotificationChannelDesc,
+          importance: Importance.defaultImportance,
+        ),
+      );
       _initialized = true;
+      // 点通知冷启动：鸿蒙分支的插件不会补发点击回调，主动查一次启动详情。
+      final NotificationAppLaunchDetails? launch =
+          await _plugin.getNotificationAppLaunchDetails();
+      if (launch != null && launch.didNotificationLaunchApp) {
+        _queueRoute(launch.notificationResponse?.payload);
+      }
     } catch (e, st) {
       debugPrint('RssNotificationService.init failed: $e\n$st');
     }
   }
 
-  /// 请求通知权限（Android 13+ 与鸿蒙显式请求；iOS/macOS 在初始化时已触发）。
+  /// 请求通知权限（Android 13+ 显式请求；iOS/macOS 在初始化时已触发）。
   /// 返回是否获权；无后端平台返回 false。
   Future<bool> requestPermission() async {
     if (!_supported) return false;
@@ -74,28 +151,75 @@ class RssNotificationService {
     }
   }
 
-  /// 显示一条聚合的 RSS 更新通知。count<=0 或无后端/未初始化时安全跳过。
-  Future<void> showNewArticles({required int count}) async {
-    if (!_supported || !_initialized || count <= 0) return;
-    final body = count == 1 ? '1 条新内容' : '$count 条新内容';
+  /// 发一条聚合的 RSS 更新通知，正文列出具体新条目。
+  ///
+  /// 返回是否真的发出去了——没发出去时原生侧会按同一份内容兜底再发。
+  /// 无后端 / 未初始化 / 没有新条目时返回 false。
+  Future<bool> showNewItems(List<RssNewItem> items) async {
+    if (!_supported || !_initialized || items.isEmpty) return false;
+    final l10n = await this.l10n();
+    final content = buildRssNotificationContent(items,
+        l10n: l10n, hideContent: hideContent);
     try {
       await _plugin.show(
-        1001,
-        'RSS 更新',
-        body,
-        const NotificationDetails(
+        _notificationId,
+        content.title,
+        content.body,
+        NotificationDetails(
           android: AndroidNotificationDetails(
-            'rss_updates',
-            'RSS 更新',
-            channelDescription: 'RSS 订阅源有新内容时通知',
+            _channelId,
+            l10n.rssNotificationsTitle,
+            channelDescription: l10n.rssNotificationChannelDesc,
+            importance: Importance.defaultImportance,
+            // 展开后逐行列出文章标题；折叠态显示标题与首行。
+            styleInformation: InboxStyleInformation(
+              content.lines,
+              contentTitle: content.title,
+              summaryText: content.summaryText,
+            ),
           ),
-          iOS: DarwinNotificationDetails(),
-          macOS: DarwinNotificationDetails(),
-          linux: LinuxNotificationDetails(),
+          iOS: const DarwinNotificationDetails(),
+          macOS: const DarwinNotificationDetails(),
+          linux: const LinuxNotificationDetails(),
         ),
+        payload: content.route,
       );
+      return true;
     } catch (e, st) {
-      debugPrint('RssNotificationService.showNewArticles failed: $e\n$st');
+      debugPrint('RssNotificationService.showNewItems failed: $e\n$st');
+      return false;
     }
+  }
+
+  static void _onNotificationResponse(NotificationResponse response) {
+    _queueRoute(response.payload);
+    onRouteQueued?.call();
+  }
+
+  /// 用户点了通知、跳转目标入队后的回调；app 层登记它以便应用在运行时
+  /// 立刻打开目标页（冷启动的那一次不走这里，由首帧统一消费）。
+  static void Function()? onRouteQueued;
+
+  static void _queueRoute(String? route) {
+    if (route == null || route.isEmpty) return;
+    _pendingRoute = route;
+  }
+
+  /// 取走「点击了 RSS 通知」的跳转目标（一次性消费）。
+  ///
+  /// 与上一次消费相同、且相隔不足几秒的视为同一次点击的重复投递，返回 null。
+  static String? takePendingRoute() {
+    final String? route = _pendingRoute;
+    _pendingRoute = null;
+    if (route == null) return null;
+    final DateTime? lastAt = _lastConsumedAt;
+    if (route == _lastConsumedRoute &&
+        lastAt != null &&
+        DateTime.now().difference(lastAt).inSeconds < 10) {
+      return null;
+    }
+    _lastConsumedRoute = route;
+    _lastConsumedAt = DateTime.now();
+    return route;
   }
 }

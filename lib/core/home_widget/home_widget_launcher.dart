@@ -7,7 +7,9 @@
 /// * `continue` —— 打开最近一条带进度的内容详情页（继续观看卡）；
 /// * `updates`  —— 回首页（追更卡，收藏书架在首页）；
 /// * `downloads` —— 打开下载列表页；
-/// * `stats`    —— 打开统计页。
+/// * `stats`    —— 打开统计页；
+/// * `rss` / `rss:<feedId>` —— RSS 更新通知被点击，打开订阅列表 / 该订阅
+///   （应用未运行时通知由原生发出，借同一通道带目标）。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +18,7 @@ import '../../features/downloads/presentation/download_list_screen.dart';
 import '../../features/stats/presentation/stats_overview_screen.dart';
 import '../history/history_manager.dart';
 import '../navigation/app_navigator.dart';
+import '../rss/rss_notification_launcher.dart';
 import '../services/source_repository.dart';
 import 'home_widget_bridge.dart';
 import 'home_widget_entries.dart';
@@ -43,7 +46,11 @@ class HomeWidgetLauncher {
       case 'stats':
         await _push(navigator, const StatsOverviewScreen());
       default:
-        // 未知目标（未来扩展）静默忽略，避免把用户丢到白屏。
+        // RSS 更新通知在应用未运行时由原生发出，点击沿用卡片通道带目标进来。
+        if (RssNotificationLauncher.isRssRoute(route)) {
+          await RssNotificationLauncher.open(navigator, route);
+        }
+        // 其余未知目标（未来扩展）静默忽略，避免把用户丢到白屏。
         break;
     }
   }
