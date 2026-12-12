@@ -18,8 +18,9 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 /// 2. **站点根**：同一地址再以 `scheme://host` 查一次兜底，覆盖全页地址查询
 ///    为空或抛错的情形，也保持原先「按域读取」的语义不变。
 /// 3. **全量枚举**：`getAllCookies()` 只在 Apple 平台有实现（Android/Windows
-///    抛 `UnimplementedError`，此处忽略），按 Cookie 自身域归组后只保留与最终
-///    域/起始域相关者（排除 Cloudflare 挑战域等无关 Cookie）。
+///    抛 `UnimplementedError`，此处忽略），按 Cookie 自身域归组后只保留「目标
+///    域本身或其祖先域」的 Cookie（排除 Cloudflare 挑战域、兄弟子域会话等
+///    目标地址根本不会带上的 Cookie）。
 ///
 /// 同一 host 并入同一个桶；去重见 [_CookieBucket]。输出顺序由查询顺序
 /// （全页地址 → 站点根 → 全量枚举）决定，保持稳定。
@@ -61,8 +62,13 @@ Future<Map<String, String>> readWebviewCookieHeaders({
 
   if (buckets.isNotEmpty) {
     final targetHosts = buckets.keys.toList(growable: false);
-    bool isRelated(String host) => targetHosts.any(
-        (th) => host == th || host.endsWith('.$th') || th.endsWith('.$host'));
+    // 只接受目标 host 本身，或目标 host 的**祖先域**（RFC 6265 domain-match
+    // 的正向作用域：`example.com` 的 Cookie 会下发给 `a.example.com`）。
+    // 反向（兄弟/子域 Cookie → 父域请求）必须排除：基准
+    // `CookieManager.getCookie(url)` 只回放该 URL 可用的 Cookie，浏览器也不会
+    // 把 `a.example.com` 的会话发给 `example.com`（审计 §72.3.1）。
+    bool isRelated(String host) =>
+        targetHosts.any((th) => host == th || th.endsWith('.$host'));
     try {
       final all = await manager.getAllCookies();
       for (final c in all) {

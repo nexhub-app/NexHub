@@ -10,8 +10,12 @@
 ///   公钥按 X.509 SPKI（`X509EncodedKeySpec`）解析；
 /// - 签名算法 `SHA{1,224,256,384,512}withECDSA`，输出/输入都是 DER
 ///   `SEQUENCE { INTEGER r, INTEGER s }`（Java `Signature.sign()` 口径）；
-/// - 曲线按 OID 识别：prime256v1 / secp384r1 / secp521r1 / secp256k1 /
-///   prime192v1，其它曲线显式报 `InvalidKeySpecException`（不静默近似）。
+/// - 曲线参数支持**命名曲线 OID**（prime256v1 / secp384r1 / secp521r1 /
+///   secp256k1 / prime192v1）与**显式参数**（X9.62 `SpecifiedECDomain`，
+///   JCA `KeyFactory('EC')` 同样接受）；其它情形显式报
+///   `InvalidKeySpecException`（不静默近似）。
+/// - 显式参数只支持素域（`prime-field`）。特征 2 域需要 F2m 域运算，
+///   pointycastle 未提供，按显式拒绝处理（审计 §72.3.3 残余）。
 library;
 
 import 'dart:math';
@@ -24,6 +28,8 @@ import 'package:pointycastle/digests/sha256.dart';
 import 'package:pointycastle/digests/sha384.dart';
 import 'package:pointycastle/digests/sha512.dart';
 import 'package:pointycastle/ecc/api.dart';
+import 'package:pointycastle/ecc/ecc_base.dart' show ECDomainParametersImpl;
+import 'package:pointycastle/ecc/ecc_fp.dart' as fp;
 import 'package:pointycastle/random/fortuna_random.dart';
 import 'package:pointycastle/ecc/curves/prime192v1.dart';
 import 'package:pointycastle/ecc/curves/prime256v1.dart';
@@ -212,7 +218,9 @@ class EcSignatureHost {
   }
 
   static ECDomainParameters _curveFromParams(_Tlv tlv) {
-    // 参数可能是 OID，也可能是 `SEQUENCE { OID }`（显式参数）。
+    // `ECParameters` 是 CHOICE：命名曲线 OID、`implicitCurve NULL`、
+    // `specifiedCurve SpecifiedECDomain`。部分库还会把 OID 包一层
+    // `SEQUENCE { OID }`（等价命名曲线），这里一并接受。
     var node = tlv;
     if (node.tag == _tagSequence) {
       final inner = _Der(node.value).all();
@@ -220,7 +228,17 @@ class EcSignatureHost {
         throw const _EcError(
             'InvalidKeySpecException: EC parameters are empty');
       }
+      // SpecifiedECDomain 的首元素是 `version INTEGER`；命名曲线的包裹
+      // SEQUENCE 里只有 OID，靠首元素 tag 区分两者。
+      if (inner.first.tag == _tagInteger) {
+        return _curveFromSpecifiedDomain(inner);
+      }
       node = inner.first;
+    }
+    if (node.tag == _tagNull) {
+      // `implicitCurve`：曲线由外部约定、密钥自身不含参数，JCA 同样拒绝。
+      throw const _EcError(
+          'InvalidKeySpecException: implicit EC parameters are not supported');
     }
     if (node.tag != _tagObjectId) {
       throw const _EcError(
@@ -240,6 +258,97 @@ class EcSignatureHost {
         return ECCurve_prime192v1();
     }
     throw _EcError('InvalidKeySpecException: unsupported curve $oid');
+  }
+
+  /// 显式曲线参数（X9.62 `SpecifiedECDomain`，RFC 3279 允许它出现在
+  /// PKCS#8 的 AlgorithmIdentifier 与 SPKI 里）。
+  ///
+  /// 只支持素域 `1.2.840.10045.1.1`（`parameters` 是 INTEGER p）；特征 2 域
+  /// `1.2.840.10045.1.2` 需要 F2m 域运算，pointycastle 没有，按显式拒绝。
+  static ECDomainParameters _curveFromSpecifiedDomain(List<_Tlv> items) {
+    if (items.length < 5) {
+      throw const _EcError(
+          'InvalidKeySpecException: EC parameters are incomplete');
+    }
+    final version = _bytesToBigInt(items[0].value);
+    if (version != BigInt.one) {
+      throw _EcError('InvalidKeySpecException: unsupported EC parameters '
+          'version $version');
+    }
+    if (items[1].tag != _tagSequence || items[2].tag != _tagSequence) {
+      throw const _EcError(
+          'InvalidKeySpecException: unsupported EC parameters');
+    }
+    final fieldItems = _Der(items[1].value).all();
+    if (fieldItems.length < 2 || fieldItems[0].tag != _tagObjectId) {
+      throw const _EcError('InvalidKeySpecException: unsupported EC field');
+    }
+    final fieldType = _decodeOid(fieldItems[0].value);
+    if (fieldType != '1.2.840.10045.1.1') {
+      throw _EcError(
+          'InvalidKeySpecException: unsupported EC field $fieldType');
+    }
+    if (fieldItems[1].tag != _tagInteger) {
+      throw const _EcError('InvalidKeySpecException: unsupported EC field');
+    }
+    final p = _bytesToBigInt(fieldItems[1].value);
+    if (p < BigInt.from(5)) {
+      throw const _EcError('InvalidKeySpecException: illegal EC field size');
+    }
+    final curveItems = _Der(items[2].value).all();
+    if (curveItems.length < 2 ||
+        curveItems[0].tag != _tagOctetString ||
+        curveItems[1].tag != _tagOctetString) {
+      throw const _EcError('InvalidKeySpecException: unsupported EC curve');
+    }
+    final a = _bytesToBigInt(curveItems[0].value);
+    final b = _bytesToBigInt(curveItems[1].value);
+    if (items[3].tag != _tagOctetString || items[4].tag != _tagInteger) {
+      throw const _EcError(
+          'InvalidKeySpecException: EC base point or order is missing');
+    }
+    final n = _bytesToBigInt(items[4].value);
+    if (n <= BigInt.one) {
+      throw const _EcError('InvalidKeySpecException: illegal EC order');
+    }
+    var h = BigInt.one;
+    if (items.length > 5 && items[5].tag == _tagInteger) {
+      h = _bytesToBigInt(items[5].value);
+    }
+    final curve = fp.ECCurve(p, a, b);
+    final ECPoint g;
+    try {
+      final point = curve.decodePoint(items[3].value);
+      if (point == null || point.isInfinity) {
+        throw const _EcError(
+            'InvalidKeySpecException: EC base point is the point at infinity');
+      }
+      g = point;
+    } on _EcError {
+      rethrow;
+    } on Object {
+      throw const _EcError(
+          'InvalidKeySpecException: malformed EC base point');
+    }
+    // `decodePoint` 只校验编码长度，不校验点是否真的在曲线上；基点非法会让
+    // 签名结果静默错误，这里补一次 on-curve 检查（X9.62 §4.2.1）。
+    final gx = g.x!.toBigInteger()!;
+    final gy = g.y!.toBigInteger()!;
+    if (!_isOnCurve(p, a, b, gx, gy)) {
+      throw const _EcError(
+          'InvalidKeySpecException: EC base point is not on curve');
+    }
+    return ECDomainParametersImpl('explicit', curve, g, n, h);
+  }
+
+  /// `y² ≡ x³ + ax + b (mod p)`。
+  static bool _isOnCurve(
+      BigInt p, BigInt a, BigInt b, BigInt x, BigInt y) {
+    final lhs = (y * y) % p;
+    var rhs = (x * x) % p;
+    rhs = (rhs * x) % p;
+    rhs = (rhs + a * x % p + b) % p;
+    return lhs == rhs;
   }
 
   // ── DER 读写 ──
@@ -342,6 +451,7 @@ class EcSignatureHost {
 const int _tagInteger = 0x02;
 const int _tagBitString = 0x03;
 const int _tagOctetString = 0x04;
+const int _tagNull = 0x05;
 const int _tagObjectId = 0x06;
 const int _tagSequence = 0x30;
 const int _tagContext0 = 0xa0;

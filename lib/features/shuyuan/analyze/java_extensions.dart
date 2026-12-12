@@ -6265,28 +6265,69 @@ const String javaExtensionsJsPrelude = r'''
       },
     };
   }
-  function jB64Encoder(urlSafe) {
-    var enc = {
-      encodeToString: function (b) {
-        var s = b64FromBytes(juBytes(b));
-        if (urlSafe) {
-          s = s.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  // java.util.Base64 的 Encoder 是**有状态**的三件事：字母表（basic / url）、
+  // 是否保留填充、是否按行宽换行（MIME）。Java 口径：
+  // `getUrlEncoder()` 用 URL 字母表但**保留** `=`，只有 `withoutPadding()`
+  // 才去填充，且 `withoutPadding()` 返回**新实例**；`getMimeEncoder()` 用标准
+  // 字母表、保留填充，并每 76 字符插入 `\r\n`（行间插入，末尾不加）。
+  // 旧实现把「去填充」写死在 urlSafe 分支里，导致脚本按 Java 期望拼
+  // URL-safe base64 时缺填充、`withoutPadding()` 退化成空操作（审计 §72.3.2）。
+  function jB64Encoder(urlSafe, padding, lineLength, lineSeparator) {
+    var pad = padding !== false;
+    var lineLen = lineLength == null ? 0 : (lineLength | 0);
+    var sep = lineSeparator == null ? '\r\n' : String(lineSeparator);
+    function encodeToString(b) {
+      var s = b64FromBytes(juBytes(b));
+      if (!pad) s = s.replace(/=+$/, '');
+      if (urlSafe) s = s.replace(/\+/g, '-').replace(/\//g, '_');
+      if (lineLen > 0 && s.length > lineLen) {
+        var wrapped = '';
+        for (var i = 0; i < s.length; i += lineLen) {
+          if (i > 0) wrapped += sep;
+          wrapped += s.substring(i, i + lineLen);
         }
-        return s;
+        s = wrapped;
+      }
+      return s;
+    }
+    var enc = {
+      encodeToString: encodeToString,
+      withoutPadding: function () {
+        return jB64Encoder(urlSafe, false, lineLen, sep);
       },
-      withoutPadding: function () { return enc; },
     };
-    enc.encode = function (b) { return jsBytes(enc.encodeToString(b)); };
+    enc.encode = function (b) { return jsBytes(encodeToString(b)); };
     return enc;
   }
   var JavaBase64 = jmark(function JavaBase64() {},
       'java.util.Base64');
   JavaBase64.getDecoder = function () { return jB64Decoder(false, true); };
-  JavaBase64.getEncoder = function () { return jB64Encoder(false); };
+  JavaBase64.getEncoder = function () { return jB64Encoder(false, true, 0); };
   JavaBase64.getUrlDecoder = function () { return jB64Decoder(true, true); };
-  JavaBase64.getUrlEncoder = function () { return jB64Encoder(true); };
+  JavaBase64.getUrlEncoder = function () { return jB64Encoder(true, true, 0); };
   JavaBase64.getMimeDecoder = function () { return jB64Decoder(false, false); };
-  JavaBase64.getMimeEncoder = function () { return jB64Encoder(false); };
+  // Java 8 两个重载：无参 → 76 字符 + `\r\n`；带参 → 指定行宽与分隔符
+  // （分隔符是以字节给出的 `\r`/`\n` 序列）。
+  JavaBase64.getMimeEncoder = function (lineLength, lineSeparator) {
+    if (lineLength === undefined || lineLength === null) {
+      return jB64Encoder(false, true, 76, '\r\n');
+    }
+    var len = lineLength | 0;
+    if (len <= 0) {
+      throw new Error('java.lang.IllegalArgumentException: lineLength <= 0');
+    }
+    var sep = '';
+    if (lineSeparator && typeof lineSeparator === 'object'
+        && typeof lineSeparator.length === 'number') {
+      var codes = juBytes(lineSeparator);
+      if (codes.length === 0) {
+        throw new Error(
+            'java.lang.IllegalArgumentException: lineSeparator is empty');
+      }
+      sep = codes.map(function (c) { return String.fromCharCode(c); }).join('');
+    }
+    return jB64Encoder(false, true, len, sep);
+  };
 
   var AndroidBase64 = jmark(function AndroidBase64() {},
       'android.util.Base64');
