@@ -223,19 +223,10 @@ class AnalyzeByXPath {
         return (nodes: nodes, attrs: attrs);
       } catch (_) {}
     }
-    // 兜底：去掉全部谓词。仅在表达式里没有「已被丢弃的谓词」时使用，
-    // 否则会把带条件的路径退化成全量命中（中间谓词已在上面处理，走到这里
-    // 说明该表达式整体无法等价求值，宁可按失败处理）。
-    final stripped = _stripAllPredicates(expr);
-    if (stripped != expr) {
-      try {
-        final r = HtmlXPath.node(_root).query(stripped);
-        return (
-          nodes: r.nodes.map((n) => n.node).toList(),
-          attrs: r.attrs,
-        );
-      } catch (_) {}
-    }
+    // 兜底：**不**去谓词重查。去掉谓词等于把「带条件的路径」退化成全量命中，
+    // 调用方拿到一堆不该出现的节点且无从察觉（旧实现这么做，`ends-with(...)`
+    // 一类引擎不支持的谓词会静默全量进宫）。无法等价求值时按失败返回空结果，
+    // 让问题在规则层暴露（审计 §76.3.1）。
     return null;
   }
 
@@ -326,6 +317,11 @@ class AnalyzeByXPath {
   /// test/_tmp_xpath_probe_test.dart，2026-11-15）：
   /// `[n]`、`[last()]`、`[@a="v"]`、`[contains(...)]`、`[starts-with(...)]`、
   /// 多谓词串联、`and`/`or` 连接的受支持子表达式、`not(...)`。
+  ///
+  /// `ends-with(...)` **不在**此列：引擎的 `_functionMatch` 只实现
+  /// `contains` / `starts-with`，其余函数直接抛 UnsupportedError。旧实现把
+  /// 它当「引擎支持」，查询抛错后又走「去谓词兜底」，结果是谓词被静默丢弃、
+  /// 节点全量命中（审计 §76.3.1）。现在交给 [_predMatches] 后置过滤。
   static bool _predicateSupported(String pred) {
     var p = pred.trim();
     if (p.isEmpty) return true;
@@ -346,7 +342,7 @@ class AnalyzeByXPath {
     if (RegExp(r'^not\(').hasMatch(p) && p.endsWith(')')) {
       return _predicateSupported(p.substring(4, p.length - 1));
     }
-    if (RegExp(r'^(contains|starts-with|ends-with|text)\(').hasMatch(p)) {
+    if (RegExp(r'^(contains|starts-with|text)\(').hasMatch(p)) {
       return true;
     }
     // `@a="v"` / `@a!="v"` / 数值比较。
@@ -467,24 +463,6 @@ class AnalyzeByXPath {
         parent.children.where((e) => e.localName == el.localName).toList();
     final idx = peers.indexOf(el);
     return idx < 0 ? null : idx + 1;
-  }
-
-  static String _stripAllPredicates(String expr) {    final out = StringBuffer();
-    var i = 0;
-    while (i < expr.length) {
-      if (expr[i] == '[') {
-        final end = _predicateEnd(expr, i);
-        if (end < 0) {
-          out.write(expr.substring(i));
-          break;
-        }
-        i = end + 1;
-        continue;
-      }
-      out.write(expr[i]);
-      i++;
-    }
-    return out.toString();
   }
 
   /// 语法糖归一：`[position()=N]` → `[N]`（xpath_selector 不支持等值

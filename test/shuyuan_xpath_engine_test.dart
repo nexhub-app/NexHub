@@ -90,4 +90,13 @@ void main() {
     final chained = AnalyzeByXPath(nodes);
     expect(chained.getStringList('//a/@href'), ['/a1', '/a2', '/a3']);
   });
+
+  test('ends-with 走后置过滤；完全无法求值的谓词按失败返回空', () {
+    final a = AnalyzeByXPath(_html);
+    // 引擎（xpath_selector）只实现 contains / starts-with，ends-with 必须由
+    // 后置过滤拿到正确结果，而不是被丢弃后退化成全量命中。
+    expect(a.getStringList('//li[ends-with(@class,"x")]/a/@href'), ['/a3']);
+    // 两者都不支持的谓词：空结果（可察觉），不是三个 li 全量进宫。
+    expect(a.getStringList('//li[matches(@class,"x")]/a/@href'), isEmpty);
+  });
 }
