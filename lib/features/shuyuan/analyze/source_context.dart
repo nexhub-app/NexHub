@@ -25,9 +25,11 @@ import '../../../core/novel/reader_config_bridge.dart';
 import '../../../core/scraper/http_fetcher.dart';
 import '../../../core/utils/app_log.dart';
 import 'analyze_url.dart';
+import 'analyze_rule.dart';
 import 'charset_registry.dart';
 import 'concurrent_rate_limiter.dart';
 import 'java_extensions.dart';
+import 'js_engine.dart';
 import '../model/xiaoshuo_book.dart';
 import 'webview_fetcher.dart';
 import '../model/book_source.dart';
@@ -105,7 +107,12 @@ class ShuyuanSourceContext {
         'enabledCookieJar': bs.enabledCookieJar,
         'ruleReview': bs.ruleReview == null ? '' : jsonEncode(bs.ruleReview),
       });
+    // 页面宿主回取要按同一份源配置另建内层实例，留一份引用。
+    boundSource = bs;
   }
+
+  /// 最近一次 [bindSource] 装填的源配置。
+  XiaoshuoBookSource? boundSource;
 
   /// per-source cookie 覆盖层：cookieName → {value, host}。
   /// setCookie/removeCookie 写这里；AnalyzeUrl 按 host 后缀匹配合并进
@@ -692,6 +699,12 @@ class ShuyuanSourceContext {
       // window.result，再执行规则 JS；重放宿主用同一次求值等效实现。
       final jsCode =
           resultJson.isEmpty ? js : 'window.result = $resultJson;\n$js';
+      // 规则模式：页面里的 java.ajax/getString 经 prompt 桥回宿主执行（UN28）。
+      // 宿主回取与外层阶段用的是独立上下文，见 [evalPageHostCall]。
+      final pageHostCall = ruleMode && ShuyuanWebviewFetcher.promptChannelSupported
+          ? (String method, List<Object?> args) =>
+              ctx.evalPageHostCall(method, args)
+          : null;
       try {
         final result = await ShuyuanWebviewFetcher.fetch(
           html: html,
@@ -701,7 +714,10 @@ class ShuyuanSourceContext {
           headers: headers,
           sourceRegex: sourceRegex.isEmpty ? null : sourceRegex,
           overrideUrlRegex: overrideUrlRegex.isEmpty ? null : overrideUrlRegex,
-          rulePrelude: ruleMode ? ctx.buildRuleWebJsPrelude() : null,
+          rulePrelude: ruleMode
+              ? ctx.buildRuleWebJsPrelude(hostCall: pageHostCall != null)
+              : null,
+          hostCall: pageHostCall,
         ).timeout(const Duration(seconds: 45));
         ctx.webviewCache[key] = result?.html ?? '';
         if (result != null) {
@@ -753,9 +769,13 @@ class ShuyuanSourceContext {
   /// - `java`：纯字符串工具（base64/hex/bytes/encodeURI/log/toast）
   ///
   /// 写入先进 `window.__syRuleWrites`，抓取结束后由
-  /// [applyRuleWebJsWrites] 回写上下文；需要宿主回取的
-  /// `java.ajax/getString/getElement` 在页面上下文无法同步返回，保持未定义。
-  String buildRuleWebJsPrelude() {
+  /// [applyRuleWebJsWrites] 回写上下文。
+  ///
+  /// [hostCall] 为 true（平台有 JS 对话框通道）时，`java` 追加宿主回取面
+  /// （[pageHostMethods]，即基准 `WebJsExtensions` 的 `@JavascriptInterface`
+  /// 同步方法）：页面脚本同步调用，经 prompt 桥回到宿主执行，见
+  /// [evalPageHostCall]。`getElement` 这类要回传可调用对象的仍不提供。
+  String buildRuleWebJsPrelude({bool hostCall = false}) {
     // 快照限额：cache 可能装着整章正文，全量注入会拖慢页面初始化。
     final snapshot = <String, String>{};
     var budget = 256 * 1024;
@@ -772,6 +792,7 @@ class ShuyuanSourceContext {
       'vars': sourceVars,
       'login': loginInfo,
       'cache': snapshot,
+      'host': hostCall,
     });
     return '''
 (function () {
@@ -868,6 +889,52 @@ class ShuyuanSourceContext {
     },
     encodeURI: function (v) { return encodeURIComponent(str(v)); }
   };
+  // 宿主回取面（legado `WebJsExtensions` 的同步 JavascriptInterface）：
+  // 页面脚本同步调用，JS 停在 `prompt()` 上等宿主把网络请求做完再继续。
+  // 双向都分块：上行请求（如 getString 的整页 HTML）与下行结果都可能远超
+  // 单条 prompt 的长度上限（ArkWeb 会截断）。
+  if (S.host && window.prompt) {
+    var probeOk = false;
+    try { probeOk = window.prompt('${ShuyuanWebviewFetcher.hostProbe}', '') === 'nexhub-ok'; } catch (eProbe) {}
+    if (probeOk) {
+      var CHUNK = ${ShuyuanWebviewFetcher.hostChunk};
+      function hostText(payload) {
+        window.prompt('${ShuyuanWebviewFetcher.hostBegin}' + payload.length);
+        for (var i = 0; i * CHUNK < payload.length; i++) {
+          window.prompt('${ShuyuanWebviewFetcher.hostPut}' + i + ':' + payload.substring(i * CHUNK, (i + 1) * CHUNK));
+        }
+        var total = parseInt(window.prompt('${ShuyuanWebviewFetcher.hostLen}'), 10);
+        if (isNaN(total) || total < 0) return null;
+        var parts = [];
+        for (var j = 0; j * CHUNK < total; j++) {
+          var part = window.prompt('${ShuyuanWebviewFetcher.hostPart}' + j);
+          parts.push(part == null ? '' : String(part));
+        }
+        return parts.join('');
+      }
+      function hostCall(name, args) {
+        var text = hostText(JSON.stringify({ m: name, a: args }));
+        var envelope = null;
+        try { envelope = text == null ? null : JSON.parse(text); } catch (eParse) {}
+        if (!envelope || envelope.ok !== true) {
+          throw new Error((envelope && envelope.e) || 'java.' + name + ' 宿主回取失败');
+        }
+        return envelope.v;
+      }
+      var HOST = ${jsonEncode(pageHostMethods.toList())};
+      for (var hi = 0; hi < HOST.length; hi++) {
+        (function (name) {
+          java[name] = function () {
+            var args = [];
+            for (var ai = 0; ai < arguments.length; ai++) {
+              args.push(arguments[ai] === undefined ? null : arguments[ai]);
+            }
+            return hostCall(name, args);
+          };
+        })(HOST[hi]);
+      }
+    }
+  }
   try { window.source = source; window.cache = cache; window.java = java; } catch (e) {}
 })();
 ''';
@@ -904,6 +971,141 @@ class ShuyuanSourceContext {
         cache.remove(key);
         cacheDeadlines.remove(key);
         cacheDirty = true;
+      }
+    }
+  }
+
+  /// `@webjs` 规则模式页面里可经宿主回取的 `java` 方法。
+  ///
+  /// 即基准 `WebJsExtensions` 上返回字符串 / 字符串列表的同步
+  /// `@JavascriptInterface`：网络族与规则求值族。返回可调用对象（`getElement`
+  /// 等）或需要界面（`startBrowser`、验证码）的不在列。
+  static const List<String> pageHostMethods = <String>[
+    'ajax',
+    'ajaxAll',
+    'get',
+    'post',
+    'head',
+    'connect',
+    'getString',
+    'getStringList',
+  ];
+
+  /// 单次宿主回取的重放轮次与时间预算（无头渲染整体另有 45s 上限）。
+  ///
+  /// 取数类方法首轮只登记请求、返回占位值，宿主结算后下一轮才拿到真实响应。
+  static const int _pageHostMaxPasses = 6;
+  static const Duration _pageHostBudget = Duration(seconds: 30);
+
+  static bool _pageHostSettled(ShuyuanSourceContext inner) =>
+      inner.ajaxPending.isEmpty &&
+      inner.ajaxBytesPending.isEmpty &&
+      inner.fileOpPending.isEmpty;
+
+  /// 页面回取里的规则求值：直接走宿主规则引擎（基准 `WebJsExtensions.getString`
+  /// 即 `AnalyzeRule.getString`）。规则里的 `@js` 若发请求，交给外层重放循环。
+  Future<Object?> _evalPageRule(String method, List<Object?> args) async {
+    final rule = args.isEmpty ? '' : args[0]?.toString() ?? '';
+    final content = args.length > 1 ? args[1] : null;
+    final isUrl = args.length > 2 && args[2] == true;
+    final analyzer = AnalyzeRule();
+    if (method == 'getStringList') {
+      return analyzer.getStringList(rule, isUrl: isUrl, mContent: content);
+    }
+    return analyzer.getString(rule, isUrl: isUrl, mContent: content);
+  }
+
+  /// 取数类回取的沙箱脚本：返回口径对齐基准页面桥 `WebJsExtensions`（不是
+  /// 规则作用域的 JsExtensions）——头参数是 JSON 串，get / post / connect 回
+  /// 正文、head 回头的 JSON 串。结果在 JS 侧就封成 JSON，字符串、列表、头
+  /// 对象都保持原类型回给页面。请求失败时正文是异常栈文本（legado 同口径）。
+  static String _pageHostCallJs(String method, List<Object?> args) => '''
+(function () {
+  var a = ${jsonEncode(args)};
+  function hdr(h) {
+    if (typeof h !== 'string') return h;
+    try { return JSON.parse(h); } catch (e) { return h; }
+  }
+  function bodyOf(r) { return r && typeof r.body === 'function' ? r.body() : r; }
+  var v;
+  switch (${jsonEncode(method)}) {
+    case 'ajax': v = java.ajax(a[0]); break;
+    case 'ajaxAll':
+      v = java.ajaxAll(a[0]);
+      if (v && typeof v.map === 'function') {
+        v = v.map(function (r) { return bodyOf(r); });
+      }
+      break;
+    case 'get': v = bodyOf(java.get(a[0], hdr(a[1]), a[2])); break;
+    case 'post': v = bodyOf(java.post(a[0], a[1], hdr(a[2]), a[3])); break;
+    case 'head': v = JSON.stringify(java.head(a[0], hdr(a[1]), a[2]).headers()); break;
+    default: v = bodyOf(java.connect(a[0], hdr(a[1]), a[2])); break;
+  }
+  return JSON.stringify({ ok: true, v: v === undefined ? null : v });
+})()''';
+
+  /// 规则模式页面的宿主回取（UN28）：执行 `java.<method>(…)`，返回给页面的
+  /// JSON 封装串（`{"ok":true,"v":…}` / `{"ok":false,"e":…}`）。
+  ///
+  /// 取数类刻意用**独立上下文与独立运行时**，不复用当前实例：外层阶段的重放
+  /// 可能正停在无头渲染这一段，内层重放会清掉它还没结算的待办队列。登录态
+  /// 与源变量经持久化存储在两个实例间同步（回取前先落盘本实例的写，回取后
+  /// 把内实例的 Cookie 变更读回）。内层只结算网络与文件类重放，不弹交互界面。
+  Future<String> evalPageHostCall(String method, List<Object?> args) async {
+    String fail(String message) =>
+        jsonEncode(<String, Object?>{'ok': false, 'e': message});
+    if (!pageHostMethods.contains(method)) {
+      return fail('java.$method 在页面上下文不可用');
+    }
+    final source = boundSource;
+    if (source == null) return fail('书源上下文尚未装填源配置');
+    final isRule = method == 'getString' || method == 'getStringList';
+    // 让内层实例读到本阶段的最新登录态：未落盘的写先持久化。
+    try {
+      await persistIfNeeded();
+    } on Object catch (e) {
+      AppLog.instance.w('[书源webView] 宿主回取前落盘失败: $e');
+    }
+    final inner = await ShuyuanSourceContext.forSource(sourceId);
+    inner.bindSource(source);
+    final engine = isRule ? null : JsEngine();
+    try {
+      return await ShuyuanSourceContext.run(inner, () async {
+        inner.beginReplayAnchor();
+        final deadline = DateTime.now().add(_pageHostBudget);
+        inner.phaseDeadline = deadline;
+        inner.deferFeedback = true;
+        for (var pass = 0; pass < _pageHostMaxPasses; pass++) {
+          if (isRule) {
+            final value = await _evalPageRule(method, args);
+            if (_pageHostSettled(inner)) {
+              return jsonEncode(<String, Object?>{'ok': true, 'v': value});
+            }
+          } else {
+            final result = engine!.evalChecked(_pageHostCallJs(method, args));
+            final error = result.error ?? '';
+            // 没有待结算的请求：结果已是最终值；脚本报错且不缺数据则带回真实错误。
+            if (_pageHostSettled(inner)) {
+              return error.isEmpty ? result.value : fail(error);
+            }
+          }
+          if (!DateTime.now().isBefore(deadline)) break;
+          await ShuyuanSourceContext.settleAjax(inner, source,
+              deadline: deadline);
+          await ShuyuanSourceContext.settleFileOps(inner);
+        }
+        return fail('java.$method 宿主回取未在限定轮次或预算内收敛');
+      });
+    } on Object catch (e) {
+      return fail('$e');
+    } finally {
+      engine?.dispose();
+      try {
+        // 内层的 Cookie / 变量写入落盘后，外层实例再读回。
+        await inner.persistIfNeeded();
+        await refreshCookiesFromStore();
+      } on Object catch (e) {
+        AppLog.instance.w('[书源webView] 宿主回取后同步登录态失败: $e');
       }
     }
   }

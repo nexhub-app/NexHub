@@ -261,12 +261,15 @@ class HttpFetcher {
         effective,
         proxyPassword: service.proxyPassword,
       );
-      // 向后兼容：静态 forceDirect / proxy 覆盖（仅对默认档案生效）。
+      // 向后兼容：静态 forceDirect / proxy 覆盖（仅对默认档案生效）。经构建器
+      // 改写决策而非直接赋值 findProxy：档案配了 SOCKS 代理时，连接工厂要跟着
+      // 同一条决策走，否则强制直连不生效。
       if (profile == null) {
         if (forceDirect) {
-          client.findProxy = (_) => 'DIRECT';
+          NetworkClientBuilder.overrideProxyDecision(client, (_) => 'DIRECT');
         } else if (proxy != null && proxy!.isNotEmpty) {
-          client.findProxy = (_) => 'PROXY $proxy';
+          NetworkClientBuilder.overrideProxyDecision(
+              client, (_) => 'PROXY $proxy');
         }
       }
       return client;

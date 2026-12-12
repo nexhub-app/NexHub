@@ -79,8 +79,14 @@ class ShuyuanWebviewTuning {
   final Duration loadTimeout;
 }
 
+/// 规则模式页面的宿主回取：在源作用域执行 `java.<method>(…)`，返回给页面
+/// 的 JSON 封装串（见 `ShuyuanSourceContext.evalPageHostCall`）。
+typedef ShuyuanPageHostCall = Future<String> Function(
+    String method, List<Object?> args);
+
 class ShuyuanWebviewFetcher {
   ShuyuanWebviewFetcher._();
+
 
   /// 测试注入：返回 null 表示模拟失败。
   @visibleForTesting
@@ -100,6 +106,94 @@ class ShuyuanWebviewFetcher {
   static const String _defaultUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+  // ── 规则模式宿主回取的 prompt 协议（页面 ↔ 宿主，UN28） ──
+  //
+  // 页面脚本同步调用 `java.ajax` 等时，JS 停在 `window.prompt()` 上等结果，
+  // 宿主这边可以从容做完网络请求再 confirm。双向都分块：单条 prompt 的
+  // 消息与回传值都有长度上限（ArkWeb 会截断）。
+  /// 上行：回传值的总长度（宿主收到后开始执行）。
+  static const String hostLen = 'nexhubHostLen:';
+
+  /// 上行：请求负载第 i 段（此前先发 [hostBegin] 报总长）。
+  static const String hostPut = 'nexhubHostPut:';
+
+  /// 上行：请求负载总长。
+  static const String hostBegin = 'nexhubHostBegin:';
+
+  /// 下行：结果第 i 段。
+  static const String hostPart = 'nexhubHostPart:';
+
+  /// 宿主接管探测的应答。
+  static const String hostProbe = 'nexhubHostProbe';
+
+  /// 单段字符数。
+  static const int hostChunk = 1500;
+
+  /// 平台原生层是否接了 JS 对话框通道（`onJsPrompt`）。Windows 插件只在
+  /// Dart 侧收回调、原生从不调用，发探测会弹 WebView2 的默认输入框。
+  static bool get promptChannelSupported =>
+      PlatformService.instance.isAndroid ||
+      PlatformService.instance.isIOS ||
+      PlatformService.instance.isMacOS ||
+      PlatformService.instance.isOHOS;
+
+  /// 宿主回取协议里跨 prompt 保留的状态：已收到的请求负载与待分发的结果。
+  @visibleForTesting
+  static Future<JsPromptResponse> pageHostPrompt(
+    ShuyuanPageHostCall call,
+    ShuyuanPageHostState state,
+    String message,
+  ) async {
+    JsPromptResponse confirm(String value) => JsPromptResponse(
+          handledByClient: true,
+          action: JsPromptResponseAction.CONFIRM,
+          value: value,
+        );
+    if (message == hostProbe) return confirm('nexhub-ok');
+    if (message.startsWith(hostBegin)) {
+      state.upload = '';
+      return confirm('');
+    }
+    if (message.startsWith(hostPut)) {
+      final rest = message.substring(hostPut.length);
+      final sep = rest.indexOf(':');
+      if (sep > 0) state.upload += rest.substring(sep + 1);
+      return confirm('');
+    }
+    if (message.startsWith(hostLen)) {
+      state.result = await _runPageHostCall(call, state.upload);
+      return confirm('${state.result.length}');
+    }
+    if (message.startsWith(hostPart)) {
+      final index =
+          int.tryParse(message.substring(hostPart.length)) ?? -1;
+      final start = index < 0 ? -1 : index * hostChunk;
+      var end = start + hostChunk;
+      if (end > state.result.length) end = state.result.length;
+      return confirm(start >= 0 && start < state.result.length
+          ? state.result.substring(start, end)
+          : '');
+    }
+    return confirm('');
+  }
+
+  /// 执行一次页面发起的 `java.<method>` 调用；异常一律转成失败封装，页面
+  /// 侧按 `throw` 处理（基准的 JavascriptInterface 同样把异常抛回脚本）。
+  static Future<String> _runPageHostCall(
+      ShuyuanPageHostCall call, String payload) async {
+    const String malformed = '{"ok":false,"e":"宿主回取请求格式非法"}';
+    try {
+      final request = jsonDecode(payload);
+      if (request is Map && request['m'] is String && request['a'] is List) {
+        return await call(
+            request['m'] as String, (request['a'] as List).toList());
+      }
+      return malformed;
+    } on Object catch (e) {
+      return jsonEncode(<String, Object?>{'ok': false, 'e': '$e'});
+    }
+  }
 
   /// data: URL → 可注入 WebView 的 HTML。
   /// 文本按 percent/base64 解码；图片包成 `<img>`（WebView2 禁止顶层
@@ -135,6 +229,7 @@ class ShuyuanWebviewFetcher {
     String? overrideUrlRegex,
     ShuyuanWebviewTuning tuning = const ShuyuanWebviewTuning(),
     String? rulePrelude,
+    ShuyuanPageHostCall? hostCall,
   }) async {
     final override = debugFetchOverride;
     if (override != null) {
@@ -192,6 +287,9 @@ class ShuyuanWebviewFetcher {
     // 不能让 `finally` 的清理掩盖成「空正文」。
     var renderGone = false;
     String? mainFrameError;
+    // 宿主回取协议的跨 prompt 状态：页面在整段往返期间停在 prompt 上，请求
+    // 严格串行，只会有一段回取在途。
+    final hostState = ShuyuanPageHostState();
     try {
       webview = HeadlessInAppWebView(
         initialUrlRequest: URLRequest(
@@ -267,6 +365,16 @@ class ShuyuanWebviewFetcher {
             JsAlertResponse(handledByClient: true),
         onJsConfirm: (controller, request) async =>
             JsConfirmResponse(handledByClient: true),
+        // headless 没有 UI：站点自己弹的输入框没人点，JS 队列会永久停住，
+        // 非桥消息一律接管并取消（页面拿到 null）。桥消息（规则模式宿主回取）
+        // 见 [pageHostPrompt]：页面 JS 停在 prompt 上，等宿主做完再 confirm。
+        onJsPrompt: (controller, request) async {
+          final call = hostCall;
+          if (call == null) {
+            return JsPromptResponse(handledByClient: true);
+          }
+          return pageHostPrompt(call, hostState, request.message ?? '');
+        },
       );
       await webview.run();
       final c = await created.future.timeout(tuning.loadTimeout);
@@ -483,4 +591,10 @@ class ShuyuanWebviewFetcher {
         .replaceAll(r'\t', '\t')
         .replaceAll(r'\"', '"');
   }
+}
+
+/// 规则模式宿主回取里跨 prompt 保留的状态：已收到的请求负载与待分发的结果。
+class ShuyuanPageHostState {
+  String upload = '';
+  String result = '';
 }

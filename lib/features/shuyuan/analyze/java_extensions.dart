@@ -4508,8 +4508,10 @@ const String javaExtensionsJsPrelude = r'''
   };
 
   // ── TTF（字体反爬：queryTTF / replaceFont） ──
-  // 纯 JS 解析 sfnt 表（head/maxp/cmap[format 4|12]/loca/glyf），按「字形轮廓
-  // 字节」做字符映射——与 legado QueryTTF 的 glyf 比较口径一致。
+  // 纯 JS 解析 sfnt 表（head/maxp/cmap[format 4|12]/loca/glyf），按「轮廓
+  // 坐标串」做字符映射——与 legado `QueryTTF.getGlyfById` 同口径（RJ113）。
+  // 此前按字形原始字节做哈希：同一轮廓只要 hint 指令、flag 压缩或 x/y 增量
+  // 的字节/字编码不同就认不出来（同形不同编码失配）。
   // 输入支持 base64 / 字节数组 / http(s) URL；URL 走二进制重放
   // （__ajaxBytesCache）：未命中登记后返回 null（本轮 replaceFont 原样返回），
   // 下一轮重放命中再解析。
@@ -4556,6 +4558,10 @@ const String javaExtensionsJsPrelude = r'''
   }
 
   function ttfU8(b, o) { return b[o] & 0xff; }
+  function ttfI8(b, o) {
+    var v = b[o] & 0xff;
+    return (v & 0x80) ? v - 0x100 : v;
+  }
   function ttfU16(b, o) { return (ttfU8(b, o) << 8) | ttfU8(b, o + 1); }
   function ttfI16(b, o) {
     var v = ttfU16(b, o);
@@ -4576,6 +4582,118 @@ const String javaExtensionsJsPrelude = r'''
       h = (h * 16777619) >>> 0;
     }
     return bytes.length + ':' + h.toString(16);
+  }
+
+  // legado `QueryTTF.getGlyfById`：把 glyf 条目（[b] 的 [o], [end) 区间）解析
+  // 成字形键。
+  // - 简单字形：按点序输出绝对坐标 `x,y|x,y…`。不读 hint 指令，flag 的重复
+  //   压缩与增量的 byte / short 编码都归一成坐标——同形不同编码的字形得到
+  //   同一个键。
+  // - 复合字形：输出组件表（flags / glyphIndex / 两个参数 / 变换）。
+  // 没有轮廓（空字形、轮廓数超出 maxp 声明、数据越界或截断）返回 null。
+  function ttfContourKey(b, o, end, maxContours) {
+    if (o + 10 > end) return null;
+    var n = ttfI16(b, o);
+    if (n === 0) return null;
+    if (n < 0) {
+      var parts = [];
+      var p = o + 10;
+      for (var guard = 0; guard < 64; guard++) {
+        if (p + 4 > end) return null;
+        var fl = ttfU16(b, p), gi = ttfU16(b, p + 2);
+        p += 4;
+        var a1, a2;
+        switch (fl & 3) {
+          case 0:
+            if (p + 2 > end) return null;
+            a1 = ttfU8(b, p); a2 = ttfU8(b, p + 1); p += 2;
+            break;
+          case 2:
+            if (p + 2 > end) return null;
+            a1 = ttfI8(b, p); a2 = ttfI8(b, p + 1); p += 2;
+            break;
+          case 1:
+            if (p + 4 > end) return null;
+            a1 = ttfU16(b, p); a2 = ttfU16(b, p + 2); p += 4;
+            break;
+          case 3:
+            if (p + 4 > end) return null;
+            a1 = ttfI16(b, p); a2 = ttfI16(b, p + 2); p += 4;
+            break;
+        }
+        // 变换以 F2Dot14 原值记录（0x4000 = 1.0）。
+        var m = [0x4000, 0, 0, 0x4000];
+        switch (fl & 0xc8) {
+          case 0x08:
+            var s = ttfU16(b, p);
+            m = [s, 0, 0, s];
+            p += 2;
+            break;
+          case 0x40:
+            m = [ttfU16(b, p), 0, 0, ttfU16(b, p + 2)];
+            p += 4;
+            break;
+          case 0x80:
+            m = [ttfU16(b, p), ttfU16(b, p + 2), ttfU16(b, p + 4), ttfU16(b, p + 6)];
+            p += 8;
+            break;
+        }
+        if (p > end) return null;
+        parts.push(fl + ':' + gi + ':' + a1 + ',' + a2 + ':' + m.join(','));
+        if (!(fl & 0x20)) break;
+      }
+      return '[' + parts.join(';') + ']';
+    }
+    // maxContours 不可信（0）时不拿它否决字形。
+    if (maxContours > 0 && n > maxContours) return null;
+    var endO = o + 10, instrO = endO + n * 2;
+    if (instrO + 2 > end) return null;
+    var nPts = ttfU16(b, endO + (n - 1) * 2) + 1;
+    var p = instrO + 2 + ttfU16(b, instrO);
+    if (p > end) return null;
+    var flags = new Array(nPts);
+    for (var i = 0; i < nPts; i++) {
+      if (p >= end) return null;
+      var f = b[p++] & 0xff;
+      flags[i] = f;
+      if (f & 0x08) {
+        if (p >= end) return null;
+        var rep = b[p++] & 0xff;
+        if (i + rep >= nPts) return null;
+        for (var r = 0; r < rep; r++) flags[++i] = f;
+      }
+    }
+    var xs = new Array(nPts), x = 0;
+    for (i = 0; i < nPts; i++) {
+      var fx = flags[i];
+      if (fx & 0x02) {
+        if (p >= end) return null;
+        var dx = b[p++] & 0xff;
+        x += (fx & 0x10) ? dx : -dx;
+      } else if (!(fx & 0x10)) {
+        if (p + 2 > end) return null;
+        x += ttfI16(b, p);
+        p += 2;
+      }
+      xs[i] = x;
+    }
+    var ys = new Array(nPts), y = 0;
+    for (i = 0; i < nPts; i++) {
+      var fy = flags[i];
+      if (fy & 0x04) {
+        if (p >= end) return null;
+        var dy = b[p++] & 0xff;
+        y += (fy & 0x20) ? dy : -dy;
+      } else if (!(fy & 0x20)) {
+        if (p + 2 > end) return null;
+        y += ttfI16(b, p);
+        p += 2;
+      }
+      ys[i] = y;
+    }
+    var key = xs[0] + ',' + ys[0];
+    for (i = 1; i < nPts; i++) key += '|' + xs[i] + ',' + ys[i];
+    return key;
   }
 
   function ttfParse(bytes) {
@@ -4701,15 +4819,21 @@ const String javaExtensionsJsPrelude = r'''
       return locFormat === 0 ? ttfU16(bytes, off) * 2 : ttfU32(bytes, off);
     }
 
-    function glyfOf(gid) {
+    // maxp.maxContours（简单字形轮廓数上限）；读不到按 0 处理（不否决字形）。
+    var maxContours = maxp.offset + 10 <= bytes.length ? ttfU16(bytes, maxp.offset + 8) : 0;
+
+    // 字形键：按 gid 缓存，false 表示「无轮廓」。
+    var keys = {};
+    function keyOfGid(gid) {
       if (!gid || gid >= numGlyphs) return null;
-      var s = locaAt(gid);
-      var e = locaAt(gid + 1);
-      if (s < 0 || e <= s) return null;
-      var start = glyf.offset + s;
-      var end = glyf.offset + e;
-      if (start < 0 || end > bytes.length) return null;
-      return bytes.subarray(start, end);
+      if (keys[gid] !== undefined) return keys[gid] || null;
+      var s = locaAt(gid), e = locaAt(gid + 1);
+      var k = null;
+      if (s >= 0 && e > s && glyf.offset + e <= bytes.length) {
+        k = ttfContourKey(bytes, glyf.offset + s, glyf.offset + e, maxContours);
+      }
+      keys[gid] = k || false;
+      return k;
     }
 
     var reverse = null;
@@ -4717,7 +4841,11 @@ const String javaExtensionsJsPrelude = r'''
     return {
       numGlyphs: numGlyphs,
       getGlyphId: function (cp) { return map[cp] || 0; },
-      getGlyfByUnicode: function (cp) { return glyfOf(map[cp]); },
+      // legado `QueryTTF` 的公开面。
+      getGlyfIdByUnicode: function (cp) { return map[cp] || 0; },
+      getGlyfById: function (gid) { return keyOfGid(gid); },
+      // 返回轮廓键（字符串）；无轮廓返回 null。
+      getGlyfByUnicode: function (cp) { return keyOfGid(map[cp]); },
       hashOf: function (g) { return ttfHash(g); },
       // legado `QueryTTF.isBlankUnicode`：空白码点表（字体反爬替换时跳过，
       // 否则空格会被当成缺失字形删掉或替换成乱码）。
@@ -4731,22 +4859,28 @@ const String javaExtensionsJsPrelude = r'''
             return false;
         }
       },
+      // 用轮廓键反查 Unicode；缺失返回 0（不是 -1）：调用方用 `!= 0`
+      // 判定命中，-1 会被误当成有效码点。同一轮廓对应多个码点时取最先
+      // 登记的（码点升序里最小的那个）。
+      // 入参兼容两种形态：轮廓键字符串（legado 口径），或早期的 glyf
+      // 原始字节数组（按同一规则现算轮廓键）。
       getUnicodeByGlyf: function (g) {
-        // legado `getUnicodeByGlyf` 缺失返回 0（不是 -1）：调用方用 `!= 0`
-        // 判定命中，-1 会被误当成有效码点。
-        if (!g || !g.length) return 0;
+        if (!g) return 0;
+        var k;
+        if (typeof g === 'string') {
+          k = g;
+        } else if (typeof g.length === 'number') {
+          k = g.length ? ttfContourKey(g, 0, g.length, maxContours) : null;
+        }
+        if (!k) return 0;
         if (!reverse) {
           reverse = {};
           for (var code in map) {
-            var gg = glyfOf(map[code]);
-            if (gg && gg.length) {
-              var hh = ttfHash(gg);
-              if (reverse[hh] === undefined) reverse[hh] = Number(code);
-            }
+            var gk = keyOfGid(map[code]);
+            if (gk && reverse[gk] === undefined) reverse[gk] = Number(code);
           }
         }
-        var h2 = ttfHash(g);
-        return reverse[h2] === undefined ? 0 : reverse[h2];
+        return reverse[k] === undefined ? 0 : reverse[k];
       },
     };
   }
@@ -4773,6 +4907,8 @@ const String javaExtensionsJsPrelude = r'''
         }
       }
       var g = errFont.getGlyfByUnicode(cp);
+      // 轮廓索引指向保留位 0（.notdef）视同无轮廓。
+      if (errFont.getGlyfIdByUnicode(cp) === 0) g = null;
       // legado `replaceFont`：正常空白字符原样保留（不参与替换/过滤）。
       if (errFont.isBlankUnicode && errFont.isBlankUnicode(cp)) {
         out += s.substring(i, i + step);

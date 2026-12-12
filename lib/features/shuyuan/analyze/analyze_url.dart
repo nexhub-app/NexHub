@@ -21,6 +21,7 @@ import 'charset_registry.dart';
 import 'js_engine.dart';
 import 'legado_bool.dart';
 import 'webview_fetcher.dart';
+import '../../../core/network/runtime/socks_dialer.dart';
 import '../../../core/scraper/browser_faithful_adapter.dart';
 import '../../../core/scraper/verification_detector.dart';
 import '../../../core/scraper/http_fetcher.dart';
@@ -1142,8 +1143,9 @@ class AnalyzeUrl {
 
   /// 本次请求实际使用的 Dio（PE202：流式下载与 [getStrResponse] 同源）。
   ///
-  /// 源声明 `proxy` 时临时建一个带 `findProxy` 的实例（不污染全局默认 Dio）；
-  /// 代理串无法解析或为 SOCKS 时显式直连并留日志，不静默当成 HTTP 代理。
+  /// 源声明 `proxy` 时临时建一个带代理的实例（不污染全局默认 Dio）：HTTP 代理
+  /// 走 `findProxy`，SOCKS 走 connectionFactory 握手；代理串无法解析时显式
+  /// 直连并留日志，不静默当成 HTTP 代理。
   Dio _dioForRequest() {
     // 代理：源声明的 proxy 字段此前解析但未使用；此处落地——非空时改用带
     // IOHttpClientAdapter(findProxy) 的临时 Dio 发起本次请求，不影响全局默认 Dio。
@@ -1172,11 +1174,20 @@ class AnalyzeUrl {
                 client.findProxy = (_) => 'DIRECT';
                 AppLog.instance.w('[书源HTTP] proxy 无法解析，已直连：$proxy');
               } else if (spec.isSocks) {
-                // dart:io 的 findProxy 只支持 HTTP 代理；SOCKS 需要额外
-                // 隧道实现，先按直连兜底并显式告知（不静默当成 HTTP）。
-                client.findProxy = (_) => 'DIRECT';
-                AppLog.instance
-                    .w('[书源HTTP] SOCKS 代理暂不支持，已直连：$proxy');
+                // dart:io 的 findProxy 只认 PROXY/DIRECT（`SOCKS host:port`
+                // 会被 SDK 判为非法配置），SOCKS 经 connectionFactory 握手
+                // （UN14）。证书放行口径与默认 client 一致：书源站点常见自签。
+                bindSocksProxy(
+                  client,
+                  SocksProxy(
+                    host: spec.host,
+                    port: spec.port,
+                    username: spec.user,
+                    password: spec.pass,
+                    socks4: spec.type == 'socks4',
+                  ),
+                  onBadCertificate: (_) => true,
+                );
               } else {
                 client.findProxy = (_) => 'PROXY ${spec.authority}';
                 if (spec.user.isNotEmpty && spec.pass.isNotEmpty) {
