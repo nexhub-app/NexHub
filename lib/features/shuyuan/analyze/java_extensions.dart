@@ -6103,6 +6103,20 @@ const String javaExtensionsJsPrelude = r'''
   }
   function jsBytes(v) { return juBytes(v).map(signedByte); }
 
+  /// 把「字节数组」当 ASCII 文本读（Java `Base64.Decoder.decode(byte[])`
+  /// 与 `android.util.Base64.decode(byte[], int)` 的入参口径）。
+  ///
+  /// 直接 `String(array)` 会得到 `89,87,73,61` 这种坐标串，被宽容解码器当成
+  /// 合法输入静默解出错值；这里按字节逐字符拼成文本（审计 §74.3.1）。
+  function jAsciiText(v) {
+    if (v && typeof v === 'object' && typeof v.length === 'number') {
+      var s = '';
+      for (var i = 0; i < v.length; i++) s += String.fromCharCode(v[i] & 0xff);
+      return s;
+    }
+    return String(v == null ? '' : v);
+  }
+
   /// Java `String.getBytes(charset)`：UTF-8 在脚本内直接编码；其余字符集
   /// 交给宿主字符集通道（与 `java.strToBytes` 同一实现，审计 U41）——旧实现
   /// 把 GBK/Big5 一律当 UTF-8、把 windows-1252 当 Latin-1，两者都会算错签名。
@@ -6258,10 +6272,13 @@ const String javaExtensionsJsPrelude = r'''
   function jB64Decoder(urlSafe, strict) {
     return {
       decode: function (s) {
-        if (strict) return jB64StrictBytes(s, urlSafe);
-        var str = String(s == null ? '' : s);
-        if (urlSafe) str = str.replace(/-/g, '+').replace(/_/g, '/');
-        return bytesFromB64(str);
+        // Java 有两个重载：`decode(String)` 与 `decode(byte[])`（把 ASCII 字节
+        // 当 base64 文本）。直接把字节数组丢给 `String()` 会得到 `89,87,73,61`
+        // 这类坐标串，被宽容路径当成合法字符静默解出错值（审计 §74.3.1）。
+        var text = jAsciiText(s);
+        if (strict) return jB64StrictBytes(text, urlSafe);
+        if (urlSafe) text = text.replace(/-/g, '+').replace(/_/g, '/');
+        return bytesFromB64(text);
       },
     };
   }
@@ -6338,7 +6355,7 @@ const String javaExtensionsJsPrelude = r'''
   AndroidBase64.URL_SAFE = 8;
   AndroidBase64.NO_CLOSE = 16;
   AndroidBase64.decode = function (s, flags) {
-    var str = String(s == null ? '' : s);
+    var str = jAsciiText(s);
     if ((flags || 0) & 8) str = str.replace(/-/g, '+').replace(/_/g, '/');
     return bytesFromB64(str);
   };
@@ -8933,8 +8950,14 @@ const String javaExtensionsJsPrelude = r'''
         .replace('T', ' ').replace('Z', ' GMT');
   };
 
-  // 仅支持数字字段组合（yyyy yy MM dd HH hh mm ss SSS），按 Java
-  // SimpleDateFormat 的字母连续段解析；引号段按字面量。
+  // `java.text.SimpleDateFormat`：字段渲染与 `timeFormat` 共用 `sdfField`
+  // 的同一条路径，避免两套 token 规则漂移。
+  //
+  // 旧实现自己维护一张 `yyyy/yy/MM/dd/HH/hh/mm/ss/SSS` 表，且对**单字母**
+  // 字段（`M`、`d`、`H`、`S`…）也按补零宽度输出，与 JDK 「字段宽度 = 模式
+  // 字母个数，最少位数 1」相反：`M` 得到 `09`、`S` 得到 `007`；`E`/`a`/`z`/
+  // `D` 则原样吐字面。Java 用默认时区，这里把本地偏移交给 `timeFormatUTC`
+  // （它以 UTC 分量渲染）即可对齐（审计 §74.3.2）。
   var JavaSimpleDateFormat = jmark(function SimpleDateFormat(pattern) {
     if (!(this instanceof JavaSimpleDateFormat)) {
       return new SimpleDateFormat(pattern);
@@ -8943,49 +8966,18 @@ const String javaExtensionsJsPrelude = r'''
   }, 'java.text.SimpleDateFormat');
   JavaSimpleDateFormat.prototype.format = function (v) {
     var t = v instanceof JavaDate ? v.__t
-        : (typeof v === 'number' ? Math.floor(v) : Date.parse(String(v)) || Date.now());
-    var d = new Date(t);
-    var map = {
-      yyyy: d.getFullYear(),
-      yy: ('' + d.getFullYear()).substring(2),
-      MM: pad2(d.getMonth() + 1),
-      dd: pad2(d.getDate()),
-      HH: pad2(d.getHours()),
-      hh: pad2((d.getHours() % 12) === 0 ? 12 : d.getHours() % 12),
-      mm: pad2(d.getMinutes()),
-      ss: pad2(d.getSeconds()),
-      SSS: ('00' + d.getMilliseconds()).slice(-3),
-    };
-    var out = '';
-    var i = 0;
-    var p = this.__p;
-    while (i < p.length) {
-      var c = p.charAt(i);
-      if (c === "'") {
-        var end = p.indexOf("'", i + 1);
-        if (end < 0) { out += p.substring(i + 1); break; }
-        out += p.substring(i + 1, end);
-        i = end + 1;
-        continue;
-      }
-      var run = '';
-      while (i < p.length && p.charAt(i) === c) { run += c; i++; }
-      if (map[run] !== undefined) {
-        out += String(map[run]);
-      } else if (run.length === 1 && 'yMdHhmsS'.indexOf(c) >= 0) {
-        out += String(map[pad2KeyOf(c, run)]);
-      } else {
-        out += run;
-      }
-    }
-    return out;
+        : (typeof v === 'number' ? Math.floor(v) : Date.parse(String(v)));
+    if (t == null || isNaN(Number(t))) t = Date.now();
+    // Java `SimpleDateFormat` 用设备默认时区；`getTimezoneOffset()` 是「本地 →
+    // UTC」的分钟数，取反即本地相对 UTC 的偏移。
+    var offset = -new Date(t).getTimezoneOffset() * 60000;
+    return timeFormatUTC(t, this.__p, offset);
   };
+  JavaSimpleDateFormat.prototype.applyPattern = function (pattern) {
+    this.__p = String(pattern == null ? '' : pattern);
+  };
+  JavaSimpleDateFormat.prototype.toPattern = function () { return this.__p; };
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
-  function pad2KeyOf(c, run) {
-    var names = { y: 'yyyy', M: 'MM', d: 'dd', H: 'HH', h: 'hh',
-      m: 'mm', s: 'ss', S: 'SSS' };
-    return names[c];
-  }
 
   // ── javax.crypto.Mac（HMAC 实例，审计 R47）──
   var JavaMac = jmark(function Mac() {}, 'javax.crypto.Mac');

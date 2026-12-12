@@ -64,5 +64,17 @@ eq('MIME withoutPadding 保留换行',
     B64.getMimeEncoder().withoutPadding().encodeToString(longBytes).indexOf('\r\n') > 0,
     true);
 
+// 解码重载：`decode(byte[])` 把 ASCII 字节当 base64 文本（不能读成 `89,87...`）。
+const asciiYwi = Buffer.from('YWI=', 'ascii').toJSON().data; // [89,87,73,61]
+eq('getDecoder 接受 byte[] 入参',
+    B64.getDecoder().decode(asciiYwi).map((b) => b & 0xff).join(','), '97,98');
+eq('getDecoder.decode(String) 一致',
+    B64.getDecoder().decode('YWI=').map((b) => b & 0xff).join(','), '97,98');
+eq('AndroidBase64.decode 接受 byte[] 入参',
+    globalThis.Packages.android.util.Base64.decode(asciiYwi, 0)
+        .map((b) => b & 0xff).join(','), '97,98');
+eq('getMimeDecoder 忽略换行',
+    B64.getMimeDecoder().decode('YWJj\r\nZGVm').length, 6);
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);
