@@ -48,6 +48,8 @@ NexHub is a cross-platform media aggregator built with [Flutter](https://flutter
 | 🧭 [User Guide](docs/user-guide.en.md) | Install, import sources, daily usage, FAQ |
 | 🛠️ [Developer Guide (incl. Source Authoring)](docs/developer-guide.en.md) | Environment setup, project structure, tiered source-authoring tutorial (Basic / Intermediate / Advanced), field reference, full examples |
 | 📜 [Release Notes](RELEASE_NOTES.md) | Full changelog per version (Chinese) |
+| 🤝 [Contributing](CONTRIBUTING.en.md) · [Code of Conduct](CODE_OF_CONDUCT.en.md) | How to take part, hard rules, pre-PR checklist |
+| 🔒 [Security Policy](SECURITY.en.md) | Private vulnerability reporting, supported versions, hardening tips |
 
 ---
 
