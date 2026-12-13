@@ -222,6 +222,21 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 「更多操作」菜单里的一行。
+  ///
+  /// 不用 [ListTile]：弹出菜单给的是松散约束，ListTile 拿不到有限宽度会布局
+  /// 报错；这里用最小宽度的 Row 就够。
+  Widget _menuRow({required IconData icon, required String label}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon, size: 20),
+        const SizedBox(width: AppTokens.spaceMd),
+        Text(label),
+      ],
+    );
+  }
+
   void _showReadingSettingsSheet(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     showModalBottomSheet<void>(
@@ -1181,33 +1196,25 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                     PopupMenuItem<String>(
                       value: 'fetch',
                       enabled: canFetch,
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          _fetching
-                              ? Icons.hourglass_top_rounded
-                              : Icons.cloud_download_rounded,
-                        ),
-                        title: Text(l10n.rssFetchWebsite),
+                      child: _menuRow(
+                        icon: _fetching
+                            ? Icons.hourglass_top_rounded
+                            : Icons.cloud_download_rounded,
+                        label: l10n.rssFetchWebsite,
                       ),
                     ),
                   PopupMenuItem<String>(
                     value: 'share',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.share_rounded),
-                      title: Text(l10n.share),
+                    child: _menuRow(
+                      icon: Icons.share_rounded,
+                      label: l10n.share,
                     ),
                   ),
                   PopupMenuItem<String>(
                     value: 'copy',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.link_rounded),
-                      title: Text(l10n.copyArticleLink),
+                    child: _menuRow(
+                      icon: Icons.link_rounded,
+                      label: l10n.copyArticleLink,
                     ),
                   ),
                 ],
