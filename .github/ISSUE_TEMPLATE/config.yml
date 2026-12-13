@@ -3,3 +3,6 @@ contact_links:
   - name: 使用交流 / 使用问题
     url: https://github.com/nexhub-app/Nexhub
     about: 不确定是不是缺陷，或想先讨论？先看看 README 与已有 issue
+  - name: 安全漏洞（请走私密渠道）
+    url: https://github.com/nexhub-app/NexHub/security/policy
+    about: 发现漏洞请勿在公开 issue 中贴出细节，请先阅读安全策略

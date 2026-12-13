@@ -49,6 +49,8 @@ NexHub 是一个基于 [Flutter](https://flutter.dev) 构建的跨平台媒体�
 | 🛠️ [开发者指南（含源编写）](docs/developer-guide.md) | 环境准备、项目结构、源编写分级教程（基础 / 中级 / 高级）、字段规范、完整示例 |
 | 📱 [平台支持与鸿蒙说明](docs/PLATFORM_SUPPORT.md) | 各平台支持状态、鸿蒙版可用能力 / 平台差异、安装与签名指南 |
 | 📜 [更新历史](RELEASE_NOTES.md) | 各版本完整更新日志 |
+| 🤝 [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) | 如何参与、硬性红线、提 PR 前的自检清单 |
+| 🔒 [安全策略](SECURITY.md) | 漏洞私密报告渠道、支持版本、加固建议 |
 
 ---
 

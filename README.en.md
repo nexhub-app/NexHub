@@ -49,6 +49,8 @@ NexHub is a cross-platform media aggregator built with [Flutter](https://flutter
 | 🛠️ [Developer Guide (incl. Source Authoring)](docs/developer-guide.en.md) | Environment setup, project structure, tiered source-authoring tutorial (Basic / Intermediate / Advanced), field reference, full examples |
 | 📱 [Platform Support & HarmonyOS Notes](docs/PLATFORM_SUPPORT.en.md) | Per-platform status, HarmonyOS capabilities / platform differences, install & signing guide |
 | 📜 [Release Notes](RELEASE_NOTES.md) | Full changelog per version (Chinese) |
+| 🤝 [Contributing](CONTRIBUTING.en.md) · [Code of Conduct](CODE_OF_CONDUCT.en.md) | How to take part, hard rules, pre-PR checklist |
+| 🔒 [Security Policy](SECURITY.en.md) | Private vulnerability reporting, supported versions, hardening tips |
 
 ---
 
