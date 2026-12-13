@@ -924,6 +924,7 @@
   "articleSwipeDirectionDesc": "在文章页滑动切换到上一篇 / 下一篇",
   "articleSwipeHorizontal": "左右滑动",
   "articleSwipeVertical": "上下滑动",
+  "articleReaderSettingsDesc": "文章（RSS）排版、配色与切换方式",
   "copyArticleLink": "复制链接",
   "copiedToClipboard": "已复制到剪贴板",
   "articleFontSize": "字号",

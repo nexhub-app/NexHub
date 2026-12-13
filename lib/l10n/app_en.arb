@@ -937,6 +937,7 @@
   "articleSwipeDirectionDesc": "Swipe to switch to the previous / next article",
   "articleSwipeHorizontal": "Swipe left/right",
   "articleSwipeVertical": "Swipe up/down",
+  "articleReaderSettingsDesc": "Article (RSS) typography, colors and switching",
   "copyArticleLink": "Copy link",
   "copiedToClipboard": "Copied to clipboard",
   "articleFontSize": "Font Size",

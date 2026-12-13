@@ -1633,6 +1633,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleSwipeVertical => '上下滑动';
 
   @override
+  String get articleReaderSettingsDesc => '文章（RSS）排版、配色与切换方式';
+
+  @override
   String get copyArticleLink => '复制链接';
 
   @override

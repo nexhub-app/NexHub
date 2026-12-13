@@ -1667,6 +1667,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get articleSwipeVertical => 'Swipe up/down';
 
   @override
+  String get articleReaderSettingsDesc =>
+      'Article (RSS) typography, colors and switching';
+
+  @override
   String get copyArticleLink => 'Copy link';
 
   @override

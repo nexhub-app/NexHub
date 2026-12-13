@@ -3212,6 +3212,12 @@ abstract class AppLocalizations {
   /// **'Swipe up/down'**
   String get articleSwipeVertical;
 
+  /// No description provided for @articleReaderSettingsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Article (RSS) typography, colors and switching'**
+  String get articleReaderSettingsDesc;
+
   /// No description provided for @copyArticleLink.
   ///
   /// In en, this message translates to:

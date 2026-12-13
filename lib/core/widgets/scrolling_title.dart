@@ -92,10 +92,11 @@ class _ScrollingTitleState extends State<ScrollingTitle> {
       await Future<void>.delayed(widget.pause);
       if (!_ready(gen)) return;
 
-      await _scroll.animateTo(
-        0,
-        duration: Duration(milliseconds: ms),
-        curve: Curves.linear,
+      // 循环滚动：滚到末尾直接跳回开头继续滚，不反向滚回去。
+      // 反向滚会让长标题来回晃、读起来更累；跳回只在一瞬间，读感更接近跑马灯。
+      _scroll.jumpTo(0);
+      await Future<void>.delayed(
+        Duration(milliseconds: widget.pause.inMilliseconds ~/ 3),
       );
     }
   }

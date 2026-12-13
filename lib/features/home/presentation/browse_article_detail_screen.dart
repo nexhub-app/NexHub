@@ -71,6 +71,14 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   late int _navIndex;
   final ScrollController _scrollCtrl = ScrollController();
 
+  /// 切换上下篇时的入场方向（单位：屏幕比例）。
+  ///
+  /// 下一篇从右 / 下进来，上一篇从左 / 上进来，配合 [_enterSeq] 触发一次
+  /// 短促的滑入 + 淡入，避免正文「啪」一下换掉没有过渡。
+  double _enterDx = 0;
+  double _enterDy = 0;
+  int _enterSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -99,6 +107,11 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     if (index < 0 || index >= items.length) return;
     final RssItem item = items[index];
     if (item.url == _item.url && item.title == _item.title) return;
+    final bool forward = index > _navIndex;
+    final bool vertical = context
+        .read<ArticleReadingPreferencesNotifier>()
+        .prefs
+        .verticalNav;
     final String feedId = _effectiveFeedId;
     unawaited(RssArticleStore.instance.markRead(feedId, item));
     final String? content =
@@ -107,6 +120,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     setState(() {
       _item = item.copyWith(content: content ?? item.content);
       _navIndex = index;
+      // 转场方向：下一篇从右/下进来，上一篇从左/上进来。
+      _enterDx = vertical ? 0 : (forward ? 1 : -1);
+      _enterDy = vertical ? (forward ? 1 : -1) : 0;
+      _enterSeq++;
     });
     if (_scrollCtrl.hasClients) {
       _scrollCtrl.jumpTo(0);
@@ -678,8 +695,28 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
           ),
           // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
           // 左右 / 上下滑动切换（见 _withSwipeSwitch）。
-          body: _withSwipeSwitch(
-            ListView(
+          // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
+          // 左右 / 上下滑动切换（见 _withSwipeSwitch）。切换时正文按滑动方向
+          // 滑入 + 淡入，避免生硬地整页换掉。
+          body: TweenAnimationBuilder<double>(
+            key: ValueKey<int>(_enterSeq),
+            tween: Tween<double>(
+              begin: _enterSeq == 0 ? 0 : 1,
+              end: 0,
+            ),
+            duration: Duration(milliseconds: _enterSeq == 0 ? 0 : 260),
+            curve: Curves.easeOutCubic,
+            builder: (BuildContext context, double t, Widget? child) {
+              return FractionalTranslation(
+                translation: Offset(_enterDx * t, _enterDy * t),
+                child: Opacity(
+                  opacity: (1 - t).clamp(0.0, 1.0),
+                  child: child,
+                ),
+              );
+            },
+            child: _withSwipeSwitch(
+              ListView(
             controller: _scrollCtrl,
             padding: context.pageInset(AppTokens.spaceLg),
             children: <Widget>[
@@ -840,7 +877,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
               _buildEnclosureWidgets(context, l10n),
             ],
             ),
-            vertical: prefs.verticalNav,
+              vertical: prefs.verticalNav,
+            ),
           ),
         );
       },
