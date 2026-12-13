@@ -171,24 +171,30 @@ class RssCheckResult {
 
   int get newCount => newItems.length;
 
-  /// 交给原生的结果：有新内容且通知没发出去时，原生按 [RssNotificationContent]
-  /// 的内容自己发一条（应用未运行时走的兜底路径）。
+  /// 交给原生的结果：有新内容且通知没发出去时，原生按同一份内容自己逐条发
+  /// （应用未运行时走的兜底路径）。
   Map<String, Object?> toNativeMap({
     required AppLocalizations l10n,
     required bool hideContent,
   }) {
-    final RssNotificationContent? notification = newItems.isEmpty
-        ? null
-        : buildRssNotificationContent(newItems,
-            l10n: l10n, hideContent: hideContent);
+    final List<RssItemNotification> notifications = newItems.isEmpty
+        ? const <RssItemNotification>[]
+        : buildRssItemNotifications(
+            newItems,
+            l10n: l10n,
+            hideContent: hideContent,
+          );
     return <String, Object?>{
       'newCount': newCount,
       'feedCount': feedCount,
       'failedFeeds': failedFeeds,
       'truncated': truncated,
       'elapsedMs': elapsed.inMilliseconds,
-      'notificationShown': notification != null && notificationShown,
-      if (notification != null) 'notification': notification.toMap(),
+      'notificationShown': notifications.isNotEmpty && notificationShown,
+      if (notifications.isNotEmpty)
+        'notifications': notifications
+            .map((RssItemNotification n) => n.toMap())
+            .toList(growable: false),
     };
   }
 }

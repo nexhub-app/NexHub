@@ -214,6 +214,15 @@ class RssArticleStore {
   bool isFavorite(String feedId, RssItem item) =>
       _record(feedId, item)?.favorite ?? false;
 
+  /// 按文章 url 查已有记录。
+  ///
+  /// 通知直达文章时用：订阅源列表缓存会随刷新轮换，旧文章可能已被挤出
+  /// [getFeedItems]，但它的记录（标题 / 全文 / 已读状态）仍在这里。
+  RssArticleRecord? recordForUrl(String feedId, String itemUrl) {
+    if (itemUrl.isEmpty) return null;
+    return _states[RssArticleRecord.key(feedId, itemUrl, '')];
+  }
+
   String? getContent(String feedId, RssItem item) =>
       _record(feedId, item)?.content;
 

@@ -210,10 +210,11 @@ export class RssBackgroundRunner {
   }
 
   /**
-   * 发系统通知。
+   * 逐条发系统通知（一条通知 = 一篇文章）。
    *
-   * 文案（标题 / 逐行条目 / 汇总 / 跳转目标）全部来自 Dart，原生不参与本地化。
-   * 点击回到 EntryAbility，沿用桌面卡片的 `nexhub_card_route` 参数，由 Dart 打开订阅页。
+   * 文案（标题 / 正文 / 跳转目标 / id）全部来自 Dart，原生不参与本地化。
+   * 点击回到 EntryAbility，沿用桌面卡片的 `nexhub_card_route` 参数，由 Dart
+   * 按 `rss` / `rss:<feedId>` / `rss-item:<feedId>|<url>` 跳转。
    */
   private static async postNotification(
     context: common.Context,
@@ -226,64 +227,69 @@ export class RssBackgroundRunner {
     if (result.get('notificationShown') == true) {
       return;
     }
-    const rawContent: Object | undefined = result.get('notification');
-    if (rawContent == undefined || rawContent == null) {
+    const raw: Object | undefined = result.get('notifications');
+    if (raw == undefined || raw == null) {
       return;
     }
-    const content: Map<Object, Object> = rawContent as Map<Object, Object>;
+    let list: Array<Object> = [];
+    try {
+      list = raw as Array<Object>;
+    } catch (e) {
+      return;
+    }
+    for (let i = 0; i < list.length; i++) {
+      const content: Map<Object, Object> = list[i] as Map<Object, Object>;
+      try {
+        await RssBackgroundRunner.postOne(content);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.warn(0x0000, TAG, 'publish failed: %{public}s', err.message);
+      }
+    }
+  }
+
+  private static async postOne(
+    content: Map<Object, Object>,
+  ): Promise<void> {
     const title: string = RssBackgroundRunner.str(content.get('title'));
     if (title.length == 0) {
       return;
     }
     const body: string = RssBackgroundRunner.str(content.get('body'));
-    const summary: string = RssBackgroundRunner.str(content.get('summaryText'));
     const route: string = RssBackgroundRunner.str(content.get('route'));
-    const lines: Array<string> = RssBackgroundRunner.strList(content.get('lines'));
+    const rawId: Object | undefined = content.get('id');
+    const id: number =
+      typeof rawId === 'number' ? rawId as number : NOTIFICATION_ID;
 
-    try {
-      // 槽位不手动创建：发布指定 notificationSlotType 时系统会自动建对应类型的
-      // 槽位（服务提醒 = LEVEL_DEFAULT：状态栏图标 + 提示音，与安卓 DEFAULT 渠
-      // 道同档）。
-      const agent: WantAgent = await RssBackgroundRunner.notificationWantAgent(route);
-      const notificationContent: notificationManager.NotificationContent =
-        lines.length > 0
-          ? {
-            notificationContentType:
-            notificationManager.ContentType.NOTIFICATION_CONTENT_MULTILINE,
-            multiLine: {
-              title: title,
-              text: body,
-              briefText: summary.length > 0 ? summary : body,
-              longTitle: title,
-              lines: lines,
-            },
-          }
-          : {
-            notificationContentType:
-            notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
-            normal: {
-              title: title,
-              text: body,
-              additionalText: summary,
-            },
-          };
-      const request: notificationManager.NotificationRequest = {
-        id: NOTIFICATION_ID,
-        content: notificationContent,
-        // 服务提醒（LEVEL_DEFAULT）：状态栏图标 + 提示音，与安卓 DEFAULT 渠道同档。
-        notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
-        wantAgent: agent,
-      };
-      await notificationManager.publish(request);
-      hilog.info(0x0000, TAG, 'notification published lines=%{public}d', lines.length);
-    } catch (e) {
-      const err = e as BusinessError;
-      hilog.warn(0x0000, TAG, 'publish failed: %{public}s', err.message);
-    }
+    // 槽位不手动创建：发布指定 notificationSlotType 时系统会自动建对应类型的
+    // 槽位（服务提醒 = LEVEL_DEFAULT：状态栏图标 + 提示音，与安卓 DEFAULT 渠
+    // 道同档）。
+    // requestCode 必须按通知 id 区分：共用一个的话，点任意一条都跳到最后一篇。
+    const agent: WantAgent = await RssBackgroundRunner.notificationWantAgent(route, id);
+    const notificationContent: notificationManager.NotificationContent = {
+      notificationContentType:
+      notificationManager.ContentType.NOTIFICATION_CONTENT_BASIC_TEXT,
+      normal: {
+        title: title,
+        text: body,
+      },
+    };
+    const request: notificationManager.NotificationRequest = {
+      id: id,
+      content: notificationContent,
+      // 服务提醒（LEVEL_DEFAULT）：状态栏图标 + 提示音，与安卓 DEFAULT 渠道同档。
+      notificationSlotType: notificationManager.SlotType.SERVICE_INFORMATION,
+      wantAgent: agent,
+    };
+    await notificationManager.publish(request);
+    hilog.info(0x0000, TAG, 'notification published id=%{public}d', id);
   }
 
   /** 点击通知拉起 EntryAbility，并带上跳转目标（与桌面卡片同款参数）。 */
-  private static async notificationWantAgent(route: string): Promise<WantAgent> {
+  private static async notificationWantAgent(
+    route: string,
+    requestCode: number,
+  ): Promise<WantAgent> {
     const bundleName: string = bundleManager.getBundleInfoForSelfSync(
       bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION).name;
     const parameters: Record<string, Object> = {};
@@ -296,7 +302,7 @@ export class RssBackgroundRunner {
     const info: wantAgent.WantAgentInfo = {
       wants: [want],
       operationType: wantAgent.OperationType.START_ABILITY,
-      requestCode: 0,
+      requestCode: requestCode,
       actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG],
     };
     return await wantAgent.getWantAgent(info);
@@ -308,22 +314,5 @@ export class RssBackgroundRunner {
 
   private static str(value: Object | undefined): string {
     return typeof value === 'string' ? value as string : '';
-  }
-
-  private static strList(value: Object | undefined): Array<string> {
-    const list: Array<string> = [];
-    if (value == undefined || value == null) {
-      return list;
-    }
-    try {
-      (value as Array<Object>).forEach((item: Object) => {
-        if (typeof item === 'string') {
-          list.push(item as string);
-        }
-      });
-    } catch (e) {
-      // 不是数组：当作没有逐行条目。
-    }
-    return list;
   }
 }

@@ -462,4 +462,68 @@ void main() {
       await second;
     });
   });
+
+  group('buildRssItemNotifications', () {
+    test('one notification per new item, each with a stable id', () {
+      final List<RssNewItem> items = <RssNewItem>[
+        _item('feed_1', '订阅A', '文章一'),
+        _item('feed_1', '订阅A', '文章二'),
+        _item('feed_2', '订阅B', '文章三'),
+      ];
+      final List<RssItemNotification> list = buildRssItemNotifications(
+        items,
+        l10n: zh,
+        hideContent: false,
+      );
+
+      expect(list.length, 3);
+      expect(list.first.title, '文章一');
+      expect(list.first.body, '订阅A');
+      expect(
+        list.first.route,
+        startsWith(kRssNotificationRouteItemPrefix),
+      );
+      // 三条各自一个通知 id，通知栏才能各占一行。
+      expect(list.map((RssItemNotification n) => n.id).toSet().length, 3);
+      // 同一条文章重算必须得到同一个 id：重复检测覆盖自己那条，而不是堆两条。
+      expect(
+        rssNotificationIdFor('feed_1', 'https://example.com/文章一'),
+        list.first.id,
+      );
+    });
+
+    test('privacy mode collapses to one neutral notification', () {
+      final List<RssItemNotification> list = buildRssItemNotifications(
+        <RssNewItem>[
+          _item('feed_1', '订阅A', '文章一'),
+          _item('feed_2', '订阅B', '文章二'),
+        ],
+        l10n: zh,
+        hideContent: true,
+      );
+      expect(list.length, 1);
+      expect(list.single.id, kRssNotificationSummaryId);
+      expect(list.single.route, kRssNotificationRouteList);
+      expect(list.single.title, isNot(contains('文章')));
+    });
+
+    test('caps per-item notifications and appends a summary', () {
+      final List<RssNewItem> items = <RssNewItem>[
+        for (int i = 0; i < kRssNotificationMaxItems + 2; i++)
+          _item('feed_1', '订阅A', '文章$i'),
+      ];
+      final List<RssItemNotification> list = buildRssItemNotifications(
+        items,
+        l10n: zh,
+        hideContent: false,
+      );
+      expect(list.length, kRssNotificationMaxItems + 1);
+      // 末条是汇总：点击打开订阅（单源）而不是某一篇。
+      expect(list.last.id, kRssNotificationSummaryId);
+      expect(
+        list.last.route,
+        '$kRssNotificationRouteFeedPrefix${items.first.feedId}',
+      );
+    });
+  });
 }

@@ -27,8 +27,7 @@ class RssNotificationService {
   RssNotificationService._();
   static final RssNotificationService instance = RssNotificationService._();
 
-  /// 聚合通知的 id：每轮检测覆盖上一条，不在通知栏堆积。
-  static const int _notificationId = 1001;
+  /// 通知渠道 id；后台检测的原生通知共用同一个渠道，用户只看到一个开关。
   static const String _channelId = 'rss_updates';
 
   final FlutterLocalNotificationsPlugin _plugin =
@@ -38,7 +37,8 @@ class RssNotificationService {
   /// 界面语言文案的提供方，由 app 层在首帧后登记。
   static AppLocalizations Function()? l10nProvider;
 
-  /// 点击通知后待处理的跳转目标（`rss` / `rss:<feedId>`），取走即清空。
+  /// 点击通知后待处理的跳转目标（`rss` / `rss:<feedId>` /
+  /// `rss-item:<feedId>|<url>`），取走即清空。
   static String? _pendingRoute;
 
   /// 上一次被消费的跳转目标及其时间：冷启动时插件可能把同一次点击先后
@@ -157,31 +157,43 @@ class RssNotificationService {
     }
   }
 
-  /// 发一条聚合的 RSS 更新通知，正文列出具体新条目。
+  /// 一轮检测的新条目：**每条文章一条通知**，点击直达该文章。
   ///
-  /// 返回是否真的发出去了——没发出去时原生侧会按同一份内容兜底再发。
+  /// 返回是否至少发出了一条——一条都没发出去时原生侧会按同一份内容兜底再发。
   /// 无后端 / 未初始化 / 没有新条目时返回 false。
   Future<bool> showNewItems(List<RssNewItem> items) async {
     if (!_supported || !_initialized || items.isEmpty) return false;
     final l10n = await this.l10n();
-    final content = buildRssNotificationContent(items,
-        l10n: l10n, hideContent: hideContent);
+    final List<RssItemNotification> notifications = buildRssItemNotifications(
+      items,
+      l10n: l10n,
+      hideContent: hideContent,
+    );
+    if (notifications.isEmpty) return false;
+    bool shown = false;
+    for (final RssItemNotification n in notifications) {
+      if (await _showOne(n, l10n)) shown = true;
+    }
+    return shown;
+  }
+
+  Future<bool> _showOne(RssItemNotification n, AppLocalizations l10n) async {
     try {
       await _plugin.show(
-        _notificationId,
-        content.title,
-        content.body,
+        // 每篇文章一个 id（跨 isolate 稳定）：各占一行，重复检测覆盖自己那条。
+        n.id,
+        n.title,
+        n.body,
         NotificationDetails(
           android: AndroidNotificationDetails(
             _channelId,
             l10n.rssNotificationsTitle,
             channelDescription: l10n.rssNotificationChannelDesc,
             importance: Importance.defaultImportance,
-            // 展开后逐行列出文章标题；折叠态显示标题与首行。
-            styleInformation: InboxStyleInformation(
-              content.lines,
-              contentTitle: content.title,
-              summaryText: content.summaryText,
+            // 单条通知：标题可能被系统截断，展开显示完整文案。
+            styleInformation: BigTextStyleInformation(
+              n.body,
+              contentTitle: n.title,
             ),
           ),
           iOS: const DarwinNotificationDetails(),
@@ -194,10 +206,10 @@ class RssNotificationService {
           // 渠道同档；后台检测的原生通知也用同一个槽位。
           ohos: OhosNotificationDetails(
             OhosNotificationSlotType.SERVICE_INFORMATION,
-            slotDesc: 'RSS 订阅源有新内容时通知',
+            slotDesc: l10n.rssNotificationChannelDesc,
           ),
         ),
-        payload: content.route,
+        payload: n.route,
       );
       return true;
     } catch (e, st) {
