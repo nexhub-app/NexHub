@@ -166,7 +166,11 @@ class RssManager extends ChangeNotifier {
 
     final feed = RssFeed(
       id: id,
-      title: title ?? url,
+      // 标题缺省 / 等于整条地址时，先用地址里能看懂的那一段兜底：抓取失败
+      // （RSSHub 实例不可达等）也不会在列表里显示一长串 URL。
+      title: (title != null && title.trim().isNotEmpty && title.trim() != url)
+          ? title.trim()
+          : guessTitleFromUrl(url),
       url: url,
       description: description,
       moduleType: moduleType,
@@ -264,11 +268,37 @@ class RssManager extends ChangeNotifier {
   /// 校验值一并清空：新实例的 ETag 与旧实例无关，继续带会一直 304。
   ///
   /// 返回改写的订阅条数。
+  /// 从订阅地址猜一个可读标题（抓取失败时的兜底）。
+  ///
+  /// RSSHub 路由 `…/18comic/search/photos/all/性转` 会得到「性转」，比整条 URL
+  /// 好看；普通 feed 地址能去掉 `.xml/.rss` 之类的尾巴。
+  static String guessTitleFromUrl(String url) {
+    final String trimmed = url.trim();
+    final Uri? uri = Uri.tryParse(trimmed);
+    if (uri == null) return trimmed;
+    final List<String> segs =
+        uri.pathSegments.where((String s) => s.isNotEmpty).toList();
+    String raw = segs.isEmpty ? uri.host : segs.last;
+    if (raw.isEmpty) return trimmed;
+    raw = raw.replaceFirst(
+      RegExp(r'\.(xml|rss|atom|json|opml)$', caseSensitive: false),
+      '',
+    );
+    String decoded = raw;
+    try {
+      decoded = Uri.decodeComponent(raw);
+    } on Object {
+      // 解码失败用原串。
+    }
+    final String out = decoded.trim();
+    if (out.isEmpty) return trimmed;
+    return out.length > 60 ? '${out.substring(0, 60)}…' : out;
+  }
+
   Future<int> rebaseFeedUrls({
     required String oldBase,
     required String newBase,
-  }) async {
-    final String from = _normalizeBase(oldBase);
+  }) async {    final String from = _normalizeBase(oldBase);
     final String to = _normalizeBase(newBase);
     if (from.isEmpty || to.isEmpty || from == to) return 0;
     final String prefix = '$from/';
@@ -463,14 +493,16 @@ class RssManager extends ChangeNotifier {
   Future<void> discoverAndUpdate(RssFeed feed) async {
     try {
       final parsed = _normalizeFeedUrls(await discoverFeed(feed.url), feed.url);
+      final String parsedTitle = parsed.title.trim();
       await updateFeed(feed.copyWith(
-        title: parsed.title,
+        // 解析出的标题为空时保留已有标题，别把兜底标题擦成空。
+        title: parsedTitle.isEmpty ? feed.title : parsedTitle,
         description: parsed.description,
         siteUrl: parsed.siteUrl,
         iconUrl: _resolveIconUrl(parsed, feed.url),
       ));
     } on Object {
-      // 后台补全失败不影响已添加的订阅。
+      // 后台补全失败不影响已添加的订阅（标题已由 guessTitleFromUrl 兜底）。
     }
   }
 
