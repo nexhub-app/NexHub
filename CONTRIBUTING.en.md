@@ -39,11 +39,11 @@ These are not suggestions but preconditions for every implementation approach. B
 
 Sources are what keep this project alive, but they are **not kept in this repo**:
 
-- `plugins/` only keeps a placeholder; `*.json` sources are excluded via `.gitignore` and are **never merged here**;
+- `plugins/builtin/` keeps only a `.gitkeep` placeholder; `*.json` sources are excluded via `.gitignore` and are **never merged here**;
 - Sources are maintained by the community in separate repositories / share pages; when a site changes, only the source file changes and the app stays untouched;
 - So: if a source fails to parse, report it to that source's author. Do not send a PR that hardcodes a site's parsing into the app.
 
-See the source-authoring tutorial in the [Developer Guide](docs/developer-guide.md) and the online bilingual tutorial at <https://nexhub-app.github.io/website/>.
+See the source-authoring tutorial in the [Developer Guide](docs/developer-guide.en.md) and the online bilingual tutorial at <https://nexhub-app.github.io/website/>.
 
 ---
 
@@ -52,6 +52,8 @@ See the source-authoring tutorial in the [Developer Guide](docs/developer-guide.
 The following are **rejected without review**:
 
 1. **No source files.** Files containing site URLs, selectors, or scripts under `plugins/**/*.json` must never be committed.
+
+   > Note: `.gitignore` already catches these. If such a file shows up in your PR, it means the ignore rule was bypassed (or force-added) — please drop it.
 2. **No site-specific parsing in app code.** No "site X only" Dart branches, regexes, or URL constants. Parsing capability is extended only through source configs.
 3. **No specific site names** in code, comments, docs, or commit messages.
 4. **No references to third-party implementations you referenced** (project names, repo URLs, author names). Implement features independently; upstream attribution belongs in [NOTICE](NOTICE) and the in-app acknowledgements screen.
@@ -75,11 +77,11 @@ The following are **rejected without review**:
 ```bash
 git clone https://github.com/nexhub-app/NexHub.git
 cd NexHub
-git checkout -b fix/short-description
+git checkout -b fix/short-description    # branch off main
 flutter pub get
 # ...make changes...
 flutter analyze                   # must be 0 errors
-git add <only your files, never git add -A>
+git add lib/features/player/xxx.dart   # only your files, never git add -A
 git commit -m "fix(player): fix audio/video desync after speed change"
 ```
 
@@ -101,7 +103,7 @@ git commit -m "fix(player): fix audio/video desync after speed change"
 
 - **State management**: Provider, following the existing layering (`lib/core` for capabilities, `lib/features` for product areas). No networking or storage logic inside widgets.
 - **Reuse existing services** (networking, source repository, history, downloads, player) instead of building a parallel one.
-- **Comments** explain *why*, not *what*, and never mention a site or a comparison project.
+- **Comments** explain *why*, not *what*, and never mention a site or a referenced implementation.
 - **Copy**: add user-visible strings in the order "state → l10n key (zh + en) → implementation → build check".
 - **UI**: use the existing design constants (`AppTokens`, `AppStatusColors`) instead of scattered magic numbers; follow the existing bottom-sheet conventions (scrollable, height-capped).
 - **Failure handling**: network and parsing paths must fail gracefully (message + retry), never swallow errors silently.
@@ -127,7 +129,7 @@ docs(guide): add OpenHarmony signing steps
 - [ ] One concern only — no unrelated formatting or renames
 - [ ] `flutter analyze` reports no errors
 - [ ] No new/modified `plugins/**/*.json`, no source files
-- [ ] No site names, comparison project names, internal codenames, or credentials
+- [ ] No site names, referenced implementation names, internal codenames, or credentials
 - [ ] New user-facing strings go through l10n (zh + en)
 - [ ] `pubspec.lock` has no out-of-repo path dependencies
 - [ ] Doc changes come in pairs (`xxx.md` + `xxx.en.md`)
