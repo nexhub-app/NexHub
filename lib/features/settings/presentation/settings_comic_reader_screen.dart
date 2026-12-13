@@ -19,6 +19,7 @@ import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/motion_effects_adjustments.dart';
 import 'widgets/settings_search_target.dart';
+import 'settings_article_reader_screen.dart';
 
 /// 漫画阅读器默认设置页面。
 class SettingsComicReaderScreen extends StatefulWidget {
@@ -228,6 +229,26 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
               child: ListView(
                 padding: context.pageInset(AppTokens.spaceLg),
                 children: <Widget>[
+                  // 文章（RSS）阅读设置：本页只管漫画排版，文章那边是另一套
+                  // 偏好，放个入口方便从任意阅读设置里直接摸到。
+                  SettingsGroup(
+                    header: l10n.articleReadingSettings,
+                    children: <Widget>[
+                      SettingsTile(
+                        icon: Icons.chrome_reader_mode_rounded,
+                        title: l10n.articleReadingSettings,
+                        subtitle: l10n.articleSwipeDirectionDesc,
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                const SettingsArticleReaderScreen(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppTokens.spaceMd),
                   // ── 常用设置（置顶快捷项，与阅读器内联面板对齐）──
                   SettingsCard(
                     key: const ValueKey<String>('comic.common'),

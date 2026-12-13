@@ -1784,10 +1784,12 @@ class SettingsScreen extends StatelessWidget {
         keywords: const <String>[
           '文章',
           '阅读设置',
+          'rss 阅读设置',
+          'rss阅读',
+          '文章阅读设置',
           '切换文章',
           '左右滑动',
-          '上下滑动',
-          'rss 阅读'
+          '上下滑动'
         ],
         builder: (_) => const SettingsArticleReaderScreen(),
       ),

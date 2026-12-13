@@ -10,6 +10,10 @@ class AppIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool filled;
   final Color? color;
+
+  /// 紧凑占位：AppBar 右上角排多个按钮时用，单按钮占位从 48 收到 36。
+  final bool compact;
+
   const AppIconButton({
     super.key,
     required this.icon,
@@ -17,6 +21,7 @@ class AppIconButton extends StatelessWidget {
     this.onPressed,
     this.filled = false,
     this.color,
+    this.compact = false,
   });
 
   @override
@@ -26,12 +31,22 @@ class AppIconButton extends StatelessWidget {
             onPressed: onPressed,
             tooltip: tooltip,
             icon: Icon(icon),
+            visualDensity: compact ? VisualDensity.compact : null,
+            iconSize: compact ? 20 : null,
+            padding: compact ? const EdgeInsets.all(6) : null,
+            constraints:
+                compact ? const BoxConstraints(minWidth: 36, minHeight: 36) : null,
           )
         : IconButton(
             onPressed: onPressed,
             tooltip: tooltip,
             color: color,
             icon: Icon(icon),
+            visualDensity: compact ? VisualDensity.compact : null,
+            iconSize: compact ? 20 : null,
+            padding: compact ? const EdgeInsets.all(6) : null,
+            constraints:
+                compact ? const BoxConstraints(minWidth: 36, minHeight: 36) : null,
           );
     return AppTapScale(enable: onPressed != null, child: btn);
   }

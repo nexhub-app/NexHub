@@ -621,6 +621,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
               AppIconButton(
                 icon: Icons.open_in_browser_rounded,
                 tooltip: l10n.articleDetailReadFull,
+                compact: true,
                 onPressed: () => _openInBrowser(context, l10n),
               ),
               // 不常用的收进「更多操作」：拉取网站解析、分享、复制链接。
@@ -628,6 +629,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert_rounded),
                 tooltip: l10n.moreActions,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                iconSize: 22,
                 onSelected: (String value) {
                   switch (value) {
                     case 'fetch':

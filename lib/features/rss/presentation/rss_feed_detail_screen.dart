@@ -60,9 +60,17 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   final PrefsBackend _prefsBackend = const SharedPrefsBackend();
   static const String _sortModeKey = 'rss_sort_mode_v1';
 
+  /// 当前订阅的可变副本。
+  ///
+  /// [widget.feed] 是打开页面时传进来的快照，`RssManager.updateFeed` 只改
+  /// manager 里的那一份，这里不自己跟着改的话，「自动抓取全文」等开关点了
+  /// 菜单勾选/图标永远停在旧值（用户看到的就是「勾选状态改不了」）。
+  late RssFeed _feed;
+
   @override
   void initState() {
     super.initState();
+    _feed = widget.feed;
     _loadListLayout();
     _loadSortMode();
     _loadFeed();
@@ -102,12 +110,12 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   /// 按源开关：打开文章时自动抓取原站全文。
   Future<void> _toggleAutoFetch() async {
     AppHaptics.selectionClick();
-    await context.read<RssManager>().updateFeed(
-          widget.feed.copyWith(
-            autoFetchFullText: !widget.feed.autoFetchFullText,
-          ),
-        );
-    if (mounted) setState(() {});
+    final bool next = !_feed.autoFetchFullText;
+    // 先落内存态，菜单勾选立刻跟着变；写库失败也只是没持久化，不影响本次会话。
+    setState(() => _feed = _feed.copyWith(autoFetchFullText: next));
+    await context
+        .read<RssManager>()
+        .updateFeed(_feed.copyWith(autoFetchFullText: next));
   }
 
   /// 「更多操作」菜单里的一行（勾选态用对勾占位，保持文字对齐）。
@@ -268,7 +276,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
       );
     }
     // 后台抓取全文并缓存，下次离线可读（按源开关控制）。
-    if (widget.feed.autoFetchFullText) {
+    if (_feed.autoFetchFullText) {
       _store.fetchFullText(widget.feed.id, item);
     }
   }
@@ -316,12 +324,16 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: l10n.retry,
+            visualDensity: VisualDensity.compact,
+            iconSize: 22,
             onPressed: _loadFeed,
           ),
           // 列表排序：最新在前 / 最旧在前 / 未读优先。
           PopupMenuButton<int>(
             icon: const Icon(Icons.sort_rounded),
             tooltip: l10n.rssSort,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            iconSize: 22,
             onSelected: _setSortMode,
             itemBuilder: (BuildContext context) => <PopupMenuEntry<int>>[
               for (final e in <MapEntry<int, String>>[
@@ -348,6 +360,8 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded),
             tooltip: l10n.moreActions,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            iconSize: 22,
             onSelected: (String value) {
               if (value.startsWith('layout:')) {
                 _setListLayout(int.parse(value.substring('layout:'.length)));
@@ -370,7 +384,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
                 value: 'autoFetch',
                 icon: Icons.read_more_rounded,
                 label: l10n.rssAutoFetchFullText,
-                checked: widget.feed.autoFetchFullText,
+                checked: _feed.autoFetchFullText,
               ),
               const PopupMenuDivider(),
               for (final MapEntry<int, String> e in <MapEntry<int, String>>[
