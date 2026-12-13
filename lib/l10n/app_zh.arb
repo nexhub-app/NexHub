@@ -564,6 +564,14 @@
   "novelFontSize": "字号",
   "novelLineHeight": "行距",
   "novelParagraphSpacing": "段距",
+  "novelParagraphIndent": "首行缩进",
+  "@novelParagraphIndent": {
+    "description": "Novel: indent the first line of every paragraph"
+  },
+  "novelParagraphIndentHint": "每段首行缩进两个字符，本地导入的书同样生效",
+  "@novelParagraphIndentHint": {
+    "description": "Novel: paragraph first-line indent hint"
+  },
   "novelMargin": "边距",
   "novelPageAnimation": "翻页动画",
   "novelTextShadow": "文字阴影",

@@ -54,6 +54,7 @@ import '../../../core/novel/novel_progress_conflict.dart';
 import '../../../core/novel/novel_progress_manager.dart';
 import '../../../core/novel/novel_tts_progress_store.dart';
 import '../../../core/novel/novel_reader_preferences.dart';
+import '../../../core/novel/novel_paragraph_indent.dart';
 import '../../../core/novel/reader_config_bridge.dart';
 import '../../../core/novel/novel_tts_router.dart' show NovelTtsSystemSlots;
 import '../../../core/novel/novel_pre_download_preferences.dart';
@@ -486,7 +487,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 章节里错位：朗读高亮 / 点段落跳读 / 自动定位全都指到错误的段落。
   /// 现在保持同长（空串不参与分句），索引即正文块索引，各处比对一致。
   List<String> get _paragraphTexts => <String>[
-        for (final b in _paragraphs) b is NovelTextBlock ? b.text : '',
+        // 朗读 / 翻译不吃段首缩进空格：缩进只服务排版，交给 TTS 会被当作
+        // 句首停顿，也会让译文对照里每段多两个空格。
+        for (final b in _paragraphs)
+          b is NovelTextBlock ? stripNovelParagraphIndent(b.text) : '',
       ];
   NovelPaginationResult? _pagination;
 
@@ -3051,9 +3055,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 段落翻译：双语对照面板（缓存优先展示，可整章翻译并持久化）。
   Future<void> _showTranslationSheet() async {
     final paragraphs = <String>[
+      // 与朗读同理：送去翻译 / 对照展示的是纯正文，不带排版缩进空格。
       for (final b in _paragraphs)
         if (b is NovelTextBlock && !b.isHeading && b.text.trim().isNotEmpty)
-          b.text,
+          stripNovelParagraphIndent(b.text),
     ];
     final chapter = widget.chapters[_chapterIndex];
     // 目标语言取自翻译配置页（NovelSummarySettings）。
@@ -3734,11 +3739,28 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
     // 2. 应用繁简转换。
     final mode = ChineseConvertMode.fromString(_prefs.chineseConvert);
-    if (mode == ChineseConvertMode.none) return replaced;
-    return [
-      for (final b in replaced)
-        if (b is NovelTextBlock)
-          NovelTextBlock(convertChinese(b.text, mode))
+    final List<NovelBlock> converted = mode == ChineseConvertMode.none
+        ? replaced
+        : <NovelBlock>[
+            for (final b in replaced)
+              if (b is NovelTextBlock)
+                // 标题标志必须带过去：早期实现漏传导致开启繁简转换后
+                // 章节标题块退化成普通正文。
+                NovelTextBlock(
+                  convertChinese(b.text, mode),
+                  isHeading: b.isHeading,
+                )
+              else
+                b,
+          ];
+    // 3. 段首缩进（解析层不再硬编码全角空格，见
+    // [applyNovelParagraphIndent]）：本地导入与在线书源统一在此生效，
+    // 分页测量与滚动渲染共用同一份文本，开关才能整体对齐。
+    final bool indent = _prefs.paragraphIndent;
+    return <NovelBlock>[
+      for (final b in converted)
+        if (b is NovelTextBlock && !b.isHeading)
+          NovelTextBlock(applyNovelParagraphIndent(b.text, enabled: indent))
         else
           b,
     ];
@@ -5731,6 +5753,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _onPrefsChanged(NovelReaderPreferences next) async {
     final animationChanged = next.pageAnimation != _prefs.pageAnimation;
     final convertChanged = next.chineseConvert != _prefs.chineseConvert;
+    // 首行缩进在正文文本层面生效（_applyConvert 末尾），切换后要重新铺一遍
+    // _paragraphs，否则已加载的章节要退出重进才看得到效果。
+    final indentChanged = next.paragraphIndent != _prefs.paragraphIndent;
     final autoPageChanged = next.autoPageInterval != _prefs.autoPageInterval;
     final volumeKeyChanged = next.volumeKeyPageTurn != _prefs.volumeKeyPageTurn;
     // 章末自动接续开关切换：关掉后要把已经拼进列表的后续章段收回，
@@ -5749,7 +5774,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // _contentVersion，但会影响分页高度，必须靠 _prefsVersion 触发重新分页）。
     _prefsVersion++;
     await _store.save(widget.novelId, next, overrideKeys: _overrideKeys);
-    if (convertChanged && _rawParagraphs.isNotEmpty) {
+    if ((convertChanged || indentChanged) && _rawParagraphs.isNotEmpty) {
       _refreshConvert();
     } else if (animationChanged && _paragraphs.isNotEmpty) {
       _contentVersion++;
@@ -7918,6 +7943,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _prefsVersion++;
     _contentVersion++;
     if (_paragraphs.isNotEmpty) {
+      // 首行缩进 / 繁简转换属于正文文本级处理，跟着全局默认一起回到初始态
+      // 后必须重铺一遍正文块，否则要退出重进才看到变化。
+      _refreshConvert();
       _setupControllers(restorePage: _currentPage);
     }
     if (mounted) {
@@ -9654,7 +9682,7 @@ class _NovelPageWidget extends StatelessWidget {
 
   /// 构建单行文本（按行渲染）：搜索高亮 + TTS 高亮 + 点击跳转。
   ///
-  /// 每行已是适配宽度的视觉行，首行自带 `　　` 缩进；段距由上层在
+  /// 每行已是适配宽度的视觉行，首行按阅读设置带首行缩进；段距由上层在
   /// [isLastLine] 后统一添加，这里只负责单行的文字与高亮。
   Widget _buildLine(
     BuildContext context,
@@ -10254,6 +10282,9 @@ const List<String> _kNovelSecTextTerms = <String>[
   '字体大小',
   '行高',
   '段落',
+  '缩进',
+  '首行缩进',
+  '缩进两字',
 ];
 const List<String> _kNovelSecFontTerms = <String>[
   '粗体',
@@ -10845,6 +10876,20 @@ class _NovelInlineSettings extends StatelessWidget {
                             ?.call(prefs.copyWith(paragraphSpacing: v)),
                         onChangeEnd: (v) =>
                             onChanged(prefs.copyWith(paragraphSpacing: v)),
+                      ),
+                      // 首行缩进：每段首行缩进两个字符。缩进在渲染层统一应用，
+                      // 本地导入的书与在线书源同一个开关，关掉即全文顶格。
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.novelParagraphIndent),
+                        subtitle: Text(l10n.novelParagraphIndentHint),
+                        value: prefs.paragraphIndent,
+                        onChanged: (v) {
+                          v == true
+                              ? AppHaptics.toggleOn()
+                              : AppHaptics.toggleOff();
+                          onChanged(prefs.copyWith(paragraphIndent: v));
+                        },
                       ),
                       _SliderRow(
                         label: l10n.novelMargin,

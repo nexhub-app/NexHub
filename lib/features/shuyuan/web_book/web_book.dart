@@ -1053,7 +1053,7 @@ class WebBook {
       nextChapterUrl: nextChapterUrl,
       mediaSource: mediaSource,
       // 标题规则在全部页拼接后执行一次（见下方 postRule）；
-      // replaceRegex/缩进同样延后到整章 finalizeChapter。
+      // replaceRegex 同样延后到整章 finalizeChapter（缩进由阅读器设置处理）。
       processTitle: false,
       deferChapterPostProcess: true,
       nextUrlsOut: firstNextRaw,
@@ -1166,7 +1166,7 @@ class WebBook {
     }
 
     // legado BookContent 外层：全部页拼接后执行 subContent（附加正文/音频
-    // 歌词）、title 规则与整章 replaceRegex/缩进（一次）。
+    // 歌词）、title 规则与整章 replaceRegex（一次）。
     final assembly = await BookContent.assembleChapter(
       bookSource: source,
       book: book,

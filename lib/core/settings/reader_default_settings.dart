@@ -331,6 +331,9 @@ class ReaderDefaultSettings {
   final bool novelScrollWheelInverted;
 
   // ── 小说补充 v3（排版增强，与 NovelReaderPreferences 对齐）──
+  /// 首行缩进默认值（映射到 NovelReaderPreferences.paragraphIndent）。
+  final bool novelParagraphIndent;
+
   /// 加粗字重滑块（100–900，仅加粗开启时生效）。
   final int novelFontWeightValue;
 
@@ -504,6 +507,7 @@ class ReaderDefaultSettings {
     this.novelTtsSleepTimer = 0,
     this.novelScrollWheelInverted = false,
     // 排版增强
+    this.novelParagraphIndent = true,
     this.novelFontWeightValue = 700,
     this.novelTextAlignMode = 'start',
     this.novelLineBreakMode = 'standard',
@@ -649,6 +653,7 @@ class ReaderDefaultSettings {
     int? novelTtsSleepTimer,
     bool? novelScrollWheelInverted,
     // 排版增强
+    bool? novelParagraphIndent,
     int? novelFontWeightValue,
     String? novelTextAlignMode,
     String? novelLineBreakMode,
@@ -859,6 +864,7 @@ class ReaderDefaultSettings {
         novelScrollWheelInverted:
             novelScrollWheelInverted ?? this.novelScrollWheelInverted,
     // 排版增强
+    novelParagraphIndent: novelParagraphIndent ?? this.novelParagraphIndent,
     novelFontWeightValue: novelFontWeightValue ?? this.novelFontWeightValue,
     novelTextAlignMode: novelTextAlignMode ?? this.novelTextAlignMode,
     novelLineBreakMode: novelLineBreakMode ?? this.novelLineBreakMode,
@@ -1020,7 +1026,7 @@ class ReaderDefaultSettings {
         'novelTtsSleepTimer': novelTtsSleepTimer,
         'novelScrollWheelInverted': novelScrollWheelInverted,
         // 排版增强
-        // 排版增强
+        'novelParagraphIndent': novelParagraphIndent,
         'novelFontWeightValue': novelFontWeightValue,
         'novelTextAlignMode': novelTextAlignMode,
         'novelLineBreakMode': novelLineBreakMode,
@@ -1352,6 +1358,7 @@ class ReaderDefaultSettings {
       novelScrollWheelInverted:
           json['novelScrollWheelInverted'] as bool? ?? false,
       // 排版增强
+      novelParagraphIndent: json['novelParagraphIndent'] as bool? ?? true,
       novelFontWeightValue:
           ((json['novelFontWeightValue'] as num?)?.toInt() ?? 700)
               .clamp(100, 900),
@@ -1584,6 +1591,7 @@ class ReaderDefaultSettings {
       ttsSleepTimer: novelTtsSleepTimer,
       scrollWheelInverted: novelScrollWheelInverted,
       // 排版增强
+      paragraphIndent: novelParagraphIndent,
       fontWeightValue: novelFontWeightValue,
       textAlignMode: NovelTextAlignMode.values.firstWhere(
         (e) => e.name == novelTextAlignMode,

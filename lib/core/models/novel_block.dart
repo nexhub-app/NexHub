@@ -15,7 +15,8 @@ abstract class NovelBlock {
   const NovelBlock();
 }
 
-/// 文本段（对应原 `List<String>` 中的一个段落，首行已含 `　　` 缩进）。
+/// 文本段（对应原 `List<String>` 中的一个段落；段首缩进由阅读设置决定，
+/// 解析层只产纯文本，见 `novel_paragraph_indent.dart`）。
 ///
 /// [isHeading] 标记该段为「章节标题」，渲染层会用更大的字号/居中/加粗
 /// 区分于正文段落。本地 EPUB（`localEpubPath`）的章节标题就是用这个标志

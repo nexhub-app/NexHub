@@ -577,6 +577,14 @@
   "novelFontSize": "Font size",
   "novelLineHeight": "Line height",
   "novelParagraphSpacing": "Paragraph spacing",
+  "novelParagraphIndent": "First-line indent",
+  "@novelParagraphIndent": {
+    "description": "Novel: indent the first line of every paragraph"
+  },
+  "novelParagraphIndentHint": "Indent the first line of each paragraph by two characters; applies to imported books too",
+  "@novelParagraphIndentHint": {
+    "description": "Novel: paragraph first-line indent hint"
+  },
   "novelMargin": "Margin",
   "novelPageAnimation": "Page animation",
   "novelTextShadow": "Text shadow",

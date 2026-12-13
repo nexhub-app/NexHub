@@ -272,8 +272,8 @@ class BookContent {
     );
 
     if (!deferChapterPostProcess) {
-      // 单页入口（渲染回灌等）：先分块再整章后处理（替换 → 广告行过滤 →
-      // 缩进），与 web_book 的整章入口同一实现。
+      // 单页入口（渲染回灌等）：先分块再整章后处理（替换 → 广告行过滤），
+      // 与 web_book 的整章入口同一实现（段首缩进由阅读器设置应用）。
       watch.reset();
       blocks = finalizeChapter(
         blocks: blocks,
@@ -354,7 +354,7 @@ class BookContent {
   }
 
   /// 附加正文（subContent）提取：只做 HTML 分块，不做
-  /// replaceRegex/去广告/缩进——与正文页一起交给 [finalizeChapter] 整章后处理
+  /// replaceRegex/去广告——与正文页一起交给 [finalizeChapter] 整章后处理
   ///（广告行须在整章替换之后过滤）。
   static List<NovelBlock> extractAppendedBlocks({
     required String content,
@@ -370,7 +370,8 @@ class BookContent {
   );
 
   /// 整章后处理（对齐 legado BookContent 外层：全部页拼接后只跑一次
-  /// replaceRegex，再统一缩进）。
+  /// replaceRegex）。段首缩进不在解析层处理——由阅读器按「首行缩进」设置
+  /// 统一应用，本地导入的书与在线书源共用同一开关。
   ///
   /// 非媒体源：图片块以内联 `<img src>` 参与整章串联，替换后的行若独占
   /// 一个图片标记则还原为图片块；其余内容保持字面文本（replaceRegex 注入
@@ -431,8 +432,8 @@ class BookContent {
     for (final line in text.split('\n')) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) {
-        // legado 外层替换后按行统一 `"　　$it"`，空行也保留缩进占位
-        // （行内残留空白原样保留在缩进之后）。
+        // 空行占位：整章替换后源里的空行保留一个空白块，避免场景分隔
+        // 被吞掉。段首缩进由渲染层按阅读设置统一处理，这里不再拼全角空格。
         if (hasReplace) out.add(NovelTextBlock('　　$line'));
         continue;
       }
@@ -442,36 +443,34 @@ class BookContent {
           //（对齐 legado 顺序：拼接 → 逐行 trim → 替换 → 清洗 → 缩进）。
           continue;
         }
-        out.add(NovelTextBlock(hasReplace ? '　　$line' : line));
+        out.add(NovelTextBlock(line));
         continue;
       }
       // 行内含图片：按**出现位置**拆成文本/图片段，不再要求 `<img>` 独占
       // 整行（legado 对字符串后处理的图块恢复不依赖整行形态，行内图标
       // 夹在文字中时不能退化成字面标签文本）。
       var cursor = 0;
-      var firstSegment = true;
       for (final m in _inlineImgTagRegex.allMatches(trimmed)) {
         final before = trimmed.substring(cursor, m.start);
         if (before.trim().isNotEmpty) {
-          out.add(NovelTextBlock(
-              hasReplace && firstSegment ? '　　$before' : before));
-          firstSegment = false;
+          out.add(NovelTextBlock(before));
         }
         out.add(nextImage(m.group(1)!));
         cursor = m.end;
       }
       final tail = trimmed.substring(cursor);
       if (tail.trim().isNotEmpty) {
-        out.add(NovelTextBlock(hasReplace && firstSegment ? '　　$tail' : tail));
+        out.add(NovelTextBlock(tail));
       }
     }
     if (out.isEmpty) return const <NovelBlock>[];
-    return hasReplace ? out : _applyIndentBlocks(out);
+    // 段首缩进交给渲染层（阅读设置里的「首行缩进」），解析层只出纯文本。
+    return out;
   }
 
   /// 整章装配（legado `BookContent.getContentAwait` 外层，逐页解析**之后**
   /// 只跑一次）：subContent 附加正文/歌词 → `ruleContent.title` →
-  /// 整章 replaceRegex + 缩进。
+  /// 整章 replaceRegex。
   ///
   /// 直连链路（[WebBook.getContent]）与 WebView 渲染回灌链路
   /// （`ShuyuanNovelResolver.resolveRenderedHtml` 的 content/video 分支）共用
@@ -577,28 +576,6 @@ class BookContent {
       }
     }
     return false;
-  }
-
-  /// 段落缩进（幂等）：仅作用于文本块，插图块原样保留。
-  ///
-  /// 先去掉行首已有的全角/半角缩进，再统一加一个全角空格，避免源 HTML
-  /// 已带首行缩进时与引擎缩进叠加（笔趣阁 #nr1@html 多页一致性修复）。
-  static List<NovelBlock> _applyIndentBlocks(List<NovelBlock> blocks) {
-    return [
-      for (final b in blocks)
-        if (b is NovelImageBlock)
-          b
-        else if (b is NovelTextBlock)
-          NovelTextBlock(_indentParagraph(b.text))
-        else
-          b,
-    ];
-  }
-
-  /// 幂等加首行缩进：去掉行首已有缩进后统一加一个全角空格。
-  static String _indentParagraph(String text) {
-    final stripped = text.replaceFirst(RegExp(r'^[　\s\t]+'), '');
-    return '　　$stripped';
   }
 
   /// 还原 CSS flex `order` 乱序反爬。

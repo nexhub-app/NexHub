@@ -463,6 +463,13 @@ class NovelReaderPreferences {
   final bool scrollWheelInverted;
 
   // ─────────────── 排版增强 ───────────────
+  /// 首行缩进：每个正文段首行缩进两个全角空格（中文排版惯例）。
+  ///
+  /// 由渲染层统一应用（`novel_paragraph_indent.dart`），本地导入的书与
+  /// 在线书源走同一入口，因此开关对两者一致生效；关闭后段首不留缩进。
+  /// 章节标题块（[NovelTextBlock.isHeading]）不受此项影响。
+  final bool paragraphIndent;
+
   /// 加粗字重滑块（100–900）：仅 [fontBold] 开启时生效，关闭加粗即恢复
   /// 默认字重。加粗开关与字重只有一个数据源，杜绝「开了开关看不到变化 /
   /// 关了开关关不掉」的双字段覆盖问题。
@@ -566,6 +573,7 @@ class NovelReaderPreferences {
     this.headerFooterMargin = 12.0,
     this.scrollWheelInverted = false,
     // 排版增强
+    this.paragraphIndent = true,
     this.fontWeightValue = 700,
     this.textAlignMode = NovelTextAlignMode.start,
     this.lineBreakMode = NovelLineBreakMode.standard,
@@ -646,6 +654,7 @@ class NovelReaderPreferences {
     double? headerFooterMargin,
     bool? scrollWheelInverted,
     // 排版增强
+    bool? paragraphIndent,
     int? fontWeightValue,
     NovelTextAlignMode? textAlignMode,
     NovelLineBreakMode? lineBreakMode,
@@ -754,6 +763,7 @@ class NovelReaderPreferences {
       headerFooterMargin: headerFooterMargin ?? this.headerFooterMargin,
       scrollWheelInverted: scrollWheelInverted ?? this.scrollWheelInverted,
       // 排版增强
+      paragraphIndent: paragraphIndent ?? this.paragraphIndent,
       fontWeightValue: fontWeightValue ?? this.fontWeightValue,
       textAlignMode: textAlignMode ?? this.textAlignMode,
       lineBreakMode: lineBreakMode ?? this.lineBreakMode,
@@ -951,6 +961,9 @@ class NovelReaderPreferences {
           ? base.scrollWheelInverted
           : scrollWheelInverted,
       // 排版增强
+      paragraphIndent: identical(paragraphIndent, def.paragraphIndent)
+          ? base.paragraphIndent
+          : paragraphIndent,
       fontWeightValue: identical(fontWeightValue, def.fontWeightValue)
           ? base.fontWeightValue
           : fontWeightValue,
@@ -1237,6 +1250,7 @@ class NovelReaderPreferences {
         'headerFooterMargin': headerFooterMargin,
         'scrollWheelInverted': scrollWheelInverted,
         // 排版增强
+        'paragraphIndent': paragraphIndent,
         'fontWeightValue': fontWeightValue,
         'textAlignMode': textAlignMode.name,
         'lineBreakMode': lineBreakMode.name,
@@ -1341,6 +1355,7 @@ class NovelReaderPreferences {
           (json['headerFooterMargin'] as num?)?.toDouble() ?? 12.0,
       scrollWheelInverted: json['scrollWheelInverted'] as bool? ?? false,
       // 排版增强
+      paragraphIndent: json['paragraphIndent'] as bool? ?? true,
       fontBold: _legacyFontBold(json),
       fontWeightValue:
           ((json['fontWeightValue'] as num?)?.toInt() ?? 700).clamp(100, 900),

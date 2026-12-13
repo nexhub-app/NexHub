@@ -820,6 +820,14 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         onChanged: (v) => _update(
                             _settings.copyWith(novelParagraphSpacing: v)),
                       ),
+                      // 首行缩进：每段首行缩进两个字符；本地导入的书同样生效。
+                      SettingsSwitchTile(
+                        title: l10n.novelParagraphIndent,
+                        subtitle: l10n.novelParagraphIndentHint,
+                        value: _settings.novelParagraphIndent,
+                        onChanged: (v) => _update(
+                            _settings.copyWith(novelParagraphIndent: v)),
+                      ),
                       SettingsSliderTile(
                         label: l10n.novelMargin,
                         value: _settings.novelMargin,
