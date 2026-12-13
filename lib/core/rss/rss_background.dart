@@ -150,6 +150,7 @@ void installRssBackgroundDispatcher() {
   const MethodChannel('nexhub/rss_background_task').setMethodCallHandler(
     (MethodCall call) async {
       if (call.method != 'runCheck') return null;
+      debugPrint('RssBackgroundCheck: runCheck received');
       return runRssBackgroundCheck(
         _asMap(call.arguments),
         port: const MethodChannelRssBackgroundPort(),
@@ -181,6 +182,7 @@ Future<Map<String, Object?>> runRssBackgroundCheck(
     );
     await checker.init();
     if (!checker.shouldRunInBackground) {
+      debugPrint('RssBackgroundCheck: skipped (disabled)');
       return <String, Object?>{'skipped': 'disabled'};
     }
     final RssCheckResult? result = await checker.checkAllFeeds(
@@ -188,8 +190,12 @@ Future<Map<String, Object?>> runRssBackgroundCheck(
       budget: budgetMs > 0 ? Duration(milliseconds: budgetMs) : null,
     );
     if (result == null) {
+      debugPrint('RssBackgroundCheck: skipped (busy)');
       return <String, Object?>{'skipped': 'busy'};
     }
+    debugPrint('RssBackgroundCheck: ${result.feedCount} feeds, '
+        '${result.newCount} new, ${result.failedFeeds} failed, '
+        '${result.elapsed.inMilliseconds}ms');
     // notificationShown 固定为 false：这里没有通知插件可用，由原生按内容发。
     return result.toNativeMap(
       l10n: await RssNotificationService.instance.l10n(),

@@ -28,8 +28,28 @@ const TASK_CHANNEL: string = 'nexhub/rss_background_task';
 /** 单次检测给 Dart 的时间预算：到点后不再开始抓新的订阅源。 */
 const CHECK_BUDGET_MS: number = 60 * 1000;
 
-const MAIN_CHECK_TIMEOUT_MS: number = 90 * 1000;
-const HEADLESS_CHECK_TIMEOUT_MS: number = 150 * 1000;
+/**
+ * 主 isolate / 无界面引擎的等待上限。
+ *
+ * 鸿蒙延迟任务单次执行时长由系统限制（超时会被 `onWorkStop` 打断、引擎被
+ * 销毁），所以两者都压在系统上限之内：主 isolate 通常秒回，给 60 秒足够；
+ * 无界面引擎要算上引擎启动 + 60 秒检测预算。
+ */
+const MAIN_CHECK_TIMEOUT_MS: number = 60 * 1000;
+const HEADLESS_CHECK_TIMEOUT_MS: number = 100 * 1000;
+
+/**
+ * 等 Dart 侧注册通道 handler 的最长时间。
+ *
+ * 无界面引擎的 `executeDartEntrypoint` 只是把 Dart 排进队列，Dart 真正跑起来
+ * 并把 `runCheck` 的 handler 挂上通道要几百毫秒到几秒。这段时间下发消息只会
+ * 收到 `notImplemented`；若把它当检测结果，后台检测就永远拿不到结果、一次
+ * 通知都发不出来。
+ */
+const DART_READY_WAIT_MS: number = 45 * 1000;
+
+/** 未就绪时的重试间隔。 */
+const DART_READY_RETRY_MS: number = 250;
 
 /** 通知 id：与前台通知插件一致，每轮覆盖上一条。 */
 const NOTIFICATION_ID: number = 1001;
@@ -118,6 +138,13 @@ export class RssBackgroundRunner {
     }
   }
 
+  /**
+   * 下发一次检测并等结果。
+   *
+   * Dart 侧还没就绪（引擎刚拉起、handler 未注册）时按 [DART_READY_RETRY_MS]
+   * 重试，直到拿到结果或超过 [DART_READY_WAIT_MS]；不把 `notImplemented`
+   * 当成「没有新内容」，否则无界面引擎跑出来的检测结果会被整份丢掉。
+   */
   private static invokeCheck(
     messenger: BinaryMessenger,
     timeoutMs: number,
@@ -125,6 +152,8 @@ export class RssBackgroundRunner {
     return new Promise<Map<Object, Object> | null>((resolve: (value: Map<Object, Object> | null) => void) => {
       let settled: boolean = false;
       let timer: number = -1;
+      let retryTimer: number = -1;
+      const readyDeadline: number = Date.now() + DART_READY_WAIT_MS;
       const finish = (value: Map<Object, Object> | null): void => {
         if (settled) {
           return;
@@ -132,6 +161,9 @@ export class RssBackgroundRunner {
         settled = true;
         if (timer >= 0) {
           clearTimeout(timer);
+        }
+        if (retryTimer >= 0) {
+          clearTimeout(retryTimer);
         }
         resolve(value);
       };
@@ -142,27 +174,38 @@ export class RssBackgroundRunner {
       const args: Map<string, Object> = new Map<string, Object>();
       args.set('budgetMs', CHECK_BUDGET_MS);
       args.set('reason', 'periodic');
-      try {
-        const channel: MethodChannel =
-          new MethodChannel(messenger, TASK_CHANNEL);
-        channel.invokeMethod('runCheck', args, {
-          success: (raw: Any): void => {
-            finish(raw == null ? null : raw as Map<Object, Object>);
-          },
-          error: (code: string, message: string, details: Any): void => {
-            hilog.warn(0x0000, TAG, 'runCheck error %{public}s %{public}s', code, message);
-            finish(null);
-          },
-          notImplemented: (): void => {
-            hilog.warn(0x0000, TAG, 'runCheck not implemented');
-            finish(null);
-          },
-        });
-      } catch (e) {
-        const err = e as BusinessError;
-        hilog.error(0x0000, TAG, 'invoke runCheck failed: %{public}s', err.message);
-        finish(null);
-      }
+      const attempt = (): void => {
+        if (settled) {
+          return;
+        }
+        try {
+          const channel: MethodChannel =
+            new MethodChannel(messenger, TASK_CHANNEL);
+          channel.invokeMethod('runCheck', args, {
+            success: (raw: Any): void => {
+              finish(raw == null ? null : raw as Map<Object, Object>);
+            },
+            error: (code: string, message: string, details: Any): void => {
+              hilog.warn(0x0000, TAG, 'runCheck error %{public}s %{public}s', code, message);
+              finish(null);
+            },
+            notImplemented: (): void => {
+              // Dart 还没挂 handler：这一轮不算数，等一会儿再试。
+              if (Date.now() >= readyDeadline) {
+                hilog.warn(0x0000, TAG, 'runCheck never reached Dart (isolate not ready)');
+                finish(null);
+                return;
+              }
+              retryTimer = setTimeout(attempt, DART_READY_RETRY_MS);
+            },
+          });
+        } catch (e) {
+          const err = e as BusinessError;
+          hilog.error(0x0000, TAG, 'invoke runCheck failed: %{public}s', err.message);
+          finish(null);
+        }
+      };
+      attempt();
     });
   }
 

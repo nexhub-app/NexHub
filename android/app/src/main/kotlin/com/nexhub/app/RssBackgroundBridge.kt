@@ -18,6 +18,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -49,11 +50,31 @@ object RssBackgroundBridge {
     /** 本次检测给 Dart 的时间预算：到点后不再开始抓新的订阅源。 */
     const val CHECK_BUDGET_MS = 4 * 60 * 1000L
 
-    /** 主 isolate 处理检测的最长等待（检测本身另有预算）。 */
-    const val MAIN_CHECK_TIMEOUT_MS = 6 * 60 * 1000L
+    /**
+     * 主 isolate 处理检测的最长等待（检测本身另有预算）。
+     *
+     * 不能取太短：主 isolate 正常检测也可能跑上几分钟（源多 + 网络慢），
+     * 短了会白白多起一次无界面引擎。但也不能太长——应用退到后台被系统
+     * 「冷冻」（cached app freezer）时主 isolate 会完全不出声，等太久这一轮
+     * 就白跑了，所以留 2 分钟后再兜底起无界面引擎。
+     */
+    const val MAIN_CHECK_TIMEOUT_MS = 2 * 60 * 1000L
 
-    /** 无界面引擎从创建到出结果的最长等待（含引擎启动）。 */
-    const val HEADLESS_CHECK_TIMEOUT_MS = 7 * 60 * 1000L
+    /** 无界面引擎从创建到出结果的最长等待（含引擎启动与检测预算）。 */
+    const val HEADLESS_CHECK_TIMEOUT_MS = 5 * 60 * 1000L
+
+    /**
+     * 等 Dart 侧注册通道 handler 的最长时间。
+     *
+     * `executeDartEntrypoint` 只是把 Dart 排进队列，Dart 真正跑起来、把
+     * `runCheck` 的 handler 挂到通道上要几百毫秒（冷启动引擎可能几秒）。
+     * 这段时间下发消息会立刻收到 `notImplemented`——若把它当成检测结果，
+     * 就会表现为「进程被系统回收后，后台检测永远拿不到结果、一次通知都没有」。
+     */
+    private const val DART_READY_WAIT_MS = 45_000L
+
+    /** 未就绪时的重试间隔（Dart 一起来就会命中）。 */
+    private const val DART_READY_RETRY_MS = 250L
 
     @Volatile
     private var mainEngineRef: WeakReference<FlutterEngine>? = null
@@ -92,11 +113,41 @@ object RssBackgroundBridge {
         return null
     }
 
-    /** 向某个引擎下发一次检测，返回 Dart 交回的结果；超时返回 null。 */
+    /**
+     * 向某个引擎下发一次检测，返回 Dart 交回的结果；超时返回 null。
+     *
+     * Dart 侧还没就绪（引擎刚拉起、handler 未注册）时不断重试，而不是把
+     * `notImplemented` 当成「检测失败」——后者会让无界面引擎跑出的检测结果
+     * 全部丢掉，用户看不到任何通知。
+     */
     suspend fun invokeCheck(
         messenger: BinaryMessenger,
         timeoutMs: Long,
-    ): Map<String, Any?>? = withTimeoutOrNull(timeoutMs) {
+    ): Map<String, Any?>? = withTimeoutOrNull<Map<String, Any?>?>(timeoutMs) {
+        val readyDeadline = SystemClock.elapsedRealtime() + DART_READY_WAIT_MS
+        var result: Map<String, Any?>? = null
+        while (true) {
+            val outcome = invokeCheckOnce(messenger)
+            if (outcome.handled) {
+                result = outcome.result
+                break
+            }
+            if (SystemClock.elapsedRealtime() >= readyDeadline) {
+                Log.w(TAG, "runCheck never reached Dart (isolate not ready)")
+                break
+            }
+            delay(DART_READY_RETRY_MS)
+        }
+        result
+    }
+
+    /** 一次下发的结果：`handled=false` 表示 Dart 侧还没注册 handler，需要重试。 */
+    private class CheckOutcome(
+        val handled: Boolean,
+        val result: Map<String, Any?>?,
+    )
+
+    private suspend fun invokeCheckOnce(messenger: BinaryMessenger): CheckOutcome =
         suspendCancellableCoroutine { cont ->
             MethodChannel(messenger, TASK_CHANNEL).invokeMethod(
                 "runCheck",
@@ -104,22 +155,21 @@ object RssBackgroundBridge {
                 object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         @Suppress("UNCHECKED_CAST")
-                        cont.resumeWith(kotlin.Result.success(result as? Map<String, Any?>))
+                        cont.resumeWith(kotlin.Result.success(CheckOutcome(true, result as? Map<String, Any?>)))
                     }
 
                     override fun error(code: String, message: String?, details: Any?) {
                         Log.w(TAG, "runCheck error: $code $message")
-                        cont.resumeWith(kotlin.Result.success(null))
+                        cont.resumeWith(kotlin.Result.success(CheckOutcome(true, null)))
                     }
 
                     override fun notImplemented() {
-                        Log.w(TAG, "runCheck not implemented (old build?)")
-                        cont.resumeWith(kotlin.Result.success(null))
+                        // Dart 还没挂 handler：这一轮不算数，交给上层重试。
+                        cont.resumeWith(kotlin.Result.success(CheckOutcome(false, null)))
                     }
                 },
             )
         }
-    }
 
     // ── 通道处理 ────────────────────────────────────────────────────
 

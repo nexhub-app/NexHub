@@ -292,6 +292,14 @@ class RssUpdateChecker extends ChangeNotifier {
   /// 订阅源列表的指纹（只看 id 集合），变化时才需要重新登记后台任务。
   String _feedSignature = '';
 
+  /// 上一次**请求**给原生的后台检测间隔（分钟），持久化。
+  ///
+  /// 为什么不能只看原生回报的「生效间隔」：鸿蒙会把 15 分钟抬到 2 小时，
+  /// 用户把间隔从 15 改成 30 时生效值仍是 2 小时，无法据此判断要不要重登。
+  /// 存请求值才能做到「设置没变就不重登」——重复登记会重置系统的下一次
+  /// 执行时刻（鸿蒙 startWork 尤其如此），开一次应用就把后台检测往后推一次。
+  int? _requestedIntervalMinutes;
+
   /// 是否启用更新检测。
   bool get enabled => _enabled;
 
@@ -719,23 +727,39 @@ class RssUpdateChecker extends ChangeNotifier {
     if (!shouldRunInBackground) {
       _backgroundState = RssBackgroundState.off;
       _backgroundIntervalMinutes = null;
+      _requestedIntervalMinutes = null;
       try {
         await port.cancel();
       } on Object {
         // 原生未注册通道（旧安装包）：维持 off 即可。
       }
+      await _saveSettings();
       notifyListeners();
       return;
     }
+    final int wanted = _interval.duration.inMinutes;
     try {
-      await port.schedule(intervalMinutes: _interval.duration.inMinutes);
+      // 设置没变且系统那边还在调度：不要重复登记。WorkManager 的 UPDATE 与
+      // 鸿蒙的 startWork 都会把下一次执行时刻往后推，每次冷启动都重登等于
+      // 「应用一打开，后台检测就永远等不到点」。
+      final Map<String, Object?>? current = await port.status();
+      if (current?['scheduled'] == true &&
+          _requestedIntervalMinutes == wanted) {
+        _backgroundState = RssBackgroundState.scheduled;
+        _backgroundIntervalMinutes =
+            (current?['intervalMinutes'] as num?)?.toInt() ?? wanted;
+        notifyListeners();
+        return;
+      }
+      await port.schedule(intervalMinutes: wanted);
+      _requestedIntervalMinutes = wanted;
+      await _saveSettings();
       final Map<String, Object?>? status = await port.status();
       _backgroundState = status?['scheduled'] == true
           ? RssBackgroundState.scheduled
           : RssBackgroundState.failed;
       _backgroundIntervalMinutes =
-          (status?['intervalMinutes'] as num?)?.toInt() ??
-              _interval.duration.inMinutes;
+          (status?['intervalMinutes'] as num?)?.toInt() ?? wanted;
     } on Object {
       _backgroundState = RssBackgroundState.failed;
       _backgroundIntervalMinutes = null;
@@ -798,6 +822,9 @@ class RssUpdateChecker extends ChangeNotifier {
               .whereType<String>()
               .toList(growable: false);
       _chargeCheck = map['chargeCheck'] as bool? ?? false;
+      // 上次登记给原生的间隔：冷启动时据此判断「还用不用再登记一次」。
+      _requestedIntervalMinutes =
+          (map['backgroundRequestMinutes'] as num?)?.toInt();
     } catch (_) {
       // 损坏数据忽略
     }
@@ -810,6 +837,7 @@ class RssUpdateChecker extends ChangeNotifier {
       'interval': _interval.index,
       'autoReadKeywords': _autoReadKeywords,
       'chargeCheck': _chargeCheck,
+      'backgroundRequestMinutes': _requestedIntervalMinutes,
     };
     await _backend.set(_settingsKey, jsonEncode(map));
   }

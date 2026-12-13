@@ -43,10 +43,15 @@ class RssCheckWorker(
         val mainEngine = RssBackgroundBridge.findMainEngine()
         if (mainEngine != null) {
             Log.i(TAG, "check delegated to main isolate")
-            return RssBackgroundBridge.invokeCheck(
+            val result = RssBackgroundBridge.invokeCheck(
                 mainEngine.dartExecutor.binaryMessenger,
                 RssBackgroundBridge.MAIN_CHECK_TIMEOUT_MS,
             )
+            if (result != null) return result
+            // 主 isolate 没回话：可能被系统冷冻（缓存应用冷冻）或正卡在别的
+            // 重活上。这一轮不能就这么算了——再起一个无界面引擎跑同一份检测；
+            // 若主 isolate 其实在检测，它会持有互斥锁，后者会自己让路。
+            Log.i(TAG, "main isolate silent, fallback to headless engine")
         }
         return runOnHeadlessEngine(context)
     }
