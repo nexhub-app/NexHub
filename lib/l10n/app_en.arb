@@ -939,6 +939,14 @@
   "articleSwipeVertical": "Swipe up/down",
   "articleReaderSettingsDesc": "Article (RSS) typography, colors and switching",
   "rssArticleReadingSettings": "RSS reading settings",
+  "rsshubMigratedSubscriptions": "Moved {count} RSSHub subscription(s) to the new instance",
+  "@rsshubMigratedSubscriptions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "rsshubAutoResolved": "Will subscribe via your RSSHub instance: {url}",
   "@rsshubAutoResolved": {
     "placeholders": {

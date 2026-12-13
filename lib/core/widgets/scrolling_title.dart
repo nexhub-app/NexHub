@@ -65,7 +65,9 @@ class _ScrollingTitleState extends State<ScrollingTitle>
       final RenderObject? ro = _contentKey.currentContext?.findRenderObject();
       if (ro is! RenderBox || !ro.hasSize) return;
       final double textWidth = ro.size.width;
-      if (_viewport <= 0 || textWidth <= _viewport + 1) {
+      if (!textWidth.isFinite || textWidth <= 0) return;
+      final double viewport = _viewport.isFinite ? _viewport : 0;
+      if (viewport <= 0 || textWidth <= viewport + 1) {
         // 没超出可用宽度：不滚（标题变化会重新进来量一次）。
         _controller.stop();
         _controller.value = 0;
@@ -93,7 +95,9 @@ class _ScrollingTitleState extends State<ScrollingTitle>
             minWidth: 0,
             maxWidth: double.infinity,
             minHeight: 0,
-            maxHeight: constraints.maxHeight,
+            // 高度无界时交回父约束，避免给 Row 一个无限高。
+            maxHeight:
+                constraints.hasBoundedHeight ? constraints.maxHeight : null,
             child: AnimatedBuilder(
               animation: _controller,
               builder: (BuildContext context, Widget? _) {

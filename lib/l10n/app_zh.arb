@@ -927,6 +927,7 @@
   "articleReaderSettingsDesc": "文章（RSS）排版、配色与切换方式",
   "rssArticleReadingSettings": "RSS 阅读设置",
   "rsshubAutoResolved": "将按 RSSHub 实例地址订阅：{url}",
+  "rsshubMigratedSubscriptions": "已将 {count} 个 RSSHub 订阅切到新实例",
   "copyArticleLink": "复制链接",
   "copiedToClipboard": "已复制到剪贴板",
   "articleFontSize": "字号",

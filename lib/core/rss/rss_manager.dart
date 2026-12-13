@@ -257,8 +257,55 @@ class RssManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 新建分组（写入独立注册表，**允许是空分组**）。
+  /// 切换 RSSHub 实例后改写订阅地址：以 [oldBase] 开头的订阅改指向 [newBase]。
   ///
+  /// 只改 `url`，[RssFeed.id] 保持不变——id 是检测状态 / 文章缓存 / 收藏的键
+  /// （`rss_feed_states_v1` 等），换 id 会让这些数据全部对不上。条件请求的
+  /// 校验值一并清空：新实例的 ETag 与旧实例无关，继续带会一直 304。
+  ///
+  /// 返回改写的订阅条数。
+  Future<int> rebaseFeedUrls({
+    required String oldBase,
+    required String newBase,
+  }) async {
+    final String from = _normalizeBase(oldBase);
+    final String to = _normalizeBase(newBase);
+    if (from.isEmpty || to.isEmpty || from == to) return 0;
+    final String prefix = '$from/';
+    int changed = 0;
+    for (var i = 0; i < _feeds.length; i++) {
+      final RssFeed f = _feeds[i];
+      if (!f.url.startsWith(prefix)) continue;
+      _feeds[i] = RssFeed(
+        id: f.id,
+        title: f.title,
+        url: '$to${f.url.substring(from.length)}',
+        description: f.description,
+        siteUrl: f.siteUrl,
+        iconUrl: f.iconUrl,
+        etag: null,
+        lastModified: null,
+        moduleType: f.moduleType,
+        groups: f.groups,
+        addedAt: f.addedAt,
+        autoFetchFullText: f.autoFetchFullText,
+      );
+      changed++;
+    }
+    if (changed == 0) return 0;
+    try {
+      await _persist();
+    } on Object {
+      // 持久化失败不影响内存态，下次启动可能仍是旧地址，不阻断本次使用。
+    }
+    notifyListeners();
+    return changed;
+  }
+
+  static String _normalizeBase(String base) =>
+      base.trim().replaceAll(RegExp(r'/+$'), '');
+
+  /// 新建分组（写入独立注册表，**允许是空分组**）。  ///
   /// 返回是否真的新建：重名或空名返回 false，不产生重复项。
   /// 分组从此不依赖「必须挂到某个订阅上才存在」——可以先建空壳，之后再把
   /// 订阅勾选进去（此前只能在订阅项里顺带命名，管理页「新建」点了没反应）。

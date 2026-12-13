@@ -1639,6 +1639,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rssArticleReadingSettings => 'RSS 阅读设置';
 
   @override
+  String rsshubMigratedSubscriptions(int count) {
+    return '已将 $count 个 RSSHub 订阅切到新实例';
+  }
+
+  @override
   String rsshubAutoResolved(String url) {
     return '将按 RSSHub 实例地址订阅：$url';
   }

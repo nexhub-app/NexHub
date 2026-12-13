@@ -70,7 +70,17 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   late RssItem _item;
   bool _fetching = false;
   late int _navIndex;
-  final ScrollController _scrollCtrl = ScrollController();
+
+  /// 正文滚动控制：`keepScrollOffset: false`。
+  ///
+  /// 切换上下篇时同一份 controller 会被新列表复用，若沿用 PageStorage 里记的
+  /// 旧偏移，新文章会从**中段**开始显示——看起来就像「还停在上/下一章」。
+  final ScrollController _scrollCtrl =
+      ScrollController(keepScrollOffset: false);
+
+  /// 屏幕尺寸的缓存（滚动通知里不能用 MediaQuery.sizeOf：那是 layout 阶段）。
+  double _screenW = 0;
+  double _screenH = 0;
 
   /// 切换上下篇时的入场方向（单位：屏幕比例）。
   ///
@@ -315,16 +325,34 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   static const double _kVerticalFollowRatio = 0.4;
   double _overscroll = 0;
 
+  /// 待应用的跟手位移（滚动通知在 layout 阶段派发，不能当场改 notifier，
+  /// 否则会触发 `!_debugDoingThisLayout` 断言与 NaN 布局）。
+  Offset _pendingDragOffset = Offset.zero;
+  bool _dragApplyScheduled = false;
+
+  void _applyDragOffsetSoon(Offset value) {
+    _pendingDragOffset = value;
+    if (_dragApplyScheduled) return;
+    _dragApplyScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _dragApplyScheduled = false;
+      if (!mounted) return;
+      if (_dragOffset.value != _pendingDragOffset) {
+        _dragOffset.value = _pendingDragOffset;
+      }
+    });
+  }
+
   bool _onScrollNotification(ScrollNotification n) {
     if (widget.contextItems.length <= 1 || _navIndex < 0) return false;
     if (n is OverscrollNotification) {
       _overscroll += n.overscroll;
       // 越界期间正文跟手：按比例平移，封顶半屏（再拉也不会把整页扯走）。
-      final double maxShift = MediaQuery.sizeOf(context).height * 0.5;
+      final double maxShift = _screenH * 0.5;
       final double shift =
           (_overscroll * _kVerticalFollowRatio).clamp(-maxShift, maxShift);
       _settle.stop();
-      _dragOffset.value = Offset(0, shift);
+      _applyDragOffsetSoon(Offset(0, shift));
       return false;
     }
     if (n is ScrollEndNotification) {
@@ -332,16 +360,20 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
       _overscroll = 0;
       final bool canNext = _navIndex < widget.contextItems.length - 1;
       final bool canPrev = _navIndex > 0;
-      if (pulled >= _kVerticalSwitchDistance && canNext) {
-        _dragOffset.value = Offset.zero;
-        _goNext();
-      } else if (pulled <= -_kVerticalSwitchDistance && canPrev) {
-        _dragOffset.value = Offset.zero;
-        _goPrev();
-      } else {
-        // 没拖够：正文滑回原位。
-        _animateDragTo(Offset.zero);
-      }
+      // 同样延后到 layout 之后：这里切篇会 setState。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (pulled >= _kVerticalSwitchDistance && canNext) {
+          _dragOffset.value = Offset.zero;
+          _goNext();
+        } else if (pulled <= -_kVerticalSwitchDistance && canPrev) {
+          _dragOffset.value = Offset.zero;
+          _goPrev();
+        } else {
+          // 没拖够：正文滑回原位。
+          _animateDragTo(Offset.zero);
+        }
+      });
     }
     return false;
   }
@@ -382,7 +414,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
       onHorizontalDragCancel: () => _animateDragTo(Offset.zero),
       onHorizontalDragEnd: (DragEndDetails details) {
         final double v = details.primaryVelocity ?? 0;
-        final double width = MediaQuery.sizeOf(context).width;
+        final double width = _screenW;
         final double dx = _dragOffset.value.dx;
         final bool wantNext = dx < 0;
         final bool far = dx.abs() > width * 0.22 || v.abs() > 380;
@@ -602,6 +634,11 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
     final AppLocalizations l10n = AppLocalizations.of(context);
     final String html = _item.content ?? _item.description ?? '';
     final List<String> imgUrls = _extractImageUrls(html);
+    // 缓存屏幕尺寸：滚动通知 / 拖动回调都在 layout 或手势阶段，不能在那里
+    // 走 MediaQuery 依赖查找。
+    final Size screenSize = MediaQuery.sizeOf(context);
+    _screenW = screenSize.width;
+    _screenH = screenSize.height;
 
     return Consumer<ArticleReadingPreferencesNotifier>(
       builder: (BuildContext context,

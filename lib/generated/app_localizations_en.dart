@@ -1674,6 +1674,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get rssArticleReadingSettings => 'RSS reading settings';
 
   @override
+  String rsshubMigratedSubscriptions(int count) {
+    return 'Moved $count RSSHub subscription(s) to the new instance';
+  }
+
+  @override
   String rsshubAutoResolved(String url) {
     return 'Will subscribe via your RSSHub instance: $url';
   }

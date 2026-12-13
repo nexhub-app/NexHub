@@ -3224,6 +3224,12 @@ abstract class AppLocalizations {
   /// **'RSS reading settings'**
   String get rssArticleReadingSettings;
 
+  /// No description provided for @rsshubMigratedSubscriptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved {count} RSSHub subscription(s) to the new instance'**
+  String rsshubMigratedSubscriptions(int count);
+
   /// No description provided for @rsshubAutoResolved.
   ///
   /// In en, this message translates to:
