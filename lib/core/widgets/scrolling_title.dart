@@ -18,6 +18,7 @@ class ScrollingTitle extends StatefulWidget {
     required this.child,
     this.gap = 56,
     this.pixelsPerSecond = 34,
+    this.initialDelay = const Duration(milliseconds: 2500),
   });
 
   /// 单行内容（一般是 `Text` / 自动翻译文本，需自带 `maxLines: 1`）。
@@ -28,6 +29,12 @@ class ScrollingTitle extends StatefulWidget {
 
   /// 滚动速度（逻辑像素/秒）；越慢越好读。
   final double pixelsPerSecond;
+
+  /// 首次开始滚动前的静置时长。
+  ///
+  /// 刚打开页面时正文/图片还在加载，标题这时就动会明显卡一下；先让它站住
+  /// 几秒再匀速滚，观感更稳（切换文章后也按同样节奏重新等）。
+  final Duration initialDelay;
 
   @override
   State<ScrollingTitle> createState() => _ScrollingTitleState();
@@ -71,6 +78,13 @@ class _ScrollingTitleState extends State<ScrollingTitle> {
   Future<void> _loop(int gen) async {
     // 布局刚变化时宽度可能还没稳定，先让出一帧。
     await Future<void>.delayed(const Duration(milliseconds: 80));
+    // 首屏静置：刚打开文章时正文/图片还在加载，这时候就动会明显卡一下。
+    await Future<void>.delayed(widget.initialDelay);
+    if (!mounted || gen != _generation) return;
+
+    // 布局可能还没给出可滚范围（首帧 maxScrollExtent 为 0）：短暂轮询，
+    // 而不是直接退出——之前那样一旦首帧没量到就再也不滚了。
+    int waits = 0;
     while (mounted && gen == _generation) {
       if (!_scroll.hasClients) return;
       final RenderObject? ro = _firstKey.currentContext?.findRenderObject();
@@ -89,7 +103,12 @@ class _ScrollingTitleState extends State<ScrollingTitle> {
       // 第一份的起始位置，此时跳回 0 视觉上完全等价（无缝接续）。
       final double period = textWidth + widget.gap;
       final double max = _scroll.position.maxScrollExtent;
-      if (!max.isFinite || max <= 0) return;
+      if (!max.isFinite || max <= 0) {
+        if (++waits > 30) return; // 最多再等约 3 秒
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        continue;
+      }
+      waits = 0;
       final double target = period <= max ? period : max;
       final int rawMs = (target / widget.pixelsPerSecond * 1000).round();
       final int ms = rawMs < 400 ? 400 : rawMs;
