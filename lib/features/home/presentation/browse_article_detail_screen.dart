@@ -78,9 +78,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   final ScrollController _scrollCtrl =
       ScrollController(keepScrollOffset: false);
 
-  /// 屏幕尺寸的缓存（滚动通知里不能用 MediaQuery.sizeOf：那是 layout 阶段）。
+  /// 屏幕宽度缓存（拖动 / 滚动回调里不能用 MediaQuery：那是 layout/手势阶段）。
   double _screenW = 0;
-  double _screenH = 0;
 
   /// 切换上下篇时的入场方向（单位：屏幕比例）。
   ///
@@ -145,6 +144,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
         .prefs
         .verticalNav;
     final String feedId = _effectiveFeedId;
+    // 两篇都要标已读：离开的这篇是「刚读完」，新进的这篇是「已看到」。
+    unawaited(RssArticleStore.instance.markRead(feedId, _item));
     unawaited(RssArticleStore.instance.markRead(feedId, item));
     final String? content =
         RssArticleStore.instance.getContent(feedId, item) ?? item.content;
@@ -152,9 +153,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
     setState(() {
       _item = item.copyWith(content: content ?? item.content);
       _navIndex = index;
-      // 转场方向：下一篇从右/下进来，上一篇从左/上进来。
-      _enterDx = vertical ? 0 : (forward ? 1 : -1);
-      _enterDy = vertical ? (forward ? 1 : -1) : 0;
+      // 转场只在原地做很小的位移 + 淡入：整屏平移会让相邻内容「刷」过屏幕，
+      // 容易被误认为看到了上一篇 / 下一篇。
+      _enterDx = vertical ? 0 : (forward ? 0.14 : -0.14);
+      _enterDy = vertical ? (forward ? 0.08 : -0.08) : 0;
       _enterSeq++;
     });
     if (_scrollCtrl.hasClients) {
@@ -320,39 +322,14 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   /// 用累计量而不是单次速度：`OverscrollNotification.overscroll` 每帧只报增量，
   /// 单帧值很小；累计到阈值才算「用户确实想翻篇」，也避免误触。
   static const double _kVerticalSwitchDistance = 96;
-
-  /// 纵向越界拖动时，正文跟手位移相对手指的比例（0.4 比 1:1 更有回弹感）。
-  static const double _kVerticalFollowRatio = 0.4;
   double _overscroll = 0;
-
-  /// 待应用的跟手位移（滚动通知在 layout 阶段派发，不能当场改 notifier，
-  /// 否则会触发 `!_debugDoingThisLayout` 断言与 NaN 布局）。
-  Offset _pendingDragOffset = Offset.zero;
-  bool _dragApplyScheduled = false;
-
-  void _applyDragOffsetSoon(Offset value) {
-    _pendingDragOffset = value;
-    if (_dragApplyScheduled) return;
-    _dragApplyScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _dragApplyScheduled = false;
-      if (!mounted) return;
-      if (_dragOffset.value != _pendingDragOffset) {
-        _dragOffset.value = _pendingDragOffset;
-      }
-    });
-  }
 
   bool _onScrollNotification(ScrollNotification n) {
     if (widget.contextItems.length <= 1 || _navIndex < 0) return false;
     if (n is OverscrollNotification) {
+      // 只累计越界距离用于「要不要切篇」的判断，**不移动正文**：
+      // 纵向平移会让下方/上方的内容露出来，看着像翻到了别的文章。
       _overscroll += n.overscroll;
-      // 越界期间正文跟手：按比例平移，封顶半屏（再拉也不会把整页扯走）。
-      final double maxShift = _screenH * 0.5;
-      final double shift =
-          (_overscroll * _kVerticalFollowRatio).clamp(-maxShift, maxShift);
-      _settle.stop();
-      _applyDragOffsetSoon(Offset(0, shift));
       return false;
     }
     if (n is ScrollEndNotification) {
@@ -360,18 +337,13 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
       _overscroll = 0;
       final bool canNext = _navIndex < widget.contextItems.length - 1;
       final bool canPrev = _navIndex > 0;
-      // 同样延后到 layout 之后：这里切篇会 setState。
+      // 延后到 layout 之后：这里切篇会 setState。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (pulled >= _kVerticalSwitchDistance && canNext) {
-          _dragOffset.value = Offset.zero;
           _goNext();
         } else if (pulled <= -_kVerticalSwitchDistance && canPrev) {
-          _dragOffset.value = Offset.zero;
           _goPrev();
-        } else {
-          // 没拖够：正文滑回原位。
-          _animateDragTo(Offset.zero);
         }
       });
     }
@@ -405,11 +377,13 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
       behavior: HitTestBehavior.translucent,
       onHorizontalDragStart: (_) => _settle.stop(),
       onHorizontalDragUpdate: (DragUpdateDetails details) {
-        final double dx = _dragOffset.value.dx + details.delta.dx;
+        // 跟手位移封顶 ±22% 屏宽：拖太多会把大块背景拖出来，看着像在翻页。
+        final double limit = _screenW * 0.22;
+        final double dx =
+            (_dragOffset.value.dx + details.delta.dx).clamp(-limit, limit);
         // 到头了还往同一方向拖：给一点阻尼，提示没有下一篇。
         final bool blocked = (dx < 0 && !canNext) || (dx > 0 && !canPrev);
-        _dragOffset.value =
-            Offset(blocked ? dx * 0.25 : dx, 0);
+        _dragOffset.value = Offset(blocked ? dx * 0.25 : dx, 0);
       },
       onHorizontalDragCancel: () => _animateDragTo(Offset.zero),
       onHorizontalDragEnd: (DragEndDetails details) {
@@ -634,11 +608,9 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
     final AppLocalizations l10n = AppLocalizations.of(context);
     final String html = _item.content ?? _item.description ?? '';
     final List<String> imgUrls = _extractImageUrls(html);
-    // 缓存屏幕尺寸：滚动通知 / 拖动回调都在 layout 或手势阶段，不能在那里
+    // 缓存屏幕宽度：滚动通知 / 拖动回调都在 layout 或手势阶段，不能在那里
     // 走 MediaQuery 依赖查找。
-    final Size screenSize = MediaQuery.sizeOf(context);
-    _screenW = screenSize.width;
-    _screenH = screenSize.height;
+    _screenW = MediaQuery.sizeOf(context).width;
 
     return Consumer<ArticleReadingPreferencesNotifier>(
       builder: (BuildContext context,
@@ -793,10 +765,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
             ],
           ),
           // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
-          // 左右 / 上下滑动切换（见 _withSwipeSwitch）。
-          // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
           // 左右 / 上下滑动切换（见 _withSwipeSwitch）。切换时正文按滑动方向
-          // 滑入 + 淡入，避免生硬地整页换掉。
+          // 轻微滑入 + 淡入，避免生硬地整页换掉。
           body: AnimatedBuilder(
             animation: _dragOffset,
             builder: (BuildContext context, Widget? child) {
@@ -823,7 +793,11 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                 );
               },
               child: _withSwipeSwitch(
+              // 每篇文章一个 key：切篇时列表重建、滚动位置归零。
+              // 不加 key 会复用旧 Scrollable，新文章直接停在上次读到的地方，
+              // 看起来就像「还在上一篇」。
               ListView(
+            key: ValueKey<String>('rss-article:${_item.url}'),
             controller: _scrollCtrl,
             padding: context.pageInset(AppTokens.spaceLg),
             children: <Widget>[
