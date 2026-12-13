@@ -99,6 +99,41 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
     await RssListLayoutMode.save(_prefsBackend, mode);
   }
 
+  /// 按源开关：打开文章时自动抓取原站全文。
+  Future<void> _toggleAutoFetch() async {
+    AppHaptics.selectionClick();
+    await context.read<RssManager>().updateFeed(
+          widget.feed.copyWith(
+            autoFetchFullText: !widget.feed.autoFetchFullText,
+          ),
+        );
+    if (mounted) setState(() {});
+  }
+
+  /// 「更多操作」菜单里的一行（勾选态用对勾占位，保持文字对齐）。
+  PopupMenuItem<String> _menuItem({
+    required String value,
+    required IconData icon,
+    required String label,
+    bool checked = false,
+  }) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: <Widget>[
+          if (checked)
+            const Icon(Icons.check_rounded, size: 18)
+          else
+            const SizedBox(width: 18),
+          const SizedBox(width: AppTokens.spaceSm),
+          Icon(icon, size: 18),
+          const SizedBox(width: AppTokens.spaceSm),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
   /// 按文章页地址把相对/协议相对封面地址绝对化（卡片缩略图用）。
   String _absUrl(String raw, String baseUrl) {
     final Uri? base = Uri.tryParse(baseUrl);
@@ -271,8 +306,6 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final manager = context.watch<RssManager>();
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         // 长订阅名缓慢滚动，不再被省略号截断。
@@ -281,33 +314,9 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
         ),
         actions: <Widget>[
           IconButton(
-            icon: const Icon(Icons.done_all_rounded),
-            tooltip: l10n.rssMarkAllRead,
-            onPressed: _onMarkAllRead,
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: l10n.retry,
             onPressed: _loadFeed,
-          ),
-          // 按源开关：打开文章时自动抓取原站全文（手动「拉取网站解析」不受限）。
-          IconButton(
-            icon: Icon(
-              Icons.read_more_rounded,
-              color: widget.feed.autoFetchFullText
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant,
-            ),
-            tooltip: l10n.rssAutoFetchFullText,
-            onPressed: () async {
-              AppHaptics.selectionClick();
-              await manager.updateFeed(
-                widget.feed.copyWith(
-                  autoFetchFullText: !widget.feed.autoFetchFullText,
-                ),
-              );
-              if (mounted) setState(() {});
-            },
           ),
           // 列表排序：最新在前 / 最旧在前 / 未读优先。
           PopupMenuButton<int>(
@@ -335,8 +344,54 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
                 ),
             ],
           ),
-          // 订阅列表排版样式：列表 / 卡片 / 紧凑 / 大图。
-          RssListLayoutAction(layout: _listLayout, onSelected: _setListLayout),
+          // 其余收进「更多操作」：全标已读、按源自动抓全文、列表排版。
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            tooltip: l10n.moreActions,
+            onSelected: (String value) {
+              if (value.startsWith('layout:')) {
+                _setListLayout(int.parse(value.substring('layout:'.length)));
+                return;
+              }
+              switch (value) {
+                case 'markAllRead':
+                  _onMarkAllRead();
+                case 'autoFetch':
+                  _toggleAutoFetch();
+              }
+            },
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              _menuItem(
+                value: 'markAllRead',
+                icon: Icons.done_all_rounded,
+                label: l10n.rssMarkAllRead,
+              ),
+              _menuItem(
+                value: 'autoFetch',
+                icon: Icons.read_more_rounded,
+                label: l10n.rssAutoFetchFullText,
+                checked: widget.feed.autoFetchFullText,
+              ),
+              const PopupMenuDivider(),
+              for (final MapEntry<int, String> e in <MapEntry<int, String>>[
+                MapEntry<int, String>(0, l10n.rssLayoutList),
+                MapEntry<int, String>(1, l10n.rssLayoutCard),
+                MapEntry<int, String>(2, l10n.rssLayoutCompact),
+                MapEntry<int, String>(3, l10n.rssLayoutMagazine),
+              ])
+                _menuItem(
+                  value: 'layout:${e.key}',
+                  icon: const <IconData>[
+                    Icons.list_rounded,
+                    Icons.view_agenda_rounded,
+                    Icons.view_headline_rounded,
+                    Icons.image_rounded,
+                  ][e.key],
+                  label: e.value,
+                  checked: _listLayout == e.key,
+                ),
+            ],
+          ),
         ],
       ),
       body: Column(

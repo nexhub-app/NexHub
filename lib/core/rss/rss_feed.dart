@@ -116,11 +116,22 @@ class RssFeed {
 
   /// 用于 UI 展示的图标地址：优先用解析到的 [iconUrl]，缺失时回退到站点根
   /// `/favicon.ico`（修复：此前 favicon 永不填充，订阅列表只显示通用 RSS 图标）。
+  ///
+  /// 只用 http/https 地址拼站点根：RSSHub 这类订阅的 feed 地址是
+  /// `rsshub://...`，`Uri.origin` 对非 http(s) 直接抛 `Bad state`（曾在列表页
+  /// 崩溃），这里先看 [siteUrl]（真实站点地址）再退回 feed 地址，都不可用就
+  /// 返回 null 让 UI 显示通用图标。
   String? get effectiveIconUrl {
     if (iconUrl != null && iconUrl!.isNotEmpty) return iconUrl;
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    return '${uri.origin}/favicon.ico';
+    for (final String? candidate in <String?>[siteUrl, url]) {
+      if (candidate == null || candidate.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(candidate);
+      if (uri == null || uri.host.isEmpty) continue;
+      final String scheme = uri.scheme.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') continue;
+      return '${uri.origin}/favicon.ico';
+    }
+    return null;
   }
 }
 
