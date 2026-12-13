@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 
-const String _cookieStoreKey = 'shuyuan_source_cookies_v1';
+const String _cookieShardKey = 'shuyuan_source_cookies_v2:ck-persist';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -58,7 +58,7 @@ void main() {
         containsPair('x', '1'));
     expect(ctx.cookiesForHost('a.test', path: '/other'),
         containsPair('x', '1'));
-    expect(ctx.cookies['x']!['path'], '/');
+    expect(ctx.cookieEntryOf('a.test', 'x')!['path'], '/');
   });
 
   test('Expires 已过即删除，未来的 Expires 落成时间戳', () {
@@ -67,10 +67,10 @@ void main() {
       'gone=1; Path=/; Expires=Wed, 21 Oct 2015 07:28:00 GMT',
       'keep=2; Path=/; Expires=Wed, 21 Oct 2037 07:28:00 GMT',
     ]);
-    expect(ctx.cookies.containsKey('gone'), isFalse);
+    expect(ctx.cookieEntryOf('a.test', 'gone'), isNull);
     expect(ctx.cookiesForHost('a.test'), containsPair('keep', '2'));
-    expect(ctx.cookies['keep']!['expires'], isNotNull);
-    expect(ctx.cookies['keep']!['s'], isNull);
+    expect(ctx.cookieEntryOf('a.test', 'keep')!['expires'], isNotNull);
+    expect(ctx.cookieEntryOf('a.test', 'keep')!['s'], isNull);
   });
 
   test('到期条目在发送前被清理', () {
@@ -78,9 +78,9 @@ void main() {
     ctx.applyResponseCookies(
         'https://a.test/', <String>['t=1; Path=/; Max-Age=3600']);
     // 直接改小到期时间模拟时间推进。
-    ctx.cookies['t']!['expires'] = '1';
+    ctx.cookieEntryOf('a.test', 't')!['expires'] = '1';
     expect(ctx.cookiesForHost('a.test'), isEmpty);
-    expect(ctx.cookies.containsKey('t'), isFalse);
+    expect(ctx.cookieEntryOf('a.test', 't'), isNull);
     expect(ctx.cookiesDirty, isTrue);
   });
 
@@ -93,12 +93,17 @@ void main() {
     await ctx.persistIfNeeded();
 
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_cookieStoreKey);
+    final raw = prefs.getString(_cookieShardKey);
     expect(raw, isNotNull);
     final store = jsonDecode(raw!) as Map<String, dynamic>;
     final mine = store['ck-persist'] as Map<String, dynamic>;
-    expect(mine.containsKey('session'), isFalse);
-    final saved = mine['persist'] as Map<String, dynamic>;
+    final names = <String>[
+      for (final v in mine.values) (v as Map<String, dynamic>)['name'] as String,
+    ];
+    expect(names, isNot(contains('session')));
+    final saved = mine.values
+        .cast<Map<String, dynamic>>()
+        .firstWhere((v) => v['name'] == 'persist');
     expect(saved['value'], '1');
     expect(saved['path'], '/api');
     expect(saved['secure'], '1');
@@ -120,7 +125,7 @@ void main() {
       <String>[for (var i = 0; i < 520; i++) 'k$i=v; Path=/'],
     );
     expect(ctx.cookies.length, lessThanOrEqualTo(512));
-    expect(ctx.cookies.containsKey('k0'), isFalse);
-    expect(ctx.cookies.containsKey('k519'), isTrue);
+    expect(ctx.cookieEntryOf('a.test', 'k0'), isNull);
+    expect(ctx.cookieEntryOf('a.test', 'k519'), isNotNull);
   });
 }

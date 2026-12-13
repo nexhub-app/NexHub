@@ -245,6 +245,72 @@ class ShuyuanInteractiveSettleResult {
   final Duration waited;
 }
 
+/// 处理单个 `startBrowserAwait` 待办：打开浏览器 → 回灌 Cookie → 可选重取 →
+/// 写缓存。返回本次完成数（成功即 1）；取消/网络异常直接上抛。
+Future<int> _settleBrowserAwait(
+  ShuyuanSourceContext ctx,
+  String key,
+  XiaoshuoBookSource bookSource,
+  PluginConfig pluginSource,
+) async {
+  final args = ctx.browserAwaitArgs[key] ?? const <String>[];
+  final url = args.isNotEmpty ? args[0] : '';
+  final title = args.length > 1 ? args[1] : '';
+  final refetch = args.length > 2 ? args[2] != '0' : true;
+  final html = args.length > 3 ? args[3] : '';
+  final outcome = await shuyuanInteractiveHost.openBrowser(
+    url: url,
+    title: title,
+    refetchAfterSuccess: refetch,
+    html: html,
+    source: pluginSource,
+  );
+  if (outcome == null) {
+    // 用户取消/浏览器没有返回：基准按「验证结果为空」失败，不写成功缓存。
+    // 旧实现写 body='' code=0 继续重放，脚本会把空响应当成成功响应解析
+    // （整章空正文且无提示，审计 U32/U29-20）。
+    throw Exception('浏览器未返回结果（已取消）：$url');
+  }
+  var body = '';
+  var code = 0;
+  var finalUrl = url;
+  var responseHeaders = const <String, String>{};
+  for (final e in outcome.cookieHeaders.entries) {
+    ctx.syncCookies(e.key, e.value);
+  }
+  if (refetch && url.isNotEmpty) {
+    final analyze = AnalyzeUrl(
+      url: url,
+      baseUrl: pluginSource.site.baseUrl,
+      source: bookSource,
+    );
+    // legado `JsExtensions.startBrowserAwait`：重取走真实请求，异常
+    // （验证/网络）直接上抛——把失败吞成 code=0 会让脚本把「没拿到」
+    // 当成成功响应继续解析，最终表现为整章空正文且无任何提示。
+    body = await analyze.getStrResponse().timeout(const Duration(seconds: 45));
+    code = analyze.lastStatusCode ?? 200;
+    finalUrl = analyze.lastFinalUrl ?? url;
+    final headers = analyze.lastResponseHeaders;
+    if (headers != null) {
+      responseHeaders = <String, String>{
+        for (final e in headers.entries)
+          if (e.value.isNotEmpty) e.key: e.value.last,
+      };
+    }
+  } else {
+    body = outcome.html;
+    finalUrl = outcome.finalUrl.isEmpty ? url : outcome.finalUrl;
+    code = body.isEmpty ? 0 : 200;
+  }
+  ctx.browserAwaitCache[key] = jsonEncode(<String, dynamic>{
+    'body': body,
+    'code': code,
+    'url': finalUrl,
+    'headers': responseHeaders,
+  });
+  return 1;
+}
+
 Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
   ShuyuanSourceContext ctx,
   XiaoshuoBookSource bookSource, {
@@ -256,73 +322,24 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
   var fetched = 0;
 
   // [onlyKeys] 非空时只处理这一段（分段结算），其余留在队列给其它段。
+  //
+  // 逐个处理：成功/失败只移除**本键**，未处理的键留在队列——旧实现在循环前
+  // 整批清空，同批多个验证码/浏览器等待时第一个失败就把后面的待办一起吞掉，
+  // 重放轮再也不知道还有这些键（审计 §83）。
   final awaitKeys = ctx.browserAwaitPending
       .where((k) => onlyKeys == null || onlyKeys.contains(k))
       .toList();
-  if (onlyKeys == null) {
-    ctx.browserAwaitPending.clear();
-  } else {
-    ctx.browserAwaitPending.removeWhere(onlyKeys.contains);
-  }
   for (final key in awaitKeys) {
-    final args = ctx.browserAwaitArgs[key] ?? const <String>[];
-    final url = args.isNotEmpty ? args[0] : '';
-    final title = args.length > 1 ? args[1] : '';
-    final refetch = args.length > 2 ? args[2] != '0' : true;
-    final html = args.length > 3 ? args[3] : '';
-    final outcome = await shuyuanInteractiveHost.openBrowser(
-      url: url,
-      title: title,
-      refetchAfterSuccess: refetch,
-      html: html,
-      source: pluginSource,
-    );
-    if (outcome == null) {
-      // 用户取消/浏览器没有返回：基准按「验证结果为空」失败，不写成功缓存。
-      // 旧实现写 body='' code=0 继续重放，脚本会把空响应当成成功响应解析
-      // （整章空正文且无提示，审计 U32/U29-20）。
-      throw Exception('浏览器未返回结果（已取消）：$url');
-    }
-    var body = '';
-    var code = 0;
-    var finalUrl = url;
-    var responseHeaders = const <String, String>{};
-    for (final e in outcome.cookieHeaders.entries) {
-      ctx.syncCookies(e.key, e.value);
-    }
-    if (refetch && url.isNotEmpty) {
-      final analyze = AnalyzeUrl(
-        url: url,
-        baseUrl: pluginSource.site.baseUrl,
-        source: bookSource,
+    try {
+      fetched += await _settleBrowserAwait(
+        ctx,
+        key,
+        bookSource,
+        pluginSource,
       );
-      // legado `JsExtensions.startBrowserAwait`：重取走真实请求，异常
-      // （验证/网络）直接上抛——把失败吞成 code=0 会让脚本把「没拿到」
-      // 当成成功响应继续解析，最终表现为整章空正文且无任何提示。
-      body = await analyze
-          .getStrResponse()
-          .timeout(const Duration(seconds: 45));
-      code = analyze.lastStatusCode ?? 200;
-      finalUrl = analyze.lastFinalUrl ?? url;
-      final headers = analyze.lastResponseHeaders;
-      if (headers != null) {
-        responseHeaders = <String, String>{
-          for (final e in headers.entries)
-            if (e.value.isNotEmpty) e.key: e.value.last,
-        };
-      }
-    } else {
-      body = outcome.html;
-      finalUrl = outcome.finalUrl.isEmpty ? url : outcome.finalUrl;
-      code = body.isEmpty ? 0 : 200;
+    } finally {
+      ctx.browserAwaitPending.remove(key);
     }
-    ctx.browserAwaitCache[key] = jsonEncode(<String, dynamic>{
-      'body': body,
-      'code': code,
-      'url': finalUrl,
-      'headers': responseHeaders,
-    });
-    fetched++;
   }
 
   if (openBrowsers && onlyKeys == null) {

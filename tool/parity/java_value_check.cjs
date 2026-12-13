@@ -1,0 +1,165 @@
+// java.math.BigInteger / java.util.Map / java.lang.System / java.lang.String /
+// okhttp3 垫片的值语义断言（审计 §79–§82、§86）。
+// 期望口径一律取 JDK / OkHttp 文档，不写死实现细节。
+const fs = require('fs');
+
+new Function(fs.readFileSync('tool/parity/java_ext.js', 'utf8'))();
+
+const P = globalThis.Packages;
+const BI = P.java.math.BigInteger;
+const JMap = P.java.util.LinkedHashMap;
+const Sys = P.java.lang.System;
+const JString = P.java.lang.String;
+const SDF = P.java.text.SimpleDateFormat;
+const JDate = P.java.util.Date;
+
+let fail = 0;
+let total = 0;
+function eq(name, got, want) {
+  total++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) {
+    fail++;
+    console.log(`FAIL ${name}\n  got =${a}\n  want=${b}`);
+  }
+}
+function throws(fn) {
+  try { fn(); return false; } catch (e) { return true; }
+}
+
+// ── §79 BigInteger ──
+// `new BigInteger(byte[])` 按二补码解释。
+eq('byte[] 最高位为 1 = 负数', new BI([0x80]).toString(), '-128');
+eq('byte[] 全 1 = -1', new BI([0xff]).toString(), '-1');
+eq('byte[] 前导 0 仍为负数', new BI([0xff, 0x7f]).toString(), '-129');
+eq('byte[] 正数', new BI([0x00, 0x80]).toString(), '128');
+eq('byte[] 空数组为 0', new BI([]).toString(), '0');
+eq('byte[] 往返 toByteArray', new BI(new BI('-256').toByteArray()).toString(), '-256');
+
+// longValue / intValue 取二补码低位。
+eq('longValue 低 64 位', new BI('1234567890123').longValue(), 1234567890123);
+eq('longValue 负数', new BI('-42').longValue(), -42);
+eq('longValue 不截到 32 位', new BI('4294967301').longValue(), 4294967301);
+eq('intValue 32 位回绕', new BI('4294967295').intValue(), -1);
+eq('intValue 小于 2^31', new BI('2147483647').intValue(), 2147483647);
+
+// toByteArray：整体二补码最小表示。
+eq('toByteArray -256', new BI('-256').toByteArray(), [-1, 0]);
+eq('toByteArray -1', new BI('-1').toByteArray(), [-1]);
+eq('toByteArray -128', new BI('-128').toByteArray(), [-128]);
+eq('toByteArray 128', new BI('128').toByteArray(), [0, -128]);
+eq('toByteArray 255', new BI('255').toByteArray(), [0, -1]);
+eq('toByteArray 0', new BI('0').toByteArray(), [0]);
+
+// ── §80 Map.getOrDefault ──
+const m = new JMap();
+m.put('k', null);
+eq('getOrDefault present-null 返回 null', m.getOrDefault('k', 'fb'), null);
+eq('getOrDefault 缺键返回默认', m.getOrDefault('none', 'fb'), 'fb');
+m.put('v', 'x');
+eq('getOrDefault 有值', m.getOrDefault('v', 'fb'), 'x');
+
+// ── §81 String null 契约 ──
+eq('equals(null) 为 false', new JString('').equals(null), false);
+eq('equalsIgnoreCase(null) 为 false', new JString('a').equalsIgnoreCase(null), false);
+eq('contains(null) 抛错', throws(() => new JString('a').contains(null)), true);
+eq('indexOf(null) 抛错', throws(() => new JString('a').indexOf(null)), true);
+eq('contains 正常', new JString('abc').contains('b'), true);
+
+// ── §82 System ──
+eq('arraycopy 正常复制', (function () {
+  const src = [1, 2, 3, 4];
+  const dst = [0, 0, 0, 0];
+  Sys.arraycopy(src, 1, dst, 2, 2);
+  return dst;
+})(), [0, 0, 2, 3]);
+eq('arraycopy 越界抛错', throws(() => Sys.arraycopy([1, 2], 0, [0, 0], 0, 3)), true);
+eq('arraycopy 负索引抛错', throws(() => Sys.arraycopy([1, 2], -1, [0, 0], 0, 1)), true);
+eq('arraycopy null 抛错', throws(() => Sys.arraycopy(null, 0, [0], 0, 0)), true);
+const n1 = Sys.nanoTime();
+const n2 = Sys.nanoTime();
+eq('nanoTime 非递减', n2 >= n1, true);
+eq('nanoTime 与墙钟无固定关系', Math.abs(n1 - Date.now() * 1e6) > 1e6, true);
+
+// ── §80 / §86 okhttp 垫片 ──
+const Ok = P.okhttp3;
+let capturedKey = '';
+let connectShouldFail = false;
+globalThis.java.connect = function (key) {
+  if (connectShouldFail) throw new Error('java.io.IOException: boom');
+  capturedKey = key;
+  return {
+    code: function () { return 200; },
+    isSuccessful: function () { return true; },
+    message: function () { return 'OK'; },
+    header: function () { return ''; },
+    headers: function () { return {}; },
+    body: function () { return 'BODY'; },
+  };
+};
+
+// get() / head() 清空已设置的 body。
+eq('get 清空 body', (function () {
+  const r = new Ok.Request.Builder().url('https://x.test/a')
+      .post(Ok.RequestBody.create('a=1')).get().build();
+  return r.__method + '|' + String(r.__body);
+})(), 'GET|null');
+eq('head 清空 body', (function () {
+  const r = new Ok.Request.Builder().url('https://x.test/a')
+      .post(Ok.RequestBody.create('a=1')).head().build();
+  return r.__method + '|' + String(r.__body);
+})(), 'HEAD|null');
+
+// 已有 URL 选项是宽松 JSON 时也要合并 method/body（不能整段丢掉）。
+capturedKey = '';
+new Ok.OkHttpClient().newCall(
+  new Ok.Request.Builder()
+    .url("https://x.test/api,{headers:{'X-A':'1'}}")
+    .post(Ok.RequestBody.create('a=1'))
+    .build()).execute();
+eq('宽松 URL 选项不丢 method', /"method":"POST"/.test(capturedKey), true);
+eq('宽松 URL 选项不丢 body', /a=1/.test(capturedKey), true);
+eq('宽松 URL 选项保留原有键', /X-A/.test(capturedKey), true);
+
+// enqueue：只实现 onFailure 的对象在失败时也必须收到回调。
+connectShouldFail = true;
+eq('onFailure-only 收到回调', (function () {
+  let called = false;
+  const r = new Ok.Request.Builder().url('https://x.test/f').build();
+  new Ok.OkHttpClient().newCall(r).enqueue({
+    onFailure: function () { called = true; },
+  });
+  return called;
+})(), true);
+eq('onFailure-only 不抛给脚本', (function () {
+  try {
+    const r = new Ok.Request.Builder().url('https://x.test/f').build();
+    new Ok.OkHttpClient().newCall(r).enqueue({ onFailure: function () {} });
+    return 'no-throw';
+  } catch (e) {
+    return 'threw';
+  }
+})(), 'no-throw');
+connectShouldFail = false;
+eq('onResponse 正常回调', (function () {
+  let body = '';
+  const r = new Ok.Request.Builder().url('https://x.test/ok').build();
+  new Ok.OkHttpClient().newCall(r).enqueue({
+    onResponse: function (call, res) { body = res.body().string(); },
+  });
+  return body;
+})(), 'BODY');
+
+// ── §78 附带：z 与 timeFormatUTC 的默认口径不互相污染 ──
+globalThis.__syTzName = 'CST';
+eq('SimpleDateFormat 用设备名', new SDF('z').format(new JDate(1700000000000)), 'CST');
+const tfuc = P.java ? globalThis.java.timeFormatUTC : null;
+if (tfuc) {
+  eq('timeFormatUTC 仍输出 UTC', /^(UTC|协调世界时)$/.test(
+    tfuc(1700000000000, 'z', 8 * 3600 * 1000)), true);
+}
+delete globalThis.__syTzName;
+
+console.log(`cases=${total} fail=${fail}`);
+process.exit(fail ? 1 : 0);

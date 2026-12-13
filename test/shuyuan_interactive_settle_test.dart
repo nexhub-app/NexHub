@@ -29,6 +29,7 @@ class _FakeHost implements ShuyuanInteractiveHost {
     required String title,
     required bool refetchAfterSuccess,
     String html = '',
+    String options = '',
     PluginConfig? source,
   }) async {
     opened.add(url);
@@ -104,7 +105,7 @@ void main() {
     final payload = jsonDecode(ctx.browserAwaitCache['ba:1']!) as Map;
     expect(payload['code'], 200);
     expect('${payload['body']}', contains('refetch-body'));
-    expect(ctx.cookies['sid']?['value'], 'x');
+    expect(ctx.cookieEntryOf('127.0.0.1', 'sid')?['value'], 'x');
   });
 
   test('settle 结束把捕获的 Cookie 落盘（新 ctx 可从存储读回）', () async {
@@ -119,7 +120,7 @@ void main() {
     final pair = sources(origin);
     await settleShuyuanInteractive(ctx, pair.bookSource,
         pluginSource: pair.plugin);
-    expect(ctx.cookies['sid']?['value'], 'abc');
+    expect(ctx.cookieEntryOf('example.com', 'sid')?['value'], 'abc');
 
     // 仅在内存里不算数：新建 ctx（解析器实例重建/跨实例复用）必须能读回。
     // 修复前 settle 从不 persistIfNeeded → 存储为空 → 这里读不到。
@@ -159,7 +160,8 @@ void main() {
     final host = _FakeHost(null)..code = 'C9';
     shuyuanInteractiveHost = host;
     final ctx = ShuyuanSourceContext('src_settle_vc')
-      ..cookies['sid'] = <String, String>{'value': 'v', 'host': '127.0.0.1'};
+      ..cookies[ShuyuanSourceContext.cookieKeyOf('127.0.0.1', '', 'sid')] =
+        <String, String>{'value': 'v', 'host': '127.0.0.1', 'name': 'sid'};
     ctx.verificationArgs['vc:1'] = '$origin/c.png';
     ctx.verificationPending.add('vc:1');
     final pair = sources(origin);
@@ -189,6 +191,22 @@ void main() {
     await settleShuyuanInteractive(ctx, pair.bookSource,
         pluginSource: pair.plugin, openBrowsers: true);
     expect(host.opened, <String>['$origin/login']);
-    expect(ctx.cookies['a']?['value'], 'b');
+    expect(ctx.cookieEntryOf('127.0.0.1', 'a')?['value'], 'b');
+  });
+
+  test('同批多个浏览器等待：首个失败不吞掉后续待办', () async {
+    // 用户取消第一个浏览器：基准按「验证结果为空」失败，异常上抛；
+    // 旧实现在循环前就把整批待办清空，第二个键再也没人处理（审计 §83）。
+    shuyuanInteractiveHost = _FakeHost(null);
+    final ctx = ShuyuanSourceContext('src_settle_multi');
+    ctx.browserAwaitArgs['ba:a'] = <String>['$origin/a', '登录', '0', ''];
+    ctx.browserAwaitArgs['ba:b'] = <String>['$origin/b', '登录', '0', ''];
+    ctx.browserAwaitPending.addAll(<String>['ba:a', 'ba:b']);
+    final pair = sources(origin);
+    await expectLater(
+      settleShuyuanInteractive(ctx, pair.bookSource, pluginSource: pair.plugin),
+      throwsA(isA<Exception>()),
+    );
+    expect(ctx.browserAwaitPending, <String>['ba:b']);
   });
 }

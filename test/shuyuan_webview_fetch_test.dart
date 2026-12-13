@@ -31,6 +31,26 @@ void main() {
     expect(ShuyuanWebviewFetcher.dataUrlToHtml('https://x.test/'), isNull);
   });
 
+  test('data: URL 按声明的 charset 解码（base64 与 percent 两条路径）', () {
+    // `中文` 的 GBK 字节是 d6 d0 ce c4。
+    expect(
+      ShuyuanWebviewFetcher.dataUrlToHtml(
+          'data:text/html;charset=gbk;base64,1tDOxA=='),
+      '中文',
+    );
+    expect(
+      ShuyuanWebviewFetcher.dataUrlToHtml(
+          'data:text/html;charset=gbk,%D6%D0%CE%C4'),
+      '中文',
+    );
+    // 未声明 charset 仍按 UTF-8。
+    expect(
+      ShuyuanWebviewFetcher.dataUrlToHtml(
+          'data:text/html;base64,5Lit5paH'),
+      '中文',
+    );
+  });
+
   test('AnalyzeUrl useWebView 透传源 header/覆盖层 Cookie 并回写 Cookie', () async {
     Map<String, String>? seen;
     ShuyuanWebviewFetcher.debugFetchOverride = ({

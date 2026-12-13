@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../../core/platform/platform_service.dart';
+import 'charset_registry.dart';
 import 'webview_cookie_reader.dart';
 
 /// WebView 抓取结果。
@@ -198,6 +199,10 @@ class ShuyuanWebviewFetcher {
   /// data: URL → 可注入 WebView 的 HTML。
   /// 文本按 percent/base64 解码；图片包成 `<img>`（WebView2 禁止顶层
   /// data: 导航，注入 about:blank 后可正常渲染）。
+  ///
+  /// 解码字符集取 data URL 自己声明的 `charset=`（缺省 UTF-8）：基准先把
+  /// data URI 解成字节，再按响应声明的字符集解码；固定按 UTF-8 会让
+  /// `data:text/html;charset=gbk;base64,…` 整页乱码（审计 §83）。
   static String? dataUrlToHtml(String url) {
     if (!url.startsWith('data:')) return null;
     final comma = url.indexOf(',');
@@ -209,14 +214,68 @@ class ShuyuanWebviewFetcher {
       return '<html><body><img src="$src"></body></html>';
     }
     if (!meta.startsWith('text/html') && !meta.contains('html')) return null;
+    final label = RegExp(r'charset=([^;]+)').firstMatch(meta)?.group(1)?.trim();
     try {
-      if (meta.endsWith(';base64')) {
-        return utf8.decode(base64Decode(payload));
+      if (meta.contains(';base64')) {
+        return _decodeDataBytes(base64Decode(payload), label);
       }
-      return Uri.decodeComponent(payload);
+      return _decodeDataBytes(_percentDecodeBytes(payload), label);
     } catch (_) {
       return null;
     }
+  }
+
+  /// 按 data URL 声明的字符集解码字节；未声明或注册表不认识时按 UTF-8
+  /// 容错解码（与响应正文的缺省口径一致）。
+  static String _decodeDataBytes(List<int> bytes, String? label) {
+    if (label == null || label.isEmpty) {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+    final norm = label.toLowerCase().replaceAll('_', '-');
+    if (norm == 'utf-8' || norm == 'utf8') {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+    try {
+      return ShuyuanCharset.decode(bytes, label);
+    } on Object {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+
+  /// percent 编码 → 原始字节（data URL 里未转义的字符按 UTF-8 落字节）。
+  static List<int> _percentDecodeBytes(String payload) {
+    final out = <int>[];
+    var i = 0;
+    while (i < payload.length) {
+      final c = payload[i];
+      if (c == '%' && i + 2 < payload.length) {
+        final v = int.tryParse(payload.substring(i + 1, i + 3), radix: 16);
+        if (v != null) {
+          out.add(v);
+          i += 3;
+          continue;
+        }
+      }
+      final rune = payload.codeUnitAt(i);
+      if (rune < 0x80) {
+        out.add(rune);
+        i++;
+        continue;
+      }
+      // 非 ASCII 直接写在 data URL 里：按 UTF-8（含代理对）落字节。
+      final cp = (rune >= 0xD800 &&
+              rune <= 0xDBFF &&
+              i + 1 < payload.length &&
+              payload.codeUnitAt(i + 1) >= 0xDC00 &&
+              payload.codeUnitAt(i + 1) <= 0xDFFF)
+          ? 0x10000 +
+              ((rune - 0xD800) << 10) +
+              (payload.codeUnitAt(i + 1) - 0xDC00)
+          : rune;
+      i += cp > 0xFFFF ? 2 : 1;
+      out.addAll(utf8.encode(String.fromCharCode(cp)));
+    }
+    return out;
   }
 
   static Future<ShuyuanWebviewResult?> fetch({

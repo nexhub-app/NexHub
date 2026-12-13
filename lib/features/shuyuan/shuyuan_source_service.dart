@@ -465,7 +465,13 @@ class ShuyuanSourceService {
 
       final match = RegExp(r'src=([^&]+)').firstMatch(url);
       if (match != null) {
-        return Uri.decodeFull(match.group(1)!);
+        // 兜底分支也要吞掉畸形百分号转义（`src=%ZZ`）：与上面主分支同一
+        // 契约——解不出就按原文继续，不能让 FormatException 冒到导入流程。
+        try {
+          return Uri.decodeFull(match.group(1)!);
+        } catch (_) {
+          return url;
+        }
       }
     }
     return url;

@@ -49,14 +49,18 @@ void main() {
   });
 
   test('E / a / z 出真实值，不是字面模式', () {
-    final out = run("<js>var d = new java.util.Date(1700000000000);"
+    // `z` 的文本来自宿主注入的设备时区名（`__syTzName`），这里固定成 CST
+    // 断言注入生效；未注入时按偏移退成 `GMT+08:00`（审计 §78）。
+    final out = run("<js>globalThis.__syTzName = 'CST';"
+        "var d = new java.util.Date(1700000000000);"
         "function f(p) { return new java.text.SimpleDateFormat(p).format(d); }"
-        "[f('E'), f('EEEE'), f('a'), f('z')].join('|')</js>");
+        "[f('E'), f('EEEE'), f('a'), f('z'), f('zzzz')].join('|')</js>");
     final parts = out.split('|');
     expect(RegExp(r'^(周|星期)[日一二三四五六]$').hasMatch(parts[0]), isTrue);
     expect(RegExp(r'^星期[日一二三四五六]$').hasMatch(parts[1]), isTrue);
     expect(RegExp(r'^(上午|下午)$').hasMatch(parts[2]), isTrue);
-    expect(RegExp(r'^(UTC|协调世界时)$').hasMatch(parts[3]), isTrue);
+    expect(parts[3], 'CST');
+    expect(parts[4], 'CST');
   });
 
   test('引号段按字面量；毫秒数与 Date 实例等价；applyPattern 生效', () {

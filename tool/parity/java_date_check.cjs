@@ -39,7 +39,13 @@ eq('h 十二小时制', Number(fmt('h')) >= 1 && Number(fmt('h')) <= 12, true);
 eq('E 出星期', /^(周|星期)[日一二三四五六]$/.test(fmt('E')), true);
 eq('EEEE 出完整星期', /^星期[日一二三四五六]$/.test(fmt('EEEE')), true);
 eq('a 出上下午', /^(上午|下午)$/.test(fmt('a')), true);
-eq('z 出时区名', /^(UTC|协调世界时)$/.test(fmt('z')), true);
+// 时区字段：Java 输出设备默认时区的显示名（宿主经 `__syTzName` 注入），
+// 取不到时按偏移拼 `GMT+08:00`（审计 §78）。
+eq('z 无注入时按偏移/UTC', /^(UTC|GMT[+-]\d{2}:\d{2})$/.test(fmt('z')), true);
+globalThis.__syTzName = 'CST';
+eq('z 用设备时区名', fmt('z'), 'CST');
+eq('zzzz 同设备时区名', fmt('zzzz'), 'CST');
+delete globalThis.__syTzName;
 
 // 引号字面量。
 eq('引号段按字面量', fmt("yyyy'年'MM'月'"), fmt('yyyy') + '年' + fmt('MM') + '月');
@@ -51,6 +57,25 @@ eq('applyPattern 生效', (function () {
   f.applyPattern('MM');
   return f.format(when) === fmt('MM');
 })(), true);
+
+// `new Date(String)`：ISO 零点（epoch 0）是合法结果，不能回落当前时间。
+eq('epoch 0 构造', new JDate('1970-01-01T00:00:00Z').getTime(), 0);
+eq('不可解析串回落当前时间',
+  Math.abs(new JDate('not-a-date').getTime() - Date.now()) < 60000, true);
+
+// `Date.toString()`：JDK 格式 `EEE MMM dd HH:mm:ss zzz yyyy`，英文缩写 + 本地时间。
+globalThis.__syTzName = 'CST';
+eq('Date.toString 时区名', /\bCST\b/.test(new JDate(when.getTime()).toString()), true);
+eq('Date.toString 英文星期/月份',
+  /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{2} \d{2}:\d{2}:\d{2} \S+ \d{4}$/
+    .test(new JDate(when.getTime()).toString()), true);
+delete globalThis.__syTzName;
+
+// `before/after(null)` 抛 NPE（审计 §81）。
+function throws(fn) { try { fn(); return false; } catch (e) { return true; } }
+eq('before(null) 抛错', throws(() => new JDate(0).before(null)), true);
+eq('after(null) 抛错', throws(() => new JDate(0).after(null)), true);
+eq('before 正常比较', new JDate(1).before(new JDate(2)), true);
 
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

@@ -73,8 +73,9 @@ void main() {
         <String>['token=abc; Path=/'],
       );
 
-      expect(ctx.cookies['sid']!['host'], 'example.com');
-      expect(ctx.cookies['token']!['host'], 'a.example.com');
+      expect(ctx.cookieEntryOf('example.com', 'sid')!['host'], 'example.com');
+      expect(ctx.cookieEntryOf('a.example.com', 'token')!['host'],
+          'a.example.com');
       expect(ctx.cookiesForHost('sub.example.com'), containsPair('sid', '1'));
       // 无 Domain 的 cookie 不外泄给非域匹配 host。
       expect(ctx.cookiesForHost('unrelated.test'), isEmpty);
@@ -91,6 +92,24 @@ void main() {
       ctx.applyResponseCookies(
           'https://site.test/', <String>['sid=; Max-Age=0; Path=/']);
       expect(ctx.cookiesForHost('site.test'), isEmpty);
+    });
+
+    test('同一源两个 host 的同名 cookie 互不覆盖（审计 §85）', () {
+      final ctx = ShuyuanSourceContext('cookie-cross-host');
+      ctx.applyResponseCookies(
+          'https://a.test/', <String>['session=a1; Path=/']);
+      ctx.applyResponseCookies(
+          'https://b.test/', <String>['session=b1; Path=/']);
+
+      expect(ctx.cookiesForHost('a.test'), containsPair('session', 'a1'));
+      expect(ctx.cookiesForHost('b.test'), containsPair('session', 'b1'));
+      expect(ctx.cookies.length, 2);
+
+      // 删除只影响声明的那个域。
+      ctx.applyResponseCookies(
+          'https://a.test/', <String>['session=; Max-Age=0; Path=/']);
+      expect(ctx.cookiesForHost('a.test'), isEmpty);
+      expect(ctx.cookiesForHost('b.test'), containsPair('session', 'b1'));
     });
   });
 

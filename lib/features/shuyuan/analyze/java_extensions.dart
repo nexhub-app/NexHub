@@ -140,14 +140,28 @@ const String sourceContextJsPrelude = r'''
     v['__syop_' + n] = JSON.stringify(rec);
   }
 
+  // Cookie 覆盖层的键是 `host\u0001path\u0001name`（RFC 6265 的三元组身份），
+  // 同一源访问两个 host 时同名会话不再互相覆盖（审计 §85）；名字单独存在
+  // `meta.name` 上，读逻辑一律按名比较，不解析键。
+  function syCookieKey(host, path, name) {
+    return String(host == null ? '' : host).toLowerCase() + '\u0001'
+        + String(path == null ? '' : path) + '\u0001'
+        + String(name == null ? '' : name);
+  }
+  function syCookieName(key, meta) {
+    if (meta && meta.name != null) return String(meta.name);
+    var parts = String(key).split('\u0001');
+    return parts.length >= 3 ? parts[2] : String(key);
+  }
+
   var cookie = {
     // getKey(tag, key)：取 tag（地址或裸域名）下名为 key 的 cookie 值。
     getKey: function (url, key) {
       var ctx = syCtx(); var host = syHost(url); var found = '';
-      for (var name in ctx.cookies) {
-        var meta = ctx.cookies[name];
+      for (var ck in ctx.cookies) {
+        var meta = ctx.cookies[ck];
         if (!meta) continue;
-        if (String(name) === String(key) &&
+        if (syCookieName(ck, meta) === String(key) &&
             syCookieReadMatch(syHost(meta.host), host)) {
           found = meta.value || '';
         }
@@ -162,12 +176,13 @@ const String sourceContextJsPrelude = r'''
       var ctx = syCtx(); var host = syHost(url);
       var map = {};
       var order = [];
-      for (var name in ctx.cookies) {
-        var meta = ctx.cookies[name];
+      for (var ck in ctx.cookies) {
+        var meta = ctx.cookies[ck];
         if (!meta) continue;
         if (syCookieReadMatch(syHost(meta.host), host)) {
-          if (!Object.prototype.hasOwnProperty.call(map, name)) order.push(name);
-          map[name] = meta.value || '';
+          var nm = syCookieName(ck, meta);
+          if (!Object.prototype.hasOwnProperty.call(map, nm)) order.push(nm);
+          map[nm] = meta.value || '';
         }
       }
       if (key != null && key !== '') {
@@ -188,7 +203,8 @@ const String sourceContextJsPrelude = r'''
         var name = p.substring(0, i).trim();
         var value = p.substring(i + 1).trim();
         if (name) {
-          ctx.cookies[name] = { value: value, host: host };
+          ctx.cookies[syCookieKey(host, '', name)] =
+              { value: value, host: host, name: name };
           syOp('setCookie', url, name + '=' + value);
         }
       });
@@ -196,11 +212,11 @@ const String sourceContextJsPrelude = r'''
     },
     removeCookie: function (url) {
       var ctx = syCtx(); var host = syHost(url);
-      for (var name in ctx.cookies) {
-        var meta = ctx.cookies[name];
+      for (var ck in ctx.cookies) {
+        var meta = ctx.cookies[ck];
         if (!meta) continue;
         if (syHostMatch(syHost(meta.host), host)) {
-          delete ctx.cookies[name];
+          delete ctx.cookies[ck];
         }
       }
       syOp('removeCookie', url, '');
@@ -250,8 +266,8 @@ const String sourceContextJsPrelude = r'''
     // legado `CookieStore.clear()`：清空本源 cookie 覆盖层。
     clear: function () {
       var ctx = syCtx();
-      var names = Object.keys(ctx.cookies);
-      for (var i = 0; i < names.length; i++) delete ctx.cookies[names[i]];
+      var keys = Object.keys(ctx.cookies);
+      for (var i = 0; i < keys.length; i++) delete ctx.cookies[keys[i]];
       syOp('removeCookie', '', '');
       return null;
     },
@@ -2899,7 +2915,17 @@ const String javaExtensionsJsPrelude = r'''
         (colonSep ? ':' : '') + sdfNumber(abs % 60, 2);
   }
 
-  function sdfField(ch, n, d, offset, pattern) {
+  // 设备时区名（宿主注入的 `__syTzName`，取不到时按偏移拼 `GMT+08:00`）。
+  // Java `SimpleDateFormat` 的 `z` 输出的是默认时区的显示名；只把偏移交给
+  // `timeFormatUTC` 的做法会让 `z` 恒为 UTC（审计 §78）。
+  function syZoneText(offset) {
+    var named = global.__syTzName;
+    if (typeof named === 'string' && named !== '') return named;
+    if (offset === 0) return 'UTC';
+    return 'GMT' + sdfOffsetText(offset, true);
+  }
+
+  function sdfField(ch, n, d, offset, pattern, zoneText) {
     switch (ch) {
       case 'G':
         return '公元';
@@ -2950,7 +2976,11 @@ const String javaExtensionsJsPrelude = r'''
         return text;
       }
       case 'z':
-        return n >= 4 ? '协调世界时' : 'UTC';
+        // `timeFormatUTC`（legado 的 `SimpleTimeZone(sh, "UTC")`）名称固定
+        // 是 UTC；`SimpleDateFormat` 传设备时区名进来。长格式（`zzzz`）与
+        // 短格式共用同一字符串：宿主只报一个名字，不臆造缩写。
+        if (zoneText == null) return n >= 4 ? '协调世界时' : 'UTC';
+        return zoneText;
       case 'Z':
         return sdfOffsetText(offset, false);
       case 'X':
@@ -2962,7 +2992,9 @@ const String javaExtensionsJsPrelude = r'''
         + ch + ' in "' + pattern + '"');
   }
 
-  function timeFormatUTC(t, format, sh) {
+  // [zoneText] 非空时是时区显示名（`z` 字段用）；null 表示沿用 legado
+  // `timeFormatUTC` 的 `SimpleTimeZone(sh, "UTC")` 口径（输出 UTC）。
+  function timeFormatUTC(t, format, sh, zoneText) {
     var ms = Number(t);
     if (isNaN(ms)) return '';
     var offset = Number(sh) || 0;
@@ -3005,7 +3037,7 @@ const String javaExtensionsJsPrelude = r'''
       }
       var k = i;
       while (k < f.length && f.charAt(k) === c) k++;
-      out += sdfField(c, k - i, d, offset, f);
+      out += sdfField(c, k - i, d, offset, f, zoneText);
       i = k;
     }
     return out;
@@ -5251,6 +5283,19 @@ const String javaExtensionsJsPrelude = r'''
     return bnTrim(limbs);
   }
 
+  // 二补码字节（最高位为 1）→ 幅值字节（整体取反加一）。
+  function bnTwosComplement(bytes) {
+    var out = [];
+    for (var i = 0; i < bytes.length; i++) out.push((~bytes[i]) & 0xff);
+    var carry = 1;
+    for (var j = out.length - 1; j >= 0 && carry; j--) {
+      var v = out[j] + carry;
+      out[j] = v & 0xff;
+      carry = v >> 8;
+    }
+    return out;
+  }
+
   // limb → 定长大端无符号字节（RSA 块长度）。
   function bnToBytes(bn, len) {
     var le = [];
@@ -6321,18 +6366,29 @@ const String javaExtensionsJsPrelude = r'''
     return jBytesWithCharset(this.__jstr, charset);
   };
   JavaString.prototype.length = function () { return this.__jstr.length; };
+  // Java `String.equals(null)` 恒 false；`contains(null)` / `indexOf(null)` 抛
+  // NullPointerException。旧实现把 null 静默当空串，`String('').equals(null)`
+  // 为真、`contains(null)` 恒真，脚本用 null 作哨兵时会走错分支（审计 §81）。
+  function jStringArgNotNull(o, method) {
+    if (o == null) {
+      throw new Error('java.lang.NullPointerException: '
+          + 'String.' + method + ' argument is null');
+    }
+    return String(o);
+  }
   JavaString.prototype.equals = function (o) {
-    return this.__jstr === String(o == null ? '' : o);
+    if (o == null) return false;
+    return this.__jstr === String(o);
   };
   JavaString.prototype.equalsIgnoreCase = function (o) {
-    return this.__jstr.toLowerCase() ===
-        String(o == null ? '' : o).toLowerCase();
+    if (o == null) return false;
+    return this.__jstr.toLowerCase() === String(o).toLowerCase();
   };
   JavaString.prototype.contains = function (o) {
-    return this.__jstr.indexOf(String(o == null ? '' : o)) >= 0;
+    return this.__jstr.indexOf(jStringArgNotNull(o, 'contains')) >= 0;
   };
   JavaString.prototype.indexOf = function (o) {
-    return this.__jstr.indexOf(String(o == null ? '' : o));
+    return this.__jstr.indexOf(jStringArgNotNull(o, 'indexOf'));
   };
   JavaString.prototype.substring = function (a, b) {
     // Java `String.substring(begin[, end])`：负索引、end>length、begin>end
@@ -6721,8 +6777,11 @@ const String javaExtensionsJsPrelude = r'''
     return i >= 0 ? (this.__e[i].v == null ? null : this.__e[i].v) : null;
   };
   JavaMap.prototype.getOrDefault = function (k, d) {
+    // Java `Map.getOrDefault` 只在**键不存在**时返回默认值；键存在且映射为
+    // null 时返回 null（旧实现把 present-null 当缺失，用 null 作「已处理」
+    // 标记的脚本会重复处理，审计 §80）。
     var i = this.__find(k);
-    return i >= 0 && this.__e[i].v != null ? this.__e[i].v : d;
+    return i >= 0 ? (this.__e[i].v == null ? null : this.__e[i].v) : d;
   };
   JavaMap.prototype.containsKey = function (k) {
     return this.__find(k) >= 0;
@@ -6875,15 +6934,45 @@ const String javaExtensionsJsPrelude = r'''
   };
 
   // ── java.lang.System / Thread ──
+  //
+  // `System.nanoTime()` 是**单调时钟**（起点任意、不受改表影响）。沙箱拿不到
+  // 宿主单调源，这里用「累计正向增量 + 单次跳变上限」近似：回拨直接忽略，
+  // 前进超过 5 分钟视为系统校时不入账，保证两次调用之差永不为负（审计 §82）。
+  var syNanoLastMs = null;
+  var syNanoAccumMs = 0;
+  function syNanoTime() {
+    var now = Date.now();
+    if (syNanoLastMs == null) syNanoLastMs = now;
+    var delta = now - syNanoLastMs;
+    syNanoLastMs = now;
+    if (delta > 0 && delta <= 300000) syNanoAccumMs += delta;
+    return Math.round(syNanoAccumMs * 1e6);
+  }
   var JavaSystem = jmark({
     currentTimeMillis: function () { return Date.now(); },
-    nanoTime: function () { return Date.now() * 1e6; },
+    nanoTime: syNanoTime,
     getProperty: function (k) {
       return String(k == null ? '' : k) === 'line.separator' ? '\n' : '';
     },
     getenv: function () { return ''; },
+    // Java `System.arraycopy` 越界/负索引抛 IndexOutOfBoundsException、数组为
+    // null 抛 NullPointerException；旧实现越界静默写 undefined，脚本的
+    // try/catch 捕不到，后续规则拿到畸形数据（审计 §82）。
     arraycopy: function (src, sp, dst, dp, len) {
-      for (var i = 0; i < len; i++) dst[dp + i] = src[sp + i];
+      if (src == null || dst == null) {
+        throw new Error('java.lang.NullPointerException: array is null');
+      }
+      var sp0 = Number(sp) || 0;
+      var dp0 = Number(dp) || 0;
+      var len0 = Number(len) || 0;
+      var srcLen = typeof src.length === 'number' ? src.length : 0;
+      var dstLen = typeof dst.length === 'number' ? dst.length : 0;
+      if (sp0 < 0 || dp0 < 0 || len0 < 0 ||
+          sp0 + len0 > srcLen || dp0 + len0 > dstLen) {
+        throw new Error('java.lang.IndexOutOfBoundsException: srcPos '
+            + sp0 + ', destPos ' + dp0 + ', length ' + len0);
+      }
+      for (var i = 0; i < len0; i++) dst[dp0 + i] = src[sp0 + i];
       return null;
     },
     exit: function () { return null; },
@@ -7968,10 +8057,14 @@ const String javaExtensionsJsPrelude = r'''
   };
   OkHttpRequestBuilder.prototype.get = function () {
     this.__r.__method = 'GET';
+    // OkHttp `Request.Builder.get()` / `head()` 会清掉之前设置的 RequestBody；
+    // 否则 `.post(body).get()` 仍带着 POST 体与 Content-Type（审计 §80）。
+    this.__r.__body = null;
     return this;
   };
   OkHttpRequestBuilder.prototype.head = function () {
     this.__r.__method = 'HEAD';
+    this.__r.__body = null;
     return this;
   };
   OkHttpRequestBuilder.prototype.post = function (body) {
@@ -7996,12 +8089,142 @@ const String javaExtensionsJsPrelude = r'''
   };
   OkHttpRequestBuilder.prototype.build = function () { return this.__r; };
 
+  // 宽松 JSON 修复（与 `AnalyzeUrl.repairJsonLenient` 同一口径）：单引号→
+  // 双引号、裸键/裸字符串值补引号、尾逗号与注释剔除，字符串内容不动。
+  // okhttp 垫片解析 URL 里已有的 `,{...}` 选项时必须用它——严格 `JSON.parse`
+  // 失败就整段丢弃，刚生成的 method/body 会一起没掉（审计 §80）。
+  function jRepairJson(s) {
+    var out = '';
+    var stack = [];
+    var i = 0;
+    var inStr = false;
+    var quote = '';
+    var prev = '';
+    while (i < s.length) {
+      var c = s.charAt(i);
+      if (inStr) {
+        if (c === '\\' && i + 1 < s.length) {
+          var next = s.charAt(i + 1);
+          if (next === "'") out += "'";
+          else out += c + next;
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          inStr = false;
+          out += '"';
+          i++;
+          continue;
+        }
+        out += (c === '"' && quote === "'") ? '\\"' : c;
+        i++;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        inStr = true;
+        quote = c;
+        out += '"';
+        i++;
+        continue;
+      }
+      if (c === '/' && i + 1 < s.length) {
+        if (s.charAt(i + 1) === '/') {
+          var nl = s.indexOf('\n', i);
+          i = nl < 0 ? s.length : nl;
+          continue;
+        }
+        if (s.charAt(i + 1) === '*') {
+          var endc = s.indexOf('*/', i + 2);
+          i = endc < 0 ? s.length : endc + 2;
+          continue;
+        }
+      }
+      if (c === '{' || c === '[') {
+        stack.push(c);
+        out += c;
+        prev = c;
+        i++;
+        continue;
+      }
+      if (c === '}' || c === ']') {
+        if (stack.length > 0) stack.pop();
+        out += c;
+        prev = c;
+        i++;
+        continue;
+      }
+      if (c === ',') {
+        var j1 = i + 1;
+        while (j1 < s.length && ' \t\r\n'.indexOf(s.charAt(j1)) >= 0) j1++;
+        if (j1 < s.length
+            && (s.charAt(j1) === '}' || s.charAt(j1) === ']')) {
+          i++;
+          continue;
+        }
+        out += c;
+        prev = c;
+        i++;
+        continue;
+      }
+      if (c === ':') {
+        out += c;
+        prev = ':';
+        i++;
+        continue;
+      }
+      if (' \t\r\n'.indexOf(c) >= 0) {
+        out += c;
+        i++;
+        continue;
+      }
+      var topIsObj = stack.length > 0 && stack[stack.length - 1] === '{';
+      if (topIsObj && (prev === '{' || prev === ',')) {
+        var j = i;
+        while (j < s.length && /[A-Za-z0-9_$-]/.test(s.charAt(j))) j++;
+        var k = j;
+        while (k < s.length && ' \t\r\n'.indexOf(s.charAt(k)) >= 0) k++;
+        if (j > i && k < s.length && s.charAt(k) === ':') {
+          out += '"' + s.substring(i, j) + '"';
+          i = j;
+          continue;
+        }
+      }
+      if (prev === ':') {
+        var j2 = i;
+        while (j2 < s.length && ',}] \t\r\n'.indexOf(s.charAt(j2)) < 0) j2++;
+        var token = s.substring(i, j2);
+        if (token.length > 0 && token.charAt(token.length - 1) === '"') {
+          token = token.substring(0, token.length - 1);
+        }
+        if (token === 'true' || token === 'false' || token === 'null' ||
+            (/^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(token))) {
+          out += token;
+        } else {
+          out += '"' + token + '"';
+        }
+        i = j2;
+        prev = 'v';
+        continue;
+      }
+      out += c;
+      prev = c;
+      i++;
+    }
+    return out;
+  }
+
+  function jParseJsonLenient(text) {
+    var s = String(text == null ? '' : text);
+    if (!s) return null;
+    try { return JSON.parse(s); } catch (e) {}
+    try { return JSON.parse(jRepairJson(s)); } catch (e) { return null; }
+  }
+
   function jMergeUrlOpts(url, opts) {
     var u = String(url == null ? '' : url);
     var idx = u.indexOf(',{');
     if (idx >= 0) {
-      var merged = null;
-      try { merged = JSON.parse(u.substring(idx + 1)); } catch (e) { merged = null; }
+      var merged = jParseJsonLenient(u.substring(idx + 1));
       if (!merged || typeof merged !== 'object') return u;
       for (var k in opts) merged[k] = opts[k];
       return u.substring(0, idx) + ',' + JSON.stringify(merged);
@@ -8159,12 +8382,15 @@ const String javaExtensionsJsPrelude = r'''
     } catch (e) {
       failed = e;
     }
-    if (callback && typeof callback.onResponse === 'function') {
+    // OkHttp 的 `Callback` 两个方法各自独立：只实现 `onFailure` 的匿名类在
+    // 失败时必须收到回调，不能被当成「不是回调对象」把异常抛回脚本
+    //（审计 §86）。
+    var hasOnResponse = callback != null && typeof callback.onResponse === 'function';
+    var hasOnFailure = callback != null && typeof callback.onFailure === 'function';
+    if (hasOnResponse || hasOnFailure) {
       if (failed) {
-        if (typeof callback.onFailure === 'function') {
-          callback.onFailure(this, { message: String(failed) });
-        }
-      } else {
+        if (hasOnFailure) callback.onFailure(this, { message: String(failed) });
+      } else if (hasOnResponse) {
         callback.onResponse(this, res);
       }
       return null;
@@ -8961,7 +9187,17 @@ const String javaExtensionsJsPrelude = r'''
       return;
     }
     if (v && typeof v.length === 'number' && typeof v !== 'string') {
-      this.__a = bnFromBytes(juBytes(v));
+      // Java `new BigInteger(byte[])` 按**二补码**解释入参：最高位为 1 即负数。
+      // 旧实现把每个字节当无符号（`[0x80]` 得到 +128，Java 是 -128），
+      // 签名/密文类脚本的加乘与模幂会走错分支（审计 §79）。
+      var raw = juBytes(v);
+      if (raw.length > 0 && (raw[0] & 0x80)) {
+        this.__neg = true;
+        this.__a = bnFromBytes(bnTwosComplement(raw));
+      } else {
+        this.__a = bnFromBytes(raw);
+      }
+      if (bnCmp(this.__a, [0]) === 0) this.__neg = false;
       return;
     }
     var s = String(v == null ? '0' : v).trim();
@@ -9046,18 +9282,47 @@ const String javaExtensionsJsPrelude = r'''
     if (!(v instanceof JavaBigInteger)) return false;
     return v.__neg === this.__neg && bnCmp(this.__a, v.__a) === 0;
   };
-  JavaBigInteger.prototype.intValue = function () {
-    var v = this.__a[0] + this.__a[1] * 65536;
-    return this.__neg ? -v : v;
-  };
-  JavaBigInteger.prototype.longValue = function () { return this.intValue(); };
-  JavaBigInteger.prototype.toByteArray = function () {
-    var bytes = bnToBytes(this.__a);
-    if (this.__neg) {
-      // 负数：简单按补码近似（书源场景基本无负数），最高位若为 0 补 0xff。
-      for (var i = 0; i < bytes.length; i++) bytes[i] = (~bytes[i] + 1) & 0xff;
+  // 低 `words` 个 16 位 limb 的幅值（Java 取的是二补码低位，幅值再按符号
+  // 回绕，见下方 intValue / longValue）。
+  function bnLowBits(limbs, words) {
+    var m = 0;
+    for (var i = words - 1; i >= 0; i--) {
+      m = m * 65536 + (i < limbs.length ? limbs[i] : 0);
     }
-    return bytes.map(signedByte);
+    return m;
+  }
+  JavaBigInteger.prototype.intValue = function () {
+    // Java `intValue()`：二补码低 32 位，按有符号 int 回绕。
+    var u = bnLowBits(this.__a, 2);
+    if (this.__neg) u = -u;
+    if (u >= 2147483648) u -= 4294967296;
+    else if (u < -2147483648) u += 4294967296;
+    return u;
+  };
+  JavaBigInteger.prototype.longValue = function () {
+    // Java `longValue()`：二补码低 64 位（4 个 limb），按有符号 long 回绕。
+    // 超过 2^53 的值受 JS number 精度限制，末位可能与基准有差。
+    var u = bnLowBits(this.__a, 4);
+    if (this.__neg) u = -u;
+    if (u >= 9223372036854775808) u -= 18446744073709551616;
+    else if (u < -9223372036854775808) u += 18446744073709551616;
+    return u;
+  };
+  JavaBigInteger.prototype.toByteArray = function () {
+    // Java 口径：**整体**二补码的最小字节表示（正数最高位为 1 时补 0x00，
+    // 负数补 0xff）。旧实现逐字节取补，-256 得到 `[0x00, 0xff]`（Java 是
+    // `[0xff, 0x00]`），负数序列化与基准相反（审计 §79）。
+    var mag = bnToBytes(this.__a);
+    var start = 0;
+    while (start < mag.length - 1 && mag[start] === 0) start++;
+    var bytes = mag.slice(start);
+    if (!this.__neg) {
+      if (bytes[0] & 0x80) bytes.unshift(0);
+      return bytes.map(signedByte);
+    }
+    var comp = bnTwosComplement(bytes);
+    if (!(comp[0] & 0x80)) comp.unshift(0xff);
+    return comp.map(signedByte);
   };
   JavaBigInteger.prototype.toString = function (radix) {
     var rad = radix == null ? 10 : (typeof radix === 'number' ? radix : parseInt(radix, 10) || 10);
@@ -9067,23 +9332,56 @@ const String javaExtensionsJsPrelude = r'''
   JavaBigInteger.prototype.toJSON = function () { return this.toString(); };
 
   // ── java.util.Date / java.text.SimpleDateFormat（时间戳格式化）──
+  //
+  // `Date.toString()` 的星期/月份名与 JDK 一致走**英文字面量**（OpenJDK 的
+  // `wtb` 表不随 locale 变），只有时区名取设备默认时区；旧实现整串固定
+  // UTC+GMT，与基准文本不同（审计 §78）。
+  var DATE_DOW_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var DATE_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
   var JavaDate = jmark(function Date(v) {
     if (!(this instanceof JavaDate)) return new JavaDate(v);
-    if (v == null) this.__t = Date.now();
+    // 具名函数表达式会遮蔽全局 `Date`，这里必须显式取 `global.Date`。
+    if (v == null) this.__t = global.Date.now();
     else if (typeof v === 'number') this.__t = Math.floor(v);
-    else this.__t = Date.parse(String(v)) || Date.now();
+    else {
+      // `Date.parse` 返回 0（1970-01-01 UTC）是**合法结果**，不能用真值判断
+      // 回落当前时间（审计 §78）。解析失败（NaN）才按 Java `new Date(String)`
+      // 的兜底取当前时间。
+      var parsed = global.Date.parse(String(v));
+      this.__t = isNaN(parsed) ? global.Date.now() : parsed;
+    }
   }, 'java.util.Date');
   JavaDate.prototype.getTime = function () { return this.__t; };
   JavaDate.prototype.setTime = function (t) { this.__t = Math.floor(Number(t) || 0); };
+  // Java `Date.before/after(Date)` 对 null 抛 NullPointerException，不是与
+  // epoch 0 比较（审计 §81）。
+  function jDateArgMillis(o, method) {
+    if (o instanceof JavaDate) return o.__t;
+    if (o && typeof o === 'object' && typeof o.getTime === 'function') {
+      var ms = Number(o.getTime());
+      if (!isNaN(ms)) return ms;
+    }
+    throw new Error('java.lang.NullPointerException: '
+        + 'Date.' + method + ' argument is null');
+  }
   JavaDate.prototype.before = function (o) {
-    return this.__t < (o && o.__t != null ? o.__t : 0);
+    return this.__t < jDateArgMillis(o, 'before');
   };
   JavaDate.prototype.after = function (o) {
-    return this.__t > (o && o.__t != null ? o.__t : 0);
+    return this.__t > jDateArgMillis(o, 'after');
   };
   JavaDate.prototype.toString = function () {
-    return new Date(this.__t).toISOString()
-        .replace('T', ' ').replace('Z', ' GMT');
+    // JDK 格式：`EEE MMM dd HH:mm:ss zzz yyyy`，本地时间、英文缩写。
+    var d = new Date(this.__t);
+    var day = d.getDate();
+    return DATE_DOW_NAMES[d.getDay()] + ' ' + DATE_MONTH_NAMES[d.getMonth()]
+        + ' ' + (day < 10 ? '0' + day : '' + day)
+        + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+        + ':' + pad2(d.getSeconds())
+        + ' ' + syZoneText(-d.getTimezoneOffset() * 60000)
+        + ' ' + d.getFullYear();
   };
 
   // `java.text.SimpleDateFormat`：字段渲染与 `timeFormat` 共用 `sdfField`
@@ -9105,9 +9403,9 @@ const String javaExtensionsJsPrelude = r'''
         : (typeof v === 'number' ? Math.floor(v) : Date.parse(String(v)));
     if (t == null || isNaN(Number(t))) t = Date.now();
     // Java `SimpleDateFormat` 用设备默认时区；`getTimezoneOffset()` 是「本地 →
-    // UTC」的分钟数，取反即本地相对 UTC 的偏移。
+    // UTC」的分钟数，取反即本地相对 UTC 的偏移。`z` 另需时区显示名。
     var offset = -new Date(t).getTimezoneOffset() * 60000;
-    return timeFormatUTC(t, this.__p, offset);
+    return timeFormatUTC(t, this.__p, offset, syZoneText(offset));
   };
   JavaSimpleDateFormat.prototype.applyPattern = function (pattern) {
     this.__p = String(pattern == null ? '' : pattern);

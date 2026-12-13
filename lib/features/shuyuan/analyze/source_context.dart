@@ -114,10 +114,60 @@ class ShuyuanSourceContext {
   /// 最近一次 [bindSource] 装填的源配置。
   XiaoshuoBookSource? boundSource;
 
-  /// per-source cookie 覆盖层：cookieName → {value, host}。
+  /// per-source cookie 覆盖层：键 = `host\u0001path\u0001name`（RFC 6265 的
+  /// 身份三元组），值 = {value, host, name, path?, secure?, expires?, s?}。
   /// setCookie/removeCookie 写这里；AnalyzeUrl 按 host 后缀匹配合并进
   /// Cookie 请求头（读合并不写回全局罐——三通道隔离红线）。
+  ///
+  /// 旧实现只按 name 定键：同一源同时访问两个 host 且都用同名会话时，后写的
+  /// 覆盖前一个，请求 A 站会带上 B 站的会话（审计 §85）。
   final Map<String, Map<String, String>> cookies = {};
+
+  /// Cookie 覆盖层键：域名 + 路径 + 名字。
+  static String cookieKeyOf(String host, String path, String name) =>
+      '${host.toLowerCase().trim()}\u0001${path.trim()}\u0001${name.trim()}';
+
+  /// 条目名（新增条目写 `name` 字段；旧条目从 `name\u0001path\u0001name`
+  /// 之外的 name-only 键回退，兼容未迁移的落盘数据）。
+  static String cookieNameOf(String key, Map<String, String> meta) {
+    final stored = meta['name'];
+    if (stored != null && stored.isNotEmpty) return stored;
+    final parts = key.split('\u0001');
+    return parts.length >= 3 ? parts[2] : key;
+  }
+
+  /// 找同 (host, name) 的已有条目键（脚本只给 `name=value`，路径未知时沿用
+  /// 既有条目的属性，不新造一条重复 cookie）。
+  String? _findCookieKey(String host, String name) {
+    for (final e in cookies.entries) {
+      if ((e.value['host'] ?? '') == host &&
+          cookieNameOf(e.key, e.value) == name) {
+        return e.key;
+      }
+    }
+    return null;
+  }
+
+  /// 按 (host, name) 取条目元数据（键是三元组，测试与诊断用，不参与主链路）。
+  @visibleForTesting
+  Map<String, String>? cookieEntryOf(String host, String name) {
+    final key = _findCookieKey(host.toLowerCase().trim(), name);
+    return key == null ? null : cookies[key];
+  }
+
+  /// 先精确 host，再按域后缀兼容：WebView / 登录头报的 host 是请求域，条目
+  /// 记的可能是响应声明的父域，不兼容会留下两条同名 cookie。
+  String? _findCookieKeyForHost(String host, String name) {
+    final exact = _findCookieKey(host, name);
+    if (exact != null) return exact;
+    for (final e in cookies.entries) {
+      if (cookieNameOf(e.key, e.value) != name) continue;
+      final stored = (e.value['host'] ?? '').toLowerCase().trim();
+      if (stored.isEmpty) continue;
+      if (hostMatches(stored, host) || hostMatches(host, stored)) return e.key;
+    }
+    return null;
+  }
 
   /// 已做过 412 根域种子 Cookie 预处理的站点根（URL 形态，按上下文去重）。
   /// 不随阶段缓存清空：Cookie 已落库，后续阶段不会再次触发 412。
@@ -1192,15 +1242,16 @@ class ShuyuanSourceContext {
           if (i <= 0) break;
           final ckName = b.substring(0, i).trim();
           final ckHost = _hostOf(a);
-          final existing = cookies[ckName];
-          if (existing != null && existing['host'] == ckHost) {
+          final existingKey = _findCookieKey(ckHost, ckName);
+          if (existingKey != null) {
             // 脚本只给 name=value：沿用已记录属性（Path/Secure/过期），
             // 否则一次 setCookie 会把受限条目降级成全站/持久条目。
-            existing['value'] = b.substring(i + 1);
+            cookies[existingKey]!['value'] = b.substring(i + 1);
           } else {
-            cookies[ckName] = {
+            cookies[cookieKeyOf(ckHost, '', ckName)] = {
               'value': b.substring(i + 1),
               'host': ckHost,
+              'name': ckName,
             };
           }
           cookiesDirty = true;
@@ -1623,16 +1674,19 @@ class ShuyuanSourceContext {
       final name = part.substring(0, idx).trim();
       if (name.isEmpty) continue;
       final value = part.substring(idx + 1).trim();
-      final prev = cookies[name];
-      if (prev != null && prev['value'] == value && prev['host'] == host) {
-        continue;
+      final existingKey = _findCookieKeyForHost(host, name);
+      if (existingKey != null) {
+        final prev = cookies[existingKey]!;
+        if (prev['value'] == value) continue;
       }
       // 同名键沿用原有 Path/Secure/Expires：登录头只给出 name=value，
       // 不能把带属性的持久条目退化成会话条目。
-      final next = <String, String>{...?prev};
+      final key = existingKey ?? cookieKeyOf(host, '', name);
+      final next = <String, String>{...?cookies[key]};
       next['value'] = value;
       next['host'] = host;
-      cookies[name] = next;
+      next['name'] = name;
+      cookies[key] = next;
       changed = true;
     }
     if (changed) {
@@ -1684,21 +1738,21 @@ class ShuyuanSourceContext {
     final now = DateTime.now().millisecondsSinceEpoch;
     final expired = <String>[];
     final out = <String, String>{};
-    cookies.forEach((name, meta) {
+    cookies.forEach((key, meta) {
       if (!hostMatches(meta['host'] ?? '', h)) return;
       final cookiePath = meta['path'] ?? '';
       if (cookiePath.isNotEmpty && !pathMatches(cookiePath, path)) return;
       if (meta['secure'] == '1' && !secure) return;
       final exp = int.tryParse(meta['expires'] ?? '') ?? 0;
       if (exp > 0 && exp <= now) {
-        expired.add(name);
+        expired.add(key);
         return;
       }
-      out[name] = meta['value'] ?? '';
+      out[cookieNameOf(key, meta)] = meta['value'] ?? '';
     });
     if (expired.isNotEmpty) {
-      for (final name in expired) {
-        cookies.remove(name);
+      for (final key in expired) {
+        cookies.remove(key);
       }
       cookiesDirty = true;
     }
@@ -1795,21 +1849,25 @@ class ShuyuanSourceContext {
 
       if (domainRejected) continue;
 
+      // 删除按 RFC 6265 的 (domain, path, name) 三元组定位，不能误删别的域
+      // 或别的路径上的同名 cookie。
+      final entryKey = cookieKeyOf(host, path, name);
       if (hasMaxAge) {
         if (maxAge <= 0) {
-          if (cookies.remove(name) != null) changed = true;
+          if (cookies.remove(entryKey) != null) changed = true;
           continue;
         }
         expiresMs = nowMs + maxAge * 1000;
       } else if (expiresMs > 0 && expiresMs <= nowMs) {
         // Expires 已过 = 删除（浏览器口径）。
-        if (cookies.remove(name) != null) changed = true;
+        if (cookies.remove(entryKey) != null) changed = true;
         continue;
       }
 
       final next = <String, String>{
         'value': value,
         'host': host,
+        'name': name,
         'path': path,
       };
       if (secure) next['secure'] = '1';
@@ -1818,9 +1876,9 @@ class ShuyuanSourceContext {
       } else {
         next['s'] = '1';
       }
-      final prev = cookies[name];
+      final prev = cookies[entryKey];
       if (prev == null || !_sameCookieMeta(prev, next)) {
-        cookies[name] = next;
+        cookies[entryKey] = next;
         changed = true;
       }
     }
@@ -1977,15 +2035,19 @@ class ShuyuanSourceContext {
       final name = part.substring(0, eq).trim();
       final value = part.substring(eq + 1).trim();
       if (name.isEmpty) continue;
-      final prev = cookies[name];
-      if (prev == null) {
-        cookies[name] = <String, String>{'value': value, 'host': h};
+      final prevKey = _findCookieKeyForHost(h, name);
+      if (prevKey == null) {
+        cookies[cookieKeyOf(h, '', name)] = <String, String>{
+          'value': value,
+          'host': h,
+          'name': name,
+        };
         changed = true;
         continue;
       }
-      if (prev['value'] == value && prev['host'] == h) continue;
+      final prev = cookies[prevKey]!;
+      if (prev['value'] == value) continue;
       prev['value'] = value;
-      prev['host'] = h;
       changed = true;
     }
     if (changed) {
@@ -2070,10 +2132,31 @@ class ShuyuanSourceContext {
     final raw = await _cookieShard.readRaw(sourceId);
     if (raw == null || raw.isEmpty) return null;
     try {
-      return _decodeCookieStore(raw)[sourceId];
+      final entry = _decodeCookieStore(raw)[sourceId];
+      return entry == null ? null : normalizeCookieEntry(entry);
     } catch (_) {
       return null;
     }
+  }
+
+  /// 旧落盘条目（只按 name 定键）升级为 `host\u0001path\u0001name` 三元组键。
+  ///
+  /// 一次性内存迁移：读盘即升级，下一次落盘写回新键，登录态不丢（审计 §85）。
+  /// 同身份重复时后者覆盖前者（落盘顺序即写入新旧）。
+  @visibleForTesting
+  static Map<String, Map<String, String>> normalizeCookieEntry(
+      Map<String, Map<String, String>> entry) {
+    final out = <String, Map<String, String>>{};
+    entry.forEach((key, meta) {
+      final name = cookieNameOf(key, meta);
+      final host = (meta['host'] ?? '').toLowerCase().trim();
+      final path = meta['path'] ?? '';
+      final next = <String, String>{...meta};
+      next['host'] = host;
+      next['name'] = name;
+      out[cookieKeyOf(host, path, name)] = next;
+    });
+    return out;
   }
 
   static Future<Map<String, Map<String, dynamic>>?> _readCacheEntry(
@@ -2254,7 +2337,9 @@ class ShuyuanSourceContext {
             final raw = await _cookieShard.readRaw(key);
             if (raw == null || raw.isEmpty) continue;
             try {
-              warmed.addAll(_decodeCookieStore(raw));
+              _decodeCookieStore(raw).forEach((id, entry) {
+                warmed[id] = normalizeCookieEntry(entry);
+              });
             } catch (_) {
               // 单源坏数据跳过，不影响其它源。
             }
@@ -2324,6 +2409,8 @@ class ShuyuanSourceContext {
               e.key: <String, String>{
                 'value': e.value['value'] ?? '',
                 'host': e.value['host'] ?? '',
+                // 名字单独落盘：键是 host+path+name 的不透明串，读回时不解析。
+                'name': cookieNameOf(e.key, e.value),
                 if ((e.value['path'] ?? '').isNotEmpty)
                   'path': e.value['path']!,
                 if (e.value['secure'] == '1') 'secure': '1',

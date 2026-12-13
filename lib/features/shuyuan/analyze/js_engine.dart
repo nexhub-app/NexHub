@@ -329,6 +329,10 @@ class JsEngine {
       }
       _injectSection('繁简转换', chineseConverterJsPrelude);
       _injectSection('java.* 桥', javaExtensionsJsPrelude);
+      // 设备时区名：`SimpleDateFormat` 的 `z` 与 `Date.toString()` 要输出
+      // 设备默认时区的显示名（Java 口径）。取不到时留空串，脚本侧退成
+      // `GMT+08:00`（审计 §78）。
+      _injectSection('设备时区', _timezonePrelude());
       _injectSection('注入对象', sourceContextJsPrelude);
       // 兜底：主预置脚本若在 `global.source = source` 之前中断，脚本里
       // `source.getKey()` 会直接变成 ReferenceError。这里检测并补一个最小
@@ -349,6 +353,20 @@ class JsEngine {
     } finally {
       _injecting = false;
     }
+  }
+
+  /// 设备时区名 → JS 全局 `__syTzName`（`z` / `Date.toString()` 用）。
+  ///
+  /// 系统报什么用什么（Android/iOS 多为 `CST`、Windows 可能是全名）；
+  /// 取不到时留空串，脚本侧按偏移输出 `GMT+08:00`。
+  static String _timezonePrelude() {
+    var name = '';
+    try {
+      name = DateTime.now().timeZoneName;
+    } catch (_) {
+      name = '';
+    }
+    return 'globalThis.__syTzName = ${jsonEncode(name)};';
   }
 
   /// 注入一段预置脚本并记录失败原因（错误文本进运行日志，便于定位）。
