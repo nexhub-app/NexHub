@@ -1654,6 +1654,25 @@ class AppLocalizationsEn extends AppLocalizations {
   String get articleReadingSettings => 'Reading Settings';
 
   @override
+  String get articleSwipeDirection => 'Switch articles by';
+
+  @override
+  String get articleSwipeDirectionDesc =>
+      'Swipe to switch to the previous / next article';
+
+  @override
+  String get articleSwipeHorizontal => 'Swipe left/right';
+
+  @override
+  String get articleSwipeVertical => 'Swipe up/down';
+
+  @override
+  String get copyArticleLink => 'Copy link';
+
+  @override
+  String get copiedToClipboard => 'Copied to clipboard';
+
+  @override
   String get articleFontSize => 'Font Size';
 
   @override

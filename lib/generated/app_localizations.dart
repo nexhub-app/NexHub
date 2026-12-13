@@ -3188,6 +3188,42 @@ abstract class AppLocalizations {
   /// **'Reading Settings'**
   String get articleReadingSettings;
 
+  /// No description provided for @articleSwipeDirection.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch articles by'**
+  String get articleSwipeDirection;
+
+  /// No description provided for @articleSwipeDirectionDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe to switch to the previous / next article'**
+  String get articleSwipeDirectionDesc;
+
+  /// No description provided for @articleSwipeHorizontal.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe left/right'**
+  String get articleSwipeHorizontal;
+
+  /// No description provided for @articleSwipeVertical.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe up/down'**
+  String get articleSwipeVertical;
+
+  /// No description provided for @copyArticleLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get copyArticleLink;
+
+  /// No description provided for @copiedToClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get copiedToClipboard;
+
   /// No description provided for @articleFontSize.
   ///
   /// In en, this message translates to:

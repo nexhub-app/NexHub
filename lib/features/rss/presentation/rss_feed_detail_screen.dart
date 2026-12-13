@@ -25,6 +25,7 @@ import '../../../core/widgets/app_error_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_refresh_indicator.dart';
 import '../../../core/widgets/app_search_field.dart';
+import '../../../core/widgets/scrolling_title.dart';
 import '../../home/presentation/browse_article_detail_screen.dart';
 import 'rss_article_tiles.dart';
 import '../../../core/widgets/app_glass_bar.dart';
@@ -274,8 +275,10 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.feed.title,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        // 长订阅名缓慢滚动，不再被省略号截断。
+        title: ScrollingTitle(
+          child: Text(widget.feed.title, maxLines: 1),
+        ),
         actions: <Widget>[
           IconButton(
             icon: const Icon(Icons.done_all_rounded),
@@ -338,31 +341,6 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
       ),
       body: Column(
         children: <Widget>[
-          _buildFilterBar(context, l10n),
-          // 站内搜索：标题/摘要关键字过滤（仅过滤已加载条目，断网也能搜）。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              0,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-            ),
-            child: AppSearchField(
-              controller: _searchCtrl,
-              hint: l10n.rssSearchHint,
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _query.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear_rounded, size: 18),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _query = '');
-                      },
-                    )
-                  : null,
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
           if (_offline)
             // 离线横幅淡入上滑弹出，避免突然跳出一条横条。
             Entrance(
@@ -382,9 +360,45 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
                 ),
               ),
             ),
+          // 筛选与站内搜索跟着列表一起滚：小屏上把首屏留给文章，
+          // 需要筛选时往回滚一点就能看到（原先是常驻，占掉两行高度）。
           Expanded(child: _buildBody(context, l10n)),
         ],
       ),
+    );
+  }
+
+  /// 列表头部：筛选项 + 站内搜索框。作为列表第一项随滚动移出屏幕。
+  Widget _buildListHeader(BuildContext context, AppLocalizations l10n) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildFilterBar(context, l10n),
+        // 站内搜索：标题/摘要关键字过滤（仅过滤已加载条目，断网也能搜）。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            0,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: AppSearchField(
+            controller: _searchCtrl,
+            hint: l10n.rssSearchHint,
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  )
+                : null,
+            onChanged: (v) => setState(() => _query = v),
+          ),
+        ),
+      ],
     );
   }
 
@@ -426,22 +440,50 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   }
 
   Widget _buildBody(BuildContext context, AppLocalizations l10n) {
+    final Widget header = _buildListHeader(context, l10n);
     if (_loading) {
-      return const Center(child: AppLoadingIndicator());
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 80),
+            child: Center(child: AppLoadingIndicator()),
+          ),
+        ],
+      );
     }
     if (_error != null) {
-      return AppErrorState(
-        message: l10n.loadFailed,
-        onRetry: _loadFeed,
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          Padding(
+            padding: context.pageInset(AppTokens.spaceMd),
+            child: AppErrorState(
+              message: l10n.loadFailed,
+              onRetry: _loadFeed,
+            ),
+          ),
+        ],
       );
     }
     final items = _visibleItems;
     if (items.isEmpty) {
-      return AppEmptyState(
-        icon: Icons.article_rounded,
-        message: _query.trim().isNotEmpty
-            ? l10n.rssSearchNoResult
-            : l10n.emptyRssItems,
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 64),
+            child: AppEmptyState(
+              icon: Icons.article_rounded,
+              message: _query.trim().isNotEmpty
+                  ? l10n.rssSearchNoResult
+                  : l10n.emptyRssItems,
+            ),
+          ),
+        ],
       );
     }
     final Widget list = AppRefreshIndicator(
@@ -450,21 +492,34 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: context.pageInset(AppTokens.spaceMd),
-        itemCount: items.length,
-        separatorBuilder: (_, __) => _listLayout == 0
-            ? const Divider(height: 1)
-            : const SizedBox.shrink(),
+        // 水平内边距移到每条上（见下面 Padding）：头部要通栏，才能随列表
+        // 一起滚出去，不被列表内边距留出两侧空白。
+        padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+        itemCount: items.length + 1,
+        separatorBuilder: (_, int i) => i == 0
+            ? const SizedBox.shrink()
+            : _listLayout == 0
+                ? const Divider(
+                    height: 1,
+                    indent: AppTokens.spaceMd,
+                    endIndent: AppTokens.spaceMd,
+                  )
+                : const SizedBox.shrink(),
         itemBuilder: (context, i) {
-          final item = items[i];
+          if (i == 0) return header;
+          final item = items[i - 1];
+          final int index = i - 1;
           // 首屏逐条交错入场（最多 8 条，避免长列表延迟累积）；
           // onceKey 保证滚动回来不再重播。
-          return Entrance(
-            index: i < 8 ? i : 8,
-            offset: 12,
-            fromScale: 0.98,
-            onceKey: 'rss:${widget.feed.id}:${item.url}',
-            child: _buildItemTile(context, item),
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
+            child: Entrance(
+              index: index < 8 ? index : 8,
+              offset: 12,
+              fromScale: 0.98,
+              onceKey: 'rss:${widget.feed.id}:${item.url}',
+              child: _buildItemTile(context, item),
+            ),
           );
         },
       ),

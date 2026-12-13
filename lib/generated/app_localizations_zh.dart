@@ -1621,6 +1621,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleReadingSettings => '阅读设置';
 
   @override
+  String get articleSwipeDirection => '切换文章方式';
+
+  @override
+  String get articleSwipeDirectionDesc => '在文章页滑动切换到上一篇 / 下一篇';
+
+  @override
+  String get articleSwipeHorizontal => '左右滑动';
+
+  @override
+  String get articleSwipeVertical => '上下滑动';
+
+  @override
+  String get copyArticleLink => '复制链接';
+
+  @override
+  String get copiedToClipboard => '已复制到剪贴板';
+
+  @override
   String get articleFontSize => '字号';
 
   @override

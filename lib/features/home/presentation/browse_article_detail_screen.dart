@@ -29,6 +29,7 @@ import '../../../core/theme/reader_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/scrolling_title.dart';
 import '../../../core/widgets/translatable_text.dart';
 import '../../../core/widgets/source_image.dart';
 import '../../../features/rss/presentation/rss_image_actions.dart';
@@ -92,7 +93,14 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
           : widget.feedId!;
 
   /// 上下篇切换：标记已读 → 取缓存正文 → 替换正文并滚回顶部。
-  Future<void> _navigateTo(RssItem item) async {
+  ///
+  /// 按**下标**切换（不按对象查找）：`contextItems` 里的元素与 [_item] 是两份
+  /// 对象，按对象找会得到 -1、上下篇直接失效。
+  Future<void> _navigateTo(int index) async {
+    final List<RssItem> items = widget.contextItems;
+    if (index < 0 || index >= items.length) return;
+    final RssItem item = items[index];
+    if (item.url == _item.url && item.title == _item.title) return;
     final String feedId = _effectiveFeedId;
     unawaited(RssArticleStore.instance.markRead(feedId, item));
     final String? content =
@@ -100,10 +108,23 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     if (!mounted) return;
     setState(() {
       _item = item.copyWith(content: content ?? item.content);
-      _navIndex = widget.contextItems.indexOf(item);
+      _navIndex = index;
     });
     if (_scrollCtrl.hasClients) {
       _scrollCtrl.jumpTo(0);
+    }
+  }
+
+  /// 上一篇 / 下一篇（越界时不动）。
+  void _goPrev() {
+    if (_navIndex > 0) {
+      unawaited(_navigateTo(_navIndex - 1));
+    }
+  }
+
+  void _goNext() {
+    if (_navIndex >= 0 && _navIndex < widget.contextItems.length - 1) {
+      unawaited(_navigateTo(_navIndex + 1));
     }
   }
 
@@ -694,52 +715,58 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
       );
   }
 
-  /// 底部「上一篇 / 下一篇」导航条：仅当来源列表多于一条时显示。
-  /// 切换不重建页面（保留阅读偏好与滚动状态语义），标记已读 + 滚回顶部。
-  Widget? _buildArticleNavBar(BuildContext context, AppLocalizations l10n) {
-    final items = widget.contextItems;
-    if (items.length <= 1 || _navIndex < 0) return null;
-    final scheme = Theme.of(context).colorScheme;
-    final bool hasPrev = _navIndex > 0;
-    final bool hasNext = _navIndex < items.length - 1;
-    if (!hasPrev && !hasNext) return null;
-    return BottomAppBar(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.spaceSm,
-        vertical: AppTokens.spaceXs,
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed:
-                  hasPrev ? () => _navigateTo(items[_navIndex - 1]) : null,
-              icon: const Icon(Icons.skip_previous_rounded, size: 18),
-              label: Text(l10n.rssPrevArticle,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceSm),
-            child: Text(
-              '${_navIndex + 1}/${items.length}',
-              style: Theme.of(context)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed:
-                  hasNext ? () => _navigateTo(items[_navIndex + 1]) : null,
-              icon: const Icon(Icons.skip_next_rounded, size: 18),
-              label: Text(l10n.rssNextArticle,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-        ],
-      ),
+  /// 纵向切换（上下滑动）的累计位移：正文滚到顶 / 底后继续拖动才生效。
+  ///
+  /// 用累计量而不是单次速度：`OverscrollNotification.overscroll` 每帧只报增量，
+  /// 单帧值很小；累计到阈值才算「用户确实想翻篇」，也避免误触。
+  static const double _kVerticalSwitchDistance = 96;
+  double _overscroll = 0;
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (widget.contextItems.length <= 1 || _navIndex < 0) return false;
+    if (n is OverscrollNotification) {
+      _overscroll += n.overscroll;
+      if (_overscroll >= _kVerticalSwitchDistance) {
+        // 已在底部继续上推 → 下一篇。
+        _overscroll = 0;
+        _goNext();
+        return true;
+      }
+      if (_overscroll <= -_kVerticalSwitchDistance) {
+        // 已在顶部继续下拉 → 上一篇。
+        _overscroll = 0;
+        _goPrev();
+        return true;
+      }
+    } else if (n is ScrollEndNotification) {
+      _overscroll = 0;
+    }
+    return false;
+  }
+
+  /// 给正文包上「滑动切换上下篇」：方向由阅读设置决定。
+  ///
+  /// 横向用拖动结束时的速度判定；纵向靠列表越界（overscroll）累计，正文的
+  /// 正常滚动完全不受影响。
+  Widget _withSwipeSwitch(Widget child, {required bool vertical}) {
+    if (widget.contextItems.length <= 1 || _navIndex < 0) return child;
+    if (vertical) {
+      return NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: child,
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (DragEndDetails details) {
+        final double v = details.primaryVelocity ?? 0;
+        if (v <= -220) {
+          _goNext();
+        } else if (v >= 220) {
+          _goPrev();
+        }
+      },
+      child: child,
     );
   }
 
@@ -1109,49 +1136,88 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         return Scaffold(
           backgroundColor: bg,
           appBar: AppBar(
-            title: AutoTranslatedText(
-              text: _item.title,
-              kind: TranslatableTextKind.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            // 长标题缓慢滚动显示，不再被省略号截断。
+            title: ScrollingTitle(
+              child: AutoTranslatedText(
+                text: _item.title,
+                kind: TranslatableTextKind.title,
+                maxLines: 1,
+                overflow: TextOverflow.visible,
+              ),
             ),
             actions: <Widget>[
-              if (canFetch || _fetching)
-                AppIconButton(
-                  icon: _fetching
-                      ? Icons.hourglass_top_rounded
-                      : Icons.cloud_download_rounded,
-                  tooltip: l10n.rssFetchWebsite,
-                  onPressed: canFetch ? () => _fetchFull(context, l10n) : null,
-                ),
-              AppIconButton(
-                icon: Icons.text_fields_rounded,
-                tooltip: l10n.articleReadingSettings,
-                onPressed: () => _showReadingSettingsSheet(context),
-              ),
-              AppIconButton(
-                icon: Icons.share_rounded,
-                tooltip: l10n.share,
-                onPressed: () {
-                  unawaited(
-                    Share.share('${_item.title}\n${_item.url}'),
-                  );
-                },
-              ),
+              // 阅读全文（打开原站）：最常用的操作，留在顶栏。
               AppIconButton(
                 icon: Icons.open_in_browser_rounded,
                 tooltip: l10n.articleDetailReadFull,
                 onPressed: () => _openInBrowser(context, l10n),
               ),
+              AppIconButton(
+                icon: Icons.text_fields_rounded,
+                tooltip: l10n.articleReadingSettings,
+                onPressed: () => _showReadingSettingsSheet(context),
+              ),
+              // 不常用的收进「更多操作」：拉取网站解析、分享、复制链接。
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded),
+                tooltip: l10n.moreActions,
+                onSelected: (String value) {
+                  switch (value) {
+                    case 'fetch':
+                      _fetchFull(context, l10n);
+                    case 'share':
+                      unawaited(Share.share('${_item.title}\n${_item.url}'));
+                    case 'copy':
+                      unawaited(
+                        Clipboard.setData(
+                          ClipboardData(text: '${_item.title}\n${_item.url}'),
+                        ),
+                      );
+                      _toast(context, l10n.copiedToClipboard);
+                  }
+                },
+                itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+                  if (canFetch || _fetching)
+                    PopupMenuItem<String>(
+                      value: 'fetch',
+                      enabled: canFetch,
+                      child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          _fetching
+                              ? Icons.hourglass_top_rounded
+                              : Icons.cloud_download_rounded,
+                        ),
+                        title: Text(l10n.rssFetchWebsite),
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'share',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.share_rounded),
+                      title: Text(l10n.share),
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'copy',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.link_rounded),
+                      title: Text(l10n.copyArticleLink),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openInBrowser(context, l10n),
-            icon: const Icon(Icons.open_in_new_rounded),
-            label: Text(l10n.articleDetailReadFull),
-          ),
-          bottomNavigationBar: _buildArticleNavBar(context, l10n),
-          body: ListView(
+          // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
+          // 左右 / 上下滑动切换（见 _withSwipeSwitch）。
+          body: _withSwipeSwitch(
+            ListView(
             controller: _scrollCtrl,
             padding: context.pageInset(AppTokens.spaceLg),
             children: <Widget>[
@@ -1311,6 +1377,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                     message: l10n.articleDetailEmpty),
               _buildEnclosureWidgets(context, l10n),
             ],
+            ),
+            vertical: prefs.verticalNav,
           ),
         );
       },
