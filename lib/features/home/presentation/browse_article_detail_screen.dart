@@ -65,61 +65,49 @@ class BrowseArticleDetailScreen extends StatefulWidget {
       _BrowseArticleDetailScreenState();
 }
 
-class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
-    with SingleTickerProviderStateMixin {
+class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   late RssItem _item;
   bool _fetching = false;
   late int _navIndex;
 
-  /// 正文滚动控制：`keepScrollOffset: false`。
+  /// 文章翻页控制器：一页一篇。
   ///
-  /// 切换上下篇时同一份 controller 会被新列表复用，若沿用 PageStorage 里记的
-  /// 旧偏移，新文章会从**中段**开始显示——看起来就像「还停在上/下一章」。
-  final ScrollController _scrollCtrl =
-      ScrollController(keepScrollOffset: false);
+  /// 横向模式下 PageView 自己跟手——拖动时**当前页与相邻页同屏可见**，正是
+  /// 「滑动时能同时看见这一章和上一章 / 下一章」的效果。纵向模式的页内还要
+  /// 竖向滚动，PageView 不接管手势，改由越界拖动触发 [animateToPage]。
+  late final PageController _pageCtrl =
+      PageController(initialPage: _initialPage);
 
-  /// 屏幕宽度缓存（拖动 / 滚动回调里不能用 MediaQuery：那是 layout/手势阶段）。
-  double _screenW = 0;
+  int get _initialPage => widget.contextIndex >= 0 ? widget.contextIndex : 0;
 
-  /// 切换上下篇时的入场方向（单位：屏幕比例）。
-  ///
-  /// 下一篇从右 / 下进来，上一篇从左 / 上进来，配合 [_enterSeq] 触发一次
-  /// 短促的滑入 + 淡入，避免正文「啪」一下换掉没有过渡。
-  double _enterDx = 0;
-  double _enterDy = 0;
-  int _enterSeq = 0;
+  /// 可翻的页数：没有上下文列表时只有当前这一篇。
+  int get _pageCount => widget.contextItems.isEmpty
+      ? 1
+      : widget.contextItems.length;
 
-  /// 手指拖拽时的实时位移（跟手效果）。
-  ///
-  /// 单独用 ValueNotifier 驱动一层 Transform：拖动时只重建这个平移层，
-  /// 不重建正文（HTML 渲染很重），否则跟手会掉帧。
-  final ValueNotifier<Offset> _dragOffset = ValueNotifier<Offset>(Offset.zero);
-
-  /// 松手回弹动画（未达切换阈值时滑回原位）。
-  late final AnimationController _settle = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 220),
-  );
-  Offset _settleFrom = Offset.zero;
-  Offset _settleTo = Offset.zero;
+  RssItem _itemAt(int index) {
+    final List<RssItem> items = widget.contextItems;
+    if (items.isEmpty || index < 0 || index >= items.length) return _item;
+    final RssItem raw = items[index];
+    // 带上离线缓存 / 已抓取的正文：列表项本身只有摘要，正文在文章库里。
+    final String? content =
+        RssArticleStore.instance.getContent(_effectiveFeedId, raw) ??
+            raw.content;
+    return content == null ? raw : raw.copyWith(content: content);
+  }
 
   @override
   void initState() {
     super.initState();
     _item = widget.item;
     _navIndex = widget.contextIndex;
-    _settle.addListener(() {
-      final double t = Curves.easeOutCubic.transform(_settle.value);
-      _dragOffset.value =
-          Offset.lerp(_settleFrom, _settleTo, t) ?? _settleTo;
-    });
+    // 一进页面就算读过（包括从通知直达、没经过列表的入口）。
+    unawaited(RssArticleStore.instance.markRead(_effectiveFeedId, _item));
   }
 
   @override
   void dispose() {
-    _settle.dispose();
-    _dragOffset.dispose();
-    _scrollCtrl.dispose();
+    _pageCtrl.dispose();
     super.dispose();
   }
 
@@ -129,51 +117,38 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
           ? 'adhoc'
           : widget.feedId!;
 
-  /// 上下篇切换：标记已读 → 取缓存正文 → 替换正文并滚回顶部。
-  ///
-  /// 按**下标**切换（不按对象查找）：`contextItems` 里的元素与 [_item] 是两份
-  /// 对象，按对象找会得到 -1、上下篇直接失效。
-  Future<void> _navigateTo(int index) async {
-    final List<RssItem> items = widget.contextItems;
-    if (index < 0 || index >= items.length) return;
-    final RssItem item = items[index];
-    if (item.url == _item.url && item.title == _item.title) return;
-    final bool forward = index > _navIndex;
-    final bool vertical = context
-        .read<ArticleReadingPreferencesNotifier>()
-        .prefs
-        .verticalNav;
+  /// 翻到某一页（PageView 带动画，滑动过程中两页同时可见）。
+  void _jumpToPage(int index) {
+    if (index < 0 || index >= _pageCount) return;
+    if (!_pageCtrl.hasClients) return;
+    _pageCtrl.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 翻页完成：更新当前文章，并把「刚读完的」与「新看到的」都标为已读。
+  void _onPageChanged(int index) {
     final String feedId = _effectiveFeedId;
-    // 两篇都要标已读：离开的这篇是「刚读完」，新进的这篇是「已看到」。
     unawaited(RssArticleStore.instance.markRead(feedId, _item));
-    unawaited(RssArticleStore.instance.markRead(feedId, item));
-    final String? content =
-        RssArticleStore.instance.getContent(feedId, item) ?? item.content;
+    final RssItem next = _itemAt(index);
+    unawaited(RssArticleStore.instance.markRead(feedId, next));
     if (!mounted) return;
     setState(() {
-      _item = item.copyWith(content: content ?? item.content);
+      _item = next;
       _navIndex = index;
-      // 转场只在原地做很小的位移 + 淡入：整屏平移会让相邻内容「刷」过屏幕，
-      // 容易被误认为看到了上一篇 / 下一篇。
-      _enterDx = vertical ? 0 : (forward ? 0.14 : -0.14);
-      _enterDy = vertical ? (forward ? 0.08 : -0.08) : 0;
-      _enterSeq++;
     });
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.jumpTo(0);
-    }
   }
 
   /// 上一篇 / 下一篇（越界时不动）。
   void _goPrev() {
-    if (_navIndex > 0) {
-      unawaited(_navigateTo(_navIndex - 1));
-    }
+    if (_navIndex > 0) _jumpToPage(_navIndex - 1);
   }
 
   void _goNext() {
-    if (_navIndex >= 0 && _navIndex < widget.contextItems.length - 1) {
-      unawaited(_navigateTo(_navIndex + 1));
+    if (_navIndex >= 0 && _navIndex < _pageCount - 1) {
+      _jumpToPage(_navIndex + 1);
     }
   }
 
@@ -200,8 +175,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   }
 
   /// 按文章页地址把相对/协议相对地址绝对化（封面与画廊 rel 解析共用）。
-  String _abs(String raw) {
-    final Uri? base = Uri.tryParse(_item.url);
+  String _abs(String raw, String pageUrl) {
+    final Uri? base = Uri.tryParse(pageUrl);
     if (base == null) return raw;
     return base.resolve(raw).toString();
   }
@@ -229,9 +204,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   /// - 协议相对地址 `//host/path` → 继承文章页协议补全；
   /// - 文档相对地址 `/path`、`./path` → 按文章页地址解析成绝对地址。
   /// 被拦截与打不开都给提示，不再静默吞掉。
-  Future<void> _openLinkSafely(BuildContext context, String? url) async {
+  Future<void> _openLinkSafely(
+      BuildContext context, String? url, String pageUrl) async {
     if (url == null || url.isEmpty) return;
-    final Uri? resolved = _resolveUrl(url);
+    final Uri? resolved = _resolveUrl(url, pageUrl);
     final AppLocalizations l10n = AppLocalizations.of(context);
     if (resolved == null) {
       _toast(context, l10n.loadFailed);
@@ -250,10 +226,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   }
 
   /// 把 HTML 里的链接解析为绝对地址（协议相对与文档相对都覆盖）。
-  Uri? _resolveUrl(String raw) {
+  Uri? _resolveUrl(String raw, String pageUrl) {
     final String s = raw.trim();
     if (s.isEmpty) return null;
-    final Uri? base = Uri.tryParse(_item.url);
+    final Uri? base = Uri.tryParse(pageUrl);
     // 协议相对：//host/path → 继承文章页协议（缺省 https）。
     if (s.startsWith('//')) {
       return Uri.tryParse('${base?.scheme ?? 'https'}:$s');
@@ -350,70 +326,27 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
     return false;
   }
 
-  /// 松手后把跟手位移平滑归位（或归到指定位置）。
-  void _animateDragTo(Offset target) {
-    if (_dragOffset.value == target) return;
-    _settleFrom = _dragOffset.value;
-    _settleTo = target;
-    _settle.forward(from: 0);
-  }
-
-  /// 给正文包上「滑动切换上下篇」：方向由阅读设置决定。
+  /// 纵向模式：给一页包上越界检测。
   ///
-  /// 横向拖动时正文实时跟手，松手按位移 / 速度判定是否切换；纵向靠列表越界
-  /// （overscroll）跟手，正常滚动完全不受影响。
-  Widget _withSwipeSwitch(Widget child, {required bool vertical}) {
-    if (widget.contextItems.length <= 1 || _navIndex < 0) return child;
-    if (vertical) {
-      return NotificationListener<ScrollNotification>(
-        onNotification: _onScrollNotification,
-        child: child,
-      );
-    }
-
-    final bool canNext = _navIndex < widget.contextItems.length - 1;
-    final bool canPrev = _navIndex > 0;
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: (_) => _settle.stop(),
-      onHorizontalDragUpdate: (DragUpdateDetails details) {
-        // 跟手位移封顶 ±22% 屏宽：拖太多会把大块背景拖出来，看着像在翻页。
-        final double limit = _screenW * 0.22;
-        final double dx =
-            (_dragOffset.value.dx + details.delta.dx).clamp(-limit, limit);
-        // 到头了还往同一方向拖：给一点阻尼，提示没有下一篇。
-        final bool blocked = (dx < 0 && !canNext) || (dx > 0 && !canPrev);
-        _dragOffset.value = Offset(blocked ? dx * 0.25 : dx, 0);
-      },
-      onHorizontalDragCancel: () => _animateDragTo(Offset.zero),
-      onHorizontalDragEnd: (DragEndDetails details) {
-        final double v = details.primaryVelocity ?? 0;
-        final double width = _screenW;
-        final double dx = _dragOffset.value.dx;
-        final bool wantNext = dx < 0;
-        final bool far = dx.abs() > width * 0.22 || v.abs() > 380;
-        if (far && wantNext && canNext) {
-          _dragOffset.value = Offset.zero;
-          _goNext();
-        } else if (far && !wantNext && canPrev) {
-          _dragOffset.value = Offset.zero;
-          _goPrev();
-        } else {
-          _animateDragTo(Offset.zero);
-        }
-      },
+  /// 页内列表要竖向滚动，所以 PageView 不接管手势；滚到顶 / 底后继续拖，
+  /// 累计越界距离超阈值就翻到相邻页（翻页动画期间两页同屏可见）。
+  Widget _withVerticalSwitch(Widget child) {
+    if (_pageCount <= 1) return child;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
       child: child,
     );
   }
 
   /// 文章附件区：音频（播客）走播放器，其余（视频/文件）以「打开附件」链接。
-  Widget _buildEnclosureWidgets(BuildContext context, AppLocalizations l10n) {
+  Widget _buildEnclosureWidgets(
+      BuildContext context, AppLocalizations l10n, RssItem item) {
     // 统一走 [RssEnclosure.isAudio]/[isVideo] 判定（含 MIME 缺失时按后缀归属），
     // 不再按 type 是否为 null 自造一套——否则 MIME 缺失的视频附件会被当音频。
-    final audio = _item.enclosures.where((e) => e.isAudio).toList();
-    final video = _item.enclosures.where((e) => e.isVideo).toList();
+    final audio = item.enclosures.where((e) => e.isAudio).toList();
+    final video = item.enclosures.where((e) => e.isVideo).toList();
     final others =
-        _item.enclosures.where((e) => !e.isAudio && !e.isVideo).toList();
+        item.enclosures.where((e) => !e.isAudio && !e.isVideo).toList();
 
     final children = <Widget>[];
     if (audio.isNotEmpty) {
@@ -503,14 +436,15 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   }
 
   /// 打开全屏图片画廊（图片查看器）。
-  void _openGallery(BuildContext context, List<String> images, int index) {
+  void _openGallery(
+      BuildContext context, List<String> images, int index, String pageUrl) {
     if (images.isEmpty) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => RssImageGallery(
           images: images,
           initialIndex: index,
-          pageUrl: _item.url,
+          pageUrl: pageUrl,
         ),
       ),
     );
@@ -570,9 +504,9 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
 
   /// 从正文 HTML 提取所有图片地址（懒加载属性优先），按文章页地址绝对化
   /// （用于全屏画廊）。
-  List<String> _extractImageUrls(String html) {
+  List<String> _extractImageUrls(String html, String pageUrl) {
     if (html.isEmpty) return const <String>[];
-    final Uri? base = Uri.tryParse(_item.url);
+    final Uri? base = Uri.tryParse(pageUrl);
     final tags = RegExp(r'<img\b[^>]*>', caseSensitive: false).allMatches(html);
     final List<String> urls = <String>[];
     for (final t in tags) {
@@ -606,11 +540,6 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    final String html = _item.content ?? _item.description ?? '';
-    final List<String> imgUrls = _extractImageUrls(html);
-    // 缓存屏幕宽度：滚动通知 / 拖动回调都在 layout 或手势阶段，不能在那里
-    // 走 MediaQuery 依赖查找。
-    _screenW = MediaQuery.sizeOf(context).width;
 
     return Consumer<ArticleReadingPreferencesNotifier>(
       builder: (BuildContext context,
@@ -764,60 +693,76 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
               ),
             ],
           ),
-          // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
-          // 左右 / 上下滑动切换（见 _withSwipeSwitch）。切换时正文按滑动方向
-          // 轻微滑入 + 淡入，避免生硬地整页换掉。
-          body: AnimatedBuilder(
-            animation: _dragOffset,
-            builder: (BuildContext context, Widget? child) {
-              return Transform.translate(
-                offset: _dragOffset.value,
-                child: child,
-              );
-            },
-            child: TweenAnimationBuilder<double>(
-              key: ValueKey<int>(_enterSeq),
-              tween: Tween<double>(
-                begin: _enterSeq == 0 ? 0 : 1,
-                end: 0,
-              ),
-              duration: Duration(milliseconds: _enterSeq == 0 ? 0 : 260),
-              curve: Curves.easeOutCubic,
-              builder: (BuildContext context, double t, Widget? child) {
-                return FractionalTranslation(
-                  translation: Offset(_enterDx * t, _enterDy * t),
-                  child: Opacity(
-                    opacity: (1 - t).clamp(0.0, 1.0),
-                    child: child,
-                  ),
-                );
-              },
-              child: _withSwipeSwitch(
-              // 每篇文章一个 key：切篇时列表重建、滚动位置归零。
-              // 不加 key 会复用旧 Scrollable，新文章直接停在上次读到的地方，
-              // 看起来就像「还在上一篇」。
-              ListView(
-            key: ValueKey<String>('rss-article:${_item.url}'),
-            controller: _scrollCtrl,
-            padding: context.pageInset(AppTokens.spaceLg),
-            children: <Widget>[
-              if (_item.author != null || _item.publishedAt != null)
+          // 一页一篇：横向模式下 PageView 跟手拖动时，当前页与相邻页同时可见，
+          // 这就是「滑动时能同时看见这一章和上一章 / 下一章」。
+          body: PageView.builder(
+            controller: _pageCtrl,
+            scrollDirection:
+                prefs.verticalNav ? Axis.vertical : Axis.horizontal,
+            // 纵向模式页内还要竖向滚动，PageView 不接管手势（越界翻页见
+            // _withVerticalSwitch）。
+            physics: prefs.verticalNav
+                ? const NeverScrollableScrollPhysics()
+                : const PageScrollPhysics(),
+            itemCount: _pageCount,
+            // 预建相邻页：滑动开始的那一刻邻页内容就已经在，才谈得上
+            // 「同时看见这一章和上一章 / 下一章」。纵向模式不接管手势，无需预建。
+            allowImplicitScrolling: !prefs.verticalNav,
+            onPageChanged: _onPageChanged,
+            itemBuilder: (BuildContext context, int index) =>
+                _buildArticlePage(
+              index,
+              context: context,
+              l10n: l10n,
+              prefs: prefs,
+              bg: bg,
+              metaColor: metaColor,
+              htmlStyle: htmlStyle,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 一页 = 一篇文章。
+  ///
+  /// 相邻页由 PageView 一起构建：滑动过程中两页同时可见、各自独立滚动
+  /// （`PageStorageKey` 记住每篇自己的位置）。
+  Widget _buildArticlePage(
+    int index, {
+    required BuildContext context,
+    required AppLocalizations l10n,
+    required ArticleReadingPreferences prefs,
+    required Color bg,
+    required Color metaColor,
+    required Map<String, Style> htmlStyle,
+  }) {
+    final RssItem item = _itemAt(index);
+    final String html = item.content ?? item.description ?? '';
+    final List<String> imgUrls = _extractImageUrls(html, item.url);
+    // 每篇文章独立的滚动位置（PageStorageKey）：切回来还停在原处。
+    final Widget list = ListView(
+      key: PageStorageKey<String>('rss-article:${item.url}'),
+      padding: context.pageInset(AppTokens.spaceLg),
+      children: <Widget>[
+              if (item.author != null || item.publishedAt != null)
                 Row(
                   children: <Widget>[
-                    if (_item.author != null)
+                    if (item.author != null)
                       Expanded(
                         child: Text(
-                            '${l10n.articleDetailAuthor}：${_item.author}',
+                            '${l10n.articleDetailAuthor}：${item.author}',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
                                 ?.copyWith(color: metaColor)),
                       ),
-                    if (_item.publishedAt != null)
+                    if (item.publishedAt != null)
                       AnimatedBuilder(
                         animation: GeneralSettingsStore.instance,
                         builder: (context, _) => Text(
-                          '${l10n.articleDetailPublishedAt}：${_formatDate(_item.publishedAt)}',
+                          '${l10n.articleDetailPublishedAt}：${_formatDate(item.publishedAt)}',
                           style: Theme.of(context)
                               .textTheme
                               .bodySmall
@@ -826,25 +771,26 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                       ),
                   ],
                 ),
-              if (_item.author != null || _item.publishedAt != null)
+              if (item.author != null || item.publishedAt != null)
                 const SizedBox(height: AppTokens.spaceMd),
-              if (_item.coverUrl != null)
+              if (item.coverUrl != null)
                 GestureDetector(
                   onTap: () =>
-                      _openGallery(context, <String>[_abs(_item.coverUrl!)], 0),
+                      _openGallery(context,
+                          <String>[_abs(item.coverUrl!, item.url)], 0, item.url),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(AppTokens.radiusMd),
                     // 封面同样走 SourceImage（带文章页 Referer + 重试）：
                     // AppCoverImage 无源配置时不注入 Referer，防盗链站点拿不到封面。
                     // 相对地址先按文章页地址绝对化，否则会被当成本地文件。
                     child: SourceImage(
-                      url: _abs(_item.coverUrl!),
+                      url: _abs(item.coverUrl!, item.url),
                       fit: BoxFit.cover,
-                      refererOverride: _item.url.isNotEmpty ? _item.url : null,
+                      refererOverride: item.url.isNotEmpty ? item.url : null,
                     ),
                   ),
                 ),
-              if (_item.coverUrl != null)
+              if (item.coverUrl != null)
                 const SizedBox(height: AppTokens.spaceMd),
               if (html.isNotEmpty)
                 Center(
@@ -870,7 +816,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                           tagsToExtend: <String>{'img'},
                           builder: (ExtensionContext ext) => _HtmlImage(
                             src: _pickImgUrl(ext.attributes),
-                            pageUrl: _item.url,
+                            pageUrl: item.url,
                             images: imgUrls,
                           ),
                         ),
@@ -893,7 +839,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                               }
                             }
                             if (src.isEmpty) return const SizedBox.shrink();
-                            final Uri? base = Uri.tryParse(_item.url);
+                            final Uri? base = Uri.tryParse(item.url);
                             final String url = base != null
                                 ? base.resolve(src).toString()
                                 : src;
@@ -905,8 +851,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                                     vertical: AppTokens.spaceSm),
                                 child: RssInlineVideoPlayer(
                                   url: url,
-                                  title: _item.title,
-                                  pageUrl: _item.url,
+                                  title: item.title,
+                                  pageUrl: item.url,
                                 ),
                               );
                             }
@@ -928,7 +874,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                           builder: (ExtensionContext ext) {
                             final src = ext.attributes['src'] ?? '';
                             if (src.isEmpty) return const SizedBox.shrink();
-                            final Uri? base = Uri.tryParse(_item.url);
+                            final Uri? base = Uri.tryParse(item.url);
                             final String url = base != null
                                 ? base.resolve(src).toString()
                                 : src;
@@ -946,7 +892,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                       ],
                       onLinkTap:
                           (String? url, Map<String, String> attributes, _) {
-                        _openLinkSafely(context, url);
+                        _openLinkSafely(context, url, item.url);
                       },
                     ),
                   ),
@@ -955,15 +901,13 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
                 AppEmptyState(
                     icon: Icons.article_rounded,
                     message: l10n.articleDetailEmpty),
-              _buildEnclosureWidgets(context, l10n),
+              _buildEnclosureWidgets(context, l10n, item),
             ],
-            ),
-              vertical: prefs.verticalNav,
-            ),
-            ),
-          ),
-        );
-      },
+          );
+    // 纵向模式才需要越界翻页检测；横向交给 PageView 自己的手势。
+    return ColoredBox(
+      color: bg,
+      child: prefs.verticalNav ? _withVerticalSwitch(list) : list,
     );
   }
 }
