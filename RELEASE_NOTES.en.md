@@ -1,12 +1,12 @@
-# NexHub v4.0.0-beta.7
+# NexHub v4.0.0-beta.8
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the seventh test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 63 commits relative to v4.0.0-beta.6 — visible discovery errors with preset self-healing, cancellable and progressive TOC/search, real download pause with streaming writes, archive identity plus source refresh for local content, a completed backup story (favorites / history / downloads / sources / feeds, cloud ZIP import, whole snapshots), and another alignment pass over selectors and request deadlines. **Core features are complete and upgrading is safe.**
+> ⚠️ **This is the eighth test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 24 commits relative to v4.0.0-beta.7 — background scheduled RSS checks (Android / HarmonyOS), one notification per article with tap-to-open, swipe between articles and looping long titles, RSSHub route subscriptions; plus source SOCKS proxies, page host callbacks, request-header aggregation and a secure-storage downgrade fix. **Core features are complete and upgrading is safe.**
 >
-> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; new book source fields are parsed with lenient semantics, so old source JSON needs no modification; reinstalling over the top works directly with the same signing key.
+> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
 > - **Recommendation**: This is a beta; if a non-standard source fails to parse, please report it with the in-app "Runtime Log", including device model and scenario for audio / live-stream paths.
 
@@ -27,6 +27,7 @@ This is NexHub's all-in-one media aggregation client (anime / comics / novels / 
 - **Wide-screen two-pane** (added in v3.5.0): On wide windows, see the list and details together on one screen, with a draggable width and a toggle; HarmonyOS tablets native full-screen, comics support automatic wide-screen double-page.
 - **Novel continuous scroll and TTS** (added in v3.6.0): Scrolling seamlessly continues into the next chapter at chapter end, TTS position remembered separately, continue-reading at chapter end on by default; the player supports automatic orientation following the video and portrait-mode pages.
 - **Book source compatibility layer** (added in v4.0.0-beta.1): Legado-style book source import fidelity, the `java.*` rule bridge with crypto / font / network capabilities, dynamic rule replay, the discover page option bar, and multi-type dispatch.
+- **RSS feeds** (enhanced in v4.0.0-beta.*): background scheduled checks (Android system task / HarmonyOS deferred task), one notification per article with tap-to-open, left/right or up/down swiping between articles, page-by-page reading, looping long titles, RSSHub route subscriptions and instance migration.
 - **Download management / history and update tracking / Material 3 dynamic color / multi-language / cross-platform**.
 
 ## 📌 General Upgrade Notes
@@ -36,6 +37,37 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 **Signing key**: Since v0.3.0 a single fixed signing key has been used (injected via CI Secret, not stored in the repo), so you can reinstall over the top; older random-signed packages must be uninstalled once first. v0.2.12 introduced a fixed signature, and v0.3.1 switched to CI injection (the key itself is identical).
 
 ## 📝 Changelog (reverse order · newest first)
+
+### 📝 Changelog (v4.0.0-beta.7 → v4.0.0-beta.8)
+
+> 🧪 **Pre-release beta.** 24 commits, still from the `feature/legado-booksource-compat` branch. RSS feed backgrounding and reading interaction lead, with source compatibility and parsing hardening alongside. No breaking data changes.
+
+**RSS · background scheduled checks (Android / HarmonyOS)**
+- `ba927c85`: previously RSS checks ran only on an in-app foreground timer and stopped once the process was frozen or killed; system-level background checking had never landed. This adds system wake-ups on both platforms (Android WorkManager periodic task, 15 min minimum with UPDATE policy; HarmonyOS workScheduler deferred task, repeatCycleTime 2 min minimum, subject to daily quota), and changes notifications from "N new items" to listing actual article titles with tap-to-open. Adds `rss_last_check_v1`; background scheduling registers only when both update checks and system notifications are enabled and feeds exist. Fixes `RssArticleStore` writing before load, which overwrote the whole state with a shell (all writes now `await init()`). 21 new tests.
+- `27e94203`: fixes background checks dispatched before the Dart channel was ready — the headless engine immediately ran `runCheck`, and when the handler was not yet registered `notImplemented` was treated as a result, so checks after process reclamation never returned anything. Now retries every 250ms up to 45s; Android cuts the main-isolate wait from 6 to 2 minutes with a headless fallback, HarmonyOS keeps the wait within a single system execution window; remembers the last requested interval so an unchanged setting with an active schedule skips re-registration (avoids pushing the next run ever later); adds `OhosInitializationSettings` plus notification permission and the service-information slot.
+
+**RSS · one notification per article**
+- `7feccabe`: one notification per article (title = article, body = feed name), tap opens that article; IDs are derived byte-wise from `feedId + item key` and squeezed into 1..99999 — `String.hashCode` is avoided (foreground and headless isolates hash differently, producing duplicates). Privacy mode merges into one neutral notification; over 10 items in a batch collapse into "and N more". New route `rss-item:<feedId>|<url>` with a three-step fallback (cached list → article record → feed list); native `requestCode` is keyed by notification id on both platforms (otherwise every tap lands on the last article).
+
+**RSS article reading interaction**
+- `8bab5cdd`: replaces the bottom "previous / next" bar with swipe switching, `navAxis` persisted (0 = horizontal / 1 = vertical), index-based positioning; top bar rearranged (open original in AppBar, parse/share/copy-link into the overflow menu), long titles scroll back and forth; header scrolls with the list; new article reading settings page.
+- `2196fce0`: adds directional slide-in transitions on article switch (260ms ease-out), looping titles, and moves the reading-settings entry to Settings → Playback & Reading (no longer nested in the comic/novel reader settings).
+- `592ddc57`: article page becomes a `PageView.builder` with one article per page; adjacent pages stay on screen in horizontal mode and are prebuilt; vertical mode switches on overscroll drag; each page uses a `ColoredBox` background and `PageStorageKey` for an independent scroll position; entering marks read and both pages are marked on switch.
+- `2abc3fde` / `dee2763e` / `13ad2b6c` / `dcd0af41`: fixes disappearing titles and layout assertions (drops `OverflowBox + Transform` for `SingleChildScrollView`), stale offsets on switch (per-URL key + `keepScrollOffset:false`), assertions from mutating state during layout (moves updates to postFrame), first-frame title jitter (2.5s pause before scrolling); RSSHub instance changes migrate existing subscriptions and clear etag/lastModified; overflow menu items use `Row` to avoid ListTile loose-constraint errors.
+- `e0068ed3` / `399a1b0f`: fixes the auto-fetch toggle not taking effect because the list used a `widget.feed` snapshot (now a mutable State copy); fixes a feed-list crash where `Uri.origin` on non-http(s) RSSHub addresses threw (now siteUrl → url with non-http skipped); moves reading settings into a shared settings panel; trims the list top bar.
+- `69ffd5fe`: feed title fallback (last segment when empty or equal to the URL); `discoverAndUpdate` keeps the original title when the parsed one is empty.
+
+**Source compatibility and parsing hardening**
+- `da86df3c`: sources declaring SOCKS4/4a/5 proxies now actually connect through them (auth and remote DNS), with no silent direct fallback; `@webjs` rules can synchronously call `java.ajax`/`get`/`post` via a prompt bridge; font anti-scraping glyph keys become outline coordinate strings. Also fixes SOCKS5 in global network settings and per-source overrides (dialer moved to `core/network/runtime`, `NetworkClientBuilder` rewrites the SOCKS decision to DIRECT). 31 new tests.
+- `6c62f3d6`: rendering / silent direct fetch / verification pages / video sniffing now share the request-header aggregation (anti-hotlink → site → route); script render headers become "aggregated + script-declared", fixing "list loads but player is blank".
+- `dcbeb26a`: file/archive operations join replay settlement; image-click scripts settle all pending work in order; fragment parsing follows jsoup semantics; a crashed headless renderer no longer returns half a DOM; signature unpadding checks `0xff` and array bounds throw Java-style exceptions.
+- `8fde4a0d`: discover requests write module params both as key-value and as a JSON string into a temporary layer (`source.getVariable()` can `JSON.parse` the current params, restored on exit, never written back); "Check availability" now honors `ruleSearch.checkKeyWord`.
+- `e4d66895`: XPath predicates no longer drop all predicates and re-match everything when unevaluable; `ends-with` removed from the predicate allowlist; adds a self-check script and boundary tests.
+- `cae71510` / `508991dc`: cookie normalization (only target host or ancestor domains), Base64 aligned with Java semantics, `SimpleDateFormat` field widths and explicit EC curve parameters (`SpecifiedECDomain`, implicit curves and characteristic-2 fields rejected).
+- `540704c9`: secure-storage downgrade is no longer permanent — failures reset to the unprobed state and retry, success returns to the encrypted path and clears the plaintext copy, with one downgrade warning per process.
+
+**Community docs**
+- `0d35ff3d` / `cb149864`: adds a code of conduct, contribution guide and security policy (with English versions and README navigation) and fixes contribution-guide wording and paths; the security channel is GitHub private vulnerability reporting.
 
 ### 📝 Changelog (v4.0.0-beta.6 → v4.0.0-beta.7)
 

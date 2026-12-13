@@ -1,16 +1,16 @@
-# NexHub v4.0.0-beta.7 (pre-release)
+# NexHub v4.0.0-beta.8 (pre-release)
 
 > All-in-one media aggregator (anime / manga / novels / video) — Source-as-Plugin · co-created community.
 
 ---
 
-## The seventh 4.0 test build
+## The eighth 4.0 test build
 
-beta.7 targets the rough edges: **discovery pages no longer go silently blank** (readable errors, self-healing caches), **TOC and search can actually stop** (leaving the page or changing keywords cancels immediately), **download pause really pauses**, **local archives and source refresh work**, and **backups are finally complete** (favorites / history / downloads / sources / feeds are included, and cloud ZIP restores directly). 63 commits since v4.0.0-beta.6.
+beta.8 is a major upgrade to the **RSS experience**: updates are checked in the background, notifications arrive one per article and open straight into it, articles swipe between each other, and long titles no longer get truncated. It also continues to improve **source compatibility and hardening** (SOCKS proxies, request headers, secure-storage downgrade fix, and more). 24 commits since v4.0.0-beta.7.
 
-> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.7.
-> - **Compatibility**: existing sources, bookshelves / favorites / reading progress are unaffected; per-source state and discovery caches now use per-source keys and migrate automatically on first read.
-> - **Beta note**: when reporting, use Settings → Advanced → Runtime Log → Export log file. Discovery errors now carry diagnostic text, so a screenshot helps too.
+> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.8.
+> - **Compatibility**: no breaking data changes — existing sources, bookshelves / favorites / reading progress need no edits or re-import; the same signing key applies, so overwrite-install works.
+> - **Beta note**: when reporting, use Settings → Advanced → Runtime Log → Export log file; include your device model and scenario to help pinpoint issues.
 
 > ⚠️ **This app ships with no content sources.** It is empty on first launch. Import at least one source JSON before you can see anything. Sources are shared by the community; assess their compliance and legality yourself.
 
@@ -18,57 +18,27 @@ beta.7 targets the rough edges: **discovery pages no longer go silently blank** 
 
 ## ✨ What's new
 
-### 🧩 Discovery pages and source stability
+### 📰 RSS: truly backgrounded, per-article notifications
 
-- **No more silent blanks**: discovery script failures show "source + first cause" directly, and whole-page failures get a dedicated error state with retry; messages carry diagnostics so you do not need the log to understand them.
-- **Preset self-healing**: fixed `source` / `java` globals occasionally being undefined on first evaluation or after a restart (which blanked the whole discovery page); globals are re-checked and re-injected before every evaluation, and the embedded page bridge installs stubs before upgrading, so pages no longer throw "source is not defined".
-- **Cache self-healing**: corrupt or empty discovery category caches are refetched instead of sticking on a blank page; cache hits are logged too.
-- **`<useweb>` layouts**: discovery pages accept a full HTML document as layout (bookstore navigation sources), including pages without the prefix marker.
-- **No-book context**: callbacks without a book identity bind `null` instead of sending an empty book shell.
+- **Background auto-check (Android / HarmonyOS)**: feed updates are no longer checked only while the app is open. Android uses a system periodic task (15 min minimum); HarmonyOS uses a deferred task (subject to system quota), so checks still wake up in the background or after the process is reclaimed. A new "Background check" row in settings shows the system's effective interval and last result, with a retry if registration fails.
+- **Notifications list actual articles**: no more "N new items" — article titles are listed directly; tapping opens that article (falls back to history if not cached). Privacy "hide notification content" still shows only a neutral message. More than 10 items in one batch collapse into "and N more".
+- **One notification per article**: each article gets its own notification; tap the one you want. Notification IDs are stable per article, so repeated checks never produce duplicates.
+- **Feed title fallback**: when a title is empty or just the URL, the last path segment is used as a readable title; a failed RSSHub fetch no longer leaves a long URL in the list.
+- **RSSHub route subscriptions**: addresses starting with `rsshub://` are expanded with your configured RSSHub instance (preview shown as you type); switching instances migrates existing subscriptions over.
 
-### 📚 TOC and search: stoppable
+### 🔧 Source compatibility and parsing hardening
 
-- **Progressive TOC**: the detail page streams chapters as they parse instead of waiting for the whole list.
-- **Stop on exit**: leaving the detail page immediately aborts in-flight TOC paging; paging stops cooperatively against the stage budget instead of polling in the background.
-- **Truncation notice**: when the TOC is capped by page limit or time budget, a warning bar explains it instead of silently shortening.
-- **Cancellable search**: changing keywords or leaving the search page cancels the previous round's in-flight requests.
+- **SOCKS proxies for sources**: a source declaring `socks4://` / `socks5://` now actually connects through the proxy (including auth and remote DNS), with no silent fallback to direct. Also fixes SOCKS5 in global network settings and per-source overrides.
+- **Page host callbacks**: `@webjs` rules can synchronously call `java.ajax` / `get` / `post`; spontaneous `prompt` dialogs no longer stall headless rendering.
+- **Font anti-scraping**: glyph keys now use outline coordinate strings, so the same glyph maps across different encodings.
+- **Request headers**: silent rendering, direct fetch, verification pages and video sniffing now share the anti-hotlink / site / route header aggregation — fixing "list loads but player is blank".
+- **Rule engine**: XPath predicates no longer silently match everything when unevaluable; Base64, cookie normalization, date formatting and explicit EC curve parameters align with host semantics; file operations join replay settlement instead of spinning until the budget runs out.
+- **Probe keyword check**: when a source declares a search keyword, "Check availability" verifies results actually contain it.
 
-### ⬇️ Downloads and local content
+### 🔐 Stability and security
 
-- **Pause/resume works**: pausing aborts in-flight requests and progress is no longer written back; resume continues from where it stopped.
-- **Streaming writes**: network file downloads stream to `.part` and rename atomically when done, so large files no longer sit in memory; partial files are cleaned on failure.
-- **Better archive entries**: local archives keep their archive identity and in-archive relative path, so moving folders no longer creates dead entries; re-importing the same path refreshes the record instead of duplicating it.
-- **Refresh from source**: imported items with a source URL gain "Refresh" in import history, re-fetching and replacing in place (archive items by in-archive path).
-- **Open and classify**: local single files open directly; classification is unified as name → path → MIME and covers mobi / azw3; missing local result fields fall back to the id.
-- **Archive lifecycle**: extraction folders are versioned by content, failures roll back the whole folder, and cleanup keeps registered entries so a previous import is never deleted by accident.
-
-### ☁️ Backup and restore (completed)
-
-- **Cloud ZIP imports directly**: backup import accepts ZIP, detects the cloud structure and converts it into a restorable bundle.
-- **No more partial snapshots**: cloud sync uploads whole snapshots, so restoring cannot miss data that simply had not changed recently.
-- **Favorites / history / download tasks included**: these lived in file-based preferences and were never backed up; they are now packaged by category and appear in conflict previews.
-- **Sources and feeds included**: imported sources, enable/hidden/discovery toggles, ordering, RSS feeds and read state, cookies and network overrides are all backed up; ticking "other" merges uncategorised data automatically.
-- **Effective immediately after restore**: source library, RSS, favorites, history and download tasks reload their in-memory caches without a restart; local paths from other platforms are dropped.
-- **Coverage gap fixed**: the six default categories now cover every storage box (highlights, content edits, image favorites, reading stats, media servers, subtitle memory and others previously fell through).
-
-### 🎯 Source rule details
-
-- **jsoup selectors**: added `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`; `[^prefix]` and `[attr~=regex]` supported; `pre/plaintext/textarea` preserve raw whitespace; `:contains` normalises whitespace like the reference (NBSP counts, zero-width dropped).
-- **Path parity**: `:header` / `:first` / `:last` / `@abs:` behave the same on the rule side and the JS side; a selector that fails to parse now matches nothing instead of everything.
-- **Page detection**: regex literals such as `/page/` are no longer mistaken for the host `page` variable, removing dead paging entries.
-- **Regex dialect**: mid-pattern `i` / `s` / `m` / `d` flags, `\Q..\E` quantifier order, leading `]` in character classes and similar edges.
-- **Requests and timeouts**: HTTP calls gain an overall deadline across retries, send timeouts and cancellation tokens; the forwarding proxy flushes with an upper bound; timeouts no longer re-send POSTs.
-- **Per-source state**: source variables, discovery options, discovery caches, cookies and page caches use one key per source instead of a single shared blob; legacy keys migrate on first read.
-- **Other**: `__webview` and batch `__fetchUrls` are explicitly mutually exclusive; missing meta processors stop immediately and prefetch hits on a verification wall rethrow; built-in sources recompute video cache headers and fall back to `detailUrl` on rendered HTML.
-
-### 📄 Docs
-
-- Selector cheat sheets added to both language versions of the developer guide; platform support and ECH notes corrected against actual artifacts; source-author docs updated for selectors and placeholders.
-
-### 🧪 Tests & limits
-
-- New and updated parity tests and unit tests (70 selector cases, 23 JS semantics, 20 source-variable, 27 page-detection, backup ZIP, archive identity, sharded storage); `dart analyze lib` reports 0 errors against official dependencies.
-- A few paths (archive folder moves, WebDAV source refresh) still lack end-to-end automation and need on-device checks; QuickJS pure-computation loops still cannot be interrupted.
+- **Secure-storage downgrade is no longer permanent**: previously a single failed read/write (e.g. plugin not ready at startup) made credentials fall back to plaintext for the whole session. It now retries on the next access and returns to the encrypted path once secure storage recovers, clearing the plaintext copy.
+- **Community files**: added a code of conduct, contribution guide and security policy (both languages), with GitHub private vulnerability reporting as the security channel.
 
 ---
 
@@ -76,6 +46,11 @@ beta.7 targets the rough edges: **discovery pages no longer go silently blank** 
 
 - This is a branch test build; Android / Windows / Linux / macOS / iOS / HarmonyOS artifacts ship in the same pre-release.
 - The same signing key applies, so overwrite-install works. The HarmonyOS HAP remains unsigned and must be signed before sideloading.
+
+## 📄 Known limitations
+
+- A few paths (archive folder moves, WebDAV source refresh) still lack end-to-end automation and need on-device checks; pure-JS infinite loops still cannot be interrupted.
+- Some parsing / compatibility changes have passed code-level parity checks; on-device and real-proxy acceptance still depends on actual use.
 
 ## 📄 Disclaimer
 

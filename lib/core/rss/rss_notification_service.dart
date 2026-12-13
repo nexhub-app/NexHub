@@ -104,8 +104,6 @@ class RssNotificationService {
       iOS: DarwinInitializationSettings(),
       macOS: DarwinInitializationSettings(),
       linux: LinuxInitializationSettings(defaultActionName: '打开'),
-      // 鸿蒙：插件强制要求提供该平台设置，否则 initialize 抛参数错误。
-      ohos: OhosInitializationSettings('app_icon'),
     );
     try {
       await _plugin.initialize(
@@ -145,12 +143,7 @@ class RssNotificationService {
           .resolvePlatformSpecificImplementation<
               AndroidFlutterLocalNotificationsPlugin>();
       final granted = await android?.requestNotificationsPermission();
-      if (granted != null) return granted;
-      // 鸿蒙：插件同样是显式授权模型，未请求时通知不会弹出。
-      final ohos = _plugin.resolvePlatformSpecificImplementation<
-          OhosFlutterLocalNotificationsPlugin>();
-      final bool? ohosGranted = await ohos?.requestNotificationsPermission();
-      return ohosGranted ?? true;
+      return granted ?? true;
     } catch (e, st) {
       debugPrint('RssNotificationService.requestPermission failed: $e\n$st');
       return false;
@@ -199,15 +192,6 @@ class RssNotificationService {
           iOS: const DarwinNotificationDetails(),
           macOS: const DarwinNotificationDetails(),
           linux: const LinuxNotificationDetails(),
-          // 鸿蒙：slotType 为必填位参数，缺失时原生侧拿不到通知槽位，
-          // show 会失败（消息体也只带 platformSpecifics=null）。
-          // 用「服务提醒」槽位（LEVEL_DEFAULT：状态栏图标 + 提示音）而不是
-          // 「内容资讯」（LEVEL_MIN：无图标无音，等同于静默），与安卓 DEFAULT
-          // 渠道同档；后台检测的原生通知也用同一个槽位。
-          ohos: OhosNotificationDetails(
-            OhosNotificationSlotType.SERVICE_INFORMATION,
-            slotDesc: l10n.rssNotificationChannelDesc,
-          ),
         ),
         payload: n.route,
       );

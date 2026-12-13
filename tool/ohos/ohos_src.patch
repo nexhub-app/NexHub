@@ -1,6 +1,6 @@
 --- a/lib/core/rss/rss_notification_service.dart
 +++ b/lib/core/rss/rss_notification_service.dart
-@@ -104,6 +104,8 @@
+@@ -104,6 +104,8 @@ class RssNotificationService {
        iOS: DarwinInitializationSettings(),
        macOS: DarwinInitializationSettings(),
        linux: LinuxInitializationSettings(defaultActionName: '打开'),
@@ -9,11 +9,12 @@
      );
      try {
        await _plugin.initialize(
-@@ -144,7 +146,11 @@
+@@ -143,7 +145,12 @@ class RssNotificationService {
+           .resolvePlatformSpecificImplementation<
                AndroidFlutterLocalNotificationsPlugin>();
        final granted = await android?.requestNotificationsPermission();
-       if (granted != null) return granted;
--      return true;
+-      return granted ?? true;
++      if (granted != null) return granted;
 +      // 鸿蒙：插件同样是显式授权模型，未请求时通知不会弹出。
 +      final ohos = _plugin.resolvePlatformSpecificImplementation<
 +          OhosFlutterLocalNotificationsPlugin>();
@@ -22,7 +23,7 @@
      } catch (e, st) {
        debugPrint('RssNotificationService.requestPermission failed: $e\n$st');
        return false;
-@@ -181,6 +187,15 @@
+@@ -192,6 +199,15 @@ class RssNotificationService {
            iOS: const DarwinNotificationDetails(),
            macOS: const DarwinNotificationDetails(),
            linux: const LinuxNotificationDetails(),
@@ -33,10 +34,10 @@
 +          // 渠道同档；后台检测的原生通知也用同一个槽位。
 +          ohos: OhosNotificationDetails(
 +            OhosNotificationSlotType.SERVICE_INFORMATION,
-+            slotDesc: 'RSS 订阅源有新内容时通知',
++            slotDesc: l10n.rssNotificationChannelDesc,
 +          ),
          ),
-         payload: content.route,
+         payload: n.route,
        );
 --- a/lib/features/player/presentation/video_player_cast_pip.dart
 +++ b/lib/features/player/presentation/video_player_cast_pip.dart

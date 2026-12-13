@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.8-announce",
+    "date": "2026-12-13",
+    "title": "NexHub 4.0.0-beta.8 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.8 (pre-release beta)",
+    "body": "4.0 第八个测试版：订阅更新现在会在后台自动检测（安卓 / 鸿蒙），通知按文章一条条发、点开直达正文；文章可以左右 / 上下滑动切换、长标题循环滚动；支持 RSSHub 路由订阅与换实例迁移。书源侧补齐 SOCKS 代理、请求头聚合，并修复安全存储降级后凭据一直明文的问题。",
+    "bodyEn": "The eighth 4.0 beta: feed updates are now checked in the background on Android and HarmonyOS, with one notification per article that opens straight into it; swipe left/right or up/down between articles with looping long titles; RSSHub route subscriptions and instance migration are supported. Sources gain SOCKS proxies and request-header aggregation, and a fix ensures credentials are no longer left in plaintext after a secure-storage downgrade.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.7-announce",
     "date": "2026-12-11",
     "title": "NexHub 4.0.0-beta.7 预发布测试版",
