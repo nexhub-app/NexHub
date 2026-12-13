@@ -3218,6 +3218,18 @@ abstract class AppLocalizations {
   /// **'Article (RSS) typography, colors and switching'**
   String get articleReaderSettingsDesc;
 
+  /// No description provided for @rssArticleReadingSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'RSS reading settings'**
+  String get rssArticleReadingSettings;
+
+  /// No description provided for @rsshubAutoResolved.
+  ///
+  /// In en, this message translates to:
+  /// **'Will subscribe via your RSSHub instance: {url}'**
+  String rsshubAutoResolved(String url);
+
   /// No description provided for @copyArticleLink.
   ///
   /// In en, this message translates to:

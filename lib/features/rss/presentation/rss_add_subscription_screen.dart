@@ -50,8 +50,10 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
 
   Future<void> _submit(RssManager manager) async {
     final l10n = AppLocalizations.of(context);
-    final url = _urlController.text.trim();
-    if (url.isEmpty || _submitting) return;
+    // 自动识别 RSSHub 路由：`rsshub://18comic/...` 按设置里的实例地址拼成
+    // 可抓取的 http 地址再订阅（否则抓取端拿不到协议、必定失败）。
+    final String? url = resolveRssHubInput(_urlController.text, _rssHubBase);
+    if (url == null || _submitting) return;
     // 标记提交中：禁用按钮并显示进度，避免重复点击与「卡死」错觉。
     setState(() => _submitting = true);
     try {
@@ -87,6 +89,11 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
     final scheme = Theme.of(context).colorScheme;
     final manager = context.read<RssManager>();
     final routes = routesForType(widget.moduleType, l10n);
+    // 输入 `rsshub://...` 时实时给出转换后的地址，避免用户以为填错了。
+    final String? rssHubPreview =
+        _urlController.text.trim().toLowerCase().startsWith('rsshub://')
+            ? resolveRssHubInput(_urlController.text, _rssHubBase)
+            : null;
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.addSubscription)),
@@ -109,8 +116,28 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
             ),
             keyboardType: TextInputType.url,
             autofocus: true,
+            onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _submit(manager),
           ),
+          if (rssHubPreview != null) ...<Widget>[
+            const SizedBox(height: AppTokens.spaceXs),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Icon(Icons.info_outline_rounded,
+                    size: 14, color: scheme.primary),
+                const SizedBox(width: AppTokens.spaceXs),
+                Expanded(
+                  child: Text(
+                    l10n.rsshubAutoResolved(rssHubPreview),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: AppTokens.spaceMd),
 
           // 添加按钮（全宽）
@@ -142,16 +169,6 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
-                  ),
-                  trailing: Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: scheme.outline),
-                    ),
-                    child: Icon(Icons.add_rounded,
-                        size: 16, color: scheme.onSurfaceVariant),
                   ),
                   onTap: () => _useRoute(route.path, manager),
                 )),

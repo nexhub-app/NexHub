@@ -1671,6 +1671,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Article (RSS) typography, colors and switching';
 
   @override
+  String get rssArticleReadingSettings => 'RSS reading settings';
+
+  @override
+  String rsshubAutoResolved(String url) {
+    return 'Will subscribe via your RSSHub instance: $url';
+  }
+
+  @override
   String get copyArticleLink => 'Copy link';
 
   @override

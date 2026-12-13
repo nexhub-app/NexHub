@@ -1779,7 +1779,7 @@ class SettingsScreen extends StatelessWidget {
       ),
       _SettingEntry(
         icon: Icons.chrome_reader_mode_rounded,
-        title: l10n.articleReadingSettings,
+        title: l10n.rssArticleReadingSettings,
         desc: l10n.articleSwipeDirectionDesc,
         keywords: const <String>[
           '文章',

@@ -77,7 +77,7 @@ class SettingsPlaybackScreen extends StatelessWidget {
                   SettingsTile(
                     key: const ValueKey<String>('playback.article'),
                     icon: Icons.chrome_reader_mode_rounded,
-                    title: l10n.articleReadingSettings,
+                    title: l10n.rssArticleReadingSettings,
                     subtitle: l10n.articleReaderSettingsDesc,
                     onTap: () => Navigator.of(context).push(
                       AppPageRoute<void>(

@@ -65,7 +65,8 @@ class BrowseArticleDetailScreen extends StatefulWidget {
       _BrowseArticleDetailScreenState();
 }
 
-class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
+class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen>
+    with SingleTickerProviderStateMixin {
   late RssItem _item;
   bool _fetching = false;
   late int _navIndex;
@@ -79,15 +80,36 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   double _enterDy = 0;
   int _enterSeq = 0;
 
+  /// 手指拖拽时的实时位移（跟手效果）。
+  ///
+  /// 单独用 ValueNotifier 驱动一层 Transform：拖动时只重建这个平移层，
+  /// 不重建正文（HTML 渲染很重），否则跟手会掉帧。
+  final ValueNotifier<Offset> _dragOffset = ValueNotifier<Offset>(Offset.zero);
+
+  /// 松手回弹动画（未达切换阈值时滑回原位）。
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Offset _settleFrom = Offset.zero;
+  Offset _settleTo = Offset.zero;
+
   @override
   void initState() {
     super.initState();
     _item = widget.item;
     _navIndex = widget.contextIndex;
+    _settle.addListener(() {
+      final double t = Curves.easeOutCubic.transform(_settle.value);
+      _dragOffset.value =
+          Offset.lerp(_settleFrom, _settleTo, t) ?? _settleTo;
+    });
   }
 
   @override
   void dispose() {
+    _settle.dispose();
+    _dragOffset.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -288,34 +310,54 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   /// 用累计量而不是单次速度：`OverscrollNotification.overscroll` 每帧只报增量，
   /// 单帧值很小；累计到阈值才算「用户确实想翻篇」，也避免误触。
   static const double _kVerticalSwitchDistance = 96;
+
+  /// 纵向越界拖动时，正文跟手位移相对手指的比例（0.4 比 1:1 更有回弹感）。
+  static const double _kVerticalFollowRatio = 0.4;
   double _overscroll = 0;
 
   bool _onScrollNotification(ScrollNotification n) {
     if (widget.contextItems.length <= 1 || _navIndex < 0) return false;
     if (n is OverscrollNotification) {
       _overscroll += n.overscroll;
-      if (_overscroll >= _kVerticalSwitchDistance) {
-        // 已在底部继续上推 → 下一篇。
-        _overscroll = 0;
-        _goNext();
-        return true;
-      }
-      if (_overscroll <= -_kVerticalSwitchDistance) {
-        // 已在顶部继续下拉 → 上一篇。
-        _overscroll = 0;
-        _goPrev();
-        return true;
-      }
-    } else if (n is ScrollEndNotification) {
+      // 越界期间正文跟手：按比例平移，封顶半屏（再拉也不会把整页扯走）。
+      final double maxShift = MediaQuery.sizeOf(context).height * 0.5;
+      final double shift =
+          (_overscroll * _kVerticalFollowRatio).clamp(-maxShift, maxShift);
+      _settle.stop();
+      _dragOffset.value = Offset(0, shift);
+      return false;
+    }
+    if (n is ScrollEndNotification) {
+      final double pulled = _overscroll;
       _overscroll = 0;
+      final bool canNext = _navIndex < widget.contextItems.length - 1;
+      final bool canPrev = _navIndex > 0;
+      if (pulled >= _kVerticalSwitchDistance && canNext) {
+        _dragOffset.value = Offset.zero;
+        _goNext();
+      } else if (pulled <= -_kVerticalSwitchDistance && canPrev) {
+        _dragOffset.value = Offset.zero;
+        _goPrev();
+      } else {
+        // 没拖够：正文滑回原位。
+        _animateDragTo(Offset.zero);
+      }
     }
     return false;
   }
 
+  /// 松手后把跟手位移平滑归位（或归到指定位置）。
+  void _animateDragTo(Offset target) {
+    if (_dragOffset.value == target) return;
+    _settleFrom = _dragOffset.value;
+    _settleTo = target;
+    _settle.forward(from: 0);
+  }
+
   /// 给正文包上「滑动切换上下篇」：方向由阅读设置决定。
   ///
-  /// 横向用拖动结束时的速度判定；纵向靠列表越界（overscroll）累计，正文的
-  /// 正常滚动完全不受影响。
+  /// 横向拖动时正文实时跟手，松手按位移 / 速度判定是否切换；纵向靠列表越界
+  /// （overscroll）跟手，正常滚动完全不受影响。
   Widget _withSwipeSwitch(Widget child, {required bool vertical}) {
     if (widget.contextItems.length <= 1 || _navIndex < 0) return child;
     if (vertical) {
@@ -324,14 +366,34 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         child: child,
       );
     }
+
+    final bool canNext = _navIndex < widget.contextItems.length - 1;
+    final bool canPrev = _navIndex > 0;
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      onHorizontalDragStart: (_) => _settle.stop(),
+      onHorizontalDragUpdate: (DragUpdateDetails details) {
+        final double dx = _dragOffset.value.dx + details.delta.dx;
+        // 到头了还往同一方向拖：给一点阻尼，提示没有下一篇。
+        final bool blocked = (dx < 0 && !canNext) || (dx > 0 && !canPrev);
+        _dragOffset.value =
+            Offset(blocked ? dx * 0.25 : dx, 0);
+      },
+      onHorizontalDragCancel: () => _animateDragTo(Offset.zero),
       onHorizontalDragEnd: (DragEndDetails details) {
         final double v = details.primaryVelocity ?? 0;
-        if (v <= -220) {
+        final double width = MediaQuery.sizeOf(context).width;
+        final double dx = _dragOffset.value.dx;
+        final bool wantNext = dx < 0;
+        final bool far = dx.abs() > width * 0.22 || v.abs() > 380;
+        if (far && wantNext && canNext) {
+          _dragOffset.value = Offset.zero;
           _goNext();
-        } else if (v >= 220) {
+        } else if (far && !wantNext && canPrev) {
+          _dragOffset.value = Offset.zero;
           _goPrev();
+        } else {
+          _animateDragTo(Offset.zero);
         }
       },
       child: child,
@@ -698,24 +760,32 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
           // 上一版底部固定一条「上一篇 / 下一篇」，占地方又常误触；改为按设置
           // 左右 / 上下滑动切换（见 _withSwipeSwitch）。切换时正文按滑动方向
           // 滑入 + 淡入，避免生硬地整页换掉。
-          body: TweenAnimationBuilder<double>(
-            key: ValueKey<int>(_enterSeq),
-            tween: Tween<double>(
-              begin: _enterSeq == 0 ? 0 : 1,
-              end: 0,
-            ),
-            duration: Duration(milliseconds: _enterSeq == 0 ? 0 : 260),
-            curve: Curves.easeOutCubic,
-            builder: (BuildContext context, double t, Widget? child) {
-              return FractionalTranslation(
-                translation: Offset(_enterDx * t, _enterDy * t),
-                child: Opacity(
-                  opacity: (1 - t).clamp(0.0, 1.0),
-                  child: child,
-                ),
+          body: AnimatedBuilder(
+            animation: _dragOffset,
+            builder: (BuildContext context, Widget? child) {
+              return Transform.translate(
+                offset: _dragOffset.value,
+                child: child,
               );
             },
-            child: _withSwipeSwitch(
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey<int>(_enterSeq),
+              tween: Tween<double>(
+                begin: _enterSeq == 0 ? 0 : 1,
+                end: 0,
+              ),
+              duration: Duration(milliseconds: _enterSeq == 0 ? 0 : 260),
+              curve: Curves.easeOutCubic,
+              builder: (BuildContext context, double t, Widget? child) {
+                return FractionalTranslation(
+                  translation: Offset(_enterDx * t, _enterDy * t),
+                  child: Opacity(
+                    opacity: (1 - t).clamp(0.0, 1.0),
+                    child: child,
+                  ),
+                );
+              },
+              child: _withSwipeSwitch(
               ListView(
             controller: _scrollCtrl,
             padding: context.pageInset(AppTokens.spaceLg),
@@ -878,6 +948,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
             ],
             ),
               vertical: prefs.verticalNav,
+            ),
             ),
           ),
         );

@@ -938,6 +938,15 @@
   "articleSwipeHorizontal": "Swipe left/right",
   "articleSwipeVertical": "Swipe up/down",
   "articleReaderSettingsDesc": "Article (RSS) typography, colors and switching",
+  "rssArticleReadingSettings": "RSS reading settings",
+  "rsshubAutoResolved": "Will subscribe via your RSSHub instance: {url}",
+  "@rsshubAutoResolved": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
   "copyArticleLink": "Copy link",
   "copiedToClipboard": "Copied to clipboard",
   "articleFontSize": "Font Size",

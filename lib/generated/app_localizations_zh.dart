@@ -1636,6 +1636,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleReaderSettingsDesc => '文章（RSS）排版、配色与切换方式';
 
   @override
+  String get rssArticleReadingSettings => 'RSS 阅读设置';
+
+  @override
+  String rsshubAutoResolved(String url) {
+    return '将按 RSSHub 实例地址订阅：$url';
+  }
+
+  @override
   String get copyArticleLink => '复制链接';
 
   @override
