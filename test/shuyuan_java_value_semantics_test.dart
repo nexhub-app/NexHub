@@ -240,4 +240,36 @@ void main() {
       );
     });
   });
+
+  group('org.json 的 NULL 哨兵与 hutool 解码（审计 §89）', () {
+    test('put(null) 删键，put(JSONObject.NULL) 保留显式 null', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){var o=new Packages.org.json.JSONObject();'
+            'o.put("a",1);o.put("b",Packages.org.json.JSONObject.NULL);'
+            'o.put("c",null);return o.toString();})()'),
+        '{"a":1,"b":null}',
+      );
+      expect(
+        e.eval('(function(){var o=new Packages.org.json.JSONObject();'
+            'o.put("c",null);return String(o.has("c"));})()'),
+        'false',
+      );
+      expect(
+        e.eval('(function(){var o=new Packages.org.json.JSONObject();'
+            'o.put("b",Packages.org.json.JSONObject.NULL);'
+            'return String(o.isNull("b")) + "/" + String(o.get("b")==='
+            'Packages.org.json.JSONObject.NULL);})()'),
+        'true/true',
+      );
+    });
+
+    test('hutool Base64.decode 返回字节，decodeStr 返回文本', () {
+      final e = engine();
+      expect(e.eval("Packages.cn.hutool.core.codec.Base64.decode('5Lit5paH')"
+          '.join(",")'), '-28,-72,-83,-26,-106,-121');
+      expect(e.eval("Packages.cn.hutool.core.codec.Base64.decodeStr('5Lit5paH')"),
+          '中文');
+    });
+  });
 }

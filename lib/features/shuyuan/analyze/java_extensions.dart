@@ -7535,9 +7535,17 @@ const String javaExtensionsJsPrelude = r'''
   HutoolBase64.decodeStr = function (s) {
     var str = s && typeof s === 'object' && typeof s.length === 'number'
         ? String.fromCharCode.apply(null, juBytes(s)) : String(s == null ? '' : s);
-    return utf8Decode(bytesFromB64(str));
+    // 非法 UTF-8 按 Java 解码器写 U+FFFD（同 §88.2 口径）。
+    return utf8DecodeLossy(bytesFromB64(str));
   };
-  HutoolBase64.decode = HutoolBase64.decodeStr;
+  // Hutool `Base64.decode(CharSequence)` 返回 **byte[]**，与 decodeStr 不同。
+  // 旧实现把 decode 别名到 decodeStr，脚本拿到的「字节」其实是字符串，
+  // 后续 length/getBytes/拼签名全部错位（审计 §89）。
+  HutoolBase64.decode = function (s) {
+    var str = s && typeof s === 'object' && typeof s.length === 'number'
+        ? String.fromCharCode.apply(null, juBytes(s)) : String(s == null ? '' : s);
+    return bytesFromB64(str).map(signedByte);
+  };
 
   var HutoolDigestUtil = jmark(function HutoolDigestUtil() {},
       'cn.hutool.crypto.digest.DigestUtil');
@@ -7584,7 +7592,7 @@ const String javaExtensionsJsPrelude = r'''
   HutoolStrUtil.reverse = function (s) {
     return String(s == null ? '' : s).split('').reverse().join('');
   };
-  HutoolStrUtil.utf8Str = function (b) { return utf8Decode(juBytes(b)); };
+  HutoolStrUtil.utf8Str = function (b) { return utf8DecodeLossy(juBytes(b)); };
   HutoolStrUtil.equal = function (a, b, ignoreCase) {
     var x = String(a == null ? '' : a), y = String(b == null ? '' : b);
     return ignoreCase ? x.toLowerCase() === y.toLowerCase() : x === y;
@@ -7600,7 +7608,9 @@ const String javaExtensionsJsPrelude = r'''
   var HutoolZipUtil = jmark(function HutoolZipUtil() {},
       'cn.hutool.core.util.ZipUtil');
   HutoolZipUtil.gzip = function (data, charset) {
-    return gzipBytes(data);
+    // Hutool `ZipUtil.gzip(String, Charset)`：按给定字符集编码后再压；
+    // 旧实现忽略 charset，非 UTF-8 站点压出来的字节与服务端不同（审计 §89）。
+    return gzipBytes(jBytesWithCharset(data, charset));
   };
   HutoolZipUtil.unGzip = function (data) {
     return gzipDecompress(data).map(signedByte);
@@ -8665,6 +8675,34 @@ const String javaExtensionsJsPrelude = r'''
     return null;
   }
 
+  // org.json 的 `NULL` 哨兵：与「值为 JS null / undefined」要区分开——
+  // `put(k, null)` 是删键，`put(k, JSONObject.NULL)` 是显式 null（序列化输出
+  // `"k":null`）。旧实现没有这个哨兵，`put(k, JSONObject.NULL)` 存进
+  // undefined，`JSON.stringify` 直接把整个字段丢掉，脚本拼出来的请求体少字段
+  // （审计 §89）。
+  var jJsonNull = {
+    __jsonNull: true,
+    toString: function () { return 'null'; },
+  };
+  // 深转成可序列化形态：哨兵 → null（含 JSONObject/JSONArray 嵌套与数组里）。
+  function jJsonPlain(v, depth) {
+    if (v === jJsonNull) return null;
+    if (v == null || typeof v !== 'object') return v;
+    var d = depth == null ? 0 : depth;
+    if (d > 32) return v;
+    if (Array.isArray(v)) {
+      var out = [];
+      for (var i = 0; i < v.length; i++) out.push(jJsonPlain(v[i], d + 1));
+      return out;
+    }
+    if (typeof v.toJSON === 'function') return v.toJSON();
+    var o = {};
+    for (var k in v) {
+      if (jJsonOwn(v, k)) o[k] = jJsonPlain(v[k], d + 1);
+    }
+    return o;
+  }
+
   function JSONObject(arg) {
     if (!(this instanceof JSONObject)) return new JSONObject(arg);
     this.__m = {};
@@ -8688,6 +8726,7 @@ const String javaExtensionsJsPrelude = r'''
     throw jJsonError('Value ' + String(arg) + ' cannot be converted to JSONObject');
   }
   jmark(JSONObject, 'org.json.JSONObject');
+  JSONObject.NULL = jJsonNull;
   JSONObject.prototype.get = function (name) {
     var key = String(name);
     if (!jJsonOwn(this.__m, key)) throw jJsonError('No value for ' + key);
@@ -8704,7 +8743,8 @@ const String javaExtensionsJsPrelude = r'''
   JSONObject.prototype.containsKey = function (name) { return this.has(name); };
   JSONObject.prototype.isNull = function (name) {
     var key = String(name);
-    return !jJsonOwn(this.__m, key) || this.__m[key] == null;
+    if (!jJsonOwn(this.__m, key)) return true;
+    return this.__m[key] == null || this.__m[key] === jJsonNull;
   };
   JSONObject.prototype.getString = function (name) {
     var v = this.get(name);
@@ -8762,14 +8802,14 @@ const String javaExtensionsJsPrelude = r'''
   };
   JSONObject.prototype.getJSONObject = function (name) {
     var v = this.get(name);
-    if (v == null || typeof v !== 'object' || Array.isArray(v)) {
+    if (v == null || v === jJsonNull || typeof v !== 'object' || Array.isArray(v)) {
       throw jJsonError(name + ' is not a JSONObject');
     }
     return new JSONObject(v);
   };
   JSONObject.prototype.optJSONObject = function (name) {
     var v = this.opt(name);
-    return (v != null && typeof v === 'object' && !Array.isArray(v))
+    return (v != null && v !== jJsonNull && typeof v === 'object' && !Array.isArray(v))
         ? new JSONObject(v) : null;
   };
   JSONObject.prototype.getJSONArray = function (name) {
@@ -8782,7 +8822,14 @@ const String javaExtensionsJsPrelude = r'''
     return Array.isArray(v) ? new JSONArray(v) : null;
   };
   JSONObject.prototype.put = function (name, value) {
-    this.__m[String(name)] = value;
+    var key = String(name);
+    // org.json：`put(key, null)` 移除该键（不是存 null）；显式 null 要用
+    // JSONObject.NULL 哨兵。
+    if (value === undefined || value === null) {
+      delete this.__m[key];
+      return this;
+    }
+    this.__m[key] = value;
     return this;
   };
   JSONObject.prototype.remove = function (name) {
@@ -8808,8 +8855,10 @@ const String javaExtensionsJsPrelude = r'''
   JSONObject.prototype.isEmpty = function () {
     return Object.keys(this.__m).length === 0;
   };
-  JSONObject.prototype.toString = function () { return JSON.stringify(this.__m); };
-  JSONObject.prototype.toJSON = function () { return this.__m; };
+  JSONObject.prototype.toString = function () {
+    return JSON.stringify(jJsonPlain(this.__m));
+  };
+  JSONObject.prototype.toJSON = function () { return jJsonPlain(this.__m); };
 
   function JSONArray(arg) {
     if (!(this instanceof JSONArray)) return new JSONArray(arg);
@@ -8851,7 +8900,7 @@ const String javaExtensionsJsPrelude = r'''
   };
   JSONArray.prototype.isNull = function (i) {
     var idx = jJsonIndex(this.__a, i, false);
-    return idx == null || this.__a[idx] == null;
+    return idx == null || this.__a[idx] == null || this.__a[idx] === jJsonNull;
   };
   JSONArray.prototype.getString = function (i) {
     var v = this.get(i);
@@ -8889,14 +8938,14 @@ const String javaExtensionsJsPrelude = r'''
   };
   JSONArray.prototype.getJSONObject = function (i) {
     var v = this.get(i);
-    if (v == null || typeof v !== 'object' || Array.isArray(v)) {
+    if (v == null || v === jJsonNull || typeof v !== 'object' || Array.isArray(v)) {
       throw jJsonError(i + ' is not a JSONObject');
     }
     return new JSONObject(v);
   };
   JSONArray.prototype.optJSONObject = function (i) {
     var v = this.opt(i);
-    return (v != null && typeof v === 'object' && !Array.isArray(v))
+    return (v != null && v !== jJsonNull && typeof v === 'object' && !Array.isArray(v))
         ? new JSONObject(v) : null;
   };
   JSONArray.prototype.getJSONArray = function (i) {
@@ -8929,8 +8978,10 @@ const String javaExtensionsJsPrelude = r'''
   };
   JSONArray.prototype.length = function () { return this.__a.length; };
   JSONArray.prototype.size = function () { return this.__a.length; };
-  JSONArray.prototype.toString = function () { return JSON.stringify(this.__a); };
-  JSONArray.prototype.toJSON = function () { return this.__a; };
+  JSONArray.prototype.toString = function () {
+    return JSON.stringify(jJsonPlain(this.__a));
+  };
+  JSONArray.prototype.toJSON = function () { return jJsonPlain(this.__a); };
 
   var FastjsonJSON = jmark(function FastjsonJSON() {},
       'com.alibaba.fastjson.JSON');

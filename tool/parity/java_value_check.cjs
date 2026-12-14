@@ -188,5 +188,34 @@ eq('copyOf 数值补 0', JA.copyOf([1, 2], 4), [1, 2, 0, 0]);
 eq('copyOfRange 字节域保持有符号', JA.copyOfRange([-42, -48], 0, 3), [-42, -48, 0]);
 eq('copyOfRange 字符串入参按字节', JA.copyOfRange('abcd', 1, 3), ['b', 'c']);
 
+// ── §89 org.json 的 NULL 哨兵与 put(null) ──
+const JO = P.org.json.JSONObject;
+const JArr = P.org.json.JSONArray;
+const jo = new JO();
+jo.put('a', 1);
+jo.put('b', JO.NULL);   // 显式 null：字段保留
+jo.put('c', null);      // Java：删键
+eq('NULL 哨兵保留字段', jo.toString(), '{"a":1,"b":null}');
+eq('put(null) 删键', jo.has('c'), false);
+eq('has 看到 NULL 字段', jo.has('b'), true);
+eq('isNull 认哨兵', jo.isNull('b'), true);
+eq('get 返回哨兵', jo.get('b') === JO.NULL, true);
+eq('getString 哨兵为 "null"', jo.getString('b'), 'null');
+eq('optString 哨兵为 "null"', jo.optString('b', 'fb'), 'null');
+eq('哨兵不当 JSONObject', jo.optJSONObject('b'), null);
+eq('哨兵不对 getJSONObject 放行',
+  throws(() => jo.getJSONObject('b')), true);
+const jarr = new JArr();
+jarr.put(JO.NULL);
+jarr.put('x');
+eq('数组里的哨兵', jarr.toString(), '[null,"x"]');
+eq('嵌套哨兵', new JO({ k: [JO.NULL, 1] }).toString(), '{"k":[null,1]}');
+
+// ── §89 hutool Base64.decode 返回字节 ──
+const HB = P.cn.hutool.core.codec.Base64;
+// 5Lit5paH = 「中文」的 UTF-8 字节，有符号 -28,-72,-83,-26,-106,-121
+eq('hutool decode 返回字节', HB.decode('5Lit5paH'), [-28, -72, -83, -26, -106, -121]);
+eq('hutool decodeStr 返回文本', HB.decodeStr('5Lit5paH'), '中文');
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);
