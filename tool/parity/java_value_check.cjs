@@ -12,6 +12,10 @@ const Sys = P.java.lang.System;
 const JString = P.java.lang.String;
 const SDF = P.java.text.SimpleDateFormat;
 const JDate = P.java.util.Date;
+const BAOS = P.java.io.ByteArrayOutputStream;
+const BAIS = P.java.io.ByteArrayInputStream;
+const MessageDigest = P.java.security.MessageDigest;
+const ZipUtil = P.cn.hutool.core.util.ZipUtil;
 
 let fail = 0;
 let total = 0;
@@ -276,6 +280,58 @@ eq('gson 数组元素也带 get', gson.fromJson('[{"x":1}]')[0].get('x'), 1);
 eq('gson 标量直返', gson.fromJson('5'), 5);
 eq('JsonParser.parseString 同口径', JsonParser.parseString('{"k":2}').get('k'), 2);
 eq('字段名撞 get 时数据优先', gson.fromJson('{"get":"v"}').get, 'v');
+
+// ── §92 GZIP：尾部 CRC/ISIZE 校验与多成员拼接 ──
+const gz = ZipUtil.gzip('abc');
+eq('gzip 往返', ZipUtil.unGzip(gz), [97, 98, 99]);
+const gz2 = ZipUtil.gzip('中文');
+eq('多成员拼接输出', ZipUtil.unGzip(Array.from(gz).concat(Array.from(gz2))).length,
+  3 + 6);
+const crcBad = Array.from(gz);
+crcBad[16] = (crcBad[16] & 0xff) ^ 0x01;
+eq('CRC 失配抛 ZipException', throws(() => ZipUtil.unGzip(crcBad)), true);
+const sizeBad = Array.from(gz);
+sizeBad[sizeBad.length - 1] = (sizeBad[sizeBad.length - 1] & 0xff) ^ 0x01;
+eq('ISIZE 失配抛 ZipException', throws(() => ZipUtil.unGzip(sizeBad)), true);
+eq('截断成员抛 EOF', throws(() => ZipUtil.unGzip(Array.from(gz).slice(0, 14))),
+  true);
+eq('非 gzip 抛 ZipException', throws(() => ZipUtil.unGzip([1, 2, 3])), true);
+
+// ── §95 字节流：越界校验与字符集入口 ──
+const bos = new BAOS();
+bos.write([0x41, 0x42]);
+eq('BAOS 写入与 size', [bos.toString(), bos.size()], ['AB', 2]);
+eq('BAOS 负偏移抛 IndexOutOfBounds',
+  throws(() => bos.write([1, 2, 3], -1, 1)), true);
+eq('BAOS 超长抛 IndexOutOfBounds',
+  throws(() => bos.write([1, 2, 3], 1, 5)), true);
+eq('BAOS 空写不抛', throws(() => bos.write([1, 2, 3], 3, 0)), false);
+eq('BAOS toByteArray 有符号口径', bos.toByteArray(), [65, 66]);
+const bis = new BAIS([1, 2, 3]);
+const rbuf = [0, 0, 0, 0];
+eq('BAIS 读取返回实际长度', bis.read(rbuf, 0, 4), 3);
+eq('BAIS 越界抛 IndexOutOfBounds', throws(() => bis.read(rbuf, 0, 9)), true);
+eq('BAIS 负长度抛 IndexOutOfBounds', throws(() => bis.read(rbuf, -1, 1)), true);
+eq('BAIS 读 0 长度返回 0（EOF 也是 0）', bis.read(rbuf, 0, 0), 0);
+eq('BAIS EOF 返回 -1', bis.read(rbuf, 0, 1), -1);
+
+// ── §96 MessageDigest.getInstance 未知算法即抛 ──
+function mdError(fn) {
+  try { fn(); return ''; } catch (e) { return String(e); }
+}
+eq('MessageDigest 未知算法抛 NoSuchAlgorithmException',
+  mdError(() => MessageDigest.getInstance('FOO')).indexOf(
+    'NoSuchAlgorithmException') >= 0, true);
+eq('MessageDigest.getInstance(null) 抛 NoSuchAlgorithmException',
+  mdError(() => MessageDigest.getInstance(null)).indexOf(
+    'NoSuchAlgorithmException') >= 0, true);
+eq('MessageDigest MD5 摘要', (() => {
+  const md = MessageDigest.getInstance('MD5');
+  md.update(new JString('abc').getBytes());
+  return md.digest().slice(0, 4).map((b) => b & 0xff);
+})(), [0x90, 0x01, 0x50, 0x98]);
+eq('MessageDigest getAlgorithm 原样返回',
+  MessageDigest.getInstance('SHA-256').getAlgorithm(), 'SHA-256');
 
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

@@ -167,4 +167,39 @@ void main() {
     expect(ctx.webviewCache['wv:1'], '<div>wv-body</div>');
     expect(ctx.cookies['k']?['value'], 'v');
   });
+
+  test('@webjs 结果：null 不计成功，转义只按外层 JSON 解一层（审计 §93）', () {
+    for (final raw in <Object?>['', 'null', ' null ', 'undefined', null]) {
+      expect(ShuyuanWebviewFetcher.debugHasJsResult(raw), isFalse,
+          reason: '$raw 应该继续重试');
+    }
+    expect(ShuyuanWebviewFetcher.debugHasJsResult('<div>x</div>'), isTrue);
+
+    // 外层被引号包裹（JSON 再编码一层）：解一层，内部合法转义仍是有效 JSON。
+    expect(
+      ShuyuanWebviewFetcher.debugNormalizeJsResult(
+          r'"{\"a\":\"he said \\\"hi\\\"\"}"'),
+      r'{"a":"he said \"hi\""}',
+    );
+    expect(
+      ShuyuanWebviewFetcher.debugNormalizeJsResult(r'"\u4e2d"'),
+      '中',
+    );
+
+    // 未被引号包裹的正文原样返回：不能把 HTML/JSON 内部的转义展开。
+    const htmlWithEscape = r'<div onclick="alert(\"x\")">';
+    expect(ShuyuanWebviewFetcher.debugNormalizeJsResult(htmlWithEscape),
+        htmlWithEscape);
+    const literalBackslashN = r'a\nb';
+    expect(ShuyuanWebviewFetcher.debugNormalizeJsResult(literalBackslashN),
+        literalBackslashN);
+
+    // 外层是引号但内部不是合法 JSON：非法转义保留原样。
+    expect(ShuyuanWebviewFetcher.debugNormalizeJsResult(r'"a\qb"'), r'a\qb');
+    // Map/List 结果按 JSON 文本交给规则层。
+    expect(
+      ShuyuanWebviewFetcher.debugNormalizeJsResult(<String, Object?>{'a': 1}),
+      '{"a":1}',
+    );
+  });
 }

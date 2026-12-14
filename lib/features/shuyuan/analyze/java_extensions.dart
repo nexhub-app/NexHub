@@ -1728,9 +1728,16 @@ const String sourceContextJsPrelude = r'''
                 req._maxBody = isNaN(v) ? -1 : v;
                 return req;
               },
+              // jsoup `timeout(ms)`：0 = 不设单请求超时（这里按 5 分钟上限
+              // 执行，宿主阶段预算兜底），负数抛 IllegalArgumentException；
+              // 旧实现两者都静默丢弃（审计 §91）。
               timeout: function (ms) {
                 var v = parseInt(ms, 10);
-                if (!isNaN(v) && v > 0) req._timeout = v;
+                if (!isNaN(v) && v < 0) {
+                  throw new Error(
+                      'IllegalArgumentException: timeout must be 0 or greater');
+                }
+                if (!isNaN(v)) req._timeout = v;
                 return req;
               },
               // jsoup `postDataCharset(charsetName)`：表单按该字符集编码，
@@ -1795,6 +1802,16 @@ const String sourceContextJsPrelude = r'''
                   // 非 POST 方法的表单体：jsoup 同样作为请求体发送。
                   opts.body = form;
                 }
+                // jsoup：GET 上的 `data()` 拼进查询串（旧实现整段丢弃，
+                // `Jsoup.connect(u).data("p", 2).get()` 少了参数，审计 §91）。
+                if (!isPost && method === 'GET' && form) {
+                  var sep = req._url.indexOf('?') >= 0 ? '&' : '?';
+                  var hash = req._url.indexOf('#');
+                  req._url = hash >= 0
+                      ? req._url.substring(0, hash) + sep + form
+                          + req._url.substring(hash)
+                      : req._url + sep + form;
+                }
                 // legado Jsoup 直连只发显式设置的头（不叠加源 header/默认头）。
                 opts._syHeaderMode = 'replace';
                 if (req._follow != null) opts.followRedirects = req._follow;
@@ -1806,7 +1823,11 @@ const String sourceContextJsPrelude = r'''
                 // jsoup 默认 timeout 是 3000ms，但 legado 的 get/post 垫片按
                 // 30000ms 发（审计 U29-09：旧实现未显式 timeout 时继承了
                 // settle 的 45 秒兜底）。
-                var callTimeout = req._timeout == null ? 30000 : req._timeout;
+                // `timeout(0)` 是「不设单请求超时」：宿主仍按阶段预算兜底，
+                // 这里给 5 分钟上限，既不提前截断长响应也不会挂死（§91）。
+                var callTimeout = req._timeout == null
+                    ? 30000
+                    : (req._timeout === 0 ? 300000 : req._timeout);
                 var body = global.java.__ajaxReq(key, callTimeout, 's', rec);
                 var meta = syMetaOf(rec.key);
                 var code = meta && meta.code != null ? Number(meta.code) : 0;
@@ -1837,8 +1858,17 @@ const String sourceContextJsPrelude = r'''
               },
               // jsoup Connection 的快捷方法：执行后直接把响应体解析成
               // Document（`Jsoup.connect(url).get().select(...)`）。
-              get: function () { return req.execute().parse(); },
-              post: function () { return req.execute().parse(); },
+              // 快捷方法固定方法：`get()` 恒 GET、`post()` 恒 POST，不再让
+              // `data()` 推断方法（旧实现 `post()` 无数据时发成 GET，
+              // `method("POST").get()` 仍发 POST，审计 §91）。
+              get: function () {
+                req._method = 'GET';
+                return req.execute().parse();
+              },
+              post: function () {
+                req._method = 'POST';
+                return req.execute().parse();
+              },
             };
             return req;
           },
@@ -7226,19 +7256,25 @@ const String javaExtensionsJsPrelude = r'''
   ByteArrayOutputStream.prototype.write = function (b, off, len) {
     if (b == null) return null;
     if (typeof b === 'number') { this.__a.push(b & 0xff); return null; }
-    var o = off == null ? 0 : off;
-    var n = len == null ? b.length - o : len;
-    for (var i = 0; i < n; i++) {
-      var idx = o + i;
-      if (idx >= 0 && idx < b.length) this.__a.push(b[idx] & 0xff);
+    var o = off == null ? 0 : Number(off);
+    var n = len == null ? b.length - o : Number(len);
+    // Java `write(byte[], off, len)`：负偏移或越界抛 IndexOutOfBoundsException
+    // （旧实现静默跳过，脚本算错偏移时写出半截字节且 try/catch 捕不到，
+    // 审计 §95）。
+    if (!(o >= 0) || !(n >= 0) || o + n > b.length) {
+      throw new Error('java.lang.IndexOutOfBoundsException: off ' + o +
+          ', len ' + n + ', b.length ' + b.length);
     }
+    for (var i = 0; i < n; i++) this.__a.push(b[o + i] & 0xff);
     return null;
   };
   ByteArrayOutputStream.prototype.toByteArray = function () {
     return this.__a.map(signedByte);
   };
   ByteArrayOutputStream.prototype.toString = function (charset) {
-    return utf8Decode(this.__a);
+    // Java `toString(String charsetName)` 按声明字符集解码；旧实现形参未用、
+    // 恒按 UTF-8 出文本，GBK/Big5 站点拿到乱码（审计 §95）。
+    return csBytesToStr(this.__a, charset);
   };
   ByteArrayOutputStream.prototype.size = function () { return this.__a.length; };
   ByteArrayOutputStream.prototype.reset = function () { this.__a = []; };
@@ -7255,11 +7291,23 @@ const String javaExtensionsJsPrelude = r'''
   jmark(ByteArrayInputStream, 'java.io.ByteArrayInputStream');
   ByteArrayInputStream.prototype.read = function (b, off, len) {
     if (b == null) {
+      // 无参 `read()` 读单字节；显式传 null 数组在 Java 里是
+      // NullPointerException。
+      if (off != null || len != null) {
+        throw new Error('java.lang.NullPointerException: b');
+      }
       return this.__p < this.__a.length ? signedByte(this.__a[this.__p++]) : -1;
     }
-    var o = off == null ? 0 : off;
-    var n = len == null ? b.length - o : len;
+    var o = off == null ? 0 : Number(off);
+    var n = len == null ? b.length - o : Number(len);
+    // Java `read(byte[], off, len)`：负偏移/越界抛 IndexOutOfBoundsException
+    // （旧实现按剩余量截断，脚本拿到错位数据且 try/catch 捕不到，审计 §95）。
+    if (!(o >= 0) || !(n >= 0) || o + n > b.length) {
+      throw new Error('java.lang.IndexOutOfBoundsException: off ' + o +
+          ', len ' + n + ', b.length ' + b.length);
+    }
     var avail = this.__a.length - this.__p;
+    if (n === 0) return 0;
     if (avail <= 0) return -1;
     if (n > avail) n = avail;
     for (var i = 0; i < n; i++) {
@@ -7418,24 +7466,61 @@ const String javaExtensionsJsPrelude = r'''
         throw new Error('deflate: invalid block type');
       }
     }
-    return out;
+    // `end` = 最后一个 deflate 块结束处的字节偏移（gzip 靠它定位成员尾部
+    // 的 CRC/ISIZE，也是拼接下一个成员的位置；审计 §92）。
+    return {out: out, end: pos};
   }
 
+  // RFC 1952：gzip 文件可由多个成员首尾相接，`GZIPInputStream` 逐个解完再
+  // 拼接输出；每个成员尾部 8 字节是 CRC32 与 ISIZE，两者不符即数据损坏
+  // （Java 抛 ZipException）。旧实现只解第一个成员、维度尾部校验整段跳过，
+  // 截断/位翻转的数据会被当成正常明文交出去（审计 §92）。
   function gzipDecompress(data) {
     var b = juBytes(data);
-    if (b.length < 18 || b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 8) {
-      throw new Error('GZIPInputStream: not in gzip format');
+    var out = [];
+    var pos = 0;
+    for (;;) {
+      if (b.length - pos < 18) {
+        throw new Error('GZIPInputStream: unexpected end of ZLIB input stream');
+      }
+      if (b[pos] !== 0x1f || b[pos + 1] !== 0x8b || b[pos + 2] !== 8) {
+        throw new Error('GZIPInputStream: not in gzip format');
+      }
+      var flags = b[pos + 3];
+      var p = pos + 10;
+      if (flags & 4) {
+        var xlen = (b[p] & 0xff) | ((b[p + 1] & 0xff) << 8);
+        p += 2 + xlen;
+      }
+      if (flags & 8) { while (p < b.length && b[p] !== 0) p++; p++; }
+      if (flags & 16) { while (p < b.length && b[p] !== 0) p++; p++; }
+      if (flags & 2) p += 2;
+      if (p > b.length) {
+        throw new Error('GZIPInputStream: unexpected end of ZLIB input stream');
+      }
+      var inflated = inflateRaw(b.slice(p));
+      var member = inflated.out;
+      var trailer = p + inflated.end;
+      if (trailer + 8 > b.length) {
+        throw new Error('GZIPInputStream: unexpected end of ZLIB input stream');
+      }
+      var wantCrc = ((b[trailer] & 0xff) | ((b[trailer + 1] & 0xff) << 8) |
+          ((b[trailer + 2] & 0xff) << 16) |
+          ((b[trailer + 3] & 0xff) << 24)) >>> 0;
+      var wantSize = ((b[trailer + 4] & 0xff) | ((b[trailer + 5] & 0xff) << 8) |
+          ((b[trailer + 6] & 0xff) << 16) |
+          ((b[trailer + 7] & 0xff) << 24)) >>> 0;
+      if (crc32Bytes(member) !== wantCrc) {
+        throw new Error('GZIPInputStream: CRC mismatch');
+      }
+      if ((member.length >>> 0) !== wantSize) {
+        throw new Error('GZIPInputStream: incorrect data check');
+      }
+      for (var i = 0; i < member.length; i++) out.push(member[i] & 0xff);
+      pos = trailer + 8;
+      if (pos >= b.length) break;
     }
-    var flags = b[3];
-    var p = 10;
-    if (flags & 4) {
-      var xlen = (b[p] & 0xff) | ((b[p + 1] & 0xff) << 8);
-      p += 2 + xlen;
-    }
-    if (flags & 8) { while (p < b.length && b[p] !== 0) p++; p++; }
-    if (flags & 16) { while (p < b.length && b[p] !== 0) p++; p++; }
-    if (flags & 2) p += 2;
-    return inflateRaw(b.slice(p, b.length - 8));
+    return out;
   }
 
   var __crc32Table = null;
@@ -8126,6 +8211,13 @@ const String javaExtensionsJsPrelude = r'''
   var JavaMessageDigest = jmark(function JavaMessageDigest() {},
       'java.security.MessageDigest');
   JavaMessageDigest.getInstance = function (algo) {
+    var name = String(algo == null ? '' : algo);
+    // Java `MessageDigest.getInstance`：未知算法在取实例时就抛
+    // NoSuchAlgorithmException，脚本可在初始化处 try/catch 回退；旧实现
+    // 一路返回对象，直到 digest() 才静默给出空数组（审计 §96）。
+    if (digestBytes(name, []) == null) {
+      throw new Error('NoSuchAlgorithmException: ' + name);
+    }
     var md = {
       __parts: [],
       update: function (b, off, len) {
@@ -8135,11 +8227,11 @@ const String javaExtensionsJsPrelude = r'''
         return null;
       },
       digest: function () {
-        var out = digestBytes(String(algo == null ? '' : algo), md.__parts);
+        var out = digestBytes(name, md.__parts);
         md.__parts = [];
         return out == null ? [] : out.map(signedByte);
       },
-      getAlgorithm: function () { return String(algo == null ? '' : algo); },
+      getAlgorithm: function () { return name; },
       reset: function () { md.__parts = []; return null; },
     };
     return md;

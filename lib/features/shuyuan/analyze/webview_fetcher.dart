@@ -520,7 +520,10 @@ class ShuyuanWebviewFetcher {
             try {
               final r = await c.evaluateJavascript(source: jsCode);
               final normalized = _normalizeJsResult(r);
-              if (normalized.isNotEmpty) {
+              // 基准在结果为空或字面量 `null`/`undefined` 时重试：旧实现
+              // 只判空串，第一轮就把尚未取到内容的 "null" 当成功交给规则层，
+              // 后续重试与 getHtml() 回退都不再触发（审计 §93）。
+              if (_hasJsResult(normalized)) {
                 evaluated = normalized;
                 break;
               }
@@ -624,8 +627,18 @@ class ShuyuanWebviewFetcher {
     return out;
   }
 
-  /// 对齐 legado unescapeJson：字符串结果可能被 JSON 再编码一层
-  /// （`"<div>..."` 或 `\"` 转义），先解一层引号再反转义。
+  /// 结果是否算「取到了」：空串与 JS 的 `null`/`undefined` 字面量都按未取到
+  /// 处理，与基准的重试条件（空或 `"null"`）一致。
+  static bool _hasJsResult(String s) {
+    if (s.isEmpty) return false;
+    final t = s.trim();
+    return t != 'null' && t != 'undefined';
+  }
+
+  /// 对齐 legado unescapeJson：WebView 的结果在部分平台是 JSON 再编码一层的
+  /// 字符串（`"<div>..."`），只在「外层被引号包裹」时按 JSON 规则解一层；
+  /// 未包裹的文本原样返回。旧实现无条件全局替换 `\"`/`\n`，会把 JSON 字段
+  /// 或 HTML 属性里的合法转义改成裸字符（审计 §93）。
   static String _normalizeJsResult(Object? raw) {
     if (raw == null) return '';
     // getElement/getElements 的 @webjs 结果在部分平台已解码为 Map/List，
@@ -635,21 +648,64 @@ class ShuyuanWebviewFetcher {
         return jsonEncode(raw);
       } catch (_) {}
     }
-    var s = raw.toString();
-    if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-      try {
-        final decoded = jsonDecode(s.replaceAll('\\"', '"'));
-        if (decoded is String) s = decoded;
-      } catch (_) {
-        s = s.substring(1, s.length - 1);
+    final s = raw.toString();
+    if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return s;
+    try {
+      final decoded = jsonDecode(s);
+      if (decoded is String) return decoded;
+    } catch (_) {}
+    // 外层是引号但内部不是合法 JSON（脚本手工拼串）：单次遍历解转义，
+    // 非法序列保留原文，不再整段字符串替换。
+    return _unescapeJsonQuoted(s.substring(1, s.length - 1));
+  }
+
+  /// JSON 字符串内部的单次反转义（`\\` 优先于 `\"`，`\uXXXX` 按 4 位十六进制）。
+  static String _unescapeJsonQuoted(String inner) {
+    final out = StringBuffer();
+    for (var i = 0; i < inner.length; i++) {
+      final c = inner[i];
+      if (c != '\\' || i + 1 >= inner.length) {
+        out.write(c);
+        continue;
+      }
+      final n = inner[++i];
+      if (n == 'n') {
+        out.write('\n');
+      } else if (n == 'r') {
+        out.write('\r');
+      } else if (n == 't') {
+        out.write('\t');
+      } else if (n == 'b') {
+        out.write('\b');
+      } else if (n == 'f') {
+        out.write('\f');
+      } else if (n == '"' || n == '\\' || n == '/') {
+        out.write(n);
+      } else if (n == 'u' && i + 4 < inner.length) {
+        final code = int.tryParse(inner.substring(i + 1, i + 5), radix: 16);
+        if (code != null) {
+          out.write(String.fromCharCode(code));
+          i += 4;
+        } else {
+          out.write('\\u');
+        }
+      } else {
+        out.write('\\');
+        out.write(n);
       }
     }
-    return s
-        .replaceAll(r'\n', '\n')
-        .replaceAll(r'\r', '\r')
-        .replaceAll(r'\t', '\t')
-        .replaceAll(r'\"', '"');
+    return out.toString();
   }
+
+  /// 测试用入口：WebView 结果的归一化口径（`@webjs` 重试与反转义断言）。
+  @visibleForTesting
+  static String debugNormalizeJsResult(Object? raw) =>
+      _normalizeJsResult(raw);
+
+  /// 测试用入口：结果是否会被当作「取到内容」（空 / `null` 会触发重试）。
+  @visibleForTesting
+  static bool debugHasJsResult(Object? raw) =>
+      _hasJsResult(_normalizeJsResult(raw));
 }
 
 /// 规则模式宿主回取里跨 prompt 保留的状态：已收到的请求负载与待分发的结果。

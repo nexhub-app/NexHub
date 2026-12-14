@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexhub/features/shuyuan/analyze/java_extensions.dart';
 import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
+import 'package:nexhub/features/shuyuan/model/book_source.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -96,6 +97,26 @@ void main() {
       engine.eval('source.getLoginInfoMap().clear()');
       expect(engine.eval('source.getLoginInfoMap().isEmpty()'), 'true');
       expect(ctx.loginInfo, isEmpty);
+    });
+  });
+
+  test('换成无 Cookie 的新登录头时清掉旧覆盖层（审计 §94）', () async {
+    final (ctx, engine) = await ctxEngine('login-header-cookie');
+    await ShuyuanSourceContext.run(ctx, () async {
+      ctx.bindSource(XiaoshuoBookSource.fromJson(<String, dynamic>{
+        'bookSourceUrl': 'https://site.test',
+      }));
+      engine.eval('source.putLoginHeader(JSON.stringify({Cookie: "sid=old"}))');
+      expect(ctx.cookiesForHost('site.test')['sid'], 'old');
+
+      // 旧头带 Cookie、新头不带：整段替换后旧覆盖层不能继续回放。
+      engine.eval('source.putLoginHeader(JSON.stringify({"User-Agent": "App"}))');
+      expect(ctx.cookiesForHost('site.test'), isEmpty);
+
+      // 旧头本来就没有 Cookie 时不误删响应 Set-Cookie 落下的会话。
+      ctx.syncCookies('site.test', 'sess=server');
+      engine.eval('source.putLoginHeader(JSON.stringify({"Referer": "x"}))');
+      expect(ctx.cookiesForHost('site.test')['sess'], 'server');
     });
   });
 }

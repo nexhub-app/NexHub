@@ -318,4 +318,90 @@ void main() {
       );
     });
   });
+
+  group('GZIP / 字节流 / MessageDigest（审计 §92、§95、§96）', () {
+    test('gzip 解出全部成员，尾部 CRC/ISIZE 不符即报错', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){var Z=Packages.cn.hutool.core.util.ZipUtil;'
+            'return String(Z.unGzip(Z.gzip("abc").concat(Z.gzip("中文"))).length);'
+            '})()'),
+        '9',
+        reason: '两个成员应按序拼接输出',
+      );
+      // 改一个数据字节：CRC 失配，不能静默交出损坏明文。
+      expect(
+        e.eval('(function(){var Z=Packages.cn.hutool.core.util.ZipUtil;'
+            'var a=Z.gzip("abcdef");a[16]=a[16]^1;'
+            'try{Z.unGzip(a);return "NO_THROW";}catch(err){return String(err);}'
+            '})()'),
+        contains('CRC mismatch'),
+      );
+      // 截断的成员是 EOF，不是「解出前半段」。
+      expect(
+        e.eval('(function(){var Z=Packages.cn.hutool.core.util.ZipUtil;'
+            'var a=Z.gzip("abcdef").slice(0,14);'
+            'try{Z.unGzip(a);return "NO_THROW";}catch(err){return "CAUGHT";}'
+            '})()'),
+        'CAUGHT',
+      );
+    });
+
+    test('ByteArrayOutputStream 按声明字符集解码，越界写抛异常', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){var o=new Packages.java.io.ByteArrayOutputStream();'
+            'o.write([65,66]);return o.toString() + "|" + o.toString("UTF-8");'
+            '})()'),
+        'AB|AB',
+      );
+      expect(
+        e.eval('(function(){var o=new Packages.java.io.ByteArrayOutputStream();'
+            'try{o.write([1,2,3],-1,1);return "NO_THROW";}'
+            'catch(err){return "CAUGHT";}})()'),
+        'CAUGHT',
+      );
+      expect(
+        e.eval('(function(){var o=new Packages.java.io.ByteArrayOutputStream();'
+            'try{o.write([1,2,3],1,5);return "NO_THROW";}'
+            'catch(err){return "CAUGHT";}})()'),
+        'CAUGHT',
+      );
+    });
+
+    test('ByteArrayInputStream 的越界读与空读契约', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){var i=new Packages.java.io.ByteArrayInputStream([1,2,3]);'
+            'var b=[0,0,0,0];var n=i.read(b,0,4);'
+            'return n + "|" + i.read(b,0,0) + "|" + i.read(b,0,1);})()'),
+        '3|0|-1',
+      );
+      expect(
+        e.eval('(function(){var i=new Packages.java.io.ByteArrayInputStream([1,2,3]);'
+            'var b=[0,0,0,0];'
+            'try{i.read(b,0,9);return "NO_THROW";}catch(err){return "CAUGHT";}'
+            '})()'),
+        'CAUGHT',
+      );
+    });
+
+    test('MessageDigest.getInstance 未知算法在取实例时抛错', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){try{Packages.java.security.MessageDigest'
+            '.getInstance("FOO");return "NO_THROW";}'
+            'catch(err){return String(err);}})()'),
+        contains('NoSuchAlgorithmException'),
+      );
+      expect(
+        e.eval('(function(){var md=Packages.java.security.MessageDigest'
+            '.getInstance("MD5");'
+            'md.update(new Packages.java.lang.String("abc").getBytes());'
+            'return String(md.digest().slice(0,4));})()'),
+        '144,1,80,152',
+        reason: 'MD5("abc") = 900150983cd24fb0…',
+      );
+    });
+  });
 }

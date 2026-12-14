@@ -146,4 +146,37 @@ void main() {
       expect(ctx.ajaxDelays['https://x.com/s'], 120);
     });
   });
+
+  test('Jsoup 快捷方法固定方法名，GET 的 data 进查询串（审计 §91）', () {
+    final ctx = ShuyuanSourceContext('jsoup_method');
+    ShuyuanSourceContext.run(ctx, () {
+      final e = JsEngine();
+      // post() 无数据也必须是 POST（旧实现按 data 推断成 GET）。
+      e.eval("org.jsoup.Jsoup.connect('https://x.com/p').post()");
+      expect(ctx.ajaxPending.single, contains('"method":"POST"'));
+
+      // get() 覆盖先前设置的 method，并把 data 拼进查询串。
+      e.eval("org.jsoup.Jsoup.connect('https://x.com/g')"
+          ".method('POST').data('q', 'a b').get()");
+      expect(ctx.ajaxPending.length, 2);
+      expect(ctx.ajaxPending.last, startsWith('https://x.com/g?q=a+b'));
+      expect(ctx.ajaxPending.last, isNot(contains('"method"')));
+    });
+  });
+
+  test('Jsoup timeout(0) 按 5 分钟上限发，负值抛非法参数（审计 §91）', () {
+    final ctx = ShuyuanSourceContext('jsoup_timeout0');
+    ShuyuanSourceContext.run(ctx, () {
+      final e = JsEngine();
+      e.eval("org.jsoup.Jsoup.connect('https://x.com/t0').timeout(0).execute()");
+      expect(ctx.ajaxTimeouts[ctx.ajaxPending.single], 300000);
+      expect(
+        e.eval("var r; try {"
+            " org.jsoup.Jsoup.connect('https://x.com/t1').timeout(-1);"
+            " r = 'NO_THROW'; } catch (err) { r = String(err); } r"),
+        contains('IllegalArgumentException'),
+      );
+      expect(ctx.ajaxPending.length, 1, reason: '非法 timeout 不该登记请求');
+    });
+  });
 }

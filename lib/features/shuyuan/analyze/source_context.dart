@@ -1545,6 +1545,10 @@ class ShuyuanSourceContext {
           }
           loginDirty = true;
         case 'loginHeader':
+          // 旧头是否带 Cookie：换头后旧覆盖层要不要清，取决于它是不是
+          // 上一次登录头带进来的（审计 §94）。
+          final prevHadCookie = loginHeader.entries.any((e) =>
+              e.key.toLowerCase() == 'cookie' && e.value.trim().isNotEmpty);
           try {
             final decoded = jsonDecode(a);
             if (decoded is String) {
@@ -1560,7 +1564,7 @@ class ShuyuanSourceContext {
                 }
               } catch (_) {}
               loginDirty = true;
-              _syncCookieOverlayFromLoginHeader();
+              _syncCookieOverlayFromLoginHeader(prevHadCookie: prevHadCookie);
             } else if (decoded is Map) {
               loginHeader
                 ..clear()
@@ -1570,7 +1574,7 @@ class ShuyuanSourceContext {
                 });
               loginHeaderRaw = jsonEncode(loginHeader);
               loginDirty = true;
-              _syncCookieOverlayFromLoginHeader();
+              _syncCookieOverlayFromLoginHeader(prevHadCookie: prevHadCookie);
             }
           } catch (_) {}
         case 'loginHeaderDel':
@@ -1718,13 +1722,20 @@ class ShuyuanSourceContext {
     if (cookies.length != before) cookiesDirty = true;
   }
 
-  void _syncCookieOverlayFromLoginHeader() {
+  void _syncCookieOverlayFromLoginHeader({bool prevHadCookie = false}) {
     String? cookie;
     loginHeader.forEach((k, v) {
       if (k.toLowerCase() == 'cookie' && v.trim().isNotEmpty) cookie = v;
     });
     final value = cookie;
-    if (value != null) replaceCookiesFromHeader(value);
+    if (value != null) {
+      replaceCookiesFromHeader(value);
+    } else if (prevHadCookie) {
+      // 换成不含 Cookie 的新登录头：旧覆盖层是上一次登录头带进来的，
+      // 与 `loginHeaderDel` 同口径清掉（审计 §94）。旧头本来就没 Cookie
+      // 时不碰 Cookie 库，避免误删响应 Set-Cookie 落下的会话。
+      _dropCookieOverlayForSource();
+    }
   }
 
   /// 发送前按 Cookie 属性过滤（审计 RJ112）：
