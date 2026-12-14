@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexhub/core/comic/models/reader_preferences.dart';
+import 'package:nexhub/core/rss/rss_article_store.dart';
 import 'package:nexhub/core/rss/rss_feed.dart';
 import 'package:nexhub/core/rss/rss_manager.dart';
 import 'package:nexhub/core/rss/rss_update_checker.dart';
@@ -97,6 +98,9 @@ void main() {
 
     setUp(() {
       backend = InMemoryBackend();
+      // 自动已读关键词会写文章库：单例默认走文件后端，测试必须注入内存后端，
+      // 否则 path_provider 在 flutter test 下不可用（鸿蒙账 A10 迁移后新增）。
+      RssArticleStore.instance.useBackendForTest(backend);
       rssManager = _StubRssManager(backend: backend);
     });
 

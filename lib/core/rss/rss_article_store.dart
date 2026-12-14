@@ -1,7 +1,8 @@
 /// RSS 文章本地状态与缓存（文档 -3）。
 ///
-/// 两部分数据，均经 [PrefsBackend]（SharedPreferences）持久化，
-/// 与 RSS 子系统现有 `rss_feeds_v1` / `rss_feed_states_v1` 保持一致，不新增 Hive box：
+/// 两部分数据均经 [PrefsBackend] 持久化：旧版本存 SharedPreferences，现默认
+/// 独立 JSON 文件（见 [FilePrefsBackend] 与 `legacy_prefs_migration`），
+/// 不复用 Hive box：
 /// - `rss_feed_cache_v1`：每个订阅源最近一次抓到的条目元数据（有序），
 /// 用于断网时仍能展示列表。
 /// - `rss_article_state_v1`：每篇文章的 `read` / `favorite` / 全文缓存 `content`
@@ -11,11 +12,14 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:html/dom.dart' as html_dom;
 import 'package:html/parser.dart' as html_parser;
 
 import '../comic/models/reader_preferences.dart';
 import '../network/network_config_service.dart';
+import '../storage/file_prefs_backend.dart';
+import '../storage/legacy_prefs_migration.dart';
 import '../scraper/http_fetcher.dart';
 import 'rss_feed.dart';
 
@@ -136,7 +140,18 @@ class RssArticleStore {
 
   static final RssArticleStore instance = RssArticleStore._();
 
-  final PrefsBackend _backend = const SharedPrefsBackend();
+  // 每个源最近一次的条目元数据 + 已读/已删状态是整映射重写的大值：与收藏 /
+  // 下载 / 历史同方案存独立 JSON 文件（鸿蒙缺陷账 A10，2026-12-14 迁移）。
+  PrefsBackend _backend = FilePrefsBackend();
+
+  /// 测试注入后端（单例没有构造注入面）：替换后清空懒加载标记与内存缓存。
+  @visibleForTesting
+  void useBackendForTest(PrefsBackend backend) {
+    _backend = backend;
+    _feedCache.clear();
+    _states.clear();
+    _loaded = false;
+  }
   static const String _cacheKey = 'rss_feed_cache_v1';
   static const String _stateKey = 'rss_article_state_v1';
 
@@ -148,7 +163,11 @@ class RssArticleStore {
   Future<void> init() async {
     if (_loaded) return;
     try {
-      final rawCache = await _backend.get(_cacheKey);
+      final rawCache = await migrateLegacyPrefsValue(
+        backend: _backend,
+        key: _cacheKey,
+        tag: 'RSS 文章缓存',
+      );
       if (rawCache != null) {
         final map = jsonDecode(rawCache) as Map<String, dynamic>;
         for (final entry in map.entries) {
@@ -158,7 +177,11 @@ class RssArticleStore {
           _feedCache[entry.key] = list;
         }
       }
-      final rawState = await _backend.get(_stateKey);
+      final rawState = await migrateLegacyPrefsValue(
+        backend: _backend,
+        key: _stateKey,
+        tag: 'RSS 已读状态',
+      );
       if (rawState != null) {
         final map = jsonDecode(rawState) as Map<String, dynamic>;
         for (final entry in map.entries) {

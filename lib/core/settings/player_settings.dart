@@ -7,6 +7,8 @@ library;
 import 'dart:convert';
 
 import '../comic/models/reader_preferences.dart';
+import '../storage/file_prefs_backend.dart';
+import '../storage/legacy_prefs_migration.dart';
 
 /// 解码模式。
 enum DecodeMode { auto, sw, hw, hwPlus }
@@ -360,10 +362,16 @@ class EpisodePlayerSettingsStore {
   final PrefsBackend _backend;
 
   EpisodePlayerSettingsStore({PrefsBackend? backend})
-      : _backend = backend ?? const SharedPrefsBackend();
+      // 按剧集覆盖是「整映射重写」的大值（条目随看过的剧集增长）：与收藏 /
+      // 下载 / 历史同方案存独立 JSON 文件（鸿蒙缺陷账 A10）。
+      : _backend = backend ?? FilePrefsBackend();
 
   Future<Map<String, dynamic>> _loadAll() async {
-    final raw = await _backend.get(_key);
+    final raw = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _key,
+      tag: '播放设置',
+    );
     if (raw == null || raw.isEmpty) return <String, dynamic>{};
     try {
       final decoded = jsonDecode(raw);
@@ -425,12 +433,17 @@ class LineSelectionStore {
   final PrefsBackend _backend;
 
   LineSelectionStore({PrefsBackend? backend})
-      : _backend = backend ?? const SharedPrefsBackend();
+      // 线路记忆同样是整映射重写（同 A10 的存储类）。
+      : _backend = backend ?? FilePrefsBackend();
 
   String _mk(String sourceId, String episodeId) => '$sourceId::$episodeId';
 
   Future<Map<String, dynamic>> _loadAll() async {
-    final raw = await _backend.get(_key);
+    final raw = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _key,
+      tag: '播放线路',
+    );
     if (raw == null || raw.isEmpty) return <String, dynamic>{};
     try {
       final decoded = jsonDecode(raw);

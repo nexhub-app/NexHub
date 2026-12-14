@@ -13,6 +13,8 @@ import 'package:flutter/foundation.dart';
 
 import '../comic/models/reader_preferences.dart';
 import '../models/plugin_config.dart';
+import '../storage/file_prefs_backend.dart';
+import '../storage/legacy_prefs_migration.dart';
 import '../network/network_config_service.dart';
 import '../scraper/http_fetcher.dart';
 import 'rss_article_store.dart';
@@ -22,7 +24,9 @@ import 'rss_parser.dart';
 /// RSS 订阅管理器——全应用单例（Provider 注入）。
 class RssManager extends ChangeNotifier {
   RssManager({PrefsBackend? backend})
-      : _backend = backend ?? const SharedPrefsBackend();
+      // 订阅列表与分组注册表是整包重写的大值：与收藏 / 下载 / 历史同方案存
+      // 独立 JSON 文件（鸿蒙缺陷账 A10 的剩余两项，2026-12-14 迁移）。
+      : _backend = backend ?? FilePrefsBackend();
 
   final PrefsBackend _backend;
   static const String _key = 'rss_feeds_v1';
@@ -86,7 +90,11 @@ class RssManager extends ChangeNotifier {
 
   /// 初始化：加载持久化数据（订阅源 + 独立分组注册表）。
   Future<void> init() async {
-    final raw = await _backend.get(_key);
+    final raw = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _key,
+      tag: 'RSS 订阅',
+    );
     if (raw != null) {
       try {
         final list = jsonDecode(raw) as List<dynamic>;
@@ -98,7 +106,11 @@ class RssManager extends ChangeNotifier {
         // 损坏数据忽略
       }
     }
-    final rawGroups = await _backend.get(_keyGroups);
+    final rawGroups = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _keyGroups,
+      tag: 'RSS 分组',
+    );
     if (rawGroups != null) {
       try {
         final list = jsonDecode(rawGroups) as List<dynamic>;

@@ -109,6 +109,8 @@ void main() {
 
     setUp(() {
       backend = InMemoryBackend();
+      // 文章库单例默认走文件后端，测试注入内存后端（鸿蒙账 A10 迁移后新增）。
+      RssArticleStore.instance.useBackendForTest(backend);
       manager = RssManager(backend: backend);
     });
 

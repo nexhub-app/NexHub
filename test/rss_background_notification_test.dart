@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nexhub/core/comic/models/reader_preferences.dart';
 import 'package:nexhub/core/rss/rss_background.dart';
+import 'package:nexhub/core/rss/rss_article_store.dart';
 import 'package:nexhub/core/rss/rss_feed.dart';
 import 'package:nexhub/core/rss/rss_manager.dart';
 import 'package:nexhub/core/rss/rss_notification_content.dart';
@@ -190,6 +191,7 @@ void main() {
 
     setUp(() {
       backend = InMemoryBackend();
+      RssArticleStore.instance.useBackendForTest(backend);
       rssManager = _StubRssManager(backend: backend);
       port = _FakeBackgroundPort();
     });
@@ -306,6 +308,7 @@ void main() {
 
     setUp(() {
       backend = InMemoryBackend();
+      RssArticleStore.instance.useBackendForTest(backend);
       rssManager = _StubRssManager(backend: backend);
     });
 

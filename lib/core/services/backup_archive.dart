@@ -151,6 +151,10 @@ const Map<BackupCategory, List<String>> kBackupExtraPrefsKeys =
     'media_progress_*', // 影视进度主键
     'comic_progress_*', // 漫画进度主键
     'novel_progress_*', // 小说进度主键
+    // 按剧集记忆的播放设置覆盖与手动选线路：整映射重写的大值，现已改存
+    // prefs_files（鸿蒙账 A10），列入「进度」随观看记录一起迁移。
+    'episode_player_settings_v1',
+    'episode_line_selection_v1',
   ],
   BackupCategory.download: <String>[
     'download_tasks', // 下载任务
