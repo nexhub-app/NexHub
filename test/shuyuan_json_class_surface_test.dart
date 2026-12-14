@@ -156,8 +156,22 @@ void main() {
         '{"a":1}|2|"中"|2');
   });
 
-  test('Class.forName：已注册类返回自身，未注册抛 ClassNotFoundException', () {
+  test('Gson：解析结果同时支持属性访问与 Map 方法（审计 §92）', () {
     final e = engine();
+    expect(
+        e.eval('''
+(function(){
+  var g = new com.google.gson.Gson();
+  var o = g.fromJson('{"a":{"b":1},"n":2}');
+  return [String(o.get("n")), String(o.get("a").get("b")),
+      String(o.size()), String(o.containsKey("n")),
+      String(o.getOrDefault("zz", "D")), o.keySet().join(","),
+      JSON.stringify(o)].join("|");
+})()'''),
+        '2|1|2|true|D|a,n|{"a":{"b":1},"n":2}');
+  });
+
+  test('Class.forName：已注册类返回自身，未注册抛 ClassNotFoundException', () {    final e = engine();
     expect(
         e.eval('''
 (function(){

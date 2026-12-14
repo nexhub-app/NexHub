@@ -9052,20 +9052,87 @@ const String javaExtensionsJsPrelude = r'''
     return JSON.stringify(o == null ? null : o);
   };
 
+  // Gson 的解析结果在基准里是 `LinkedTreeMap` / `ArrayList`：源普遍写
+  // `gson.fromJson(s).get('k')`、`.size()`、`.containsKey('k')`、`.entrySet()`。
+  // 旧实现返回原生 JS 对象，这些方法全缺失 → 脚本 TypeError、规则整段失败，
+  // 表现为「用 Gson 的源什么都取不到（审计 §92）」。这里包装成「对象节点带
+  // Map 方法、同时保留属性访问」的视图：方法不可枚举，`for in` 与
+  // `JSON.stringify` 不受影响；数组保持原生数组（超集不向基准收窄）。
+  function jGsonInstallMapMethods(o) {
+    function own(k) { return Object.prototype.hasOwnProperty.call(o, k); }
+    function def(name, fn) {
+      try {
+        Object.defineProperty(o, name, {
+          value: fn,
+          enumerable: false,
+          configurable: true,
+          writable: true,
+        });
+      } catch (e) {}
+    }
+    function pick(k) {
+      var key = String(k);
+      return own(key) ? (o[key] == null ? null : o[key]) : null;
+    }
+    def('get', pick);
+    def('opt', pick);
+    def('containsKey', function (k) { return own(String(k)); });
+    def('has', function (k) { return own(String(k)); });
+    def('isEmpty', function () { return Object.keys(o).length === 0; });
+    def('size', function () { return Object.keys(o).length; });
+    def('keySet', function () { return Object.keys(o); });
+    def('getOrDefault', function (k, d) {
+      var key = String(k);
+      return own(key) ? (o[key] == null ? null : o[key]) : d;
+    });
+    def('entrySet', function () {
+      var out = [];
+      var keys = Object.keys(o);
+      for (var i = 0; i < keys.length; i++) {
+        (function (key) {
+          out.push({
+            getKey: function () { return key; },
+            getValue: function () { return o[key] == null ? null : o[key]; },
+            toString: function () { return key + '=' + o[key]; },
+          });
+        })(keys[i]);
+      }
+      return out;
+    });
+  }
+  function jGsonValue(v) {
+    if (v == null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) {
+      var arr = [];
+      for (var i = 0; i < v.length; i++) arr.push(jGsonValue(v[i]));
+      return arr;
+    }
+    var o = {};
+    // 先装方法再落数据：字段名恰好叫 `get`/`size` 时数据优先（与 Map 键一致）。
+    jGsonInstallMapMethods(o);
+    for (var k in v) {
+      if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+      o[k] = jGsonValue(v[k]);
+    }
+    return o;
+  }
+
   function Gson() {}
   jmark(Gson, 'com.google.gson.Gson');
   Gson.prototype.toJson = function (o) {
     return JSON.stringify(o == null ? null : o);
   };
   Gson.prototype.fromJson = function (s) {
-    return jJsonParseText(s);
+    return jGsonValue(jJsonParseText(s));
   };
   function GsonBuilder() {}
   jmark(GsonBuilder, 'com.google.gson.GsonBuilder');
   GsonBuilder.prototype.create = function () { return new Gson(); };
   var GsonJsonParser = jmark(function GsonJsonParser() {},
       'com.google.gson.JsonParser');
-  GsonJsonParser.parseString = function (s) { return jJsonParseText(s); };
+  GsonJsonParser.parseString = function (s) {
+    return jGsonValue(jJsonParseText(s));
+  };
   GsonJsonParser.parse = GsonJsonParser.parseString;
 
   // 注册类查找：`java.lang.Class.forName(类全名)`，命中返回已注册的类。

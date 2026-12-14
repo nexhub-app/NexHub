@@ -253,5 +253,29 @@ ecb.init(Cipher.ENCRYPT_MODE, k16);
 eq('ECB 无 IV', ecb.getIV(), null);
 eq('ECB 仍可加密', ecb.doFinal('abc').length, 16);
 
+// ── §92 Gson 解析结果带 Map 方法（属性访问保留）──
+const Gson = P.com.google.gson.Gson;
+const JsonParser = P.com.google.gson.JsonParser;
+const gson = new Gson();
+const go = gson.fromJson('{"a":{"b":1},"n":2,"nil":null}');
+eq('gson get', go.get('n'), 2);
+eq('gson 嵌套 get', go.get('a').get('b'), 1);
+eq('gson size', go.size(), 3);
+eq('gson containsKey', go.containsKey('n'), true);
+eq('gson 缺失返回 null', go.get('zz'), null);
+eq('gson getOrDefault', go.getOrDefault('zz', 'D'), 'D');
+eq('gson present-null 返回 null', go.getOrDefault('nil', 'D'), null);
+eq('gson keySet', go.keySet(), ['a', 'n', 'nil']);
+eq('gson entrySet', go.entrySet().map((e) => e.getKey() + '=' + e.getValue()),
+  ['a=[object Object]', 'n=2', 'nil=null']);
+eq('gson 属性访问保留', go.a.b, 1);
+eq('gson 方法不可枚举', Object.keys(go), ['a', 'n', 'nil']);
+eq('gson 序列化不受方法影响', JSON.stringify(go), '{"a":{"b":1},"n":2,"nil":null}');
+eq('gson 数组仍为数组', Array.isArray(gson.fromJson('[{"x":1}]')), true);
+eq('gson 数组元素也带 get', gson.fromJson('[{"x":1}]')[0].get('x'), 1);
+eq('gson 标量直返', gson.fromJson('5'), 5);
+eq('JsonParser.parseString 同口径', JsonParser.parseString('{"k":2}').get('k'), 2);
+eq('字段名撞 get 时数据优先', gson.fromJson('{"get":"v"}').get, 'v');
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);
