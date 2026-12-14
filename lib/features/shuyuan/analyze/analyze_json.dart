@@ -548,9 +548,15 @@ class AnalyzeByJson {
     final rawEnd = parts.length > 1 ? parse(parts[1]) : null;
     final rawStep = parts.length > 2 ? parse(parts[2]) : null;
     final step = (rawStep ?? 1) == 0 ? 1 : (rawStep ?? 1);
-    int norm(int? v, int def) => (v ?? def) < 0 ? n + (v ?? def) : (v ?? def);
-    final start = norm(rawStart, step > 0 ? 0 : n - 1).clamp(0, n);
-    final end = norm(rawEnd, step > 0 ? n : -1).clamp(-1, n);
+    int norm(int v) => v < 0 ? n + v : v;
+    // 反向切片的默认端点不能沿用正向的 `0 / n`：`[::-1]` 的 end 必须是
+    // 「0 之前」（-1），否则 start=end=n-1 直接空结果（审计 §91）。
+    final start = rawStart == null
+        ? (step > 0 ? 0 : n - 1)
+        : norm(rawStart).clamp(0, n);
+    final end = rawEnd == null
+        ? (step > 0 ? n : -1)
+        : norm(rawEnd).clamp(-1, n);
     if (step > 0) {
       for (var i = start; i < end; i += step) {
         out.add(node[i]);
@@ -624,15 +630,51 @@ class AnalyzeByJson {
       }
       return !_matchesFilterSingle(item, e);
     }
-    // 操作符识别（先双字符后单字符，避免 >= 被 > 截胡）。
+    // 操作符识别：只在引号与括号**外**找。旧实现直接 `indexOf`，字面量里
+    // 先出现的 `--`/`>`（如 `@.tag!='a==b'`）会被当成操作符，左侧路径被截成
+    // 半截，过滤器恒不命中（审计 §91）。
     const ops = ['==', '!=', '>=', '<=', '>', '<'];
-    for (final op in ops) {
-      final idx = e.indexOf(op);
-      if (idx <= 0) continue;
-      final leftPath = e.substring(0, idx).trim();
-      final rightRaw = e.substring(idx + op.length).trim();
+    var quote = 0;
+    var depth = 0;
+    var opFound = '';
+    var opIdx = -1;
+    for (var i = 0; i < e.length; i++) {
+      final c = e.codeUnitAt(i);
+      if (quote != 0) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == quote) {
+          quote = 0;
+        }
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        quote = c;
+        continue;
+      }
+      if (c == 0x28 || c == 0x5B) {
+        depth++;
+        continue;
+      }
+      if (c == 0x29 || c == 0x5D) {
+        depth--;
+        continue;
+      }
+      if (depth != 0) continue;
+      for (final op in ops) {
+        if (e.startsWith(op, i)) {
+          opFound = op;
+          opIdx = i;
+          break;
+        }
+      }
+      if (opIdx >= 0) break;
+    }
+    if (opIdx > 0) {
+      final leftPath = e.substring(0, opIdx).trim();
+      final rightRaw = e.substring(opIdx + opFound.length).trim();
       final left = _resolveInner(item, leftPath);
-      return _compare(left, op, rightRaw);
+      return _compare(left, opFound, rightRaw);
     }
     // 无操作符：路径存在且非空即真（`[?(@.cover)]`）。
     final v = _resolveInner(item, e);
@@ -652,6 +694,19 @@ class AnalyzeByJson {
   }
 
   static bool _compare(dynamic left, String op, String rightRaw) {
+    final rightIsNull = rightRaw.trim() == 'null';
+    final leftIsNull = left == null;
+    // jayway：null 只与 null 相等（`== null` / `!= null`）。旧实现把两侧
+    // 都 `toString()` 成 `"null"` 与空串比较，`== null` 恒 false、
+    // `!= null` 恒 true，按空值过滤的源拿不到/多拿整组（审计 §91）。
+    if (leftIsNull || rightIsNull) {
+      final eq = leftIsNull && rightIsNull;
+      return switch (op) {
+        '==' => eq,
+        '!=' => !eq,
+        _ => false,
+      };
+    }
     final right = _parseLiteral(rightRaw);
     final ln = num.tryParse('$left');
     final rn = num.tryParse('$right');

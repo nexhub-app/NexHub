@@ -25,6 +25,10 @@ void main() {
     test('区间中段 [1:4]', () {
       expect(AnalyzeByJson(doc).getList(r'$.list[1:4]'), [2, 3, 4]);
     });
+    test('反向切片 [::-1] 与 [3:0:-1]（审计 §91）', () {
+      expect(AnalyzeByJson(doc).getList(r'$.list[::-1]'), [5, 4, 3, 2, 1]);
+      expect(AnalyzeByJson(doc).getList(r'$.list[3:0:-1]'), [4, 3, 2]);
+    });
   });
 
   group('JSONPath 过滤', () {
@@ -58,6 +62,20 @@ void main() {
       expect(
           AnalyzeByJson(d).getList(r'$.list[?(@.p<2 || @.p>8)].t'), ['A', 'B']);
       expect(AnalyzeByJson(d).getList(r'$.list[?(!(@.hot))].t'), ['B', 'C']);
+    });
+    test('== null / != null 命中显式空值（审计 §91）', () {
+      const d = '{"list":[{"v":null},{"v":1}]}';
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.v==null)]'), [
+        {'v': null}
+      ]);
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.v!=null)].v'), [1]);
+    });
+    test('字面量里的操作符不被当成操作符（审计 §91）', () {
+      const d = '{"list":[{"tag":"a==b"},{"tag":"x"},{"tag":"c!=d"}]}';
+      expect(AnalyzeByJson(d).getList(r"$.list[?(@.tag!='a==b')].tag"),
+          ['x', 'c!=d']);
+      expect(AnalyzeByJson(d).getList(r"$.list[?(@.tag=='c!=d')].tag"),
+          ['c!=d']);
     });
   });
 
