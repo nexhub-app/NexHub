@@ -217,5 +217,41 @@ const HB = P.cn.hutool.core.codec.Base64;
 eq('hutool decode 返回字节', HB.decode('5Lit5paH'), [-28, -72, -83, -26, -106, -121]);
 eq('hutool decodeStr 返回文本', HB.decodeStr('5Lit5paH'), '中文');
 
+// ── §90 javax.crypto.Cipher 的 init 校验与随机 IV ──
+const Cipher = P.javax.crypto.Cipher;
+const SecretKeySpec = P.javax.crypto.spec.SecretKeySpec;
+const IvParameterSpec = P.javax.crypto.spec.IvParameterSpec;
+const JB64 = P.java.util.Base64;
+const aesKey = (bytes) => new SecretKeySpec(
+  bytes.map((b) => (b > 127 ? b - 256 : b)), 'AES');
+const k16 = aesKey(Array.from({ length: 16 }, (_, i) => i));
+
+const encCbc = Cipher.getInstance('AES/CBC/PKCS5Padding');
+encCbc.init(Cipher.ENCRYPT_MODE, k16);
+const autoIv = encCbc.getIV();
+eq('加密缺 IV 时自动生成 16 字节', autoIv.length, 16);
+const ctCbc = encCbc.doFinal('中文abc');
+const decCbc = Cipher.getInstance('AES/CBC/PKCS5Padding');
+decCbc.init(Cipher.DECRYPT_MODE, k16, new IvParameterSpec(autoIv));
+eq('随机 IV 可解回明文', new JString(decCbc.doFinal(ctCbc)).toString(), '中文abc');
+
+eq('AES 非法密钥长度抛 InvalidKeyException', throws(() =>
+  Cipher.getInstance('AES/CBC/PKCS5Padding')
+    .init(Cipher.ENCRYPT_MODE, aesKey([1, 2, 3]))), true);
+eq('解密缺 IV 抛 InvalidAlgorithmParameterException', throws(() =>
+  Cipher.getInstance('AES/CBC/PKCS5Padding')
+    .init(Cipher.DECRYPT_MODE, k16)), true);
+eq('IV 长度不符抛 InvalidAlgorithmParameterException', throws(() =>
+  Cipher.getInstance('AES/CBC/PKCS5Padding')
+    .init(Cipher.ENCRYPT_MODE, k16, new IvParameterSpec([1, 2, 3]))), true);
+eq('GCM 缺 IV 抛 InvalidAlgorithmParameterException', throws(() =>
+  Cipher.getInstance('AES/GCM/NoPadding')
+    .init(Cipher.ENCRYPT_MODE, k16)), true);
+
+const ecb = Cipher.getInstance('AES/ECB/PKCS5Padding');
+ecb.init(Cipher.ENCRYPT_MODE, k16);
+eq('ECB 无 IV', ecb.getIV(), null);
+eq('ECB 仍可加密', ecb.doFinal('abc').length, 16);
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

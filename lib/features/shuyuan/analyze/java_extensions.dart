@@ -7684,7 +7684,58 @@ const String javaExtensionsJsPrelude = r'''
     } else {
       this.__iv = juBytes(iv);
     }
+    // Java `Cipher.init` 的校验点（审计 §90）：旧实现把校验留到 doFinal，
+    // 报出来的是「bad block size or padding」——脚本按 InvalidKeyException /
+    // InvalidAlgorithmParameterException 写的分支永远进不去；加密方向缺 IV
+    // 时也不生成随机 IV，`getIV()` 无从取值。
+    var tf = aesParseTf(this.__tf, this.__iv != null);
+    if (!tf) return null;
+    var algo = this.__tf.split('/')[0].toUpperCase();
+    if (algo === 'AES' && (this.__key == null ||
+        (this.__key.length !== 16 && this.__key.length !== 24 &&
+            this.__key.length !== 32))) {
+      throw new Error('java.security.InvalidKeyException: '
+          + 'Invalid AES key length: '
+          + (this.__key == null ? 'null' : this.__key.length + ' bytes'));
+    }
+    if (tf.mode === 'GCM') {
+      if (this.__iv == null || this.__iv.length === 0) {
+        throw new Error('java.security.InvalidAlgorithmParameterException: '
+            + 'GCM requires an IV');
+      }
+      return null;
+    }
+    if (!cipherNeedsIv(tf.mode)) return null;
+    var bs = this.getBlockSize();
+    if (this.__iv != null && this.__iv.length !== bs) {
+      throw new Error('java.security.InvalidAlgorithmParameterException: '
+          + 'Wrong IV length: must be ' + bs + ' bytes long');
+    }
+    if (this.__iv == null) {
+      if (this.__mode !== 1) {
+        throw new Error('java.security.InvalidAlgorithmParameterException: '
+            + 'Parameters missing');
+      }
+      // 加密方向由 provider 生成随机 IV（可 getIV() 取回，脚本常把它拼进密文）；
+      // 沙箱的 Math.random 在重放轮会按固定种子重置，同一轮结果稳定。
+      this.__iv = cipherRandomBytes(bs);
+    }
     return null;
+  };
+  // 需要 IV 的分组/流模式（ECB 不需要；GCM 由 init 单独校验）。
+  function cipherNeedsIv(mode) {
+    return mode === 'CBC' || mode === 'CTR' || mode === 'OFB' ||
+        (typeof mode === 'string' && mode.indexOf('CFB') === 0);
+  }
+  function cipherRandomBytes(n) {
+    var out = [];
+    for (var i = 0; i < n; i++) out.push((Math.random() * 256) | 0);
+    return out;
+  }
+  // Java `Cipher.getIV()`：返回本次 init 使用的 IV（随机生成或显式传入），
+  // 未使用 IV 的模式返回 null。
+  Cipher.prototype.getIV = function () {
+    return this.__iv == null ? null : this.__iv.map(signedByte);
   };
   Cipher.prototype.getBlockSize = function () {
     var algo = this.__tf.split('/')[0].toUpperCase();

@@ -272,4 +272,50 @@ void main() {
           '中文');
     });
   });
+
+  group('Cipher 的 init 校验与随机 IV（审计 §90）', () {
+    test('CBC 加密缺 IV 时自动生成，getIV 可回取并解回明文', () {
+      final e = engine();
+      final ivLen = e.eval('(function(){'
+          'var k=new Packages.javax.crypto.spec.SecretKeySpec('
+          '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],"AES");'
+          'var c=Packages.javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");'
+          'c.init(Packages.javax.crypto.Cipher.ENCRYPT_MODE,k);'
+          'globalThis.__cipherIv=c.getIV();'
+          'return String(globalThis.__cipherIv.length);})()');
+      expect(ivLen, '16');
+      final plain = e.eval('(function(){'
+          'var k=new Packages.javax.crypto.spec.SecretKeySpec('
+          '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],"AES");'
+          'var enc=Packages.javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");'
+          'enc.init(Packages.javax.crypto.Cipher.ENCRYPT_MODE,k);'
+          'var ct=enc.doFinal("中文abc");'
+          'var dec=Packages.javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");'
+          'dec.init(Packages.javax.crypto.Cipher.DECRYPT_MODE,k,'
+          'new Packages.javax.crypto.spec.IvParameterSpec(enc.getIV()));'
+          'return new Packages.java.lang.String(dec.doFinal(ct)).toString();'
+          '})()');
+      expect(plain, '中文abc');
+    });
+
+    test('非法密钥长度与缺失 IV 在 init 阶段报 Java 异常类型', () {
+      final e = engine();
+      expect(
+        e.eval('(function(){try{'
+            'Packages.javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")'
+            '.init(1,new Packages.javax.crypto.spec.SecretKeySpec([1,2,3],"AES"));'
+            'return "no";}catch(err){return String(err);}})()'),
+        contains('InvalidKeyException'),
+      );
+      expect(
+        e.eval('(function(){try{'
+            'var k=new Packages.javax.crypto.spec.SecretKeySpec('
+            '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],"AES");'
+            'Packages.javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")'
+            '.init(Packages.javax.crypto.Cipher.DECRYPT_MODE,k);'
+            'return "no";}catch(err){return String(err);}})()'),
+        contains('InvalidAlgorithmParameterException'),
+      );
+    });
+  });
 }
