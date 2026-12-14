@@ -2673,6 +2673,57 @@ const String javaExtensionsJsPrelude = r'''
     return out;
   }
 
+  // Java `new String(bytes)` / `String(byte[], charset)` 的 UTF-8 解码口径：
+  // 非法/截断序列替换成 U+FFFD 后继续（上面的手写解码器会把缺失的续字节当
+  // 0 位，产出 U+0000 之类的错字符，并把后续字节错位读掉，审计 §88）。
+  function utf8DecodeLossy(bytes) {
+    var out = '';
+    var n = bytes.length;
+    var i = 0;
+    while (i < n) {
+      var b = bytes[i] & 0xff;
+      if (b < 0x80) {
+        out += String.fromCharCode(b);
+        i++;
+        continue;
+      }
+      var need = (b >= 0xc2 && b <= 0xdf) ? 1
+          : (b >= 0xe0 && b <= 0xef) ? 2
+          : (b >= 0xf0 && b <= 0xf4) ? 3 : -1;
+      if (need < 0) {
+        out += '\ufffd';
+        i++;
+        continue;
+      }
+      if (i + need >= n) {
+        out += '\ufffd';
+        break;
+      }
+      var cp = b & (0x7f >> need);
+      var ok = true;
+      for (var k = 1; k <= need; k++) {
+        var cb = bytes[i + k] & 0xff;
+        if ((cb & 0xc0) !== 0x80) { ok = false; break; }
+        cp = (cp << 6) | (cb & 0x3f);
+      }
+      var min = need === 1 ? 0x80 : (need === 2 ? 0x800 : 0x10000);
+      if (!ok || cp < min || cp > 0x10ffff ||
+          (cp >= 0xd800 && cp <= 0xdfff)) {
+        out += '\ufffd';
+        i++;
+        continue;
+      }
+      i += need + 1;
+      if (cp > 0xffff) {
+        var v = cp - 0x10000;
+        out += String.fromCharCode(0xd800 + (v >> 10), 0xdc00 + (v & 0x3ff));
+      } else {
+        out += String.fromCharCode(cp);
+      }
+    }
+    return out;
+  }
+
   // ── Base64 ──
   var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   var B64REV = {};
@@ -6347,17 +6398,50 @@ const String javaExtensionsJsPrelude = r'''
     if (typeof v === 'object') {
       if (v.__jstr != null) return String(v.__jstr);
       if (typeof v.length === 'number' && typeof v !== 'function') {
-        return utf8Decode(v);
+        // 字节数组按 UTF-8 解，非法序列替换 U+FFFD（Java 默认解码器口径）。
+        return utf8DecodeLossy(v);
       }
     }
     return String(v);
   }
-  function JavaString(v) {
+  // 字节数组形态（JS 数组 / byte[] 包装）：Java 的 `String(byte[])` 家族只接受它。
+  function jIsByteArrayLike(v) {
+    return v != null && typeof v === 'object' && typeof v !== 'function' &&
+        !(v instanceof JavaString) && v.__jstr == null &&
+        typeof v.length === 'number';
+  }
+  // Java `String` 的校验构造面：
+  //   String(byte[]) / String(byte[], charset) / String(byte[], off, len[, charset])
+  // 旧实现只读第一个参数，字符集与区间被丢弃 —— 用 `new String(bytes, "GBK")`
+  // 显式解码的源拿到按 UTF-8 解的乱码（审计 §88）。
+  function jStringFromBytes(v, a, b, c) {
+    var n = v.length;
+    var off = 0;
+    var len = n;
+    var charset = null;
+    if (a != null && typeof a === 'string') {
+      charset = a;
+    } else if (typeof a === 'number') {
+      off = a | 0;
+      if (typeof b === 'number') len = b | 0;
+      if (c != null) charset = String(c);
+    }
+    if (off < 0 || len < 0 || off + len > n) {
+      throw new Error('java.lang.StringIndexOutOfBoundsException: '
+          + 'offset ' + off + ', length ' + len + ', array length ' + n);
+    }
+    var bytes = [];
+    for (var i = 0; i < len; i++) bytes.push(v[off + i] & 0xff);
+    if (charset == null || csIsUtf8(charset)) return utf8DecodeLossy(bytes);
+    return csBytesToStr(bytes, charset);
+  }
+  function JavaString(v, a, b, c) {
+    var s = jIsByteArrayLike(v) ? jStringFromBytes(v, a, b, c) : jStringOf(v);
     if (this instanceof JavaString) {
-      this.__jstr = jStringOf(v);
+      this.__jstr = s;
       return;
     }
-    return jStringOf(v);
+    return s;
   }
   jmark(JavaString, 'java.lang.String');
   JavaString.prototype.toString = function () { return this.__jstr; };
@@ -6413,7 +6497,23 @@ const String javaExtensionsJsPrelude = r'''
     return this.__jstr.toUpperCase();
   };
   JavaString.prototype.replace = function (a, b) {
-    return this.__jstr.split(String(a)).join(String(b));
+    // Java `String.replace(CharSequence, CharSequence)`：字面量全替换，
+    // 两个参数为 null 都抛 NPE；目标为空串时在首尾与每个字符之间插入
+    // （旧实现走 split/join，`replace('', '-')` 会丢掉首尾各一个分隔符，
+    // 且 null 目标被静默当成 'null' 文本，审计 §88）。
+    var target = jStringArgNotNull(a, 'replace');
+    if (b == null) {
+      throw new Error('java.lang.NullPointerException: '
+          + 'String.replace replacement is null');
+    }
+    var rep = String(b);
+    var src = this.__jstr;
+    if (target === '') {
+      var out = rep;
+      for (var i = 0; i < src.length; i++) out += src.charAt(i) + rep;
+      return out;
+    }
+    return src.split(target).join(rep);
   };
   // 原语字符串也要支持 `.getBytes()`（`String("x").getBytes()` 经 with 作用域
   // 解到 JavaString 后返回原语）。仅新增方法，不改既有行为。
@@ -6583,10 +6683,43 @@ const String javaExtensionsJsPrelude = r'''
     }
     return false;
   }
+  // `Arrays.copyOf/copyOfRange` 的元素口径：全是字节域数值时按字节复制
+  // （保持既有有符号字节口径），其余按元素原样复制、越界补 null。
+  // 旧实现无条件走 `juBytes`，字符串数组被 `& 0xff` 折成 0、int 数组被截到
+  // 低 8 位（`copyOf([300], 1)` 得到 44），审计 §88。
+  function juIsByteDomain(v) {
+    if (!v || typeof v.length !== 'number') return false;
+    for (var i = 0; i < v.length; i++) {
+      var e = v[i];
+      if (typeof e !== 'number' || e < -128 || e > 255) return false;
+    }
+    return true;
+  }
+  function juCopyRange(src, from, to) {
+    var out = [];
+    if (juIsByteDomain(src)) {
+      var a = juBytes(src);
+      for (var i = from; i < to; i++) {
+        out.push(i < a.length ? signedByte(a[i]) : 0);
+      }
+      return out;
+    }
+    // 数值数组越界补 0，对象数组补 null（Java 两个重载的默认值）。
+    var numeric = true;
+    for (var k = 0; k < src.length; k++) {
+      if (typeof src[k] !== 'number') { numeric = false; break; }
+    }
+    var pad = numeric ? 0 : null;
+    for (var j = from; j < to; j++) {
+      out.push(j < src.length ? src[j] : pad);
+    }
+    return out;
+  }
   // Java `Arrays.copyOfRange(a, from, to)`：`to < from` 抛 IllegalArgumentException，
   // `from < 0` / `from > a.length` 抛 ArrayIndexOutOfBoundsException（System.arraycopy
   // 的口径）；越界不再静默补零（审计 §66.3.3）。
   JavaArrays.copyOfRange = function (src, from, to) {
+    var hadLength = src && typeof src.length === 'number';
     var a = juBytes(src);
     var f = from | 0;
     var t = to | 0;
@@ -6597,23 +6730,16 @@ const String javaExtensionsJsPrelude = r'''
       throw juAioobe('arraycopy: source index ' + f +
           ' out of bounds for length ' + a.length);
     }
-    var out = [];
-    for (var i = f; i < t; i++) {
-      out.push(i < a.length ? signedByte(a[i]) : 0);
-    }
-    return out;
+    return juCopyRange(hadLength ? src : a, f, t);
   };
   JavaArrays.copyOf = function (src, len) {
+    var hadLength = src && typeof src.length === 'number';
     var a = juBytes(src);
     var n = len | 0;
     if (n < 0) {
       throw new Error('java.lang.NegativeArraySizeException: ' + n);
     }
-    var out = [];
-    for (var i = 0; i < n; i++) {
-      out.push(i < a.length ? signedByte(a[i]) : 0);
-    }
-    return out;
+    return juCopyRange(hadLength ? src : a, 0, n);
   };
   // Java `Arrays.fill(a, v)` / `Arrays.fill(a, from, to, v)`：按参数个数分派，
   // 区间写只改 [from, to)，不能把整数组填满。区间越界与 Java 同口径抛错

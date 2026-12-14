@@ -161,5 +161,32 @@ if (tfuc) {
 }
 delete globalThis.__syTzName;
 
+// ── §88 String 字节构造 / Arrays 复制口径 / replace ──
+const JA = P.java.util.Arrays;
+
+// String(byte[])：UTF-8 解码，非法/截断字节替换 U+FFFD（Java 默认解码器）。
+eq('String(byte[]) UTF-8', new JString([0xe4, 0xb8, 0xad]).toString(), '中');
+eq('String(byte[]) 截断替换', new JString([0xe4, 0xb8]).toString(), '\ufffd');
+eq('String(byte[]) 非法首字节替换', new JString([0x80]).toString(), '\ufffd');
+// String(byte[], off, len)：只取区间。
+eq('String(byte[],off,len) 区间',
+  new JString([1, 2, 3, 4, 5], 1, 3).toString(), '\u0002\u0003\u0004');
+eq('String(byte[],off,len) 越界抛错',
+  throws(() => new JString([1, 2], 1, 5)), true);
+
+// replace：Java 是字面量全替换；空目标在首尾与字符间插入；两个参数 null 抛错。
+eq('replace 全替换', new JString('a-b-c').replace('-', '+'), 'a+b+c');
+eq('replace 空目标', new JString('abc').replace('', '-'), '-a-b-c-');
+eq('replace null 目标抛错', throws(() => new JString('a').replace(null, 'x')), true);
+eq('replace null 替换值抛错', throws(() => new JString('a').replace('a', null)), true);
+
+// Arrays.copyOf / copyOfRange：非字节数组按元素复制，不折叠成字节。
+eq('copyOfRange 字符串数组', JA.copyOfRange(['a', 'b', 'c'], 1, 3), ['b', 'c']);
+eq('copyOfRange 越界补 null', JA.copyOfRange(['a'], 0, 2), ['a', null]);
+eq('copyOf 大整数不被截断', JA.copyOf([300], 2), [300, 0]);
+eq('copyOf 数值补 0', JA.copyOf([1, 2], 4), [1, 2, 0, 0]);
+eq('copyOfRange 字节域保持有符号', JA.copyOfRange([-42, -48], 0, 3), [-42, -48, 0]);
+eq('copyOfRange 字符串入参按字节', JA.copyOfRange('abcd', 1, 3), ['b', 'c']);
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

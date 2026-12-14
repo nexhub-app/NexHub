@@ -176,4 +176,68 @@ void main() {
           'true');
     });
   });
+
+  group('String 字节构造与 Arrays 复制（审计 §88）', () {
+    test('new String(byte[], charset) 按声明字符集解码', () {
+      final e = engine();
+      // '中文' 的 GBK 字节是 D6 D0 CE C4（有符号 -42 -48 -50 -60）。
+      expect(
+        e.eval("new Packages.java.lang.String([-42,-48,-50,-60], 'GBK')"
+            '.toString()'),
+        '中文',
+      );
+      expect(
+        e.eval("new Packages.java.lang.String([-42,-48,-50,-60], 0, 4, 'GBK')"
+            '.toString()'),
+        '中文',
+      );
+      // GB2312 是 GBK 的上位别名，同样走宿主解码器。
+      expect(
+        e.eval("new Packages.java.lang.String([-42,-48], 'GB2312').toString()"),
+        '中',
+      );
+      // 不声明字符集仍按 UTF-8。
+      expect(
+        e.eval('new Packages.java.lang.String([-28,-72,-83]).toString()'),
+        '中',
+      );
+    });
+
+    test('非法 UTF-8 字节替换 U+FFFD，不产出错字符', () {
+      final e = engine();
+      expect(
+        e.eval('new Packages.java.lang.String([-28,-72]).toString()'),
+        '\ufffd',
+      );
+      expect(
+        e.eval('new Packages.java.lang.String([-128]).toString()'),
+        '\ufffd',
+      );
+    });
+
+    test('Arrays.copyOfRange 不把字符串数组折成字节', () {
+      final e = engine();
+      expect(
+        e.eval("Packages.java.util.Arrays.copyOfRange(['a','b','c'],1,3)"
+            '.join(",")'),
+        'b,c',
+      );
+      expect(
+        e.eval('String(Packages.java.util.Arrays.copyOf([300],2).join(","))'),
+        '300,0',
+      );
+    });
+
+    test('String.replace 是字面量全替换，空目标在首尾插入', () {
+      final e = engine();
+      expect(
+        e.eval("new Packages.java.lang.String('a-b-c').replace('-','+')"),
+        'a+b+c',
+      );
+      expect(
+        e.eval("new Packages.java.lang.String('abc').replace('','-')"),
+        '-a-b-c-',
+      );
+    });
+  });
 }
