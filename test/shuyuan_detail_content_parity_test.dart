@@ -225,6 +225,29 @@ void main() {
       expect(chapter.title, '第1章');
     });
 
+    test('标题规则结果为空白时不覆盖章节名、不清 titleMD5（审计 §106.3.7）', () {
+      final chapter = _chapter('https://src.test/c/1.html')
+        ..title = '旧标题'
+        ..titleMD5 = 'oldhash';
+      final ar = AnalyzeRule()..setContent('<div id="t">x</div>');
+      // 纯空白结果（空格/换行）按 legado isNullOrBlank 跳过。
+      expect(
+        BookContent.applyChapterTitle(
+            ar, ContentRule(title: "@js:' \\n '"), chapter),
+        isNull,
+      );
+      expect(chapter.title, '旧标题');
+      expect(chapter.titleMD5, 'oldhash');
+      // 正常标题照常覆盖并清 titleMD5。
+      expect(
+        BookContent.applyChapterTitle(
+            ar, ContentRule(title: "@js:'新标题'"), chapter),
+        '新标题',
+      );
+      expect(chapter.title, '新标题');
+      expect(chapter.titleMD5, isNull);
+    });
+
     test('replaceRegex JS 分支保留 chapter 绑定', () {
       final chapter = _chapter('https://src.test/c/1.html')..title = '章节A';
       final ar = AnalyzeRule(chapter: chapter)..setContent('章节A正文');

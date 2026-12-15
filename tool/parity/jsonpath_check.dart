@@ -142,6 +142,22 @@ void main() {
   _eq('键名转义', one('{"a\'b":7}', r"$['a\'b']"), '7');
   _eq('键名转义（并集）', list('{"a\'b":7,"c":8}', r"$['a\'b','c']"), '7,8');
 
+  // ── §106.3.6 对象/数组按 JsonSmart 紧凑 JSON 文本化 ──
+  const objDoc = '{"a":1,"meta":{"k":"v","n":2},'
+      '"arr":[1,"x",{"z":true},null]}';
+  _eq('根对象文本化', one(objDoc, r'$'), '{"a":1,"meta":{"k":"v","n":2},'
+      '"arr":[1,"x",{"z":true},null]}');
+  _eq('嵌套对象文本化', one(objDoc, r'$.meta'), '{"k":"v","n":2}');
+  _eq('getString 列表元素逐个 JSON 化并换行拼接',
+      one(objDoc, r'$.arr[*]'), '1\nx\n{"z":true}\nnull');
+  _eq('getStringList 列表逐项（对象元素为紧凑 JSON）',
+      list(objDoc, r'$.arr[*]'), '1,x,{"z":true},null');
+  _eq('getStringList 对象元素为紧凑 JSON',
+      AnalyzeByJson(objDoc).getStringList(r'$.arr'), ['1', 'x', '{"z":true}', 'null']);
+  _eq('getStringList 单对象为紧凑 JSON',
+      AnalyzeByJson(objDoc).getStringList(r'$.meta'), ['{"k":"v","n":2}']);
+  _eq('getObject 仍返回原始对象', AnalyzeByJson(objDoc).getObject(r'$.meta')?['k'], 'v');
+
   // ── §100 内嵌占位回调为完整 getString / 存在性只看「是否缺失」──
   _eq('内嵌占位嵌套：基准按替换后的文本返回',
       one('{"k":"list","meta":{"list":{"a":"x"}}}', r'{$.meta.{$.k}.a}'),

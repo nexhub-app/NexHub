@@ -88,6 +88,24 @@ void main() {
       );
       expect(au.requestUrl, 'http://h.test/s?q=%u4e2d%u6587');
     });
+
+    test('代理对按 UTF-16 逐码元替换为 ?（审计 §106.3.2）', () {
+      // Kotlin `for (c in str)` 按 Char 遍历，emoji 的代理对各被 Java 编码器
+      // 替换成 `?`（%3F），与按完整码点编码不同。
+      final au = AnalyzeUrl(
+        url: 'http://h.test/s?q={{key}}',
+        key: '😀',
+        baseUrl: 'http://h.test/',
+      );
+      expect(au.requestUrl, 'http://h.test/s?q=%3F%3F');
+      // GBK 等字符集下孤立代理同样各替换成 ?。
+      final gb = AnalyzeUrl(
+        url: 'http://h.test/s?q={{key}},{"charset":"gbk"}',
+        key: '😀',
+        baseUrl: 'http://h.test/',
+      );
+      expect(gb.requestUrl, 'http://h.test/s?q=%3F%3F');
+    });
   });
 
   group('POST form 编码（legado encodeParams）', () {
@@ -128,6 +146,30 @@ void main() {
       expect(au.body, '{"q":"中文"}');
       expect(au.headerMap['Content-Type'], 'application/json; charset=UTF-8');
     });
+
+    test('POST 空/缺失 body 仍补表单 Content-Type 与零长度体（审计 §106.3.4）', () {
+      final au = AnalyzeUrl(
+        url: 'http://h.test/api,{"method":"POST"}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(au.method, 'POST');
+      expect(au.headerMap['Content-Type'], 'application/x-www-form-urlencoded');
+      expect(au.requestBody, '');
+      // 显式声明 Content-Type 不被覆盖。
+      final typed = AnalyzeUrl(
+        url: 'http://h.test/api,{"method":"POST",'
+            '"headers":{"Content-Type":"text/plain"}}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(typed.headerMap['Content-Type'], 'text/plain');
+      expect(typed.requestBody, '');
+      // `_syRawBody`（java.post 原文）仍不补 Content-Type。
+      final raw = AnalyzeUrl(
+        url: 'http://h.test/api,{"method":"POST","_syRawBody":true}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(raw.headerMap['Content-Type'], isNull);
+    });
   });
 
   group('绝对化与 baseUrl（NetworkUtils.getAbsoluteURL/getBaseUrl）', () {
@@ -154,6 +196,24 @@ void main() {
       );
       expect(au.baseUrl, 'http://127.0.0.1:9');
     });
+
+    test('?query / #frag 相对地址替换旧 query/fragment（审计 §106.3.1）', () {
+      final q = AnalyzeUrl(
+        url: '?page=2',
+        baseUrl: 'http://h.test/a?id=1#old',
+      );
+      expect(q.url, 'http://h.test/a?page=2');
+      final qf = AnalyzeUrl(
+        url: '?page=2#new',
+        baseUrl: 'http://h.test/a?id=1#old',
+      );
+      expect(qf.url, 'http://h.test/a?page=2#new');
+      final h = AnalyzeUrl(
+        url: '#frag',
+        baseUrl: 'http://h.test/a?id=1#old',
+      );
+      expect(h.url, 'http://h.test/a?id=1#frag');
+    });
   });
 
   group('URL 选项 js 次序（legado analyzeUrl：绝对化 → baseUrl → js）', () {
@@ -172,6 +232,19 @@ void main() {
         baseUrl: 'http://other.test/',
       );
       expect(au.url, 'http://h.test/x?b=http://h.test');
+    });
+
+    test('js 返回 undefined/null 时保留旧 URL（审计 §106.3.3）', () {
+      final undef = AnalyzeUrl(
+        url: 'http://h.test/x,{"js":"(function(){ return void 0; })()"}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(undef.url, 'http://h.test/x');
+      final nul = AnalyzeUrl(
+        url: 'http://h.test/y,{"js":"null"}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(nul.url, 'http://h.test/y');
     });
 
     test('相对 URL 的原始 query 不被绝对化提前编码：GBK 仍按源声明', () {

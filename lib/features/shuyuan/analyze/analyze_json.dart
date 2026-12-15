@@ -69,11 +69,24 @@ class AnalyzeByJson {
     if (identical(result, _pathMissing)) return '';
     if (result == null) return 'null';
     if (result is List) {
-      // 元素里的显式 null 同样文本化；`e.toString()` 在 null 上会抛
-      // NoSuchMethodError，统一走字符串插值。
-      return result.map((e) => '$e').join('\n');
+      // 元素里的显式 null 同样文本化；对象/数组元素按 JsonSmart 紧凑 JSON。
+      return result.map(_jsonValueText).join('\n');
     }
-    return '$result';
+    return _jsonValueText(result);
+  }
+
+  /// 基准 JsonSmart `toString()`：对象/数组输出紧凑 JSON（`{"a":1}` /
+  /// `[1,"x"]`），标量按 Java 文本化。Dart `Map/List.toString()` 是
+  /// `{a: 1}` / `[a, b]`，`@json:$.meta` 后续 `jsonDecode` 或 `##` 正则
+  /// 匹配都会失败（审计 §106.3.6）。
+  static String _jsonValueText(dynamic v) {
+    if (v == null) return 'null';
+    if (v is Map || v is List) {
+      try {
+        return jsonEncode(v);
+      } catch (_) {}
+    }
+    return '$v';
   }
 
   List<String> getStringList(String rule) {
@@ -112,9 +125,9 @@ class AnalyzeByJson {
     if (identical(result, _pathMissing)) return [];
     if (result == null) return ['null'];
     if (result is List) {
-      return result.map((e) => '$e').toList();
+      return result.map(_jsonValueText).toList();
     }
-    return ['$result'];
+    return [_jsonValueText(result)];
   }
 
   /// 单花括号占位符（`{$.field}`）替换；无占位符时返回 null。

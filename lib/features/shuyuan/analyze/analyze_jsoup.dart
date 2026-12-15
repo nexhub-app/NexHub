@@ -351,6 +351,23 @@ class AnalyzeByJsoup {
   /// `a:contains(下一页)`），支持它可让大量社区书源开箱即用（源即插件）。
   static final RegExp _containsRegex = RegExp(r':contains\(([^)]*)\)');
 
+  /// `:contains(...)` 是否出现在非末段复合选择器（其后仍有后代/子/兄弟
+  /// 组合器）。jsoup 的 `:contains` 是所在位置元素的谓词：`li:contains(x) a`
+  /// 判断 `<li>` 文本；旧实现把整串 `:contains` 剥掉后按最终命中元素文本
+  /// 过滤，恒空（审计 §106.3.5）。这种写法整体走 `_queryExtended` 按段条件
+  /// 求值；末段 `:contains` 仍走 `_queryContains`。
+  static bool _containsInNonLastCompound(String selector) {
+    final lower = selector.toLowerCase();
+    if (!lower.contains(':contains(')) return false;
+    for (final group in _splitSelectorGroups(selector)) {
+      final segs = _splitCombinators(group.trim());
+      for (var i = 0; i < segs.length - 1; i++) {
+        if (segs[i].$2.toLowerCase().contains(':contains(')) return true;
+      }
+    }
+    return false;
+  }
+
   /// 安全查询：透明支持 `:has(...)` / `:contains(...)`，其余走标准
   /// querySelectorAll。任何异常（不支持的伪类 / 非法选择器 / 无引号数字
   /// 属性值）都降级处理，避免整条规则失效。
@@ -363,7 +380,7 @@ class AnalyzeByJsoup {
     if (s.contains(':has(')) {
       return _queryHas(root, s);
     }
-    if (_needsExtended(s)) {
+    if (_needsExtended(s) || _containsInNonLastCompound(s)) {
       return _queryExtended(root, s);
     }
     if (s.contains(':contains(')) {
@@ -395,7 +412,9 @@ class AnalyzeByJsoup {
   static bool _matchesSelf(Element el, String selector) {
     final s = selector.trim();
     if (s.isEmpty) return false;
-    if (_needsExtended(s) || s.contains(':has(')) {
+    if (_needsExtended(s) ||
+        s.contains(':has(') ||
+        _containsInNonLastCompound(s)) {
       return _matchesSelector(el, s);
     }
     final parent = el.parent;
@@ -647,7 +666,7 @@ class AnalyzeByJsoup {
     if (s.contains(':has(')) {
       return _queryHas(parent, s).any((e) => identical(e, el));
     }
-    if (_needsExtended(s)) {
+    if (_needsExtended(s) || _containsInNonLastCompound(s)) {
       return _queryExtended(parent, s).any((e) => identical(e, el));
     }
     if (s.contains(':contains(')) {

@@ -34,4 +34,15 @@ void main() {
     final ar = AnalyzeRule()..setContent('<div>x</div>');
     expect(ar.getStringList("@js:'a\\nb'"), ['a', 'b']);
   });
+
+  test('getStringList(isUrl:true) 先绝对化再过滤空项（审计 §107.3.1）', () {
+    final ar = AnalyzeRule()
+      ..setContent('<a href="a">x</a><a href="javascript:void(0)">y</a>'
+          '<a href="a">z</a>')
+      ..setBaseUrl('http://h.test/dir/')
+      ..setRedirectUrl('http://h.test/dir/');
+    // javascript: 绝对化后为空串应丢弃；重复项绝对化后保序去重。
+    expect(ar.getStringList('a@href', isUrl: true),
+        ['http://h.test/dir/a']);
+  });
 }

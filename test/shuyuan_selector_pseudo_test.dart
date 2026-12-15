@@ -223,4 +223,19 @@ void main() {
     expect(a.getStringList('#pre1@ownText'), ['a\n  b']);
     expect(a.getStringList('#pv@text'), ['a\n  b x']);
   });
+
+  test(':contains 在非末段复合选择器按所在元素过滤（审计 §106.3.5）', () {
+    final a = AnalyzeByJsoup('<div><ul>'
+        '<li class="hot">最新章节<a href="/1">第一章</a></li>'
+        '<li><a href="/2">第二章</a></li>'
+        '</ul><p><span>正文</span></p></div>');
+    // `:contains` 判定所在 `<li>` 的文本再取其内 `<a>`；旧实现剥掉伪类
+    // 后按最终 `<a>` 文本过滤，`<a>` 文本不含「最新章节」→ 恒空。
+    expect(a.getStringList('li:contains(最新章节) a@href'), ['/1']);
+    expect(a.getStringList('li:contains(最新章节)>a@href'), ['/1']);
+    expect(a.getStringList('li:contains(不存在) a@href'), isEmpty);
+    // 末段 :contains 语义不变（按最终元素文本）。
+    expect(a.getStringList('li a:contains(第一章)@href'), ['/1']);
+    expect(a.getStringList('li a:contains(最新章节)@href'), isEmpty);
+  });
 }

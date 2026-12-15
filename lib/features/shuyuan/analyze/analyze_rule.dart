@@ -491,13 +491,20 @@ class AnalyzeRule {
     // 逐项净化：任何一项带孤立代理项都会在 UI 渲染时崩溃。
     out = Utf16Sanitizer.sanitizeList(out);
     if (isUrl) {
-      // legado AnalyzeRule.getStringList(isUrl)：逐项绝对化并按出现顺序去重
-      // （nextTocUrl 多选器/并集规则常重复命中同一页）。
+      // legado AnalyzeRule.getStringList(isUrl)：先绝对化、再按绝对化结果
+      // 过滤空项并保序去重；`javascript:` 绝对化后得到空串必须丢弃（旧实现
+      // 先按原始串过滤再绝对化，把空串收进结果，下载/脚本列表里出现空地址，
+      // 审计 §107.3.1）。
       final seen = <String>{};
-      out = [
-        for (final u in out)
-          if (u.trim().isNotEmpty) _getAbsoluteUrl(u)
-      ].where(seen.add).toList();
+      final urls = <String>[];
+      for (final u in out) {
+        if (u.trim().isEmpty) continue;
+        final resolvedUrl = _getAbsoluteUrl(u);
+        if (resolvedUrl.isNotEmpty && seen.add(resolvedUrl)) {
+          urls.add(resolvedUrl);
+        }
+      }
+      out = urls;
     }
     return out;
   }

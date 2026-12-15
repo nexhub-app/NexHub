@@ -332,7 +332,9 @@ class BookContent {
     if (titleRule == null || titleRule.isEmpty) return null;
     try {
       var title = analyzeRule.getString(titleRule);
-      if (title.isEmpty) return null;
+      // legado `if (!title.isNullOrBlank())`：空白（空格/换行）结果不覆盖
+      // 章节名也不清 titleMD5（旧实现只判空串，审计 §106.3.7）。
+      if (title.trim().isEmpty) return null;
       final match = _chapterImgRegex.firstMatch(title);
       if (match != null) {
         final beforeImg = match.group(1) ?? '';
@@ -342,7 +344,7 @@ class BookContent {
         final img = match.group(2) ?? '';
         if (img.isNotEmpty) bookChapter.reviewImg = img;
       }
-      if (title.isEmpty) return null;
+      if (title.trim().isEmpty) return null;
       bookChapter.title = title;
       // legado BookContent：改名同时清 titleMD5，否则旧哈希继续用于章节
       // 文件名/段评寻址，正文标题与缓存键错位。

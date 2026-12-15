@@ -672,7 +672,12 @@ class AnalyzeUrl {
 
         final js = option['js']?.toString();
         if (js != null && js.isNotEmpty) {
-          url = _evalJs(js, url);
+          final nextUrl = _evalJs(js, url);
+          // legado `evalJS(jsStr, url)?.toString()?.let { url = it }`：只做
+          // 副作用（写变量/改头）的脚本返回 null/undefined 时保留已绝对化的
+          // 旧 URL；旧实现无条件把 url 覆盖成空串 → 整条请求报 Invalid URL
+          // （审计 §106.3.3）。空串/失败按既有 R46 口径也当无返回值保留。
+          if (nextUrl.isNotEmpty) url = nextUrl;
         }
 
         final sid = option['serverID'];
@@ -728,7 +733,17 @@ class AnalyzeUrl {
       // RequestBody.create(null, body)）。
       if (_syRawBody) return;
       final b = body;
-      if (b == null || b.isEmpty) return;
+      if (b == null || b.isEmpty) {
+        // legado：空/缺失 body 仍走 `postForm(encodedForm ?: "")` 发零长度
+        // 表单体，未声明 Content-Type 时用表单类型；旧实现直接 return，请求
+        // 变成无 Content-Type 的空 POST（审计 §106.3.4）。
+        encodedForm = '';
+        if (_headerValue(headerMap, 'Content-Type') == null) {
+          headerMap.putIfAbsent(
+              'Content-Type', () => 'application/x-www-form-urlencoded');
+        }
+        return;
+      }
       if (_looksLikeStructuredBody(b)) {
         // JSON/XML 请求体：按原文发送；isJson 补 legado postJson 的
         // Content-Type（含 charset），XML 不声明类型。
@@ -821,23 +836,28 @@ class AnalyzeUrl {
     return true;
   }
 
-  /// legado `encodeQueryParams`：安全字符原样，其余按字符取 charset 字节
-  /// 百分号编码（大写十六进制）。
-  ///
-  /// 按**码点**遍历：emoji 等非 BMP 字符在 Dart 字符串里是代理对（两个
-  /// UTF-16 code unit），逐 code unit 编码会把一个字符拆成两段各自编码，
-  /// 服务端收到的是两个非法码点（legado 走 Kotlin `Character.codePointAt`
-  /// 的完整码点编码）。
+  /// legado `encodeQueryParams`（AnalyzeUrl.kt:849-864）：安全字符原样，其余
+  /// 按 **Kotlin `for (c in str)` 的 UTF-16 Char 逐码元** 取字符再按 charset
+  /// 编码——emoji/扩展区字符的代理对被拆成两个孤立代理，Java 编码器各替换
+  /// 为 `?`（`%3F%3F`）。旧实现按 `runes` 完整码点编码（`%F0%9F…`），与
+  /// 基准分叉（审计 §106.3.2）。
   String _encodeQueryLegado(String query, String? charsetLower) {
     final sb = StringBuffer();
-    for (final rune in query.runes) {
-      final ch = String.fromCharCode(rune);
-      if (rune < 128 && _querySafeChars.contains(ch)) {
+    for (var i = 0; i < query.length; i++) {
+      final unit = query.codeUnitAt(i);
+      final ch = query[i];
+      if (unit < 128 && _querySafeChars.contains(ch)) {
         sb.write(ch);
+        continue;
+      }
+      final List<int> bytes;
+      if (unit >= 0xD800 && unit <= 0xDFFF) {
+        bytes = const <int>[0x3F];
       } else {
-        for (final b in _charsetBytes(ch, charsetLower)) {
-          sb.write('%${b.toRadixString(16).toUpperCase().padLeft(2, '0')}');
-        }
+        bytes = _charsetBytes(ch, charsetLower);
+      }
+      for (final b in bytes) {
+        sb.write('%${b.toRadixString(16).toUpperCase().padLeft(2, '0')}');
       }
     }
     return sb.toString();
@@ -1002,9 +1022,23 @@ class AnalyzeUrl {
     try {
       final baseUri = Uri.parse(baseNoOption);
       if (pathPart.isEmpty) {
-        // `#frag`：保留 base 查询；`?query`：替换 base 查询。
-        if (suffix.startsWith('#')) return '$baseNoOption$suffix';
-        return '${baseNoOption.split('#').first}$suffix';
+        // `#frag`：先截掉 base 自带 fragment，保留 query 再接新 fragment。
+        if (suffix.startsWith('#')) {
+          final hb = baseNoOption.indexOf('#');
+          final noFrag =
+              hb >= 0 ? baseNoOption.substring(0, hb) : baseNoOption;
+          return '$noFrag$suffix';
+        }
+        // `?query[#frag]`：替换 base 的 query 并丢弃旧 fragment（RFC 3986 /
+        // 浏览器与 `Uri.resolve` 同口径；旧实现只切 `#`，把旧 query 与新
+        // query 叠成 `?x=1?page=2`，审计 §106.3.1）。实测 Java `new URL`
+        // 对 `?query` 还会丢掉 base 路径末段，不采用该遗留行为。
+        var cut = baseNoOption.length;
+        final qb = baseNoOption.indexOf('?');
+        final hb = baseNoOption.indexOf('#');
+        if (qb >= 0 && qb < cut) cut = qb;
+        if (hb >= 0 && hb < cut) cut = hb;
+        return '${baseNoOption.substring(0, cut)}$suffix';
       }
       return '${baseUri.resolve(pathPart)}$suffix';
     } catch (_) {
