@@ -57,6 +57,13 @@ void main() {
       expect(json.getString(r'x={$.meta.a} y={$.meta.zz}'),
           r'x=1 y={$.meta.zz}');
     });
+    test(r'内层回调是完整 getString：嵌套 {$.} 输出与基准一致（审计 §100）', () {
+      final j = AnalyzeByJson('{"k":"list","meta":{"list":{"a":"x"}}}');
+      // legado innerRule 回调把内层 {$.k} 换成 list 后直接返回文本（不再二次
+      // 读路径）；旧实现把 `$.meta.{$.k}.a` 整串当路径，保留原占位括号。
+      expect(j.getString(r'{$.meta.{$.k}.a}'), r'$.meta.list.a');
+      expect(j.getString(r'id={$.meta.{$.k}.a}'), r'id=$.meta.list.a');
+    });
   });
 
   group('getList 标量不包装', () {

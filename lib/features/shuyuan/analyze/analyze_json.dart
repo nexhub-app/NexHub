@@ -145,17 +145,15 @@ class AnalyzeByJson {
         break;
       }
       out.write(rule.substring(i, open));
-      final v = _resolvePath(rule.substring(open + 1, end - 1));
+      // legado `RuleAnalyzer(rule, true).innerRule("{$.") { getString(it) }`：
+      // 内层文本的回调是**完整 `getString`**（可继续展开嵌套 `{$.…}`），
+      // 旧实现直接按单条路径 `_resolvePath` 求值，内层再写占位符时整串当
+      // 键名查找（§100.3.2；单花括号顶层的 `||`/`&&` 仍会被外层 splitRule
+      // 切开，与基准一致）。
+      final text = getString(rule.substring(open + 1, end - 1));
       // legado innerRule（RuleAnalyzer.kt:308-337）：内层求值成功（非空）
       // 才替换；失败时占位符按字面量保留，从 `{$.` 标记之后继续找下一个
       // 占位符——不得静默替换成空串（审计 R34）。
-      final text = identical(v, _pathMissing)
-          ? ''
-          : v is List
-              ? v.map((e) => '$e').join('\n')
-              : v == null
-                  ? 'null'
-                  : '$v';
       if (text.isEmpty) {
         out.write(rule.substring(open, open + 3));
         i = open + 3;
@@ -846,20 +844,29 @@ class AnalyzeByJson {
       return _compare(left, opFound, rightRaw,
           resolveRight: (p) => _resolveInner(item, p));
     }
-    // 无操作符：路径存在且非空即真（`[?(@.cover)]`）。
-    final v = _resolveInner(item, e);
-    return v != null && '$v'.isNotEmpty;
+    // 无操作符：路径存在即真（`[?(@.cover)]`）。jayway 实测（2.9.0）：
+    // 空串、0、显式 null 都算存在，只有缺键（UNDEFINED）不命中；旧实现要求
+    // 文本化后非空且在 `_resolveInner` 就把缺失并成 null，空串被误过滤
+    // （审计 §100.3.3）。
+    final v = _resolveInnerRaw(item, e);
+    return !identical(v, _pathMissing);
   }
 
   /// 过滤路径求值：`@.a.b` / `@['a']` / `@.length` → 以 item 为根导航。
-  /// 内层路径同样不支持部分求值：无法识别的形态按无命中处理（null）。
-  dynamic _resolveInner(dynamic item, String path) {
+  /// 内层路径同样不支持部分求值：无法识别的形态按无命中处理（同 [_resolveInner]）。
+  /// 保留「缺失」哨兵，供存在性判定区分缺失与显式 null。
+  dynamic _resolveInnerRaw(dynamic item, String path) {
     var p = path.trim();
     if (p.startsWith('@')) p = p.substring(1);
     if (p.isEmpty) return item;
     final tokens = _tokenize(p);
-    if (tokens == null) return null;
-    final v = _navigate(item, tokens);
+    if (tokens == null) return _pathMissing;
+    return _navigate(item, tokens);
+  }
+
+  /// 过滤路径求值：把「缺失」哨兵折成 null（比较操作数口径）。
+  dynamic _resolveInner(dynamic item, String path) {
+    final v = _resolveInnerRaw(item, path);
     return identical(v, _pathMissing) ? null : v;
   }
 

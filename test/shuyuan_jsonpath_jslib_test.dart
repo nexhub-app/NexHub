@@ -44,8 +44,13 @@ void main() {
       expect(AnalyzeByJson(doc).getList(r"$.books[?(@.title=='A')].price"),
           [10]);
     });
-    test('字段存在 [?(@.cover)]', () {
-      expect(AnalyzeByJson(doc).getList(r'$.books[?(@.cover)].title'), ['B']);
+    test('字段存在 [?(@.cover)]（审计 §100：空串也算存在）', () {
+      expect(
+          AnalyzeByJson(doc).getList(r'$.books[?(@.cover)].title'), ['A', 'B']);
+    });
+    test('存在性含空串与显式 null，缺键不算（审计 §100，jayway 实测）', () {
+      const d = '{"list":[{"v":""},{"v":null},{"v":0},{"x":1}]}';
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.v)].v'), ['', null, 0]);
     });
     test('组合通配后过滤后取字段', () {
       expect(

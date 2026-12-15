@@ -93,10 +93,25 @@ class AnalyzeRule {
     return this;
   }
 
+  /// legado `AnalyzeRule.setRedirectUrl`：`data:` 形态与非法 URL 都不覆盖
+  /// 现有 redirectUrl（基准先用 `isDataUrl()` 短路，再用 `new URL(url)`
+  /// 校验，失败打日志保留旧值；旧实现无条件赋值，`data:`/坏串会把上一次
+  /// 有效基址冲掉，审计 §100.3.1）。
+  static final RegExp _dataUriPattern =
+      RegExp(r'^data:.*?;base64,', dotAll: true);
+
+  /// `new URL(url)` 能接受的标准协议（Java 默认处理器；`data:` /
+  /// `javascript:` / 自定义协议都会抛 MalformedURLException）。
+  static const Set<String> _javaUrlProtocols = {
+    'http', 'https', 'ftp', 'file', 'jar', 'mailto',
+  };
+
   String? setRedirectUrl(String url) {
-    try {
+    if (_dataUriPattern.hasMatch(url)) return redirectUrl;
+    final uri = Uri.tryParse(url);
+    if (uri != null && _javaUrlProtocols.contains(uri.scheme)) {
       redirectUrl = url;
-    } catch (_) {}
+    }
     return redirectUrl;
   }
 
