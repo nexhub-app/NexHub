@@ -58,9 +58,26 @@ class AnalyzeByXPath {
     return html_parser.parse(html);
   }
 
+  /// 对齐 legado `AnalyzeByXPath.getString`：`&&`/`||` 多段按**字符串**结果
+  /// 判空（不是列表非空）——一段只命中空文本节点时 `||` 继续回落下一分支、
+  /// `&&` 跳过该空段。旧实现委托列表版 `_getStringList`，`[""]` 列表非空被
+  /// 当成命中，`||` 提前收口且 `&&` 多出空行（审计 §102.3.1）。
   String getString(String rule) {
     if (rule.isEmpty) return '';
-    return _getStringList(rule, percent: false).join('\n');
+    final analyzer = RuleAnalyzer(rule);
+    final rules = analyzer.splitRule(const ['&&', '||']);
+    if (rules.length <= 1) {
+      return _valuesOf(rules.isEmpty ? rule : rules.first).join('\n');
+    }
+    final parts = <String>[];
+    for (final sub in rules) {
+      final temp = getString(sub);
+      if (temp.isNotEmpty) {
+        parts.add(temp);
+        if (analyzer.elementsType == '||') break;
+      }
+    }
+    return parts.join('\n');
   }
 
   List<String> getStringList(String rule) {

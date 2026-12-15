@@ -83,6 +83,24 @@ void main() {
     expect(a.getString('//li[1]/a/text() && //li[2]/a/text()'), '标题一\n标题二');
   });
 
+  test('getString 多段按字符串判空：空文本段 || 回落、&& 不产生空行（审计 §102）', () {
+    const d = '<div><a id="none"></a><span id="ws">   </span>'
+        '<a id="one">A</a><b>B</b></div>';
+    final x = AnalyzeByXPath(d);
+    // 元素存在但文本为空：基准 getString 得到空串 → || 继续下一分支。
+    expect(x.getString('//a[@id="none"] || //b'), 'B');
+    // 空白文本节点裁剪后也是空串，同样回落。
+    expect(x.getString('//span[@id="ws"]/text() || //b'), 'B');
+    // && 合并跳过空段，不额外插入空行。
+    expect(x.getString('//a[@id="none"] && //b'), 'B');
+    expect(x.getString('//span[@id="ws"]/text() && //b'), 'B');
+    // 非空段照常拼接 / 短路。
+    expect(x.getString('//a[@id="one"] && //b'), 'A\nB');
+    expect(x.getString('//a[@id="one"] || //b'), 'A');
+    // 列表版行为不变：空值占位仍保留（供 %% 对齐与 $N）。
+    expect(x.getStringList('//a[@id="none"]'), ['']);
+  });
+
   test('元素列表输入（链式规则）', () {
     final a = AnalyzeByXPath(_html);
     final nodes = a.getElements('//li');
