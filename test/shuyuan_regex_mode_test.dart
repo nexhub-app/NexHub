@@ -105,12 +105,13 @@ void main() {
       expect(ar.getString(r'$1'), r'$1');
     });
 
-    test(r'List 内该位置为 null 时回落字面量，越界仍为空串', () {
-      // legado `this[regType]?.let{…} ?: ruleParam[index]`：null 走 elvis，
-      // 越界（size <= index）保持空串。
+    test(r'List 内该位置为 null 时为空段，非 List 才回落字面量（审计 §104）', () {
+      // legado `(result as? List)?.run { if (size > N) this[N]?.let { … } }
+      // ?: ruleParam[index]`：无 else 的 if 值为 Unit，只有非 List 才走
+      // elvis 回落 `$N` 字面量；List 内 null 位与越界一样留空段。
       final ar = AnalyzeRule()
         ..setContent(<dynamic>['整串', 'a', null, 'c']);
-      expect(ar.getStringFromRules(ar.splitSourceRule(r'x$2y')), r'x$2y');
+      expect(ar.getStringFromRules(ar.splitSourceRule(r'x$2y')), 'xy');
       expect(ar.getStringFromRules(ar.splitSourceRule(r'x$9y')), 'xy');
     });
 

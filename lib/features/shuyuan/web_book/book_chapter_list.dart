@@ -375,8 +375,12 @@ class BookChapterList {
       if (!outcome.failed && outcome.value != null) {
         ch.title = outcome.value!;
       }
-      // gInt 只在首轮注入：后续轮若重复注入会重置脚本内的自增状态。
-      bindings.remove('gInt');
+      // gInt 跨章累计（legado 整轮目录共用一个 ScriptBindings 作用域）：
+      // 每章求值后把脚本里自增后的值读回绑定表，下一章按累计值注入。旧实现
+      // 在这里 remove('gInt')，引擎的跨轮绑定清理会把全局 gInt 置成
+      // undefined，第 2 章起 `gInt++` 变 NaN（审计 §104.3.1）。
+      final nextGInt = engine.readGlobalJson('gInt');
+      if (nextGInt != null) bindings['gInt'] = nextGInt;
     }
     // 回读的排空会留下本章变量快照，丢弃避免串到下一次规则求值。
     engine.takeJavaChapterVars();

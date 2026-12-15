@@ -542,10 +542,14 @@ class AnalyzeRule {
         return rule;
       case Mode.json:
         final analyzer = _getJsonAnalyzer(result);
-        return analyzer.getString(rule);
+        // 列表语境直接取解析器的 getStringList（legado AnalyzeRule：
+        // `Mode.Json -> getAnalyzeByJSonPath(result).getStringList(rule)`）；
+        // 旧实现走单值 getString 再被外层 split('\n')，空命中得到 ['']、
+        // 单项内换行还会被拆成多项（审计 §104.3.2）。
+        return single ? analyzer.getString(rule) : analyzer.getStringList(rule);
       case Mode.xpath:
         final analyzer = _getXPathAnalyzer(result);
-        return analyzer.getString(rule);
+        return single ? analyzer.getString(rule) : analyzer.getStringList(rule);
       case Mode.defaultMode:
         // legado AnalyzeRule 对 NativeObject/LinkedTreeMap 内容按「字段名
         // 直读」：JS 列表规则返回对象数组时，chapterName `text` /
@@ -566,10 +570,12 @@ class AnalyzeRule {
               ? analyzer.getString0(rule)
               : analyzer.getStringList(rule, dedupe: !keepDuplicate);
         }
-        if (!single && keepDuplicate) {
-          // 列表语境且要求保留重复：逐项取全部命中再按换行拼回去，
-          // 外层 `split('\n')` 即可还原「一条规则 → 每元素一项」。
-          return analyzer.getStringList(rule, dedupe: false).join('\n');
+        if (!single) {
+          // legado getStringList 的 Default 分支直接调
+          // `getAnalyzeByJsoup(result).getStringList(rule)`：空命中就是空
+          // 列表、单项内的换行不会被二次拆开（审计 §104.3.2）。旧实现
+          // 「getString 拼回 + 外层 split('\n')」两种形态都会走样。
+          return analyzer.getStringList(rule, dedupe: !keepDuplicate);
         }
         return analyzer.getString(rule);
     }
@@ -1325,13 +1331,15 @@ class AnalyzeRule {
       final param = params[i];
       final type = param.type;
       if (type > 0) {
-        // legado：`this[regType]?.let { insert(0, it) } ?: insert(0, ruleParam[index])`
-        // —— 结果不是 List，或 List 里该位置是 null（分组未参与）时回落到
-        // 字面量 `$N`；只有「List 但下标越界」才留空。
+        // legado `(result as? List<String?>)?.run { if (size > regType) this[regType]?.let { insert } } ?: insert(ruleParam[index])`：
+        // Kotlin 无 else 的 `if` 作表达式值为 Unit（非 null），所以只有
+        // **result 不是 List** 才走 elvis 回落 `$N` 字面量；结果是 List 而该位
+        // 为 null（或越界）时不插入任何内容（空段）。旧实现把 null 位也回落
+        // 成原文 `$N`（审计 §104.3.3）。
         if (result is List) {
           if (result.length > type) {
             final group = result[type];
-            pieces[i] = group == null ? param.text : group.toString();
+            if (group != null) pieces[i] = group.toString();
           }
         } else {
           pieces[i] = param.text;
