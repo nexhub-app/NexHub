@@ -147,6 +147,27 @@ void main() {
       expect(au.headerMap['Content-Type'], 'application/json; charset=UTF-8');
     });
 
+    test('Jsoup 表单内部选项：指定字符集编码 + 带 charset 的表单头（审计 §109）', () {
+      final au = AnalyzeUrl(
+        url: 'http://h.test/api,{"method":"POST","body":"q=中",'
+            '"_syFormCharset":"gbk",'
+            '"_syFormContentType":"application/x-www-form-urlencoded; charset=gbk"}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(au.requestBody, 'q=%D6%D0%CE%C4');
+      expect(au.headerMap['Content-Type'],
+          'application/x-www-form-urlencoded; charset=gbk');
+      // 空 POST 同样使用垫片传入的带 charset 表单头。
+      final empty = AnalyzeUrl(
+        url: 'http://h.test/api,{"method":"POST",'
+            '"_syFormContentType":"application/x-www-form-urlencoded; charset=UTF-8"}',
+        baseUrl: 'http://h.test/',
+      );
+      expect(empty.requestBody, '');
+      expect(empty.headerMap['Content-Type'],
+          'application/x-www-form-urlencoded; charset=UTF-8');
+    });
+
     test('POST 空/缺失 body 仍补表单 Content-Type 与零长度体（审计 §106.3.4）', () {
       final au = AnalyzeUrl(
         url: 'http://h.test/api,{"method":"POST"}',

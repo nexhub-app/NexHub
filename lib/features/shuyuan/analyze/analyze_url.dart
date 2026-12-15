@@ -200,6 +200,13 @@ class AnalyzeUrl {
   /// 不自动补 Content-Type。
   bool _syRawBody = false;
 
+  /// 内部标记（Jsoup.connect 垫片）：POST 表单编码字符集与 form Content-Type。
+  /// 真实 jsoup 1.16.2 的表单头为 `application/x-www-form-urlencoded;
+  /// charset=…`（默认 UTF-8 / `postDataCharset`），且 `postDataCharset` 不影响
+  /// 响应解码；legado 书源 URL 选项不传这两个键，保持原有无后缀口径。
+  String? _syFormCharset;
+  String? _syFormContentType;
+
   /// 内部标记 `_syBodyB64`：okhttp3 垫片的二进制请求体（base64）。
   /// legado 走真实 OkHttp，`RequestBody.create(mediaType, byte[])` 原样发送
   /// 字节；本实现只有解析后的文本通道会破坏密文，故单独传原始字节。
@@ -666,6 +673,8 @@ class AnalyzeUrl {
         if (option['_syRawBody'] == true) {
           _syRawBody = true;
         }
+        _syFormCharset = option['_syFormCharset']?.toString();
+        _syFormContentType = option['_syFormContentType']?.toString();
         // 内部标记：okhttp3 垫片把二进制 RequestBody 以 base64 送来（见字段注释）。
         final bodyB64 = option['_syBodyB64']?.toString();
         if (bodyB64 != null && bodyB64.isNotEmpty) _bodyB64 = bodyB64;
@@ -739,8 +748,8 @@ class AnalyzeUrl {
         // 变成无 Content-Type 的空 POST（审计 §106.3.4）。
         encodedForm = '';
         if (_headerValue(headerMap, 'Content-Type') == null) {
-          headerMap.putIfAbsent(
-              'Content-Type', () => 'application/x-www-form-urlencoded');
+          headerMap.putIfAbsent('Content-Type',
+              () => _syFormContentType ?? 'application/x-www-form-urlencoded');
         }
         return;
       }
@@ -756,9 +765,10 @@ class AnalyzeUrl {
       }
       // legado analyzeFields 仅在未声明 Content-Type 时执行。
       if (_headerValue(headerMap, 'Content-Type') != null) return;
-      encodedForm = _encodeFormLegado(b, cs);
+      encodedForm = _encodeFormLegado(b, _syFormCharset ?? cs);
       headerMap.putIfAbsent(
-          'Content-Type', () => 'application/x-www-form-urlencoded');
+          'Content-Type',
+          () => _syFormContentType ?? 'application/x-www-form-urlencoded');
       return;
     }
 

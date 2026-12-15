@@ -1763,12 +1763,27 @@ const String sourceContextJsPrelude = r'''
               referrer: function (v) { req._headers['Referer'] = String(v); return req; },
               method: function (m) { req._method = String(m || '').toUpperCase(); return req; },
               data: function (a, b) {
+                // jsoup `Validate.notNull`：key/value 为 null 抛 ValidationException
+                //（实测 1.16.2：`data('q', null)` → The parameter 'value' must not
+                // be null；旧实现静默拼成字符串 `null`）。
+                function chk(k, v) {
+                  if (k === null || k === undefined) {
+                    throw new Error('org.jsoup.helper.ValidationException: '
+                        + "The parameter 'key' must not be null");
+                  }
+                  if (v === null || v === undefined) {
+                    throw new Error('org.jsoup.helper.ValidationException: '
+                        + "The parameter 'value' must not be null");
+                  }
+                }
                 if (a && typeof a === 'object') {
                   for (var k in a) {
+                    chk(k, a[k]);
                     req._data.push(syFormEnc(k) + '=' + syFormEnc(a[k]));
                     req._dataRaw.push(String(k) + '=' + String(a[k]));
                   }
                 } else {
+                  chk(a, b);
                   req._data.push(syFormEnc(a) + '=' + syFormEnc(b));
                   req._dataRaw.push(String(a) + '=' + String(b));
                 }
@@ -1783,12 +1798,22 @@ const String sourceContextJsPrelude = r'''
                 // 未显式 method：有 data 视为 POST（历史兼容），否则 GET。
                 if (!method) method = req._data.length > 0 ? 'POST' : 'GET';
                 var isPost = method === 'POST';
-                // postDataCharset 指定非 UTF-8 时用原始键值对交给宿主编码，
-                // 否则沿用已百分号编码的形态（不二次编码）。
-                var useCharset = req._charset && req._charset.toLowerCase()
-                    .replace(/_/g, '-') !== 'utf-8';
+                var charsetName = (req._charset && req._charset.length > 0)
+                    ? req._charset : 'UTF-8';
+                // 实测 jsoup 1.16.2：postDataCharset 只影响 POST 表单体与
+                // Content-Type；GET 的 data 始终按 UTF-8 URLEncoder 编码（即便
+                // postDataCharset('gbk') 也输出 `%E4%B8%AD%E6%96%87`，已编码
+                // `%` 二次编码成 `%25`），且不改变响应解码字符集（审计 §109）。
+                var useCharset = isPost &&
+                    charsetName.toLowerCase().replace(/_/g, '-') !== 'utf-8';
                 var form = useCharset ? req._dataRaw.join('&') : req._data.join('&');
-                if (useCharset) opts.charset = req._charset;
+                if (isPost) {
+                  // 真实 jsoup 的表单/空 POST 都带 `; charset=…` 的 Content-
+                  // Type；交给宿主内部选项按 form 编码并补头。
+                  opts._syFormContentType =
+                      'application/x-www-form-urlencoded; charset=' + charsetName;
+                  if (useCharset) opts._syFormCharset = charsetName;
+                }
                 if (method !== 'GET') {
                   // 任意方法都要写进请求选项：旧实现只识别 POST，PUT/PATCH 被
                   // 静默降级成 GET（审计 U29-09）。GET/HEAD 由 URL 承载数据。

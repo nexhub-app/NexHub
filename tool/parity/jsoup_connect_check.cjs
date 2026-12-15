@@ -71,6 +71,54 @@ eq('未指定方法 + data → POST 体', r.ops[0].a.indexOf('||POST||q=1') >= 0
 r = run((J) => J.connect('https://e.invalid/p2').data('q', '1').post());
 eq('post() 带 data 走 POST 体', r.ops[0].a.indexOf('||POST||q=1') >= 0, true);
 
+// 实测 jsoup 1.16.2：GET 数据始终 UTF-8 编码，postDataCharset 只影响 POST。
+r = run((J) => J.connect('https://e.invalid/gc')
+    .data('q', '\u4e2d').postDataCharset('gbk').get());
+eq('GET 中文按 UTF-8 编码（忽略 postDataCharset）',
+  r.ops[0].a.startsWith('https://e.invalid/gc?q=%E4%B8%AD,'), true);
+eq('GET 不带表单 charset 内部选项',
+  /_syFormCharset|"charset"/.test(r.ops[0].a), false);
+r = run((J) => J.connect('https://e.invalid/ge').data('q', '%E4%B8%AD').get());
+eq('GET 已编码 % 二次编码', r.ops[0].a.startsWith('https://e.invalid/ge?q=%25E4%25B8%25AD,'),
+  true);
+r = run((J) => J.connect('https://e.invalid/gs').data('q', 'a b&c=d').get());
+eq('GET 空格 + 与 & = 编码', r.ops[0].a.startsWith('https://e.invalid/gs?q=a+b%26c%3Dd,'),
+  true);
+
+// POST 表单 Content-Type 带 charset（默认 UTF-8 / postDataCharset）。
+r = run((J) => J.connect('https://e.invalid/c1').data('q', '\u4e2d').post());
+eq('POST 默认 UTF-8 表单头',
+  r.ops[0].a.indexOf('_syFormContentType') >= 0 &&
+  r.ops[0].a.indexOf('charset=UTF-8') >= 0, true);
+eq('POST 默认 UTF-8 表单体已百分号编码',
+  r.ops[0].a.indexOf('||POST||q=%E4%B8%AD') >= 0, true);
+r = run((J) => J.connect('https://e.invalid/c2').postDataCharset('gbk')
+    .data('q', '\u4e2d').post());
+eq('POST gbk 走内部字符集选项（不走 ||POST|| 预编码）',
+  r.ops[0].a.indexOf('||POST||') < 0 &&
+  r.ops[0].a.indexOf('"_syFormCharset":"gbk"') >= 0, true);
+eq('POST gbk 表单头带 charset=gbk',
+  r.ops[0].a.indexOf('application/x-www-form-urlencoded; charset=gbk') >= 0, true);
+eq('POST gbk 原始键值对交给宿主编码',
+  r.ops[0].a.indexOf('"body":"q=\u4e2d"') >= 0, true);
+eq('POST gbk 不再把 charset 写进 URL 选项（不污染响应解码）',
+  /"charset":"gbk"/.test(r.ops[0].a), false);
+r = run((J) => J.connect('https://e.invalid/c0').post());
+eq('空 post() 也带表单头 charset=UTF-8',
+  r.ops[0].a.indexOf('charset=UTF-8') >= 0 &&
+  r.ops[0].a.indexOf('"method":"POST"') >= 0, true);
+
+// data 的 null key/value：jsoup Validate 抛 ValidationException。
+r = run((J) => J.connect('https://e.invalid/n1').data('q', null));
+eq('data(k, null) 抛 ValidationException',
+  r.error.indexOf('ValidationException') >= 0 &&
+  r.error.indexOf("'value' must not be null") >= 0, true);
+r = run((J) => J.connect('https://e.invalid/n2').data(null, 'v'));
+eq('data(null, v) 抛 ValidationException',
+  r.error.indexOf('ValidationException') >= 0 &&
+  r.error.indexOf("'key' must not be null") >= 0, true);
+eq('data(null) 不发请求', r.ops.length, 0);
+
 // timeout 映射：缺省 30s、显式值原样、0 走 5 分钟上限。
 r = run((J) => J.connect('https://e.invalid/t0').execute());
 eq('缺省超时 30000', r.ops[0].b, '30000');

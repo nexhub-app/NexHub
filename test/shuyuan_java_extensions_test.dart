@@ -901,12 +901,16 @@ void main() {
               .data('k', '中').execute();
           var p2 = optsOf(seen.k);
           var r = org.jsoup.Jsoup.connect('https://x/a').maxBodySize(10).execute();
-          return [p1.method, p1.body, p2.charset, seen.t, String(r.body())].join('|');
+          return [p1.method, p1.body, p2._syFormCharset,
+                  p2._syFormContentType, p2.charset === undefined ? '-' : 'C',
+                  seen.t, String(r.body())].join('|');
         })()
       ''');
-      // PUT 不再降级成 GET；charset 进选项；未显式 timeout 用 30s；
-      // maxBodySize 按字节截断（'中文正' = 9 字节）。
-      expect(out, 'PUT|k=v|GBK|30000|中文正');
+      // PUT 不再降级成 GET；postDataCharset 走表单内部选项（不污染响应解码
+      // 的 charset）；form Content-Type 带 `; charset=GBK`（真实 jsoup 口径）；
+      // 未显式 timeout 用 30s；maxBodySize 按字节截断（'中文正' = 9 字节）。
+      expect(out, 'PUT|k=v|GBK|application/x-www-form-urlencoded; charset=GBK'
+          '|-|30000|中文正');
     });
 
     test('okhttp 头名大小写归一 + multipart 二进制通道', () {
