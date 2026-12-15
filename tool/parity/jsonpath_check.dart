@@ -77,5 +77,70 @@ void main() {
   _eq('|| 短路取首个非空', one('{"a":1,"b":2}', r'$.a||$.b'), '1');
   _eq('&& 多段换行合并', one('{"a":1,"b":2}', r'$.a&&$.b'), '1\n2');
 
+  // ── §98 过滤器补齐：路径对路径 / in-nin / 正则 / 括号分组 / 转义引号 ──
+  const pair = '{"items":[{"a":1,"b":1},{"a":1,"b":2},{"a":"x","b":"x"}]}';
+  _eq('@.a==@.b 路径对路径', list(pair, r'$.items[?(@.a==@.b)].a'), '1,x');
+  _eq('@.a!=@.b', list(pair, r'$.items[?(@.a!=@.b)].b'), '2');
+  _eq(
+      '@.a>@.b 数值',
+      list('{"items":[{"a":2,"b":1},{"a":1,"b":2}]}',
+          r'$.items[?(@.a>@.b)].a'),
+      '2');
+
+  const kinds = '{"items":[{"t":"x"},{"t":"y"},{"t":"z"}]}';
+  _eq('in 列表', list(kinds, r"$.items[?(@.t in ['x','z'])].t"), 'x,z');
+  _eq('nin 列表', list(kinds, r"$.items[?(@.t nin ['x','z'])].t"), 'y');
+  _eq(
+      'in 数值列表',
+      list('{"items":[{"n":1},{"n":2},{"n":3}]}',
+          r'$.items[?(@.n in [1,3])].n'),
+      '1,3');
+  _eq('nin 把缺失当 null 排除', list(items, r'$.items[?(@.a nin [1])].b'), '2');
+  _eq('字段名含 in 不被误切',
+      list('{"items":[{"in":"x"},{"in":"y"}]}', r"$.items[?(@.in=='x')].in"),
+      'x');
+
+  const texts = '{"items":[{"name":"Abc-1"},{"name":"def"},{"name":"ab"}]}';
+  _eq('=~ 整串匹配（默认区分大小写）',
+      list(texts, r'$.items[?(@.name =~ /Abc-./)].name'), 'Abc-1');
+  _eq('=~ i 忽略大小写',
+      list(texts, r'$.items[?(@.name =~ /abc-./i)].name'), 'Abc-1');
+  _eq('=~ 不自动子串命中', list(texts, r'$.items[?(@.name =~ /b/)].name'), '');
+  _eq('=~ 点号通配',
+      list(texts, r'$.items[?(@.name =~ /.*b.*/)].name'), 'Abc-1,ab');
+  _eq('!~ 取反', list(texts, r'$.items[?(@.name !~ /.*b.*/)].name'), 'def');
+  _eq(
+      '正则内 > 不被当操作符',
+      list('{"items":[{"v":"a>b"},{"v":"ab"}]}', r'$.items[?(@.v =~ /a>b/)].v'),
+      'a>b');
+  _eq(
+      '含 ] 的正则不截断过滤器',
+      list('{"items":[{"v":"a]b"},{"v":"ab"}]}', r'$.items[?(@.v =~ /a\]b/)].v'),
+      'a]b');
+  _eq(
+      '正则内的 && 不切分',
+      list('{"items":[{"v":"a&&b"},{"v":"ab"}]}',
+          r'$.items[?(@.v =~ /a&&b/)].v'),
+      'a&&b');
+
+  const grp =
+      '{"items":[{"n":1,"t":"x"},{"n":2,"t":"y"},{"n":3,"t":"x"},{"n":4,"t":"z"}]}';
+  _eq('括号分组 && 包 ||',
+      list(grp, r"$.items[?((@.n==1 || @.n==3) && @.t=='x')].n"), '1,3');
+  _eq('分组作为 || 的一项',
+      list(grp, r'$.items[?((@.n==2) || (@.n==3))].n'), '2,3');
+  _eq('?(...) 后接 && 组',
+      list(grp, r"$.items[?(@.n>=2) && (@.t=='y')].n"), '2');
+  _eq('!(...) 组内组合',
+      list(grp, r"$.items[?(!(@.n==2 || @.t=='x'))].n"), '4');
+
+  _eq(
+      '字面量转义引号',
+      list('{"items":[{"t":"Bob\'s"},{"t":"x"}]}',
+          r"$.items[?(@.t=='Bob\'s')].t"),
+      "Bob's");
+  _eq('键名转义', one('{"a\'b":7}', r"$['a\'b']"), '7');
+  _eq('键名转义（并集）', list('{"a\'b":7,"c":8}', r"$['a\'b','c']"), '7,8');
+
   print('cases=$_total fail=$_fail');
 }

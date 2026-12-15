@@ -294,7 +294,9 @@ class AnalyzeByJson {
         // 列表逐项判定）。
         if (inner.startsWith('?')) {
           inner = inner.substring(1).trim();
-          if (inner.startsWith('(') && inner.endsWith(')')) {
+          // 只有整段被一对括号包住才剥壳：`?(@.a==1) && (@.b==2)` 的
+          // 首尾括号不是一对，剥掉会留下失衡括号（审计 §98）。
+          if (_wrappedInParens(inner)) {
             inner = inner.substring(1, inner.length - 1).trim();
           }
           tokens.add(_JsonPathToken(_JsonTokenType.filter, inner));
@@ -318,8 +320,8 @@ class AnalyzeByJson {
             tokens.add(_JsonPathToken(_JsonTokenType.union, inner, union));
           } else if ((inner.startsWith("'") && inner.endsWith("'")) ||
               (inner.startsWith('"') && inner.endsWith('"'))) {
-            tokens.add(_JsonPathToken(
-                _JsonTokenType.key, inner.substring(1, inner.length - 1)));
+            tokens.add(_JsonPathToken(_JsonTokenType.key,
+                _unescapeQuoted(inner.substring(1, inner.length - 1))));
           } else {
             final idx = int.tryParse(inner);
             if (idx != null) {
@@ -374,7 +376,8 @@ class AnalyzeByJson {
       if (t.isEmpty) return null;
       if ((t.startsWith("'") && t.endsWith("'") && t.length >= 2) ||
           (t.startsWith('"') && t.endsWith('"') && t.length >= 2)) {
-        entries.add((true, t.substring(1, t.length - 1)));
+        entries.add(
+            (true, _unescapeQuoted(t.substring(1, t.length - 1))));
         continue;
       }
       if (int.tryParse(t) != null) {
@@ -395,7 +398,12 @@ class AnalyzeByJson {
       final c = s.codeUnitAt(i);
       if (quote != 0) {
         buf.writeCharCode(c);
-        if (c == quote) quote = 0;
+        if (c == 0x5C && i + 1 < s.length) {
+          i++;
+          buf.writeCharCode(s.codeUnitAt(i));
+        } else if (c == quote) {
+          quote = 0;
+        }
         continue;
       }
       if (c == 0x22 || c == 0x27) {
@@ -414,19 +422,49 @@ class AnalyzeByJson {
     return parts;
   }
 
-  /// 括号闭合位置（跳过引号内的 `]`）。
+  /// 括号闭合位置（跳过引号内与正则字面量内的 `]`；引号内的转义引号不结束；
+  /// 过滤器里的 `in [...]` / `@['k']` 嵌套方括号按深度配对，审计 §98）。
   static int _findBracketEnd(String s, int start) {
-    var quote = false;
-    var quoteChar = '';
+    var quote = 0;
+    var inRegex = false;
+    var depth = 0;
     for (var i = start + 1; i < s.length; i++) {
-      final c = s[i];
-      if (quote) {
-        if (c == quoteChar) quote = false;
-      } else if (c == "'" || c == '"') {
-        quote = true;
-        quoteChar = c;
-      } else if (c == ']') {
-        return i;
+      final c = s.codeUnitAt(i);
+      if (quote != 0) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == quote) {
+          quote = 0;
+        }
+        continue;
+      }
+      if (inRegex) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == 0x2F) {
+          inRegex = false;
+        }
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        quote = c;
+        continue;
+      }
+      if (c == 0x2F) {
+        var k = i - 1;
+        while (k > start && s.codeUnitAt(k) == 0x20) {
+          k--;
+        }
+        if (k > start && s.codeUnitAt(k) == 0x7E) {
+          inRegex = true;
+          continue;
+        }
+      }
+      if (c == 0x5B) {
+        depth++;
+      } else if (c == 0x5D) {
+        if (depth == 0) return i;
+        depth--;
       }
     }
     return -1;
@@ -568,8 +606,9 @@ class AnalyzeByJson {
     }
   }
 
-  /// 过滤表达式求值：`@.a==1` / `@.a!='x'` / `@.a` / `@.length>2` 等。
-  /// 支持 `&&`/`||` 组合（jayway 过滤器布尔语义）与前置 `!` 取反。
+  /// 过滤表达式求值：`@.a==1` / `@.a!='x'` / `@.a` / `@.a==@.b` /
+  /// `@.tag in ['x','y']` / `@.name =~ /^ab/i` 等。
+  /// 支持 `&&`/`||` 组合（jayway 过滤器布尔语义）、前置 `!` 取反与括号分组。
   bool _matchesFilter(dynamic item, String expr) {
     final orGroups = _splitFilterExpr(expr, '||');
     for (final group in orGroups) {
@@ -586,27 +625,49 @@ class AnalyzeByJson {
     return false;
   }
 
-  /// 按顶层分隔符切分过滤器表达式（引号/括号内不切）。
+  /// 按顶层分隔符切分过滤器表达式（引号/括号/正则字面量内不切）。
   static List<String> _splitFilterExpr(String expr, String sep) {
     final parts = <String>[];
     var depth = 0;
-    var quote = '';
+    var quote = 0;
+    var inRegex = false;
     var start = 0;
     for (var i = 0; i < expr.length; i++) {
-      final c = expr[i];
-      if (quote.isNotEmpty) {
-        if (c == '\\') {
+      final c = expr.codeUnitAt(i);
+      if (quote != 0) {
+        if (c == 0x5C) {
           i++;
         } else if (c == quote) {
-          quote = '';
+          quote = 0;
         }
         continue;
       }
-      if (c == "'" || c == '"') {
+      if (inRegex) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == 0x2F) {
+          inRegex = false;
+        }
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
         quote = c;
-      } else if (c == '(' || c == '[') {
+        continue;
+      }
+      // `=~ /pat/` 里的 `&&`/`||` 不是逻辑组合符。
+      if (c == 0x2F) {
+        var k = i - 1;
+        while (k >= 0 && expr.codeUnitAt(k) == 0x20) {
+          k--;
+        }
+        if (k >= 0 && expr.codeUnitAt(k) == 0x7E) {
+          inRegex = true;
+          continue;
+        }
+      }
+      if (c == 0x28 || c == 0x5B) {
         depth++;
-      } else if (c == ')' || c == ']') {
+      } else if (c == 0x29 || c == 0x5D) {
         depth--;
       } else if (depth == 0 && expr.startsWith(sep, i)) {
         parts.add(expr.substring(start, i).trim());
@@ -619,22 +680,89 @@ class AnalyzeByJson {
     return parts;
   }
 
+  /// 整段是否被一对括号包住：`(a)` true、`(a) && (b)` false。
+  static bool _wrappedInParens(String s) {
+    if (s.length < 2 || s.codeUnitAt(0) != 0x28 ||
+        s.codeUnitAt(s.length - 1) != 0x29) {
+      return false;
+    }
+    var depth = 0;
+    var quote = 0;
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (quote != 0) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == quote) {
+          quote = 0;
+        }
+        continue;
+      }
+      if (c == 0x22 || c == 0x27) {
+        quote = c;
+        continue;
+      }
+      if (c == 0x28) {
+        depth++;
+      } else if (c == 0x29) {
+        depth--;
+        if (depth == 0) return i == s.length - 1;
+      }
+    }
+    return false;
+  }
+
+  static bool _identCharCode(int c) =>
+      (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5A) ||
+      (c >= 0x61 && c <= 0x7A) ||
+      c == 0x5F ||
+      c == 0x24;
+
+  /// 单词操作符 `in` / `nin` 的左侧边界：必须是空白或收括号/引号，排除
+  /// `@.in`、`@.index` 这类字段名里的 `in`。
+  static bool _opWordStartOk(String e, int i) {
+    if (i <= 0) return false;
+    final p = e.codeUnitAt(i - 1);
+    return p == 0x20 ||
+        p == 0x09 ||
+        p == 0x0A ||
+        p == 0x0D ||
+        p == 0x29 ||
+        p == 0x5D ||
+        p == 0x27 ||
+        p == 0x22;
+  }
+
+  static bool _opWordEndOk(String e, int i) =>
+      i >= e.length || !_identCharCode(e.codeUnitAt(i));
+
   bool _matchesFilterSingle(dynamic item, String expr) {
     var e = expr.trim();
     if (e.isEmpty) return false;
-    // 前置取反：`!(@.a==1)` / `!@.done`。
-    if (e.startsWith('!')) {
-      e = e.substring(1).trim();
-      if (e.startsWith('(') && e.endsWith(')')) {
+    // 括号分组：`((@.a==1))`、`(@.a==1 || @.b==2) && @.c`。旧实现不剥分组
+    // 括号，操作符扫描因 depth != 0 全被跳过，整组恒不命中（审计 §98）。
+    if (_wrappedInParens(e)) {
+      while (_wrappedInParens(e)) {
         e = e.substring(1, e.length - 1).trim();
       }
-      return !_matchesFilterSingle(item, e);
+      return _matchesFilter(item, e);
     }
-    // 操作符识别：只在引号与括号**外**找。旧实现直接 `indexOf`，字面量里
-    // 先出现的 `--`/`>`（如 `@.tag!='a==b'`）会被当成操作符，左侧路径被截成
-    // 半截，过滤器恒不命中（审计 §91）。
-    const ops = ['==', '!=', '>=', '<=', '>', '<'];
+    // 前置取反：`!(@.a==1)` / `!(@.a || @.b)` / `!@.done`。
+    if (e.startsWith('!') && !e.startsWith('!=') && !e.startsWith('!~')) {
+      e = e.substring(1).trim();
+      if (_wrappedInParens(e)) {
+        e = e.substring(1, e.length - 1).trim();
+      }
+      return !_matchesFilter(item, e);
+    }
+    // 操作符识别：只在引号/括号/正则字面量**外**找。旧实现直接 `indexOf`，
+    // 字面量里先出现的 `--`/`>`（如 `@.tag!='a==b'`）会被当成操作符，左侧
+    // 路径被截成半截，过滤器恒不命中（审计 §91）；再补 jayway 的 `=~` /
+    // `!~`（正则整串匹配）与 `in` / `nin`（集合成员，审计 §98）。
+    const symOps = ['==', '!=', '>=', '<=', '=~', '!~', '>', '<'];
     var quote = 0;
+    var inRegex = false;
     var depth = 0;
     var opFound = '';
     var opIdx = -1;
@@ -645,6 +773,14 @@ class AnalyzeByJson {
           i++;
         } else if (c == quote) {
           quote = 0;
+        }
+        continue;
+      }
+      if (inRegex) {
+        if (c == 0x5C) {
+          i++;
+        } else if (c == 0x2F) {
+          inRegex = false;
         }
         continue;
       }
@@ -661,7 +797,20 @@ class AnalyzeByJson {
         continue;
       }
       if (depth != 0) continue;
-      for (final op in ops) {
+      // `/pat/flags` 紧跟在 `=~` / `!~` 之后：内部字符不参与操作符扫描
+      // （`@.name =~ /a>b/` 不能把 `>` 当成比较符）。
+      if (c == 0x2F) {
+        var k = i - 1;
+        while (k >= 0 &&
+            (e.codeUnitAt(k) == 0x20 || e.codeUnitAt(k) == 0x09)) {
+          k--;
+        }
+        if (k >= 0 && e.codeUnitAt(k) == 0x7E) {
+          inRegex = true;
+          continue;
+        }
+      }
+      for (final op in symOps) {
         if (e.startsWith(op, i)) {
           opFound = op;
           opIdx = i;
@@ -669,12 +818,33 @@ class AnalyzeByJson {
         }
       }
       if (opIdx >= 0) break;
+      if (c == 0x69 || c == 0x6E) {
+        for (final w in const ['nin', 'in']) {
+          if (e.startsWith(w, i) &&
+              _opWordStartOk(e, i) &&
+              _opWordEndOk(e, i + w.length)) {
+            opFound = w;
+            opIdx = i;
+            break;
+          }
+        }
+        if (opIdx >= 0) break;
+      }
     }
     if (opIdx > 0) {
       final leftPath = e.substring(0, opIdx).trim();
       final rightRaw = e.substring(opIdx + opFound.length).trim();
       final left = _resolveInner(item, leftPath);
-      return _compare(left, opFound, rightRaw);
+      if (opFound == '=~' || opFound == '!~') {
+        final hit = _regexFullMatch(left, rightRaw);
+        return opFound == '=~' ? hit : !hit;
+      }
+      if (opFound == 'in' || opFound == 'nin') {
+        final hit = _valueIn(item, left, rightRaw);
+        return opFound == 'in' ? hit : !hit;
+      }
+      return _compare(left, opFound, rightRaw,
+          resolveRight: (p) => _resolveInner(item, p));
     }
     // 无操作符：路径存在且非空即真（`[?(@.cover)]`）。
     final v = _resolveInner(item, e);
@@ -693,21 +863,39 @@ class AnalyzeByJson {
     return identical(v, _pathMissing) ? null : v;
   }
 
-  static bool _compare(dynamic left, String op, String rightRaw) {
+  /// 操作数比较。右侧是 `@...` 时按当前项的另一路径取值（jayway 支持
+  /// `@.a == @.b`；旧实现把 `@.b` 当字面量字符串，恒不相等，审计 §98）。
+  static bool _compare(dynamic left, String op, String rightRaw,
+      {dynamic Function(String)? resolveRight}) {
+    if (resolveRight != null && rightRaw.startsWith('@')) {
+      return _compareValues(left, op, resolveRight(rightRaw));
+    }
     final rightIsNull = rightRaw.trim() == 'null';
-    final leftIsNull = left == null;
     // jayway：null 只与 null 相等（`== null` / `!= null`）。旧实现把两侧
     // 都 `toString()` 成 `"null"` 与空串比较，`== null` 恒 false、
     // `!= null` 恒 true，按空值过滤的源拿不到/多拿整组（审计 §91）。
-    if (leftIsNull || rightIsNull) {
-      final eq = leftIsNull && rightIsNull;
+    if (left == null || rightIsNull) {
+      final eq = left == null && rightIsNull;
       return switch (op) {
         '==' => eq,
         '!=' => !eq,
         _ => false,
       };
     }
-    final right = _parseLiteral(rightRaw);
+    return _compareValues(left, op, _parseLiteral(rightRaw));
+  }
+
+  /// 两值比较：两侧都能解析成数字时按数值比（保留宽松数值口径，超集不向
+  /// 基准收窄），否则按文本比大小。
+  static bool _compareValues(dynamic left, String op, dynamic right) {
+    if (left == null || right == null) {
+      final eq = left == null && right == null;
+      return switch (op) {
+        '==' => eq,
+        '!=' => !eq,
+        _ => false,
+      };
+    }
     final ln = num.tryParse('$left');
     final rn = num.tryParse('$right');
     if (ln != null && rn != null) {
@@ -722,7 +910,7 @@ class AnalyzeByJson {
       };
     }
     final ls = '$left';
-    final rs = right == null ? '' : '$right';
+    final rs = '$right';
     return switch (op) {
       '==' => ls == rs,
       '!=' => ls != rs,
@@ -734,17 +922,138 @@ class AnalyzeByJson {
     };
   }
 
-  /// 字面量解析：引号字符串 / 数字 / true / false / null。
+  /// jayway `=~` / `!~`：右侧 `/pattern/flags`，按 `Pattern.matcher(x).matches()`
+  /// 整串匹配；flags 支持 i/m/s（扩展模式 x 无对应开关，按原文匹配）。
+  static bool _regexFullMatch(dynamic left, String rightRaw) {
+    if (left == null) return false;
+    final t = rightRaw.trim();
+    if (t.length < 2 || !t.startsWith('/')) return false;
+    var end = -1;
+    for (var i = 1; i < t.length; i++) {
+      final c = t.codeUnitAt(i);
+      if (c == 0x5C) {
+        i++;
+      } else if (c == 0x2F) {
+        end = i;
+        break;
+      }
+    }
+    if (end <= 0) return false;
+    final pattern = t.substring(1, end);
+    var caseSensitive = true;
+    var multiLine = false;
+    var dotAll = false;
+    for (var i = end + 1; i < t.length; i++) {
+      final f = t[i].toLowerCase();
+      if (f == 'i') {
+        caseSensitive = false;
+      } else if (f == 'm') {
+        multiLine = true;
+      } else if (f == 's') {
+        dotAll = true;
+      } else if (f != 'x') {
+        return false;
+      }
+    }
+    try {
+      final re = RegExp(pattern,
+          caseSensitive: caseSensitive,
+          multiLine: multiLine,
+          dotAll: dotAll);
+      final s = '$left';
+      final m = re.matchAsPrefix(s);
+      return m != null && m.end == s.length;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// jayway `in` / `nin`：右侧是 `[...]` 字面量列表，或解析为数组的 `@` 路径。
+  bool _valueIn(dynamic item, dynamic left, String rightRaw) {
+    final t = rightRaw.trim();
+    List<dynamic> pool;
+    if (t.length >= 2 && t.startsWith('[') && t.endsWith(']')) {
+      final inner = t.substring(1, t.length - 1).trim();
+      pool = inner.isEmpty
+          ? const <dynamic>[]
+          : _splitUnionParts(inner)
+              .map((x) => _parseLiteral(x))
+              .toList(growable: false);
+    } else if (t.startsWith('@')) {
+      final v = _resolveInner(item, t);
+      pool = v is List
+          ? v
+          : (v == null ? const <dynamic>[] : <dynamic>[v]);
+    } else {
+      return false;
+    }
+    for (final x in pool) {
+      if (x == null || left == null) {
+        if (x == null && left == null) return true;
+        continue;
+      }
+      final ln = num.tryParse('$left');
+      final rn = num.tryParse('$x');
+      if (ln != null && rn != null) {
+        if (ln == rn) return true;
+        continue;
+      }
+      if ('$x' == '$left') return true;
+    }
+    return false;
+  }
+
+  /// 字面量解析：引号字符串（含转义）/ 数字 / true / false / null。
   static dynamic _parseLiteral(String raw) {
     final t = raw.trim();
-    if ((t.startsWith("'") && t.endsWith("'") && t.length >= 2) ||
-        (t.startsWith('"') && t.endsWith('"') && t.length >= 2)) {
-      return t.substring(1, t.length - 1);
+    if (t.length >= 2 &&
+        ((t.startsWith("'") && t.endsWith("'")) ||
+            (t.startsWith('"') && t.endsWith('"')))) {
+      return _unescapeQuoted(t.substring(1, t.length - 1));
     }
     if (t == 'true') return true;
     if (t == 'false') return false;
     if (t == 'null') return null;
     return num.tryParse(t) ?? t;
+  }
+
+  /// 引号内转义：`\\ \' \" \/ \b \f \n \r \t \uXXXX`，未知序列原样保留。
+  static String _unescapeQuoted(String s) {
+    if (!s.contains('\\')) return s;
+    final out = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      final c = s[i];
+      if (c != '\\' || i + 1 >= s.length) {
+        out.write(c);
+        continue;
+      }
+      final n = s[++i];
+      if (n == 'n') {
+        out.write('\n');
+      } else if (n == 'r') {
+        out.write('\r');
+      } else if (n == 't') {
+        out.write('\t');
+      } else if (n == 'b') {
+        out.write('\b');
+      } else if (n == 'f') {
+        out.write('\f');
+      } else if (n == '\\' || n == "'" || n == '"' || n == '/') {
+        out.write(n);
+      } else if (n == 'u' && i + 4 < s.length) {
+        final code = int.tryParse(s.substring(i + 1, i + 5), radix: 16);
+        if (code != null) {
+          out.write(String.fromCharCode(code));
+          i += 4;
+        } else {
+          out.write('\\u');
+        }
+      } else {
+        out.write('\\');
+        out.write(n);
+      }
+    }
+    return out.toString();
   }
 
   /// 内建函数：length/size（长度）、min/max/sum/avg（数值聚合）。

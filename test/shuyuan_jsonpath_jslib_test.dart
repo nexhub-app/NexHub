@@ -77,6 +77,60 @@ void main() {
       expect(AnalyzeByJson(d).getList(r"$.list[?(@.tag=='c!=d')].tag"),
           ['c!=d']);
     });
+    test('路径对路径比较（审计 §98）', () {
+      const d = '{"list":[{"a":1,"b":1},{"a":1,"b":2},{"a":"x","b":"x"}]}';
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.a==@.b)].a'), [1, 'x']);
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.a!=@.b)].b'), [2]);
+    });
+    test('in / nin 集合成员与字段名含 in（审计 §98）', () {
+      const d = '{"list":[{"t":"x"},{"t":"y"},{"t":"z"}]}';
+      expect(AnalyzeByJson(d).getList(r"$.list[?(@.t in ['x','z'])].t"),
+          ['x', 'z']);
+      expect(AnalyzeByJson(d).getList(r"$.list[?(@.t nin ['x','z'])].t"),
+          ['y']);
+      expect(
+          AnalyzeByJson('{"list":[{"in":"x"},{"in":"y"}]}')
+              .getList(r"$.list[?(@.in=='x')].in"),
+          ['x']);
+    });
+    test('=~ / !~ 正则整串匹配（审计 §98）', () {
+      const d = '{"list":[{"name":"Abc-1"},{"name":"def"},{"name":"ab"}]}';
+      expect(
+          AnalyzeByJson(d).getList(r'$.list[?(@.name =~ /Abc-./)].name'),
+          ['Abc-1']);
+      expect(
+          AnalyzeByJson(d).getList(r'$.list[?(@.name =~ /abc-./i)].name'),
+          ['Abc-1']);
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.name =~ /b/)].name'),
+          isEmpty);
+      expect(
+          AnalyzeByJson(d).getList(r'$.list[?(@.name !~ /.*b.*/)].name'),
+          ['def']);
+      // 正则里的 `>` 与 `&&` 不参与操作符/组合切分。
+      const e = '{"list":[{"v":"a>b"},{"v":"a&&b"},{"v":"ab"}]}';
+      expect(
+          AnalyzeByJson(e).getList(r'$.list[?(@.v =~ /a>b/)].v'), ['a>b']);
+      expect(AnalyzeByJson(e).getList(r'$.list[?(@.v =~ /a&&b/)].v'),
+          ['a&&b']);
+    });
+    test('括号分组与转义引号（审计 §98）', () {
+      const d = '{"list":['
+          '{"n":1,"t":"x"},{"n":2,"t":"y"},'
+          '{"n":3,"t":"x"},{"n":4,"t":"z"}]}';
+      expect(
+          AnalyzeByJson(d)
+              .getList(r'$.list[?((@.n==1 || @.n==3) && @.t=="x")].n'),
+          [1, 3]);
+      expect(AnalyzeByJson(d).getList(r'$.list[?(@.n>=2) && (@.t=="y")].n'),
+          [2]);
+      expect(AnalyzeByJson(d).getList(r'$.list[?(!(@.n==2 || @.t=="x"))].n'),
+          [4]);
+      expect(
+          AnalyzeByJson('{"list":[{"t":"Bob\'s"},{"t":"x"}]}')
+              .getList(r"$.list[?(@.t=='Bob\'s')].t"),
+          ["Bob's"]);
+      expect(AnalyzeByJson('{"a\'b":7}').getString(r"$['a\'b']"), '7');
+    });
   });
 
   group('JSONPath 复合规则与负索引', () {
