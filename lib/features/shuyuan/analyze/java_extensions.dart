@@ -5356,7 +5356,9 @@ const String javaExtensionsJsPrelude = r'''
       },
       encryptStr: function (str) {
         var out = runNow(true, utf8Encode(String(str == null ? '' : str)));
-        return out == null ? '' : utf8Decode(out);
+        // legado SymmetricCryptoAndroid.encryptStr：`String(encrypt(data), UTF_8)`，
+        // 非法/截断字节替换 U+FFFD（同 §111 根因，§114 残余）。
+        return out == null ? '' : utf8DecodeLossy(out);
       },
     };
     return api;

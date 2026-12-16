@@ -826,9 +826,12 @@ class ShuyuanSourceContext {
   ///
   /// 基准会在执行规则 JS 前拼上
   /// `var cache=...,source=...,java=...` 三个原生别名。NexHub 的规则求值在
-  /// 页面上下文里，没有 Java 反射桥，这里给出**同步、可写**的等价子集：
-  /// - `source.getKey/getName/getVariable/putVariable/getLoginInfo`
-  /// - `cache.get/put/remove/delete`
+  /// 页面上下文里，没有 Java 反射桥，这里给出**同步、可写**的等价别名：
+  /// - `source`：getKey/getName/getVariable/setVariable/putVariable，
+  ///   get/put（`__v:` 键值对），getLoginInfo/putLoginInfo/removeLoginInfo，
+  ///   getLoginHeader（对齐 `BaseSource` 的 `@JavascriptInterface` 面）
+  /// - `cache`：put/get/remove/delete、putMemory/getFromMemory/deleteMemory、
+  ///   putFile/getFile（对齐 `WebCacheManager`，缺省返回 null）
   /// - `java`：纯字符串工具（base64/hex/bytes/encodeURI/log/toast）
   ///
   /// 写入先进 `window.__syRuleWrites`，抓取结束后由
@@ -854,6 +857,7 @@ class ShuyuanSourceContext {
       'variable': sourceVars['__variable'] ?? '',
       'vars': sourceVars,
       'login': loginInfo,
+      'loginHeader': loginHeaderRaw,
       'cache': snapshot,
       'host': hostCall,
     });
@@ -862,10 +866,64 @@ class ShuyuanSourceContext {
   var S = $payload;
   var W = window.__syRuleWrites = { vars: {}, cache: {}, cacheDel: [] };
   function str(v) { return v === null || v === undefined ? '' : String(v); }
+  function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  // Java `new String(bytes, UTF_8)`：非法/截断序列替换 U+FFFD（与主预置
+  // utf8DecodeLossy 同口径；页面预置的字节解码副本同源）。
+  function bytesToUtf8(bytes) {
+    var out = '';
+    var n = bytes.length;
+    var i = 0;
+    while (i < n) {
+      var b = bytes[i] & 255;
+      if (b < 128) { out += String.fromCharCode(b); i++; continue; }
+      var need = (b >= 194 && b <= 223) ? 1
+          : (b >= 224 && b <= 239) ? 2
+          : (b >= 240 && b <= 244) ? 3 : -1;
+      if (need < 0) { out += String.fromCharCode(65533); i++; continue; }
+      if (i + need >= n) { out += String.fromCharCode(65533); break; }
+      var cp = b & (127 >> need);
+      var ok = true;
+      for (var k = 1; k <= need; k++) {
+        var cb = bytes[i + k] & 255;
+        if ((cb & 192) !== 128) { ok = false; break; }
+        cp = (cp << 6) | (cb & 63);
+      }
+      var min = need === 1 ? 128 : (need === 2 ? 2048 : 65536);
+      if (!ok || cp < min || cp > 1114111 || (cp >= 55296 && cp <= 57343)) {
+        out += String.fromCharCode(65533);
+        i++;
+        continue;
+      }
+      i += need + 1;
+      if (cp > 65535) {
+        var v = cp - 65536;
+        out += String.fromCharCode(55296 + (v >> 10), 56320 + (v & 1023));
+      } else {
+        out += String.fromCharCode(cp);
+      }
+    }
+    return out;
+  }
   function varMap() {
     var m = {};
-    for (var k in S.vars) m[k] = S.vars[k];
-    for (var k2 in W.vars) m[k2] = W.vars[k2];
+    for (var k in S.vars) if (has(S.vars, k)) m[k] = S.vars[k];
+    for (var k2 in W.vars) if (has(W.vars, k2)) m[k2] = W.vars[k2];
+    return m;
+  }
+  function loginMap() {
+    var m = {};
+    var base = (W.login != null && typeof W.login === 'object') ? W.login : S.login;
+    if (base) for (var k in base) if (has(base, k)) m[k] = base[k];
+    if (W.loginDel) {
+      for (var i = 0; i < W.loginDel.length; i++) {
+        var dk = str(W.loginDel[i]);
+        if (dk === '') {
+          for (var x in m) if (has(m, x)) delete m[x];
+        } else {
+          delete m[dk];
+        }
+      }
+    }
     return m;
   }
   var source = {
@@ -876,30 +934,143 @@ class ShuyuanSourceContext {
         return W.vars['__variable'] !== undefined ? W.vars['__variable'] : S.variable;
       }
       var m = varMap();
-      return m[str(k)] !== undefined ? m[str(k)] : '';
+      if (m[str(k)] !== undefined) return m[str(k)];
+      // 与主预置同口径：键值镜像未命中时回落整段 JSON 的键。
+      var whole = m['__variable'] !== undefined ? m['__variable'] : S.variable;
+      if (whole) {
+        try {
+          var obj = JSON.parse(whole);
+          if (obj && typeof obj === 'object' && obj[str(k)] != null) return String(obj[str(k)]);
+        } catch (e) {}
+      }
+      return '';
     },
     setVariable: function (v) { W.vars['__variable'] = str(v); },
     putVariable: function (k, v) {
-      if (arguments.length < 2) { W.vars['__variable'] = str(k); }
-      else { W.vars[str(k)] = str(v); }
+      if (arguments.length < 2) { W.vars['__variable'] = str(k); return; }
+      var key = str(k), val = str(v);
+      W.vars[key] = val;
+      // 两参写法（NexHub 扩展）：整段是 JSON 对象时同步合并，getVariable()
+      // 与主预置一致（审计 PE201）。
+      var whole = W.vars['__variable'] !== undefined ? W.vars['__variable'] : S.variable;
+      var obj = null;
+      if (!whole) {
+        obj = {};
+      } else {
+        try {
+          var p = JSON.parse(whole);
+          if (p && typeof p === 'object' && Object.prototype.toString.call(p) !== '[object Array]') obj = p;
+        } catch (e) {}
+      }
+      if (obj) {
+        obj[key] = val;
+        W.vars['__variable'] = JSON.stringify(obj);
+      }
     },
+    // legado BaseSource.get/put（@JavascriptInterface）：CacheManager 的
+    // `v_<getKey()>_<key>` 键值对，本实现落在源变量内部命名空间 `__v:`。
+    get: function (k) {
+      var v = varMap()['__v:' + str(k)];
+      return v === undefined ? '' : v;
+    },
+    put: function (k, v) {
+      var s = str(v);
+      W.vars['__v:' + str(k)] = s;
+      return s;
+    },
+    // legado BaseSource.getLoginInfo()（无参）：登录信息整段 JSON 字符串，
+    // 无信息 null；带 key 的取值写法是 NexHub 兼容扩展。
     getLoginInfo: function (k) {
-      var m = S.login || {};
-      return m[str(k)] !== undefined ? m[str(k)] : '';
-    }
+      var m = loginMap();
+      if (arguments.length === 0) {
+        var hasAny = false, o = {};
+        for (var x in m) if (has(m, x)) { o[x] = m[x]; hasAny = true; }
+        return hasAny ? JSON.stringify(o) : null;
+      }
+      var v = m[str(k)];
+      return v === undefined ? '' : v;
+    },
+    // legado BaseSource.putLoginInfo(String)：写入整段登录信息（JSON 对象）。
+    putLoginInfo: function (info) {
+      var obj = info;
+      if (typeof obj === 'string') {
+        try { obj = JSON.parse(obj); } catch (e) { obj = null; }
+      }
+      if (obj != null && typeof obj === 'object') {
+        var next = {};
+        for (var k in obj) if (has(obj, k)) next[k] = str(obj[k]);
+        W.login = next;
+        W.loginDel = [];
+      }
+      return true;
+    },
+    // legado BaseSource.removeLoginInfo()：无参清空；带 key 为兼容扩展。
+    removeLoginInfo: function (k) {
+      if (arguments.length === 0 || k == null || k === '') {
+        W.login = null;
+        W.loginDel = [''];
+      } else {
+        if (!W.loginDel) W.loginDel = [];
+        W.loginDel.push(str(k));
+      }
+      return null;
+    },
+    // legado BaseSource.getLoginHeader()：原样返回最近一次登录头字符串。
+    getLoginHeader: function () { return S.loginHeader || ''; }
   };
   // 立刻发布到页面全局：下面是 cache / java 与写缓冲接线，任一环节抛错
   // 都不能让页面里的规则脚本读到「source 未定义」（用户反馈的实际报错）。
   try { window.source = source; } catch (eSource) {}
   var cache = {
+    put: function (k, v, saveTime) {
+      var key = str(k), s = str(v);
+      W.cache[key] = s;
+      if (W.cacheDel.length) {
+        var rest = [];
+        for (var di = 0; di < W.cacheDel.length; di++) {
+          if (W.cacheDel[di] !== key) rest.push(W.cacheDel[di]);
+        }
+        W.cacheDel = rest;
+      }
+      var ttl = Number(saveTime);
+      if (isFinite(ttl) && ttl > 0) {
+        if (!W.cacheTtl) W.cacheTtl = {};
+        W.cacheTtl[key] = Math.floor(ttl);
+      } else if (W.cacheTtl) {
+        delete W.cacheTtl[key];
+      }
+      return null;
+    },
     get: function (k) {
       var key = str(k);
-      if (W.cache[key] !== undefined) return W.cache[key];
-      return S.cache[key] !== undefined ? S.cache[key] : '';
+      if (has(W.cache, key)) return W.cache[key];
+      if (W.cacheDel.indexOf(key) >= 0) return null;
+      return has(S.cache, key) ? S.cache[key] : null;
     },
-    put: function (k, v) { W.cache[str(k)] = str(v); },
-    remove: function (k) { W.cacheDel.push(str(k)); },
-    delete: function (k) { W.cacheDel.push(str(k)); }
+    remove: function (k) { return cache.delete(k); },
+    delete: function (k) {
+      var key = str(k);
+      if (has(W.cache, key)) delete W.cache[key];
+      if (W.cacheTtl && has(W.cacheTtl, key)) delete W.cacheTtl[key];
+      if (W.cacheDel.indexOf(key) < 0) W.cacheDel.push(key);
+      return null;
+    },
+    // legado WebCacheManager 的内存/文件别名（@JavascriptInterface）。
+    // 本实现缓存只有一层：deleteMemory 只让本页 getFromMemory 失效，
+    // get 仍能读到值（CacheManager 分层口径）。
+    putMemory: function (k, v) { return cache.put(k, v); },
+    getFromMemory: function (k) {
+      var key = str(k);
+      if (W.cacheMemDel && W.cacheMemDel[key]) return null;
+      return cache.get(key);
+    },
+    deleteMemory: function (k) {
+      if (!W.cacheMemDel) W.cacheMemDel = {};
+      W.cacheMemDel[str(k)] = 1;
+      return null;
+    },
+    putFile: function (k, v, saveTime) { return cache.put(k, v, saveTime); },
+    getFile: function (k) { return cache.get(k); }
   };
   var java = {
     log: function (v) { if (window.console && console.log) console.log(str(v)); },
@@ -916,7 +1087,8 @@ class ShuyuanSourceContext {
       return s;
     },
     base64Decode: function (v) {
-      var s = str(v).replace(/[^A-Za-z0-9+/=]/g, ''), out = [], buf = 0, bits = 0;
+      var s = str(v).replace(/-/g, '+').replace(/_/g, '/')
+          .replace(/[^A-Za-z0-9+/=]/g, ''), out = [], buf = 0, bits = 0;
       for (var i = 0; i < s.length; i++) {
         var c = s.charAt(i);
         if (c === '=') break;
@@ -936,9 +1108,9 @@ class ShuyuanSourceContext {
       return out;
     },
     bytesToStr: function (arr) {
-      var s = '';
-      for (var i = 0; i < arr.length; i++) s += '%' + ('0' + ((arr[i] & 255).toString(16))).slice(-2);
-      try { return decodeURIComponent(s); } catch (e) { return unescape(s); }
+      var out = [];
+      for (var i = 0; i < arr.length; i++) out.push(arr[i] & 255);
+      return bytesToUtf8(out);
     },
     hexEncodeToString: function (arr) {
       var s = '';
@@ -950,7 +1122,16 @@ class ShuyuanSourceContext {
       for (var i = 0; i + 1 < t.length; i += 2) out.push(parseInt(t.substring(i, i + 2), 16));
       return java.bytesToStr(out);
     },
-    encodeURI: function (v) { return encodeURIComponent(str(v)); }
+    // legado JsExtensions.encodeURI：Java URLEncoder 口径（空格→+，保留
+    // `.-*_` 与字母数字，`! ' ( ) ~` 按 UTF-8 百分号编码）。
+    encodeURI: function (v) {
+      return encodeURIComponent(str(v))
+          .replace(/%20/g, '+')
+          .replace(/[!'()]/g, function (c) {
+            return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+          })
+          .replace(/~/g, '%7E');
+    }
   };
   // 宿主回取面（legado `WebJsExtensions` 的同步 JavascriptInterface）：
   // 页面脚本同步调用，JS 停在 `prompt()` 上等宿主把网络请求做完再继续。
@@ -1003,7 +1184,7 @@ class ShuyuanSourceContext {
 ''';
   }
 
-  /// 回写 `@webjs` 规则模式在页面上下文里写下的变量与缓存。
+  /// 回写 `@webjs` 规则模式在页面上下文里写下的变量、登录信息与缓存。
   void applyRuleWebJsWrites(Map<String, dynamic>? writes) {
     if (writes == null || writes.isEmpty) return;
     final vars = writes['vars'];
@@ -1019,10 +1200,42 @@ class ShuyuanSourceContext {
         sourceVarsDirty = true;
       });
     }
+    final login = writes['login'];
+    if (login is Map) {
+      loginInfo
+        ..clear()
+        ..addAll(<String, String>{
+          for (final e in login.entries)
+            e.key.toString(): e.value?.toString() ?? '',
+        });
+      loginDirty = true;
+    }
+    final loginDel = writes['loginDel'];
+    if (loginDel is List) {
+      for (final k in loginDel) {
+        final key = k?.toString() ?? '';
+        if (key.isEmpty) {
+          loginInfo.clear();
+        } else {
+          loginInfo.remove(key);
+        }
+        loginDirty = true;
+      }
+    }
+    final ttls = writes['cacheTtl'];
     final puts = writes['cache'];
     if (puts is Map) {
       puts.forEach((k, v) {
-        cache[k.toString()] = v?.toString() ?? '';
+        final key = k.toString();
+        cache[key] = v?.toString() ?? '';
+        cacheBytes.remove(key);
+        final ttl = ttls is Map ? int.tryParse('${ttls[k] ?? ''}') ?? 0 : 0;
+        if (ttl > 0) {
+          cacheDeadlines[key] =
+              DateTime.now().millisecondsSinceEpoch + ttl * 1000;
+        } else {
+          cacheDeadlines.remove(key);
+        }
         cacheDirty = true;
       });
     }
@@ -1032,10 +1245,12 @@ class ShuyuanSourceContext {
         final key = k?.toString() ?? '';
         if (key.isEmpty) continue;
         cache.remove(key);
+        cacheBytes.remove(key);
         cacheDeadlines.remove(key);
         cacheDirty = true;
       }
     }
+    if (puts is Map && puts.isNotEmpty) _trimCache();
   }
 
   /// `@webjs` 规则模式页面里可经宿主回取的 `java` 方法。

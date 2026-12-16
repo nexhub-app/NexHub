@@ -316,4 +316,121 @@ void main() {
       expect(out, 'THROW:目标端口拒绝连接');
     });
   });
+
+  group('页面预置 source/cache/java 语义（对齐 BaseSource/WebCacheManager）', () {
+    late ShuyuanSourceContext ctx;
+
+    setUp(() async {
+      ShuyuanSourceContext.resetForTest();
+      ctx = await ShuyuanSourceContext.forSource('page-alias');
+      ctx.bindSource(XiaoshuoBookSource(
+        bookSourceUrl: 'https://page.test/',
+        bookSourceName: '预置源',
+        enabledCookieJar: false,
+      ));
+      ctx.sourceVars['k'] = 'v';
+      ctx.sourceVars['__variable'] = '{"a":1}';
+      ctx.loginInfo['u'] = '9';
+      ctx.loginHeaderRaw = '{"X":"1"}';
+      ctx.cache['c'] = '1';
+    });
+
+    test('source.getVariable 无参整段、get/put 走 __v 命名空间', () {
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "source.getVariable() + '|' + source.getVariable('k')"),
+          '{"a":1}|v');
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "source.put('t', '2') + '|' + source.get('t') + '|' + source.get('miss')"),
+          '2|2|');
+    });
+
+    test('source.getLoginInfo 无参整段 JSON；getLoginHeader 原样返回', () {
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "source.getLoginInfo() + '|' + source.getLoginInfo('u')"),
+          '{"u":"9"}|9');
+      expect(
+          _runPage(ctx,
+              hostCall: false, host: _echoHost, js: 'source.getLoginHeader()'),
+          '{"X":"1"}');
+    });
+
+    test('cache.get 缺省 null；删除后同页再取仍为 null', () {
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "cache.get('none') === null ? 'null' : 'not'"),
+          'null');
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "(function () { cache.delete('c'); return String(cache.get('c'))"
+                  " + '|' + cache.getFromMemory('c'); })()"),
+          'null|null');
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "(function () { cache.putMemory('m', '3');"
+                  " cache.deleteMemory('m');"
+                  " return String(cache.getFromMemory('m')) + '|' + cache.get('m'); })()"),
+          'null|3');
+    });
+
+    test('java.encodeURI 按 Java URLEncoder 口径；bytesToStr 非法字节替换 U+FFFD', () {
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "java.encodeURI('a b~!*')"),
+          'a+b%7E%21*');
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: 'java.bytesToStr([195, 40]).charCodeAt(0)'),
+          '65533');
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "java.base64Decode('8J-YgA==')"),
+          '😀');
+    });
+
+    test('页面写入回传：变量/__v 键/缓存 TTL/删除/登录信息', () {
+      final raw = _runPage(
+          ctx,
+          hostCall: false,
+          host: _echoHost,
+          js: "(function () {"
+              " source.putVariable('a', '1');"
+              " source.put('t', '2');"
+              " cache.put('n', '9', 60);"
+              " cache.put('old', '1');"
+              " cache.delete('old');"
+              " source.putLoginInfo('{\"p\":\"7\"}');"
+              " return JSON.stringify(window.__syRuleWrites);"
+              " })()");
+      ctx.applyRuleWebJsWrites(jsonDecode(raw) as Map<String, dynamic>);
+      expect(ctx.sourceVars['a'], '1');
+      expect(ctx.sourceVars['__v:t'], '2');
+      expect(ctx.cache['n'], '9');
+      expect(ctx.cacheDeadlines.containsKey('n'), isTrue);
+      expect(ctx.cache.containsKey('old'), isFalse);
+      expect(ctx.loginInfo['p'], '7');
+      expect(ctx.loginInfo.containsKey('u'), isFalse);
+      expect(ctx.loginDirty, isTrue);
+    });
+  });
 }

@@ -346,5 +346,12 @@ eq('hexDecodeToString 截断 UTF-8 → U+FFFD',
 eq('bytesToStr 合法 UTF-8 原样', JV.bytesToStr([0xE4, 0xB8, 0xAD]), '中');
 eq('base64Decode 合法 UTF-8 原样', JV.base64Decode('5Lit'), '中');
 
+// ── §115 SymmetricCrypto.encryptStr：加密字节按 UTF-8 解为文本，非法序列替换 ──
+const sc = JV.createSymmetricCrypto('AES/ECB/NoPadding', '0123456789abcdef');
+eq('encryptStr 加密字节非法 UTF-8 替换 U+FFFD',
+  cps(sc.encryptStr('1234567890abcdef')),
+  [70, 26, 95, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 113, 53,
+    0xFFFD, 0xFFFD, 1, 119, 0xFFFD, 78, 0xFFFD]);
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);
