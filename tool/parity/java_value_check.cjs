@@ -333,5 +333,18 @@ eq('MessageDigest MD5 摘要', (() => {
 eq('MessageDigest getAlgorithm 原样返回',
   MessageDigest.getInstance('SHA-256').getAlgorithm(), 'SHA-256');
 
+// ── §111 java.* 字节转文本：非法/截断 UTF-8 替换 U+FFFD（Java new String 口径） ──
+const JV = globalThis.java;
+const cps = (str) => str.split('').map((ch) => ch.charCodeAt(0));
+eq('bytesToStr 截断序列 → U+FFFD + 后续字节',
+  cps(JV.bytesToStr([0xC3, 0x28])), [0xFFFD, 0x28]);
+eq('base64Decode 非法 UTF-8 → U+FFFD + 后续',
+  cps(JV.base64Decode('wyg=')), [0xFFFD, 40]);
+eq('hexDecodeToString 截断 UTF-8 → U+FFFD',
+  cps(JV.hexDecodeToString('E4B8')), [0xFFFD]);
+// 合法 UTF-8 不受影响。
+eq('bytesToStr 合法 UTF-8 原样', JV.bytesToStr([0xE4, 0xB8, 0xAD]), '中');
+eq('base64Decode 合法 UTF-8 原样', JV.base64Decode('5Lit'), '中');
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

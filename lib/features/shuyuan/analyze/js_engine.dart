@@ -101,7 +101,10 @@ const String _sourceShimPrelude = r"""
       if (typeof g.__syCheckDeadline === 'function') g.__syCheckDeadline();
       var v = g.__javaVars;
       if (!v || typeof v !== 'object') { v = {}; g.__javaVars = v; }
-      var n = (g.__syShimSeq = (g.__syShimSeq || 0) + 1);
+      // 与主预置 `syOp` 共用 `__syopSeq` 与 `__syop_<n>` 键名：独立计数器
+      // 会与主预置同号（都从 1 起）互相覆盖，降级路径上源变量/副作用静默
+      // 丢失（审计 §110.3.2）。
+      var n = (g.__syopSeq = (g.__syopSeq || 0) + 1);
       v['__syop_' + n] = JSON.stringify({
         op: name,
         a: a == null ? '' : a,
@@ -1507,6 +1510,20 @@ class JsEngine {
         if (v != null) cleanVars[key] = v.toString();
       });
       _lastJavaVars = cleanVars;
+      if (syops.length > 1) {
+        // 按跨类别单调序号显式排序后再回放，不依赖 JS 对象键遍历顺序
+        // （审计 §110.3.1）。
+        syops.sort((a, b) {
+          final na = a['n'] is num
+              ? (a['n'] as num)
+              : num.tryParse('${a['n']}');
+          final nb = b['n'] is num
+              ? (b['n'] as num)
+              : num.tryParse('${b['n']}');
+          if (na == null || nb == null) return 0;
+          return na.compareTo(nb);
+        });
+      }
       final deleted = payload['d'];
       if (deleted is List) {
         _lastJavaDeletedVars = <String>{

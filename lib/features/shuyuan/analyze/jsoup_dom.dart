@@ -136,6 +136,24 @@ final String _jsoupDomBody = r'''
       var hostEnd = b.indexOf("/", hostStart + 3);
       return (hostEnd < 0 ? b : b.substring(0, hostEnd)) + u;
     }
+    // jsoup `StringUtil.resolve(base, rel)`（1.16.2 实测）：`?query` 保留
+    // base 路径、替换 query 并丢弃旧 fragment（base 仅 scheme://host 时补
+    // `/`）；`#frag` 保留 base 路径与旧 query、只换 fragment。旧实现落到下方
+    // 目录拼接，把 base 路径末段当文件丢掉（审计 §113.3.1）。
+    if (u.charAt(0) === "?") {
+      var cutQ = b.length;
+      var qb = b.indexOf("?");
+      var hb = b.indexOf("#");
+      if (qb >= 0 && qb < cutQ) cutQ = qb;
+      if (hb >= 0 && hb < cutQ) cutQ = hb;
+      var bp = b.substring(0, cutQ);
+      if (bp.indexOf("/", hostStart + 3) < 0) bp += "/";
+      return bp + u;
+    }
+    if (u.charAt(0) === "#") {
+      var hh = b.indexOf("#");
+      return (hh >= 0 ? b.substring(0, hh) : b) + u;
+    }
     var cut = b.length;
     var q = b.indexOf("?");
     var h = b.indexOf("#");

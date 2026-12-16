@@ -166,6 +166,24 @@ JSON.stringify(out);
     });
   });
 
+  test('abs: 对 ?query / #frag 保留 base 路径（jsoup 1.16.2 同口径，审计 §113）',
+      () {
+    final e = JsEngine();
+    String abs(String base, String href) => e.eval(
+        'org.jsoup.Jsoup.parse(${jsonEncode('<a href="$href">x</a>')}, '
+        '${jsonEncode(base)}).selectFirst("a").attr("abs:href")');
+    expect(abs('http://site/dir/page?old=1', '?new=2'),
+        'http://site/dir/page?new=2');
+    expect(abs('http://site/dir/page?old=1', '#new'),
+        'http://site/dir/page?old=1#new');
+    expect(abs('http://site/dir/page?old=1#oldf', '#new'),
+        'http://site/dir/page?old=1#new');
+    expect(abs('http://site/dir/page?old=1#oldf', '?new=2#f'),
+        'http://site/dir/page?new=2#f');
+    expect(abs('http://site', '?x=1'), 'http://site/?x=1');
+    expect(abs('http://site/dir/page?old=1', '../../x'), 'http://site/x');
+  });
+
   group('选择器逐段位置伪类 / :has 相对写法 / HTML4 实体', () {
     const html = '''
 <html><body>

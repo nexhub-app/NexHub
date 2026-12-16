@@ -116,6 +116,9 @@ void main() {
 
   test('WebView 加载超时默认 45s 且可注入（U32）', () {
     expect(const ShuyuanWebviewTuning().loadTimeout, const Duration(seconds: 45));
+    // §112：规则 @webjs: 独立 10s 预算；普通取源仍 45s。
+    expect(ShuyuanSourceContext.webviewTimeout, const Duration(seconds: 45));
+    expect(ShuyuanSourceContext.ruleWebJsTimeout, const Duration(seconds: 10));
     const custom = ShuyuanWebviewTuning(loadTimeout: Duration(seconds: 8));
     expect(custom.loadTimeout, const Duration(seconds: 8));
   });

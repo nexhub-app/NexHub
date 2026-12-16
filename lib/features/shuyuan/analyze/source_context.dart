@@ -696,6 +696,12 @@ class ShuyuanSourceContext {
   /// [deadline] 非空时是整轮 settle 的硬预算：耗尽后剩余取源直接按失败缓存
   /// （空串），不再逐个发起——否则 N 个慢页串行 × 45s 超时会把阅读器转圈
   /// 拖到分钟级，且调用方在 settle 期间没有任何中断点。
+  /// 普通 WebView 取源预算（既有 45s 上限）。
+  static const Duration webviewTimeout = Duration(seconds: 45);
+
+  /// 规则 WebJS（`@webjs:`）独立预算：legado `getWebJsResult` 固定 10s。
+  static const Duration ruleWebJsTimeout = Duration(seconds: 10);
+
   static Future<int> settleWebview(
     ShuyuanSourceContext ctx, {
     DateTime? deadline,
@@ -756,6 +762,13 @@ class ShuyuanSourceContext {
               ctx.evalPageHostCall(method, args)
           : null;
       try {
+        // legado `AnalyzeRule.getWebJsResult`：`@webjs:` 规则片独立 10s 预算
+        // （普通取源用默认 60s，本 fetcher 上限 45s）；超时按失败写入空缓存
+        // 走规则层重放（审计 §112.3.1）。`cacheFirst` 的浏览器 HTTP 缓存
+        // 未映射（平台 fetcher 无缓存模式开关，见 §114 残余）。
+        final webviewTimeout = ruleMode
+            ? ShuyuanSourceContext.ruleWebJsTimeout
+            : ShuyuanSourceContext.webviewTimeout;
         final result = await ShuyuanWebviewFetcher.fetch(
           html: html,
           url: url,
@@ -768,7 +781,7 @@ class ShuyuanSourceContext {
               ? ctx.buildRuleWebJsPrelude(hostCall: pageHostCall != null)
               : null,
           hostCall: pageHostCall,
-        ).timeout(const Duration(seconds: 45));
+        ).timeout(webviewTimeout);
         ctx.webviewCache[key] = result?.html ?? '';
         if (result != null) {
           // 页面上下文里对 source/cache 的写先缓存在 window 上，取回后

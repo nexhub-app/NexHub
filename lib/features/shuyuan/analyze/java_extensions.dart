@@ -4598,7 +4598,7 @@ const String javaExtensionsJsPrelude = r'''
     var out = aesRun(encrypt, input, key, tf.mode, tf.pad, iv);
     if (out == null) return '';
     return encrypt ? b64FromBytes(out.map(function (b) { return b & 0xff; }))
-        : utf8Decode(out);
+        : utf8DecodeLossy(out);
   }
 
   // 测试用：十六进制入出，ivHex 为空串表示 ECB。
@@ -4656,7 +4656,9 @@ const String javaExtensionsJsPrelude = r'''
   //
   // 本 IIFE 先于注入对象预置脚本执行，syOp 尚不存在；按同一排空协议
   // （__javaVars 的 __syop_* 键）自行登记，序号与 syOp 共用同一个全局
-  // 计数器（RJ02：跨类别顺序由宿主统一还原）。
+  // 计数器（RJ02：跨类别顺序由宿主统一还原）。键名统一为 `__syop_<n>`
+  // （旧实现单独用 `__syop_j<n>` 前缀；宿主另按记录 `n` 排序，不依赖
+  // 对象键遍历序，审计 §110.3.1）。
   function syJavaOp(op, a, b) {
     var v = global.__javaVars;
     if (!v || typeof v !== 'object') {
@@ -4665,7 +4667,7 @@ const String javaExtensionsJsPrelude = r'''
     }
     var n = (globalThis.__syopSeq || 0) + 1;
     globalThis.__syopSeq = n;
-    v['__syop_j' + n] = JSON.stringify(
+    v['__syop_' + n] = JSON.stringify(
         { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n });
   }
   var __ttfCache = {};
@@ -5322,7 +5324,7 @@ const String javaExtensionsJsPrelude = r'''
       decryptStr: function (data) {
         var out = runNow(false, asBytes(data));
         if (out == null) throw cipherFailed();
-        return utf8Decode(out);
+        return utf8DecodeLossy(out);
       },
       decryptHex: function (data) {
         // hexStrictBytes 是 JCE 有符号口径，进密码学前转回 0..255。
@@ -5887,7 +5889,7 @@ const String javaExtensionsJsPrelude = r'''
       },
       decryptStr: function (data, usePublicKey) {
         var out = run('decrypt', usePubFlag(usePublicKey), decodeInput(data));
-        return out == null ? '' : utf8Decode(out);
+        return out == null ? '' : utf8DecodeLossy(out);
       },
       decryptHex: function (data, usePublicKey) {
         return bytesOrEmpty('decrypt', usePubFlag(usePublicKey),
@@ -10128,7 +10130,9 @@ const String javaExtensionsJsPrelude = r'''
   }
   function csBytesToStr(bytes, charset) {
     var b = juBytes(bytes);
-    if (csIsUtf8(charset)) return utf8Decode(b);
+    // Java `new String(bytes, UTF_8)`：非法/截断序列替换 U+FFFD；无损 utf8Decode
+    // 会把缺失字节当 0 产出 U+0000（审计 §111.3.1）。
+    if (csIsUtf8(charset)) return utf8DecodeLossy(b);
     var cs = String(charset).trim();
     var b64 = b64FromBytes(b);
     var o = csLookup('d', cs, b64, { b: b64 });
@@ -10180,7 +10184,8 @@ const String javaExtensionsJsPrelude = r'''
       var bytes = typeof charsetOrFlags === 'number'
           ? bytesFromB64Flags(s, charsetOrFlags)
           : bytesFromB64(s);
-      return utf8Decode(bytes);
+      // legado `String(base64ToByteArray(), UTF_8)`：非法序列替换 U+FFFD。
+      return utf8DecodeLossy(bytes);
     },
     // 空白输入返回 null（legado base64DecodeToByteArray 口径）。
     base64DecodeToByteArray: function (s, flags) {
@@ -10198,7 +10203,9 @@ const String javaExtensionsJsPrelude = r'''
       return csBytesToStr(bytes, charset);
     },
     hexEncodeToString: function (v) { return bytesToHex(anyToBytes(v)); },
-    hexDecodeToString: function (s) { return utf8Decode(hexStrictBytes(s)); },
+    hexDecodeToString: function (s) {
+      return utf8DecodeLossy(hexStrictBytes(s));
+    },
     hexDecodeToByteArray: function (s) { return hexStrictBytes(s); },
     // AES：encode 输出 base64；decode 系列接受 base64 或 hex，输出字符串/字节数组。
     // transformation 形如 "AES/CBC/PKCS5Padding"、"AES/ECB/NoPadding"；
@@ -10214,11 +10221,11 @@ const String javaExtensionsJsPrelude = r'''
     },
     aesDecodeToString: function (str, key, transformation, iv) {
       var out = aesCall(false, str, key, transformation, iv);
-      return out == null ? '' : utf8Decode(out);
+      return out == null ? '' : utf8DecodeLossy(out);
     },
     aesBase64DecodeToString: function (str, key, transformation, iv) {
       var out = aesCall(false, str, key, transformation, iv);
-      return out == null ? '' : utf8Decode(out);
+      return out == null ? '' : utf8DecodeLossy(out);
     },
     // legado 旧版 AES 别名（JsEncodeUtils 系列）：encode 系输出 base64 字符串
     // 或字节数组，decode 系与 aesDecode 同口径（base64/hex 自适应）。

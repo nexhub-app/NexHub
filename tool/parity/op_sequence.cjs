@@ -50,6 +50,15 @@ const cases = [
     expectOps: ['ajax', 'cachePut', 'ajax'],
   },
   {
+    name: 'ajax → queryTTF(URL 字体) → ajax（syOp 与 syJavaOp 混用）',
+    src: `
+      java.ajax('https://e.invalid/a');
+      java.queryTTF('https://e.invalid/f.ttf');
+      java.ajax('https://e.invalid/b');
+    `,
+    expectOps: ['ajax', 'ajaxBytes', 'ajax'],
+  },
+  {
     name: 'startBrowserAwait 后再 ajax',
     src: `
       java.startBrowserAwait('https://e.invalid/ba', 't', false);

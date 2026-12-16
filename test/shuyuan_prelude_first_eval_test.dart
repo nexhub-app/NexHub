@@ -70,6 +70,25 @@ void main() {
       }
     });
 
+    test('兜底 source shim 与主预置共用 __syopSeq（审计 §110.3.2）', () {
+      final engine = JsEngine();
+      try {
+        if (!quickJsAvailable(engine)) return;
+        engine.eval('java.put("a", "1");');
+        engine.eval('source = null;');
+        // 下一次 eval 开头自愈注入兜底 source shim。
+        engine.eval('source.putVariable("k", "v"); java.put("b", "2");');
+        final ns = engine.eval(
+            'JSON.stringify(Object.keys(__javaVars || {})'
+            '.filter(function(k){return k.indexOf("__syop_")===0;})'
+            '.map(function(k){return JSON.parse(__javaVars[k]).n;}))');
+        // 3 条 op 序号互不覆盖且递增（修复前 shim 从 1 起会覆盖首条）。
+        expect(ns, '[1,2,3]');
+      } finally {
+        engine.dispose();
+      }
+    });
+
     test('ensureGlobals 在全局被抹掉后能立刻恢复（不经求值兜底）', () {
       final engine = JsEngine();
       try {
