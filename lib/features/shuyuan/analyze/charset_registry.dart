@@ -289,6 +289,78 @@ class ShuyuanCharset {
     return bytes;
   }
 
+  /// 无任何声明时按字节统计判断编码（UTF-8 / GBK / Big5），对齐
+  /// 基准 `EncodingDetect.getEncode` 的常用中文探测（响应解码、文件读取
+  /// 无 charset 时共用同一口径；日韩编码仍不在此启发式内）。
+  ///
+  /// 先试严格 UTF-8（合法 UTF-8 直接采纳）；否则分别用 GBK/Big5 容错解码
+  /// 前 64KB，按「常用汉字/标点加分，替换符/私用区/生僻字扣分」打分取高者；
+  /// GBK 独有的尾字节（0x80-0xA0，Big5 编码不可能产生）额外加权。
+  /// 平局偏 GBK（简中站点远多于繁中）。
+  static String detectEncoding(List<int> bytes) {
+    try {
+      utf8.decode(bytes);
+      return 'utf-8';
+    } catch (_) {}
+    final sample = bytes.length > 65536 ? bytes.sublist(0, 65536) : bytes;
+    final gbkText = gbk.decode(sample, allowMalformed: true);
+    final big5Text = const Big5Codec(allowInvalid: true).decode(sample);
+    final gbkScore =
+        _charsetScore(gbkText) + 3 * _gbkOnlyTrailCount(sample);
+    final big5Score = _charsetScore(big5Text);
+    return gbkScore >= big5Score ? 'gbk' : 'big5';
+  }
+
+  /// 常用汉字/标点集合：正确解码命中的大多是这些字，错误解码命中的
+  /// 是生僻字、私用区或替换符（逐字符打分，见 [_charsetScore]）。
+  static const String _commonHan =
+      '的一是在不了有和人这中大为上个国我以要他时来用们生到作地于出就分对成会可主发年动同工也能下过子说产种面而方后多定行学法所民得经十三之进着等部度家电力里如水化高自二理起小物现实加量都两体制机当使点从业本去把性好应开它合还因由其些然前外天政四日那社义事平形相全表间样与关各重新线内数正心反你明看原又么利比或但质气第向道命此变条只没结解问意建月公无系军很情者最立代想已通并提直题党程展五果料象员革位入常文总次品式活设及管特件长求老头基资边流路级少图山统接知较将组见计别她手角期根论运农指几九区强放决西被干做必战先回则任取据处队南给色光门即保治北造百规热领七海口东导器压志世金增争济阶油思术极交受联什认六共权收证改清己美再采转更单风切打白教速花带安场身车例真务具万每目至达走积示议声报斗完类八离华名确才科张信马节话米整空元况今集温传土许步群广石记需段研界拉林律叫且究观越织装影算低持音众书布复容儿须际商非验连断深难近矿千周委素技备半办青省列习响约支般史感劳便团往酸历市克何除消构府称太准精值号率族维划选标写存候毛亲快效斯院查江型眼王按格养易置派层片始却专状育厂京识适属圆包火住调满县局照参红细引听该铁价严龙飞'
+      '這個們時來為國說過對發會後學經進著電裡現實體開還關樣線數麼問題黨員長頭資邊級統組見計別幾區強決幹戰給門熱領島壓濟極聯權證轉單風帶場車務萬達積聲報鬥類離確張節話傳許廣記需觀織裝書復兒須際驗連斷難礦週備辦習響勞團歷稱準號劃選標寫親效院查養層專狀廠識適屬圓調縣紅聽鐵價嚴龍飛';
+
+  /// 常用全角标点（正确解码的中文文本几乎每行都会出现）。
+  static const String _commonCjkPunct = '，。、；：？！「」『』（）《》〈〉【】…—～·';
+
+  static int _charsetScore(String text) {
+    var score = 0;
+    for (final c in text.runes) {
+      if (c == 0xFFFD) {
+        score -= 6;
+      } else if (c < 0x80) {
+        continue;
+      } else if (c >= 0x4E00 && c <= 0x9FFF) {
+        score += _commonHan.contains(String.fromCharCode(c)) ? 2 : -1;
+      } else if (_commonCjkPunct.contains(String.fromCharCode(c))) {
+        score += 1;
+      } else if (c >= 0xE000 && c <= 0xF8FF) {
+        score -= 4; // 私用区：错码的典型产物
+      } else if ((c >= 0x3000 && c <= 0x303F) ||
+          (c >= 0xFF00 && c <= 0xFFEF)) {
+        score += 1;
+      } else {
+        score -= 1;
+      }
+    }
+    return score;
+  }
+
+  /// GBK 独占尾字节（0x80-0xA0）计数：Big5 尾字节只落在 0x40-0x7E /
+  /// 0xA1-0xFE，出现即为 GBK 的强结构证据。
+  static int _gbkOnlyTrailCount(List<int> bytes) {
+    var count = 0;
+    var i = 0;
+    while (i < bytes.length) {
+      final b = bytes[i];
+      if (b < 0x81 || b > 0xFE || i + 1 >= bytes.length) {
+        i++;
+        continue;
+      }
+      final t = bytes[i + 1];
+      if (t >= 0x80 && t <= 0xA0) count++;
+      i += (t >= 0x40 && t <= 0xFE && t != 0x7F) ? 2 : 1;
+    }
+    return count;
+  }
+
   /// 按标签解码字节；未知标签抛 [ShuyuanUnsupportedCharsetException]
   /// （审计 R40：文件读取此前只认 GBK 系，其余声明静默按 UTF-8 容错解出
   /// 乱码——与请求编码（U13）共用同一注册表后，声明即生效）。

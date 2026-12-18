@@ -14,7 +14,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fast_gbk/fast_gbk.dart';
 import 'package:koni_archive/io.dart';
 import 'package:meta/meta.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -3180,14 +3179,14 @@ class ShuyuanSourceContext {
   static String _decodeTextFile(List<int> bytes, String? charsetName) {
     final label = (charsetName ?? '').trim();
     if (label.isEmpty) {
+      // 无声明：与响应解码共用同一字节统计探测（UTF-8 → GBK/Big5），对齐
+      // 基准 `readTxtFile`/`getZipStringContent` 走 `EncodingDetect.getEncode`
+      //（审计 §124.2.2）；日韩编码仍不在此启发式内。
       try {
-        return utf8.decode(bytes);
-      } on FormatException {
-        try {
-          return gbk.decode(bytes);
-        } catch (_) {
-          return utf8.decode(bytes, allowMalformed: true);
-        }
+        final detected = ShuyuanCharset.detectEncoding(bytes);
+        return ShuyuanCharset.decode(bytes, detected);
+      } catch (_) {
+        return utf8.decode(bytes, allowMalformed: true);
       }
     }
     return ShuyuanCharset.decode(bytes, label);

@@ -91,6 +91,30 @@ void main() {
     expect(parts[3], _gbkText);
   });
 
+  test('Big5 文本无 charset 时自动识别（readTxtFile/getZipStringContent）',
+      () async {
+    final archive = Archive();
+    // Big5 编码的「中文」：A4A4 A4E5。
+    final big5 = <int>[0xA4, 0xA4, 0xA4, 0xE5];
+    archive.addFile(ArchiveFile('big5.txt', big5.length, big5));
+    final zip = ZipEncoder().encode(archive)!;
+    final e = JsEngine();
+    final ctx = ShuyuanSourceContext('file-archive-big5');
+    ctx.ajaxBytesCache['https://x.test/big5.zip'] = base64Encode(zip);
+    final hex = _hex(zip);
+    final js = '''
+(function(){
+  var p = java.downloadFile('https://x.test/big5.zip');
+  var dir = java.unzipFile(p);
+  var a = java.readTxtFile(dir + '/big5.txt');
+  var b = java.getZipStringContent('https://x.test/big5.zip', 'big5.txt');
+  var c = java.getZipStringContent('$hex', 'big5.txt');
+  return [a, b, c].join('|');
+})()''';
+    final out = await ShuyuanSourceContext.run(ctx, () => _run(e, ctx, js));
+    expect(out, '中文|中文|中文');
+  });
+
   test('getTxtInFolder 换行连接全部文件并删除目录', () async {
     final e = JsEngine();
     final ctx = ShuyuanSourceContext('file-archive-folder');
