@@ -65,6 +65,11 @@ void main() {
       expect(webFileNameFromPath('https://h.test/a/file.html'), isNull);
       expect(webFileNameFromPath('https://h.test/a/'), isNull);
       expect(webFileNameFromPath('https://h.test/a/file.中文'), isNull);
+      expect(
+        webFileNameFromPath(
+            'https://h.test/a/book.epub,{"headers":{"X":"1"}}'),
+        'book.epub',
+      );
     });
 
     test('Content-Disposition：filename 与 filename*', () {
@@ -76,6 +81,22 @@ void main() {
         webFileNameFromContentDisposition(
             "attachment; filename*=UTF-8''%E4%B9%A6.epub"),
         '书.epub',
+      );
+      // RFC 5987 声明的常见东亚字符集按声明解码（基准 Java charset 口径）。
+      expect(
+        webFileNameFromContentDisposition(
+            "attachment; filename*=Big5''%A4%A4%A4%E5.txt"),
+        '中文.txt',
+      );
+      expect(
+        webFileNameFromContentDisposition(
+            "attachment; filename*=Shift_JIS''%93%FA%96%7B%8C%EA.txt"),
+        '日本語.txt',
+      );
+      expect(
+        webFileNameFromContentDisposition(
+            "attachment; filename*=EUC-KR''%C7%D1%B1%DB.txt"),
+        '한글.txt',
       );
       expect(webFileNameFromContentDisposition(null), isNull);
       expect(webFileNameFromContentDisposition('inline'), isNull);

@@ -95,6 +95,14 @@ void main() {
           req.response.close();
           return;
         }
+        if (req.uri.path == '/dl/enc') {
+          req.response
+            ..statusCode = 302
+            ..headers.set(HttpHeaders.locationHeader,
+                '/files/%E4%B9%A6%20name.txt');
+          req.response.close();
+          return;
+        }
         req.response
           ..statusCode = 200
           ..write('x');
@@ -118,6 +126,15 @@ void main() {
       expect(methods, <String>['HEAD']);
       expect(requests, <String>['/dl/123?']);
       expect(auths, <String?>['Bearer tok']);
+    });
+
+    test('Location 百分号编码优先解码为真实文件名', () async {
+      final au = AnalyzeUrl(
+        url: '$origin/dl/enc',
+        baseUrl: '$origin/',
+      );
+      final name = await resolveWebFileName(au);
+      expect(name, '书 name.txt');
     });
 
     test('path 已带合法后缀时不发 HEAD', () async {

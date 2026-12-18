@@ -9,9 +9,8 @@ library;
 
 import 'dart:convert';
 
-import 'package:fast_gbk/fast_gbk.dart';
-
 import 'analyze_url.dart';
+import 'charset_registry.dart';
 
 /// md3 `AppPattern.bookFileRegex`：本地书库认可的书籍文件。
 final RegExp _bookFilePattern = RegExp(
@@ -53,8 +52,14 @@ String webFileSuffixOrExt(String name) {
 
 /// 从 URL 末段取文件名；后缀不合法（空/超长/含非字母数字/php/html）返回 null。
 String? webFileNameFromPath(String url) {
-  final int query = url.indexOf('?');
-  final String noQuery = query >= 0 ? url.substring(0, query) : url;
+  // 基准 `UrlUtil.getSuffix` 经 `CustomUrl(str)` 先剥掉 `,{...}` URL 选项
+  // 串，再按路径末段取后缀（选项 JSON 里的 `?`/`/` 不参与文件名判定）；
+  // 审计 §123.2.3。
+  var target = url;
+  final opt = RegExp(r'\s*,\s*(?=\{)').firstMatch(target);
+  if (opt != null) target = target.substring(0, opt.start);
+  final int query = target.indexOf('?');
+  final String noQuery = query >= 0 ? target.substring(0, query) : target;
   final int fragment = noQuery.indexOf('#');
   final String noFragment =
       fragment >= 0 ? noQuery.substring(0, fragment) : noQuery;
@@ -123,7 +128,9 @@ String? _contentDispositionValue(String raw, {required bool extended}) {
 
 /// 解码 RFC 5987 `ext-value`：按参数声明的字符集解释百分号字节。
 ///
-/// 仅覆盖实际会出现的字符集；未知字符集按 UTF-8 容错，保持旧行为。
+/// 与请求/文件读取共用 [ShuyuanCharset] 注册表（Big5/Shift_JIS/EUC-KR/
+/// GB18030 等声明都能解，基准 Java `Charset.forName` 同样全套支持）；
+/// 仅未知字符集保留 UTF-8 容错（基准此处会抛错落空名，保留宽容超集）。
 String _decodeRfc5987(String encoded, String charset) {
   final bytes = <int>[];
   for (var i = 0; i < encoded.length; i++) {
@@ -138,18 +145,12 @@ String _decodeRfc5987(String encoded, String charset) {
     }
     bytes.add(ch & 0xff);
   }
-  switch (charset) {
-    case 'iso-8859-1':
-    case 'latin1':
-    case 'us-ascii':
-      return latin1.decode(bytes, allowInvalid: true);
-    case 'gbk':
-    case 'gb2312':
-    case 'gb18030':
-    case 'cp936':
-      return gbk.decode(bytes, allowMalformed: true);
-    default:
-      return utf8.decode(bytes, allowMalformed: true);
+  final label = charset.trim();
+  if (label.isEmpty) return utf8.decode(bytes, allowMalformed: true);
+  try {
+    return ShuyuanCharset.decode(bytes, label);
+  } on ShuyuanUnsupportedCharsetException {
+    return utf8.decode(bytes, allowMalformed: true);
   }
 }
 
@@ -185,8 +186,15 @@ Future<String?> resolveWebFileName(AnalyzeUrl analyzeUrl) async {
             ? head.lastFinalUrl
             : null);
     if (redirect != null && redirect.isNotEmpty) {
-      final String decoded = Uri.decodeComponent(redirect);
-      return webFileNameFromPath(redirect) ?? webFileNameFromPath(decoded);
+      // 基准先 `URLDecoder.decode(redirectUrl, "UTF-8")` 再取路径末段：
+      // 优先使用解码后的文件名（`%E4%B9%A6` → `书`），解码失败才退回
+      // 原文兜底（审计 §123.2.1）。
+      try {
+        final String decoded = Uri.decodeComponent(redirect);
+        final String? fromDecoded = webFileNameFromPath(decoded);
+        if (fromDecoded != null) return fromDecoded;
+      } catch (_) {}
+      return webFileNameFromPath(redirect);
     }
   } catch (_) {
     // HEAD 失败按 md3 的 runCatching 语义：无文件名，交给兜底命名。
