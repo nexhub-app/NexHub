@@ -271,9 +271,10 @@ class AnalyzeUrl {
       this.extraBindings.addAll(extraBindings);
     }
     _rawUrl = url;
-    // legado AnalyzeUrl init：baseUrl 命中 URL 选项串即截断，后续任何
+    // legado `AnalyzeUrl` init：baseUrl 命中 URL 选项串即截断（发现号前的
+    // 空白一并去掉，对齐基准 `\s*,\s*(?=\{)`；审计 §120.3.5），后续任何
     // `getAbsoluteURL(baseUrl, …)` 都不会把 `,{...}` 卷进基准路径。
-    final baseOption = RegExp(r',\s*\{').firstMatch(baseUrl ?? '');
+    final baseOption = RegExp(r'\s*,\s*(?=\{)').firstMatch(baseUrl ?? '');
     if (baseOption != null) {
       baseUrl = baseUrl!.substring(0, baseOption.start);
     }
@@ -289,6 +290,7 @@ class AnalyzeUrl {
     // legado AnalyzeUrl init：源 header 先于 URL 模板求值（同一实例只算一次），
     // 随后才展开 searchUrl/categoryUrl 里的 `<js>`/`{{}}`。
     _sourceHeaders();
+    _extractSourceHeaderProxy();
     _initUrl();
   }
 
@@ -372,6 +374,27 @@ class AnalyzeUrl {
       return _sourceHeaderCache = _parseHeader(header);
     } catch (_) {
       return _sourceHeaderCache = const <String, String>{};
+    }
+  }
+
+  /// legado `AnalyzeUrl` 构造期：源 header 求值结果里的 `proxy` 键提取为
+  /// 本请求代理并从请求头移除（基准 `AnalyzeUrl.kt:144-157`；审计 §117.2.1）。
+  /// 替换模式（`headerMapF`）已在构造期处理过，不重复。
+  void _extractSourceHeaderProxy() {
+    if (_headerMapReplaced) return;
+    final headers = _sourceHeaderCache;
+    if (headers == null || headers.isEmpty) return;
+    String? proxyKey;
+    for (final k in headers.keys) {
+      if (k.toLowerCase() == 'proxy') {
+        proxyKey = k;
+        break;
+      }
+    }
+    if (proxyKey == null) return;
+    final value = headers.remove(proxyKey)?.trim() ?? '';
+    if (value.isNotEmpty && (proxy == null || proxy!.isEmpty)) {
+      proxy = value;
     }
   }
 
@@ -585,7 +608,7 @@ class AnalyzeUrl {
 
   void analyzeUrl() {
     final originalUrl = url;
-    final paramPattern = RegExp(r',\s*\{');
+    final paramPattern = RegExp(r'\s*,\s*(?=\{)');
     final paramMatch = paramPattern.firstMatch(originalUrl);
     final urlNoOption = paramMatch != null ? originalUrl.substring(0, paramMatch.start) : originalUrl;
 
@@ -596,7 +619,7 @@ class AnalyzeUrl {
     if (legadoBase != null) baseUrl = legadoBase;
 
     if (paramMatch != null && urlNoOption.length != originalUrl.length) {
-      final optionStr = originalUrl.substring(paramMatch.end - 1);
+      final optionStr = originalUrl.substring(paramMatch.end);
       final option = parseJsonLenient(optionStr);
       if (option != null) {
         if (option['_syArbitraryMethod'] == true) _arbitraryMethod = true;
@@ -711,12 +734,21 @@ class AnalyzeUrl {
     _prepareRequestParams();
   }
 
+  /// 请求的 `Content-Type` 判定：URL 选项头优先，其次源 header（基准构造期
+  /// 就把源 header 合入 headerMap，POST 表单编码判定看得到源声明的类型；
+  /// 审计 §120.3.2）。
+  String? _declaredContentType() =>
+      _headerValue(headerMap, 'Content-Type') ??
+      (_headerMapReplaced
+          ? null
+          : _headerValue(_sourceHeaders(), 'Content-Type'));
+
   /// 生成 `urlNoQuery` / `encodedQuery` / `encodedForm`，对齐 legado
   /// `AnalyzeUrl.analyzeUrl` 尾部按 method 分派：
   /// - GET：`urlNoQuery = url`，含 `?` 时切出 query 交给 `encodeParams(…, true)`；
   /// - POST：不切 query，仅按需生成 `encodedForm`（未声明 Content-Type、
   ///   且 body 非 JSON/XML 时）；
-  /// - HEAD：与 GET 相同（切 query 并编码），仅请求方法不同。
+  /// - HEAD：保留原始 query 原样发送（不切分、不按 charset 编码）。
   ///
   /// 与旧实现的差别：`url` / `body` 字段保持原文，请求时由
   /// [_requestUrl] / `encodedForm` 组装。同一实例二次请求不会「已编码再编
@@ -747,7 +779,7 @@ class AnalyzeUrl {
         // 表单体，未声明 Content-Type 时用表单类型；旧实现直接 return，请求
         // 变成无 Content-Type 的空 POST（审计 §106.3.4）。
         encodedForm = '';
-        if (_headerValue(headerMap, 'Content-Type') == null) {
+        if (_declaredContentType() == null) {
           headerMap.putIfAbsent('Content-Type',
               () => _syFormContentType ?? 'application/x-www-form-urlencoded');
         }
@@ -756,15 +788,15 @@ class AnalyzeUrl {
       if (_looksLikeStructuredBody(b)) {
         // JSON/XML 请求体：按原文发送；isJson 补 legado postJson 的
         // Content-Type（含 charset），XML 不声明类型。
-        if (_looksLikeJsonBody(b) &&
-            _headerValue(headerMap, 'Content-Type') == null) {
+        if (_looksLikeJsonBody(b) && _declaredContentType() == null) {
           _putHeader(
               headerMap, 'Content-Type', 'application/json; charset=UTF-8');
         }
         return;
       }
-      // legado analyzeFields 仅在未声明 Content-Type 时执行。
-      if (_headerValue(headerMap, 'Content-Type') != null) return;
+      // legado analyzeFields 仅在未声明 Content-Type 时执行（源 header 的
+      // 声明同样算已声明；审计 §120.3.2）。
+      if (_declaredContentType() != null) return;
       encodedForm = _encodeFormLegado(b, _syFormCharset ?? cs);
       headerMap.putIfAbsent(
           'Content-Type',
@@ -772,11 +804,11 @@ class AnalyzeUrl {
       return;
     }
 
-    // GET/HEAD：切出 query（path 由源模板给出，保持原样）。
-    //
-    // HEAD 与 GET 走同一套 query 编码：legado `AnalyzeUrl` 的 HEAD 分支用
-    // `get(urlNoQuery, encodedQuery).head()`，query 照常带上，只改请求方法
-    //（审计 N29-03：旧实现 HEAD 直接返回，实际目标丢了 query）。
+    // legado `AnalyzeUrl` 的 HEAD 分支为 Unit：不切 query、不按 charset
+    // 重编码，原始 query 随 URL 原样发送（审计 §119.3.5）。
+    if (m == 'HEAD') return;
+
+    // GET：切出 query（path 由源模板给出，保持原样）。
     final qIdx = url.indexOf('?');
     if (qIdx < 0) return;
     urlNoQuery = url.substring(0, qIdx);
@@ -1264,8 +1296,9 @@ class AnalyzeUrl {
   /// settle 循环重放——带占位符发请求只会拿到 401/空页。
   Map<String, String> _buildRequestHeaders(
     ShuyuanSourceContext? activeCtx,
-    Map<String, String>? headers,
-  ) {
+    Map<String, String>? headers, {
+    bool includeRuntimeCookies = true,
+  }) {
     final requestHeaders = <String, String>{};
     if (!_headerMapReplaced) {
       // 全应用统一 UA（中心真源）：过验证的 UA 与后续 HttpFetcher 重试的
@@ -1330,14 +1363,37 @@ class AnalyzeUrl {
       headers.forEach((k, v) => _putHeader(requestHeaders, k, v));
     }
 
-    // per-source cookie 覆盖层按 host 合并（书源命名空间隔离——三通道设计，
-    // 只读合并进本次请求，不写全局罐）。activeCtx 已在函数入口取过。
-    // 覆盖层先于共享罐合并：显式 Cookie > per-source 覆盖层 > 共享罐。
-    // legado `enabledCookieJar` 是 Cookie 总闸：关罐源不读写覆盖层与共享罐。
+    // 请求级 Cookie 覆盖层与共享罐在真正发请求前（并发闸门之后）才合并，
+    // 对齐基准 `withLimit { setCookie(); … }`（审计 §119.3.3）；缓存键计算
+    // 另用一份独立的副本（见 `_mergeRuntimeCookies` 调用点），不影响原有
+    // 「缓存命中不占名额」设计。
+    if (includeRuntimeCookies) {
+      _applyRuntimeCookies(requestHeaders, activeCtx);
+    }
+
+    // 源 header 的 @js 可能调用 java.ajax：首轮拿到的是 __AJAX_n__ 占位符，
+    // 真实请求必须等 settle 抓取回填后重放。带着占位符发请求只会得到
+    // 401/空页，整条链路归零——此处提前抛出让外层 settle 循环重放。
+    if (requestHeaders.values.any(_hasReplayPlaceholder)) {
+      throw Exception('请求头含待重放占位符，等待 settle 抓取：$url');
+    }
+
+    return requestHeaders;
+  }
+
+  /// 把 per-source Cookie 覆盖层与共享 Cookie 罐合并进 [requestHeaders]。
+  ///
+  /// 显式 Cookie（源 header / URL 选项 / 显式 headers）优先于覆盖层，覆盖层
+  /// 优先于共享罐（legado 三通道口径）。调用时机在并发闸门之后、真正发请求
+  /// 之前——排队期间其它请求轮换的会话 Cookie 才能被本次请求看到（审计
+  /// §119.3.3）。`enabledCookieJar` 是 Cookie 总闸，关罐源不读这两层。
+  void _applyRuntimeCookies(
+    Map<String, String> requestHeaders,
+    ShuyuanSourceContext? activeCtx,
+  ) {
     if (activeCtx != null && activeCtx.cookieJarEnabled) {
       _mergeCtxCookieOverlay(requestHeaders, url, activeCtx);
     }
-
     // 复用 HttpFetcher 共享 Cookie 存储：验证系统在 WebView（内置浏览器）里被
     // 通过后，会话 Cookie 已由 HttpBrowserScreen 同步进 HttpFetcher；AnalyzeUrl
     // 用独立 Dio，不读那个 jar，若不回带，验证重试仍会被反爬系统拦截（之前
@@ -1353,15 +1409,28 @@ class AnalyzeUrl {
           _mergeCookieStrings(
               _headerValue(requestHeaders, 'Cookie'), sharedCookie));
     }
+  }
 
-    // 源 header 的 @js 可能调用 java.ajax：首轮拿到的是 __AJAX_n__ 占位符，
-    // 真实请求必须等 settle 抓取回填后重放。带着占位符发请求只会得到
-    // 401/空页，整条链路归零——此处提前抛出让外层 settle 循环重放。
-    if (requestHeaders.values.any(_hasReplayPlaceholder)) {
-      throw Exception('请求头含待重放占位符，等待 settle 抓取：$url');
-    }
-
-    return requestHeaders;
+  /// WebView 分支的 per-source Cookie 覆盖层合并（闸门后调用；缓存键复制
+  /// 副本时也用同一口径）。
+  void _mergeWebviewOverlay(
+    Map<String, String> headers,
+    ShuyuanSourceContext? activeCtx,
+    String host,
+  ) {
+    if (activeCtx == null || !activeCtx.cookieJarEnabled || host.isEmpty) return;
+    final reqUri = Uri.tryParse(url);
+    final overlay = activeCtx.cookiesForHost(
+      host,
+      path: reqUri?.path ?? '/',
+      secure: reqUri?.scheme.toLowerCase() == 'https',
+    );
+    if (overlay.isEmpty) return;
+    _putHeader(
+        headers,
+        'Cookie',
+        _mergeCookieStrings(_headerValue(headers, 'Cookie'),
+            overlay.entries.map((e) => '${e.key}=${e.value}').join('; ')));
   }
 
   /// 流式下载到文件（PE202）。
@@ -1381,19 +1450,23 @@ class AnalyzeUrl {
       throw Exception('Invalid URL: $url');
     }
     final activeCtx = ShuyuanSourceContext.current;
-    final requestHeaders = _buildRequestHeaders(activeCtx, null);
+    final requestHeaders =
+        _buildRequestHeaders(activeCtx, null, includeRuntimeCookies: false);
     await HttpFetcher.instance.runGate(url);
+    _applyRuntimeCookies(requestHeaders, activeCtx);
+    final hopCookies = <Map<String, dynamic>>[];
     AppLog.instance.d('[书源HTTP] DOWNLOAD $url → $savePath');
     final Dio dio = _dioForRequest();
     final Options options = Options(
       headers: requestHeaders,
       followRedirects: followRedirects ?? true,
-      // 与 getStrResponse 同一 dnsIp 语义（Host/SNI 仍用原域名）。
-      extra: dnsIp != null && dnsIp!.trim().isNotEmpty
-          ? <String, dynamic>{
-              BrowserFaithfulHttpClientAdapter.dnsIpExtraKey: dnsIp!.trim(),
-            }
-          : null,
+      // 与 getStrResponse 同一 dnsIp 语义（Host/SNI 仍用原域名）；中间跳
+      // Set-Cookie 收集槽透传进适配器（审计 §119.3.2）。
+      extra: <String, dynamic>{
+        BrowserFaithfulHttpClientAdapter.hopCookiesExtraKey: hopCookies,
+        if (dnsIp != null && dnsIp!.trim().isNotEmpty)
+          BrowserFaithfulHttpClientAdapter.dnsIpExtraKey: dnsIp!.trim(),
+      },
     );
     // 与 getStrResponse 同一套容错：HTTP 412 先取站点会话 Cookie 再重试一次；
     // 其余网络异常按 URL 选项 `retry` 重试。Dio 的 download 在出错时默认删除
@@ -1402,6 +1475,7 @@ class AnalyzeUrl {
     var attempt = 0;
     late Response<dynamic> resp;
     while (true) {
+      hopCookies.clear();
       try {
         resp = await dio.download(
           _requestUrl,
@@ -1428,7 +1502,9 @@ class AnalyzeUrl {
     lastStatusMessage = resp.statusMessage ?? '';
     lastResponseHeaders = resp.headers.map;
     _httpRedirected = resp.isRedirect;
-    // 下载同样可能下发会话 Cookie（登录后才可取的附件），按跟随后的地址归属。
+    // 下载同样可能下发会话 Cookie（登录后才可取的附件）：先按中间跳地址
+    // 逐跳落库，再按跟随后的最终地址归属（与 GET 路径同口径）。
+    _storeHopCookies(activeCtx, hopCookies);
     _storeResponseCookies(
         activeCtx, lastFinalUrl ?? resp.realUri.toString(), resp.headers.map);
   }
@@ -1529,26 +1605,18 @@ class AnalyzeUrl {
       if (headers != null) {
         headers.forEach((k, v) => _putHeader(webHeaders, k, v));
       }
-      if (activeCtx != null && activeCtx.cookieJarEnabled && host.isNotEmpty) {
-        final reqUri = Uri.tryParse(url);
-        final overlay = activeCtx.cookiesForHost(
-          host,
-          path: reqUri?.path ?? '/',
-          secure: reqUri?.scheme.toLowerCase() == 'https',
-        );
-        if (overlay.isNotEmpty) {
-          _putHeader(
-              webHeaders,
-              'Cookie',
-              _mergeCookieStrings(_headerValue(webHeaders, 'Cookie'),
-                  overlay.entries.map((e) => '${e.key}=${e.value}').join('; ')));
-        }
+      // Cookie 覆盖层推迟到并发闸门之后再合并（基准 `withLimit` 内才读
+      // CookieStore，审计 §119.3.3）；缓存键先用带 Cookie 的副本算，保持
+      // 「同 URL 换会话必须重新渲染」。
+      Map<String, String>? webviewKeyHeaders;
+      if (activeCtx != null) {
+        webviewKeyHeaders = Map<String, String>.from(webHeaders);
+        _mergeWebviewOverlay(webviewKeyHeaders, activeCtx, host);
       }
-      // 请求上下文（UA/登录头/选项头/Cookie）组装完成后再算缓存键：
-      // 同 URL 换会话/UA 必须重新渲染，不能复用旧页。
       webviewCacheKey = activeCtx == null
           ? null
-          : _pageCacheKey(jsStr, sourceRegex ?? _injectedSourceRegex, webHeaders);
+          : _pageCacheKey(jsStr, sourceRegex ?? _injectedSourceRegex,
+              webviewKeyHeaders ?? webHeaders);
       if (activeCtx != null && webviewCacheKey != null) {
         final hit = activeCtx.pageCache[webviewCacheKey];
         if (hit != null) {
@@ -1579,6 +1647,7 @@ class AnalyzeUrl {
             ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
             rateKey);
       }
+      _mergeWebviewOverlay(webHeaders, activeCtx, host);
       // 与下方 HTTP 分支同款护栏：源 header 的 @js 可能调用 java.ajax，首轮
       // 拿到的是 __AJAX_n__ 占位符（`__WEBVIEW_n__` 同理）。带着占位符进
       // WebView 既取不到真页，还会把占位符 UA 按 host 注册进 HttpFetcher
@@ -1690,14 +1759,21 @@ class AnalyzeUrl {
       return out;
     }
 
-    final requestHeaders = _buildRequestHeaders(activeCtx, headers);
+    final requestHeaders =
+        _buildRequestHeaders(activeCtx, headers, includeRuntimeCookies: false);
 
-    // HTTP 分支阶段缓存：请求头（含源 header 的 @js 求值结果）参与 key，
-    // 避免 settle 重放时把旧头取到的响应错配给新头请求。
+    // HTTP 分支阶段缓存：请求头（含源 header 的 @js 求值结果与请求时的
+    // Cookie 快照）参与 key，避免 settle 重放时把旧头取到的响应错配给新头
+    // 请求。真正发请求的 Cookie 会在并发闸门后重新合并（审计 §119.3.3）。
     final effectiveSourceRegex = sourceRegex ?? _injectedSourceRegex;
+    Map<String, String>? cacheKeyHeaders;
+    if (activeCtx != null) {
+      cacheKeyHeaders = Map<String, String>.from(requestHeaders);
+      _applyRuntimeCookies(cacheKeyHeaders, activeCtx);
+    }
     final cacheKey = activeCtx == null
         ? null
-        : _pageCacheKey(jsStr, effectiveSourceRegex, requestHeaders);
+        : _pageCacheKey(jsStr, effectiveSourceRegex, cacheKeyHeaders!);
     if (activeCtx != null && cacheKey != null && !skipPageCache) {
       final hit = activeCtx.pageCache[cacheKey];
       if (hit != null) {
@@ -1728,20 +1804,22 @@ class AnalyzeUrl {
       AppLog.instance.d('[书源HTTP] ${method?.toUpperCase() ?? 'GET'} $url');
 
       final Dio dio = _dioForRequest();
+      // 重定向中间跳 Set-Cookie 收集槽（每次尝试开始清空，审计 §119.3.2）。
+      final hopCookies = <Map<String, dynamic>>[];
 
       Options buildOptions({String? httpMethod}) => Options(
             method: httpMethod,
             headers: requestHeaders,
             responseType: ResponseType.bytes,
             followRedirects: followRedirects ?? true,
-            // legado UrlOption.dnsIp：自定义建连 IP 经 Options.extra 交给
-            // BrowserFaithfulHttpClientAdapter（Host/SNI 仍用原域名）。
-            extra: dnsIp != null && dnsIp!.trim().isNotEmpty
-                ? <String, dynamic>{
-                    BrowserFaithfulHttpClientAdapter.dnsIpExtraKey:
-                        dnsIp!.trim(),
-                  }
-                : null,
+            // legado UrlOption.dnsIp / 中间跳 Cookie 收集槽：经 Options.extra
+            // 交给 BrowserFaithfulHttpClientAdapter（Host/SNI 仍用原域名）。
+            extra: <String, dynamic>{
+              BrowserFaithfulHttpClientAdapter.hopCookiesExtraKey: hopCookies,
+              if (dnsIp != null && dnsIp!.trim().isNotEmpty)
+                BrowserFaithfulHttpClientAdapter.dnsIpExtraKey:
+                    dnsIp!.trim(),
+            },
             // 不跟随重定向时 3xx 是正常结果（Location 头即脚本要的答案），
             // 不能按错误抛出。
             validateStatus: (status) => status != null &&
@@ -1759,6 +1837,9 @@ class AnalyzeUrl {
             ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
             rateKey);
       }
+      // 基准 `withLimit { setCookie(); … }`：排队期间会话 Cookie 可能已被
+      // 其它请求轮换，进闸后再合并最新覆盖层与共享罐（审计 §119.3.3）。
+      _applyRuntimeCookies(requestHeaders, activeCtx);
 
       Response<List<int>>? response;
       var attempt = 0;
@@ -1802,6 +1883,7 @@ class AnalyzeUrl {
       }
       try {
       while (true) {
+        hopCookies.clear();
         try {
           final m = method?.toUpperCase();
           if (m == 'POST') {
@@ -1912,6 +1994,9 @@ class AnalyzeUrl {
       // 网络层的重定向事实只在 HTTP 分支记录（Dio `isRedirect` 由适配器的
       // 30x 计数得出）；WebView 渲染与 loginCheck 替换不参与。
       _httpRedirected = response.isRedirect;
+      // 重定向中间跳的 Set-Cookie 按各跳地址先落库（会话 Cookie 常由 302
+      // 中间跳下发；审计 §119.3.2），末跳再按最终地址归属。
+      _storeHopCookies(activeCtx, hopCookies);
       // Set-Cookie 归属**跟随后**的地址（legado 用 `response.request.url`）：
       // 跨站 302 下发的会话 Cookie 挂到起始 host 会带不上，登录态直接丢。
       _storeResponseCookies(
@@ -2216,6 +2301,22 @@ class AnalyzeUrl {
     ctx.applyResponseCookies(url, setCookies);
     // 持久化沿用排空同一入口（fire-and-forget，下一请求读内存镜像）。
     ctx.persistIfNeeded();
+  }
+
+  /// 重定向中间跳的 Set-Cookie 逐跳落库：适配器把每跳的响应头随跳地址
+  /// 记进收集槽（`BrowserFaithfulHttpClientAdapter.hopCookiesExtraKey`），
+  /// 这里按跳地址归属保存（基准 cookie 拦截器在重定向循环内逐跳保存，
+  /// 审计 §119.3.2）。
+  static void _storeHopCookies(
+      ShuyuanSourceContext? ctx, List<Map<String, dynamic>> hops) {
+    for (final hop in hops) {
+      final hopUrl = hop['url']?.toString() ?? '';
+      final raw = hop['cookies'];
+      if (hopUrl.isEmpty || raw is! List || raw.isEmpty) continue;
+      _storeResponseCookies(ctx, hopUrl, <String, List<String>>{
+        'set-cookie': <String>[for (final c in raw) c.toString()],
+      });
+    }
   }
 
   /// 取响应头里的全部 Set-Cookie 值（Dio 可能合并为单值逗号串，也可能是

@@ -353,5 +353,15 @@ eq('encryptStr 加密字节非法 UTF-8 替换 U+FFFD',
   [70, 26, 95, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 113, 53,
     0xFFFD, 0xFFFD, 1, 119, 0xFFFD, 78, 0xFFFD]);
 
+// ── §119.3.7 AES 解密先解码密文再校验 IV：非法密文抛解码异常 ──
+let ivOrderMsg = '';
+try {
+  JV.aesDecodeToString('!!!', '0123456789abcdef', 'AES/CBC/PKCS5Padding', 'short');
+} catch (e) {
+  ivOrderMsg = String(e && e.message || e);
+}
+eq('无效 IV + 非法密文暴露解码异常',
+  ivOrderMsg.indexOf('密文') >= 0, true);
+
 console.log(`cases=${total} fail=${fail}`);
 process.exit(fail ? 1 : 0);

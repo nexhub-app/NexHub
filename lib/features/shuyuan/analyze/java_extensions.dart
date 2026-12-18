@@ -4565,16 +4565,19 @@ const String javaExtensionsJsPrelude = r'''
         ? null : utf8Encode(String(ivStr));
     var tf = aesParseTf(transformation, ivBytes != null);
     if (!tf) return null;
-    if (tf.mode !== 'ECB' && tf.mode !== 'GCM' &&
-        (ivBytes == null || ivBytes.length !== 16)) {
-      return null;
-    }
     var stream = tf.mode === 'CTR' || tf.mode === 'OFB' ||
         tf.mode.indexOf('CFB') === 0;
+    // 基准先解密密文输入再在 cipher(mode) 里校验 IV（SymmetricCryptoAndroid
+    // .decryptStr / decrypt：先 base64/hex 解码，后 init）：非法密文应抛
+    // 解码异常而不是先被 IV 校验吞成空结果（审计 §119.3.7）。
     var data = encrypt
         ? utf8Encode(String(str == null ? '' : str))
         : aesDecodeInput(str, stream ? 1 : 16);
     if (!encrypt && data.length === 0) return null;
+    if (tf.mode !== 'ECB' && tf.mode !== 'GCM' &&
+        (ivBytes == null || ivBytes.length !== 16)) {
+      return null;
+    }
     return aesRun(encrypt, data, keyBytes, tf.mode, tf.pad, ivBytes);
   }
 
@@ -4590,11 +4593,12 @@ const String javaExtensionsJsPrelude = r'''
     var tf = aesParseTf('AES/' + String(mode == null ? 'CBC' : mode) + '/' +
         String(padding == null ? 'PKCS5Padding' : padding), iv.length > 0);
     if (!tf) return '';
-    if (tf.mode !== 'ECB' && tf.mode !== 'GCM' && iv.length !== 16) return '';
     var stream = tf.mode === 'CTR' || tf.mode === 'OFB' ||
         tf.mode.indexOf('CFB') === 0;
+    // 同 aesCall：先解密密文输入，再校验 IV 长度（审计 §119.3.7）。
     var input = encrypt ? utf8Encode(String(data == null ? '' : data))
         : aesDecodeInput(data, stream ? 1 : 16);
+    if (tf.mode !== 'ECB' && tf.mode !== 'GCM' && iv.length !== 16) return '';
     var out = aesRun(encrypt, input, key, tf.mode, tf.pad, iv);
     if (out == null) return '';
     return encrypt ? b64FromBytes(out.map(function (b) { return b & 0xff; }))

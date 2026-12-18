@@ -635,11 +635,39 @@ class JsEngine {
     for (final k in stale) {
       // var 声明的全局属性不可删除，置 undefined 才能让 `typeof k` 回到
       // 未定义语义；configurable 的（本文件内的辅助键）直接删掉。
-      sb.write('try{ delete globalThis.$k; }catch(e){}');
-      sb.write('try{ globalThis.$k = undefined; }catch(e){}');
+      // jsLib 定义过同名全局时还原库值（legado 库在独立作用域/原型上，
+      // 绑定撤掉后脚本仍能读到库值；审计 §119.3.6）。
+      final lit = jsonEncode(k);
+      sb.write('try{ if (globalThis.__syLibSaved && '
+          'Object.prototype.hasOwnProperty.call(globalThis.__syLibSaved, $lit)){ '
+          'globalThis.$k = globalThis.__syLibSaved[$lit]; '
+          '}else{ delete globalThis.$k; globalThis.$k = undefined; } }catch(e){}');
     }
     try {
       runtime.evaluate(sb.toString());
+    } catch (_) {}
+  }
+
+  /// 保存 jsLib 应用后的全局快照，供 [_resetStaleBindings] 在撤掉同名
+  /// 绑定后还原库定义的值（审计 §119.3.6）。
+  void _snapshotLibGlobals() {
+    final rt = _runtime;
+    if (rt == null) return;
+    try {
+      rt.evaluate('''
+(function (g) {
+  try {
+    var saved = {};
+    var keys = Object.getOwnPropertyNames(g);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k === '__syLibSaved' || k === '__javaVars' || k.indexOf('__sy') === 0) continue;
+      try { saved[k] = g[k]; } catch (e) {}
+    }
+    g.__syLibSaved = saved;
+  } catch (e) {}
+})(globalThis);
+''');
     } catch (_) {}
   }
 
@@ -1116,6 +1144,11 @@ class JsEngine {
           _pushEvalDeadline(_activeEvalDeadline);
           injectSeed();
         }
+        // 应用库前先清掉上一轮绑定（不把旧绑定值当成库快照保存）。
+        try {
+          _runtime?.evaluate('try{ delete globalThis.__syLibSaved; }catch(e){}');
+        } catch (_) {}
+        if (_lastBindingKeys.isNotEmpty) _resetStaleBindings(const <String>{});
         final state = _applyJsLib(activeCtx);
         if (state != _JsLibState.applied) {
           // legado 在 jsLib 阶段抛错：后续库与主脚本都不执行，整段求值
@@ -1126,6 +1159,7 @@ class JsEngine {
         // 库脚本可能覆盖/抹掉全局 source（重声明同名变量、`source = null` 等）：
         // 每次应用库后确认一次，避免后续脚本 `source.xxx` 直接 ReferenceError。
         _ensureSourceGlobal();
+        _snapshotLibGlobals();
       }
     }
     if (bindings != null) {

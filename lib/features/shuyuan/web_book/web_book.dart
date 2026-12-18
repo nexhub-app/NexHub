@@ -475,6 +475,13 @@ class WebBook {
       // 只替换媒体位：本地/压缩包/更新失败/临时阅读等状态位不能被清掉。
       book.applySourceTypeMask(source.bookTypeMask);
     }
+    // 变量贯通：搜索/发现阶段暂存的本书变量要在详情 URL / loginCheck 求值
+    // **之前**进入书对象（legado 全程同一 book 实体，URL 模板新写入的值随后
+    // 覆盖它）；已有键不覆盖，避免陈旧暂存压过书对象更新值（审计 §120.3.1）。
+    final stageVars = ShuyuanSourceContext.current?.bookItemVars[book.bookUrl];
+    if (stageVars != null && stageVars.isNotEmpty) {
+      stageVars.forEach((k, v) => book.variableMap.putIfAbsent(k, () => v));
+    }
     // legado WebBook.getBookInfoAwait：搜索/发现阶段已把列表响应体存进
     // book.infoHtml 时直接解析，不再请求同一页面（redirectUrl 取 bookUrl）。
     if ((book.bookInfoHtml ?? '').isNotEmpty) {
@@ -1172,7 +1179,7 @@ class WebBook {
       book: book,
       bookChapter: chapter,
       firstBody: firstBody,
-      baseUrl: chapterUrl,
+      baseUrl: absoluteChapterUrl,
       redirectUrl: firstBaseUrl,
       blocks: blocks,
       mediaSource: mediaSource,

@@ -44,6 +44,11 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
   /// 写入阶段默认上限（与 legado okhttp `writeTimeout` 一致）。
   static const Duration _defaultWriteTimeout = Duration(seconds: 15);
 
+  /// 重定向中间跳的 Set-Cookie 收集槽：`Options.extra` 里放一个可变 List，
+  /// 适配器每跟随一跳把 `{url, cookies}` 追加进去，宿主在整次请求结束后
+  /// 按各跳地址分别落库（审计 §119.3.2）。
+  static const String hopCookiesExtraKey = 'syHopCookies';
+
   final HttpClientAdapter _fallback;
 
   /// 状态码属于「需要跟随的重定向」。
@@ -91,6 +96,13 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
       if (v != null) headers[k.toString().toLowerCase()] = v.toString();
     });
 
+    // legado DecompressInterceptor：仅当请求**没有** Accept-Encoding 且
+    // **没有** Range 时才透明补 `gzip, deflate` 并解压响应；源显式声明或
+    // 分段 Range 请求保持原文（审计 §119.3.4）。
+    final bool transparentDecompress =
+        !headers.containsKey('accept-encoding') && !headers.containsKey('range');
+    final Object? hopSink = options.extra[hopCookiesExtraKey];
+
     final connectTimeout = options.connectTimeout ?? const Duration(seconds: 15);
     final writeTimeout = options.sendTimeout ?? _defaultWriteTimeout;
     final receiveTimeout = options.receiveTimeout ?? const Duration(seconds: 30);
@@ -125,6 +137,7 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
           totalTimeout,
           dnsIp,
           cancelFuture,
+          transparentDecompress: transparentDecompress,
         );
 
         final isRedirect = _redirectCodes.contains(resp.status);
@@ -132,6 +145,18 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
             resp.location != null &&
             resp.location!.isNotEmpty &&
             redirectCount < maxRedirects) {
+          // 中间跳下发的 Set-Cookie 交给调用方按该跳地址落库（legado 的
+          // cookie 拦截器挂在 RetryAndFollowUp 内，每一跳都保存；审计
+          // §119.3.2）。
+          if (hopSink is List) {
+            final sc = resp.headers['set-cookie'];
+            if (sc != null && sc.isNotEmpty) {
+              hopSink.add(<String, dynamic>{
+                'url': currentUri.toString(),
+                'cookies': List<String>.from(sc),
+              });
+            }
+          }
           redirectCount++;
           final next = _resolveLocation(currentUri, resp.location!);
           redirectRecords.add(RedirectRecord(resp.status, method, next));
@@ -242,8 +267,9 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     Duration receiveTimeout,
     Duration totalTimeout,
     String? dnsIp,
-    Future<void>? cancelFuture,
-  ) async {
+    Future<void>? cancelFuture, {
+    required bool transparentDecompress,
+  }) async {
     final host = uri.host;
     final port = uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80);
     final Socket socket = await _connect(uri, host, port, connectTimeout, dnsIp);
@@ -266,7 +292,8 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     }
 
     try {
-      socket.add(_buildRequest(uri, method, headers, body));
+      socket.add(_buildRequest(uri, method, headers, body,
+          transparentDecompress: transparentDecompress));
       // 写入阶段独立超时：阻塞的 flush 不受读取超时约束。
       await socket.flush().timeout(writeTimeout);
 
@@ -283,7 +310,8 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
           totalTimeout,
         );
       }
-      return _parseResponse(Uint8List.fromList(all));
+      return _parseResponse(Uint8List.fromList(all),
+          transparentDecompress: transparentDecompress);
     } on Object {
       if (timedOut) {
         throw TimeoutException(
@@ -302,8 +330,9 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     Uri uri,
     String method,
     Map<String, String> headers,
-    List<int>? body,
-  ) {
+    List<int>? body, {
+    required bool transparentDecompress,
+  }) {
     final path = _requestTarget(uri);
     final hostValue = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
 
@@ -311,8 +340,12 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     final pending = Map<String, String>.from(headers);
     pending['host'] = hostValue;
     pending['connection'] = 'close';
-    // 只声明我们能解码的编码，避免服务端用 br/zstd 导致无法解压。
-    pending['accept-encoding'] = 'gzip, deflate';
+    // 只声明我们能解码的编码，避免服务端用 br/zstd 导致无法解压；但尊重
+    // 源显式声明的 Accept-Encoding / Range（只有透明模式才自动补，审计
+    // §119.3.4）。
+    if (transparentDecompress) {
+      pending['accept-encoding'] = 'gzip, deflate';
+    }
     if (body != null) {
       pending['content-length'] = '${body.length}';
     }
@@ -345,7 +378,8 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     return uri.query.isEmpty ? path : '$path?${uri.query}';
   }
 
-  _RawResponse _parseResponse(Uint8List raw) {
+  _RawResponse _parseResponse(Uint8List raw,
+      {required bool transparentDecompress}) {
     final sep = _indexOfHeaderEnd(raw);
     if (sep < 0) {
       // 没有完整头（异常响应）——当作空体 502 交给上层判定。
@@ -382,19 +416,23 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
       bodyBytes = _dechunk(bodyBytes);
     }
 
-    // Content-Encoding: gzip/deflate → 解压。
-    final ce = headers['content-encoding']?.join(',').toLowerCase() ?? '';
-    if (ce.contains('gzip')) {
-      bodyBytes = _tryDecode(() => gzip.decode(bodyBytes), bodyBytes);
-    } else if (ce.contains('deflate')) {
-      bodyBytes = _tryDecode(
-        () => zlib.decode(bodyBytes),
+    // Content-Encoding: gzip/deflate → 解压（只有透明模式才做；请求显式
+    // 声明 Accept-Encoding 或带 Range 时正文保持服务端原文，审计 §119.3.4）。
+    if (transparentDecompress) {
+      final ce = headers['content-encoding']?.join(',').toLowerCase() ?? '';
+      List<int>? decoded;
+      if (ce.contains('gzip')) {
+        decoded = _tryDecodeOrNull(() => gzip.decode(bodyBytes));
+      } else if (ce.contains('deflate')) {
         // 部分服务端发原始 deflate（无 zlib 包裹）→ 退一步用 raw inflate。
-        _tryDecode(
-          () => ZLibDecoder(raw: true).convert(bodyBytes),
-          bodyBytes,
-        ),
-      );
+        decoded = _tryDecodeOrNull(() => zlib.decode(bodyBytes)) ??
+            _tryDecodeOrNull(() => ZLibDecoder(raw: true).convert(bodyBytes));
+      }
+      if (decoded != null) {
+        bodyBytes = decoded;
+        headers.remove('content-encoding');
+        headers.remove('content-length');
+      }
     }
 
     final location = headers['location']?.first;
@@ -407,11 +445,11 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
     );
   }
 
-  List<int> _tryDecode(List<int> Function() decode, List<int> fallback) {
+  List<int>? _tryDecodeOrNull(List<int> Function() decode) {
     try {
       return decode();
     } on Object {
-      return fallback;
+      return null;
     }
   }
 

@@ -28,9 +28,11 @@ class BookInfo {
   }) {
     // 变量贯通：注入搜索/发现阶段暂存的本书变量（gid/nid 等），
     // 详情规则里的 @get / tocUrl 模板求值才能取到。
+    // 只补缺失键：详情 URL / loginCheck 在请求期写入同名新值时不能被旧暂存
+    // 反向覆盖（审计 §120.3.1）。
     final stageVars = ShuyuanSourceContext.current?.bookItemVars[book.bookUrl];
     if (stageVars != null && stageVars.isNotEmpty) {
-      book.variableMap.addAll(stageVars);
+      stageVars.forEach((k, v) => book.variableMap.putIfAbsent(k, () => v));
     }
     final bookInfoRule = bookSource.getBookInfoRule();
     final analyzeRule = AnalyzeRule(book: book)

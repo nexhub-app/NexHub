@@ -62,8 +62,8 @@ class AnalyzeRule {
   /// ruleData ?: source`，`@put` 默认写进书对象；回写点读此快照即可拿到
   /// 全部写入（含搜索/详情阶段的 `@put`），无需分别读取。
   Map<String, String> get variables => <String, String>{
-        ...?book?.variableMap,
         ..._variables,
+        ...?book?.variableMap,
       };
 
   /// 设置待解析内容。
@@ -726,12 +726,14 @@ class AnalyzeRule {
           ..addAll(target.bigVariableMap);
         activeCtx.bookBigVarsDeleted.clear();
       }
-      // 种子顺序对齐 legado get 链：源变量 < 书变量 < 规则层变量 < 章节变量
-      //（chapter 优先命中；规则层变量表里可能残留书种子，不能压过本章）。
+      // 种子顺序对齐 legado get 链：源变量 < 规则层变量 < 书变量 < 章节变量
+      //（book 是 `@put` 的实际写入实体，新鲜值必须压过构造期快照 `_variables`；
+      // 旧顺序把陈旧快照放在 book 之后，反向覆盖 URL/loginCheck 刚写入的新值，
+      // 审计 §119.3.1）。
       final seedJavaVars = <String, String>{
         ...?activeCtx?.sourceVars,
-        ...?book?.variableMap,
         ..._variables,
+        ...?book?.variableMap,
         ...?chapter?.variableMap,
       };
       final bindings = <String, dynamic>{
