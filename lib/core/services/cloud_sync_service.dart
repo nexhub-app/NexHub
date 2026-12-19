@@ -127,6 +127,11 @@ class CloudSyncConfig {
   /// 独立于整包备份的 autoSync（导出上传与备份节奏无关）。
   final bool autoUploadNovelExports;
 
+  /// 划线 / 笔记细粒度云同步（逐书合并上传，见 [NovelHighlightSyncService]）。
+  /// null = 用户没动过这个开关：按开启处理——该功能早于开关上线、一直随
+  /// WebDAV 配置默认生效，老用户不能因为多了个勾选项就被静默停用。
+  final bool? syncHighlights;
+
   const CloudSyncConfig({
     this.url = '',
     this.username = '',
@@ -137,19 +142,32 @@ class CloudSyncConfig {
     this.lastRestore,
     this.boxHashes,
     this.autoUploadNovelExports = false,
+    this.syncHighlights,
   });
 
+  /// 划线 / 笔记云同步是否生效（含「未设置 = 开启」的缺省）。
+  bool get highlightsSyncEnabled => syncHighlights ?? true;
+
+  /// 自动同步失败后的重试间隔。不等满一个同步周期：失败最常发生在刚启动、
+  /// 网络还没就绪的那一刻，等一天再试等于当天白等。
+  static const Duration kAutoSyncRetryDelay = Duration(minutes: 5);
+
   /// 下次自动同步时间戳（毫秒）；不满足自动同步条件时返回 null。
+  ///
+  /// 以「上次上传尝试」为基准：成功或无变化 → 一个同步周期之后；失败 →
+  /// [kAutoSyncRetryDelay] 之后。从未上传过（没有基准）也返回 null，由调度器
+  /// 按「立即到点」处理。
   int? get nextSyncTimestamp {
-    if (!autoSync ||
-        frequency == SyncFrequency.manual ||
-        lastUpload?.timestamp == null) {
-      return null;
-    }
-    final delta = frequency == SyncFrequency.daily
-        ? const Duration(days: 1)
-        : const Duration(days: 7);
-    return lastUpload!.timestamp! + delta.inMilliseconds;
+    if (!autoSync || frequency == SyncFrequency.manual) return null;
+    final last = lastUpload;
+    final base = last?.timestamp;
+    if (last == null || base == null) return null;
+    final delta = last.success == false
+        ? kAutoSyncRetryDelay
+        : frequency == SyncFrequency.daily
+            ? const Duration(days: 1)
+            : const Duration(days: 7);
+    return base + delta.inMilliseconds;
   }
 
   CloudSyncConfig copyWith({
@@ -162,6 +180,7 @@ class CloudSyncConfig {
     SyncStatusEntry? lastRestore,
     Map<String, String>? boxHashes,
     bool? autoUploadNovelExports,
+    bool? syncHighlights,
   }) {
     return CloudSyncConfig(
       url: url ?? this.url,
@@ -174,6 +193,7 @@ class CloudSyncConfig {
       boxHashes: boxHashes ?? this.boxHashes,
       autoUploadNovelExports:
           autoUploadNovelExports ?? this.autoUploadNovelExports,
+      syncHighlights: syncHighlights ?? this.syncHighlights,
     );
   }
 
@@ -188,6 +208,7 @@ class CloudSyncConfig {
         if (lastRestore != null) 'lastRestore': lastRestore!.toJson(),
         if (boxHashes != null) 'boxHashes': boxHashes,
         'autoUploadNovelExports': autoUploadNovelExports,
+        if (syncHighlights != null) 'syncHighlights': syncHighlights,
       };
 
   factory CloudSyncConfig.fromJson(Map<String, dynamic> json) {
@@ -222,6 +243,7 @@ class CloudSyncConfig {
       boxHashes: parseHashes(json['boxHashes']),
       autoUploadNovelExports:
           (json['autoUploadNovelExports'] as bool?) ?? false,
+      syncHighlights: json['syncHighlights'] as bool?,
     );
   }
 }

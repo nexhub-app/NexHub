@@ -2024,6 +2024,18 @@ abstract class AppLocalizations {
   /// **'Paragraph spacing'**
   String get novelParagraphSpacing;
 
+  /// Novel: indent the first line of every paragraph
+  ///
+  /// In en, this message translates to:
+  /// **'First-line indent'**
+  String get novelParagraphIndent;
+
+  /// Novel: paragraph first-line indent hint
+  ///
+  /// In en, this message translates to:
+  /// **'Indent the first line of each paragraph by two characters; applies to imported books too'**
+  String get novelParagraphIndentHint;
+
   /// Novel margin
   ///
   /// In en, this message translates to:
@@ -21008,6 +21020,174 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} minutes'**
   String rssIntervalMinutes(int count);
+
+  /// Checkable highlights-and-notes option in the backup content list on the cloud sync screen
+  ///
+  /// In en, this message translates to:
+  /// **'Highlights & notes'**
+  String get cloudSyncOptionHighlights;
+
+  /// No description provided for @cloudSyncOptionHighlightsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Merge highlights and notes with the cloud, book by book'**
+  String get cloudSyncOptionHighlightsDesc;
+
+  /// No description provided for @localAutoBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-backup to this device'**
+  String get localAutoBackup;
+
+  /// No description provided for @localAutoBackupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Back up all data to this device at a set interval, no network needed'**
+  String get localAutoBackupDesc;
+
+  /// No description provided for @localBackupInterval.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup interval'**
+  String get localBackupInterval;
+
+  /// No description provided for @localBackupIntervalHour1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every hour'**
+  String get localBackupIntervalHour1;
+
+  /// No description provided for @localBackupIntervalHours6.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 6 hours'**
+  String get localBackupIntervalHours6;
+
+  /// No description provided for @localBackupIntervalHours12.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 12 hours'**
+  String get localBackupIntervalHours12;
+
+  /// No description provided for @localBackupIntervalDay1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every day'**
+  String get localBackupIntervalDay1;
+
+  /// No description provided for @localBackupIntervalDays3.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 3 days'**
+  String get localBackupIntervalDays3;
+
+  /// No description provided for @localBackupIntervalWeek1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every week'**
+  String get localBackupIntervalWeek1;
+
+  /// No description provided for @localBackupKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups to keep'**
+  String get localBackupKeep;
+
+  /// No description provided for @localBackupKeepValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} backups'**
+  String localBackupKeepValue(int count);
+
+  /// No description provided for @localBackupNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Back up now'**
+  String get localBackupNow;
+
+  /// No description provided for @localBackupInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Backing up…'**
+  String get localBackupInProgress;
+
+  /// No description provided for @localBackupLastAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Last backup: {time} · {count} items'**
+  String localBackupLastAt(String time, int count);
+
+  /// No description provided for @localBackupNever.
+  ///
+  /// In en, this message translates to:
+  /// **'No backup yet'**
+  String get localBackupNever;
+
+  /// No description provided for @localBackupLastFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Last backup failed; it will retry automatically'**
+  String get localBackupLastFailed;
+
+  /// No description provided for @localBackupDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Backed up to this device ({count} items)'**
+  String localBackupDone(int count);
+
+  /// No description provided for @localBackupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup failed'**
+  String get localBackupFailed;
+
+  /// No description provided for @localBackupLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to: {path}'**
+  String localBackupLocation(Object path);
+
+  /// No description provided for @localBackupHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups run at the interval while the app is open; a missed one is made up at the next launch'**
+  String get localBackupHint;
+
+  /// No description provided for @localBackupRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore from local backup'**
+  String get localBackupRestore;
+
+  /// No description provided for @localBackupRestoreDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick one of the auto-backups on this device to restore'**
+  String get localBackupRestoreDesc;
+
+  /// No description provided for @localBackupRestoreSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} backups · latest {time}'**
+  String localBackupRestoreSummary(int count, String time);
+
+  /// No description provided for @localBackupRestoreEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No local backups yet'**
+  String get localBackupRestoreEmpty;
+
+  /// No description provided for @localBackupDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this local backup? This can\'t be undone.'**
+  String get localBackupDeleteConfirm;
+
+  /// No description provided for @localBackupDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to delete the backup'**
+  String get localBackupDeleteFailed;
 }
 
 class _AppLocalizationsDelegate

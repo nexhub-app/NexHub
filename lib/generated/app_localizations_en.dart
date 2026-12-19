@@ -1042,6 +1042,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get novelParagraphSpacing => 'Paragraph spacing';
 
   @override
+  String get novelParagraphIndent => 'First-line indent';
+
+  @override
+  String get novelParagraphIndentHint =>
+      'Indent the first line of each paragraph by two characters; applies to imported books too';
+
+  @override
   String get novelMargin => 'Margin';
 
   @override
@@ -11381,4 +11388,104 @@ class AppLocalizationsEn extends AppLocalizations {
   String rssIntervalMinutes(int count) {
     return '$count minutes';
   }
+
+  @override
+  String get cloudSyncOptionHighlights => 'Highlights & notes';
+
+  @override
+  String get cloudSyncOptionHighlightsDesc =>
+      'Merge highlights and notes with the cloud, book by book';
+
+  @override
+  String get localAutoBackup => 'Auto-backup to this device';
+
+  @override
+  String get localAutoBackupDesc =>
+      'Back up all data to this device at a set interval, no network needed';
+
+  @override
+  String get localBackupInterval => 'Backup interval';
+
+  @override
+  String get localBackupIntervalHour1 => 'Every hour';
+
+  @override
+  String get localBackupIntervalHours6 => 'Every 6 hours';
+
+  @override
+  String get localBackupIntervalHours12 => 'Every 12 hours';
+
+  @override
+  String get localBackupIntervalDay1 => 'Every day';
+
+  @override
+  String get localBackupIntervalDays3 => 'Every 3 days';
+
+  @override
+  String get localBackupIntervalWeek1 => 'Every week';
+
+  @override
+  String get localBackupKeep => 'Backups to keep';
+
+  @override
+  String localBackupKeepValue(int count) {
+    return '$count backups';
+  }
+
+  @override
+  String get localBackupNow => 'Back up now';
+
+  @override
+  String get localBackupInProgress => 'Backing up…';
+
+  @override
+  String localBackupLastAt(String time, int count) {
+    return 'Last backup: $time · $count items';
+  }
+
+  @override
+  String get localBackupNever => 'No backup yet';
+
+  @override
+  String get localBackupLastFailed =>
+      'Last backup failed; it will retry automatically';
+
+  @override
+  String localBackupDone(int count) {
+    return 'Backed up to this device ($count items)';
+  }
+
+  @override
+  String get localBackupFailed => 'Backup failed';
+
+  @override
+  String localBackupLocation(Object path) {
+    return 'Saved to: $path';
+  }
+
+  @override
+  String get localBackupHint =>
+      'Backups run at the interval while the app is open; a missed one is made up at the next launch';
+
+  @override
+  String get localBackupRestore => 'Restore from local backup';
+
+  @override
+  String get localBackupRestoreDesc =>
+      'Pick one of the auto-backups on this device to restore';
+
+  @override
+  String localBackupRestoreSummary(int count, String time) {
+    return '$count backups · latest $time';
+  }
+
+  @override
+  String get localBackupRestoreEmpty => 'No local backups yet';
+
+  @override
+  String get localBackupDeleteConfirm =>
+      'Delete this local backup? This can\'t be undone.';
+
+  @override
+  String get localBackupDeleteFailed => 'Failed to delete the backup';
 }

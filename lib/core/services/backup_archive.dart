@@ -54,6 +54,18 @@ enum BackupCategory {
   other,
 }
 
+/// 可在 UI 中勾选的全部分类（other 留给未来扩展，不单独显示）。
+///
+/// 本地自动备份（[LocalAutoBackupService]）也以它为「全部数据」的范围。
+const List<BackupCategory> kSelectableBackupCategories = <BackupCategory>[
+  BackupCategory.source,
+  BackupCategory.bookmark,
+  BackupCategory.progress,
+  BackupCategory.settings,
+  BackupCategory.download,
+  BackupCategory.danmaku,
+];
+
 /// 各分类包含的 Hive box（[kStorageBoxNames] 的子集分组，单一事实源）。
 const Map<BackupCategory, List<String>> kBackupCategoryBoxes =
     <BackupCategory, List<String>>{

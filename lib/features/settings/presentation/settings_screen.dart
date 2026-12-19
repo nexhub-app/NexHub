@@ -1673,6 +1673,12 @@ class SettingsScreen extends StatelessWidget {
         builder: (_) => const SettingsImportExportScreen(),
       ),
       _SettingEntry(
+        icon: Icons.backup_rounded,
+        title: l10n.localAutoBackup,
+        keywords: const <String>['自动备份', '本地备份', '备份间隔'],
+        builder: (_) => const SettingsImportExportScreen(),
+      ),
+      _SettingEntry(
         icon: Icons.extension_rounded,
         title: l10n.exportPlugins,
         keywords: const <String>['导出插件', '插件', '备份源', '源备份'],

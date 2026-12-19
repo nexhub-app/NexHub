@@ -27,15 +27,28 @@ String backupCategoryLabel(AppLocalizations l10n, BackupCategory c) {
   }
 }
 
-/// 可在 UI 中勾选的全部分类（other 留给未来扩展，不单独显示）。
-const List<BackupCategory> kSelectableBackupCategories = <BackupCategory>[
-  BackupCategory.source,
-  BackupCategory.bookmark,
-  BackupCategory.progress,
-  BackupCategory.settings,
-  BackupCategory.download,
-  BackupCategory.danmaku,
-];
+/// 分类勾选之后追加的可选项。
+///
+/// 不是数据分类，而是「随备份一起执行的同步动作」（云同步页的划线笔记 /
+/// 小说导出上传），所以不进 [BackupCategory]，由调用方按需提供；状态归
+/// 调用方持久化，这里只负责勾选外观与「全选 / 全不选」联动。
+class BackupExtraOption {
+  final String title;
+  final String? subtitle;
+  final bool selected;
+  final ValueChanged<bool> onChanged;
+
+  /// 勾选行的 key（设置搜索定位锚点用）。
+  final Key? tileKey;
+
+  const BackupExtraOption({
+    required this.title,
+    this.subtitle,
+    required this.selected,
+    required this.onChanged,
+    this.tileKey,
+  });
+}
 
 /// 备份分类多选组件。
 class BackupCategorySelector extends StatelessWidget {
@@ -43,18 +56,27 @@ class BackupCategorySelector extends StatelessWidget {
   final ValueChanged<Set<BackupCategory>> onChanged;
   final bool showHeader;
 
+  /// 追加在分类之后的可选项（见 [BackupExtraOption]）。
+  final List<BackupExtraOption> extraOptions;
+
+  /// 整组选项下方的附属内容（云同步页放同步状态摘要），与勾选项同卡。
+  final Widget? footer;
+
   const BackupCategorySelector({
     super.key,
     required this.selected,
     required this.onChanged,
     this.showHeader = true,
+    this.extraOptions = const <BackupExtraOption>[],
+    this.footer,
   });
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final bool allSelected =
-        kSelectableBackupCategories.every(selected.contains);
+        kSelectableBackupCategories.every(selected.contains) &&
+            extraOptions.every((o) => o.selected);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -68,11 +90,17 @@ class BackupCategorySelector extends StatelessWidget {
                 ),
               ),
               TextButton(
-                onPressed: () => onChanged(
-                  allSelected
-                      ? <BackupCategory>{}
-                      : Set<BackupCategory>.from(kSelectableBackupCategories),
-                ),
+                onPressed: () {
+                  // 可选项各自持久化，全选 / 全不选时逐个通知到目标值。
+                  for (final o in extraOptions) {
+                    if (o.selected == allSelected) o.onChanged(!allSelected);
+                  }
+                  onChanged(
+                    allSelected
+                        ? <BackupCategory>{}
+                        : Set<BackupCategory>.from(kSelectableBackupCategories),
+                  );
+                },
                 child: Text(
                   allSelected ? l10n.deselectAll : l10n.backupSelectAll,
                 ),
@@ -97,6 +125,24 @@ class BackupCategorySelector extends StatelessWidget {
             dense: true,
           ),
         ),
+        if (extraOptions.isNotEmpty) ...<Widget>[
+          const Divider(height: 1),
+          for (final o in extraOptions)
+            CheckboxListTile(
+              key: o.tileKey,
+              title: Text(o.title),
+              subtitle: o.subtitle == null ? null : Text(o.subtitle!),
+              value: o.selected,
+              onChanged: (v) {
+                if (v == null) return;
+                v == true ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                o.onChanged(v);
+              },
+              controlAffinity: ListTileControlAffinity.leading,
+              dense: true,
+            ),
+        ],
+        if (footer != null) footer!,
       ],
     );
   }

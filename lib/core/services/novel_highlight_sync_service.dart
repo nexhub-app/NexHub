@@ -14,7 +14,11 @@
 ///
 /// 触发点：阅读器启动静默 [syncOne]（拉取合并 + 上传全集，远端新划线
 /// 并入后刷新本章渲染）、退后台 / 退出 [syncOne]（与进度同步同点位，
-/// 语义一致故复用同一方法）。任何失败静默返回，不阻塞阅读器。
+/// 语义一致故复用同一方法）；云同步页「立即同步」与自动同步在勾了「划线
+/// 笔记」时跑 [syncAll]。任何失败静默返回，不阻塞阅读器。
+///
+/// 总开关：云同步配置的 `syncHighlights`（云同步页「备份内容」里的勾选项），
+/// 关闭后所有入口（含阅读器静默同步）都不再联网。
 library;
 
 import 'dart:convert';
@@ -54,6 +58,8 @@ class NovelHighlightSyncService {
       _loadConfig() async {
     final config = await _store.load();
     if (config.url.isEmpty) return null;
+    // 「划线笔记」未勾选：等同于未配置，任何入口都不联网。
+    if (!config.highlightsSyncEnabled) return null;
     final pw = _password ??= await _store.loadPassword();
     return (url: config.url, username: config.username, password: pw);
   }
@@ -194,6 +200,21 @@ class NovelHighlightSyncService {
     } finally {
       dio.close(force: true);
     }
+  }
+
+  /// 全量同步：遍历本机所有有划线的书逐本 [syncOne]，汇总结果。
+  ///
+  /// 单本书的失败只影响该书（[syncOne] 把网络错误按「未上传」返回），不中断
+  /// 整轮。返回 (上传成功的本数, 从云端并入的条数)。
+  Future<({int uploadedBooks, int appliedFromRemote})> syncAll() async {
+    var uploaded = 0;
+    var applied = 0;
+    for (final id in await NovelHighlightManager().allNovelIds()) {
+      final r = await syncOne(id);
+      if (r.uploaded) uploaded++;
+      applied += r.appliedFromRemote;
+    }
+    return (uploadedBooks: uploaded, appliedFromRemote: applied);
   }
 
   /// 集合内容指纹：`key=note|color|effect`，按 key 排序后拼接。

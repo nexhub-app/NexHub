@@ -6652,5 +6652,70 @@
         "type": "int"
       }
     }
-  }
+  },
+  "cloudSyncOptionHighlights": "Highlights & notes",
+  "@cloudSyncOptionHighlights": {
+    "description": "Checkable highlights-and-notes option in the backup content list on the cloud sync screen"
+  },
+  "cloudSyncOptionHighlightsDesc": "Merge highlights and notes with the cloud, book by book",
+  "localAutoBackup": "Auto-backup to this device",
+  "localAutoBackupDesc": "Back up all data to this device at a set interval, no network needed",
+  "localBackupInterval": "Backup interval",
+  "localBackupIntervalHour1": "Every hour",
+  "localBackupIntervalHours6": "Every 6 hours",
+  "localBackupIntervalHours12": "Every 12 hours",
+  "localBackupIntervalDay1": "Every day",
+  "localBackupIntervalDays3": "Every 3 days",
+  "localBackupIntervalWeek1": "Every week",
+  "localBackupKeep": "Backups to keep",
+  "localBackupKeepValue": "{count} backups",
+  "@localBackupKeepValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNow": "Back up now",
+  "localBackupInProgress": "Backing up…",
+  "localBackupLastAt": "Last backup: {time} · {count} items",
+  "@localBackupLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNever": "No backup yet",
+  "localBackupLastFailed": "Last backup failed; it will retry automatically",
+  "localBackupDone": "Backed up to this device ({count} items)",
+  "@localBackupDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupFailed": "Backup failed",
+  "localBackupLocation": "Saved to: {path}",
+  "localBackupHint": "Backups run at the interval while the app is open; a missed one is made up at the next launch",
+  "localBackupRestore": "Restore from local backup",
+  "localBackupRestoreDesc": "Pick one of the auto-backups on this device to restore",
+  "localBackupRestoreSummary": "{count} backups · latest {time}",
+  "@localBackupRestoreSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "localBackupRestoreEmpty": "No local backups yet",
+  "localBackupDeleteConfirm": "Delete this local backup? This can't be undone.",
+  "localBackupDeleteFailed": "Failed to delete the backup"
 }

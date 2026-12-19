@@ -2,9 +2,12 @@
 ///
 /// 与云同步共用同一 bundle 结构，支持：
 /// - 导出时按分类勾选（源与订阅 / 收藏书签 / 进度历史 / 设置偏好 / 下载 / 弹幕缓存）；
-/// - 导入时预览数据条数，并选择「合并（保留本地）」或「覆盖（以备份为准）」。
+/// - 导入时预览数据条数，并选择「合并（保留本地）」或「覆盖（以备份为准）」；
+/// - 本地自动备份（[LocalAutoBackupService]）：按间隔把全部数据备份到本机，
+///   并可从备份列表直接恢复。
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -23,6 +26,9 @@ import '../../../core/rss/rss_article_store.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/services/backup_archive.dart';
+import '../../../core/services/local_auto_backup.dart';
+import '../../../core/settings/general_settings.dart';
+import '../../../core/utils/app_haptics.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/settings/data_export_config.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -31,6 +37,19 @@ import '../../../core/theme/app_theme.dart';
 import 'widgets/settings_widgets.dart';
 import '../../../core/widgets/backup_category_selector.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+
+/// 「保留份数」可选值。
+const List<int> _kKeepOptions = <int>[3, 5, 10, 20];
+
+/// 人类可读的文件大小。
+String _formatSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  final kb = bytes / 1024;
+  if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+  final mb = kb / 1024;
+  if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+  return '${(mb / 1024).toStringAsFixed(2)} GB';
+}
 
 class SettingsImportExportScreen extends StatefulWidget {
   const SettingsImportExportScreen({super.key});
@@ -53,12 +72,40 @@ class _SettingsImportExportScreenState
     BackupCategory.danmaku,
   };
 
+  final LocalAutoBackupService _autoBackup = LocalAutoBackupService.instance;
+
+  /// 「立即备份」进行中。
+  bool _backingUp = false;
+
+  /// 本地备份目录（用于说明行）；取不到（如测试环境）时不显示。
+  String _backupDir = '';
+
+  /// 「从本地备份恢复」入口的摘要所用的备份列表；null = 尚未读取。
+  List<LocalBackupEntry>? _localBackups;
+
   @override
   void initState() {
     super.initState();
     _store.load().then((config) {
       if (mounted) setState(() => _exportFolder = config.exportFolder);
     });
+    unawaited(_autoBackup.ensureLoaded());
+    unawaited(_loadLocalBackups());
+    unawaited(_loadBackupDir());
+  }
+
+  Future<void> _loadLocalBackups() async {
+    final List<LocalBackupEntry> entries = await _autoBackup.listBackups();
+    if (mounted) setState(() => _localBackups = entries);
+  }
+
+  Future<void> _loadBackupDir() async {
+    try {
+      final Directory dir = await LocalAutoBackupService.defaultDirectory();
+      if (mounted) setState(() => _backupDir = dir.path);
+    } on Object {
+      // 目录不可用（无平台通道等）：不显示路径。
+    }
   }
 
   Future<String?> _pickExportFolder() async {
@@ -179,6 +226,161 @@ class _SettingsImportExportScreenState
       if (!mounted) return;
       _snack(l10n.importDataFailed);
     }
+  }
+
+  // ── 本地自动备份 ──────────────────────────────────────────────────────
+
+  /// 读出一份本地备份并走与文件导入相同的预览 / 确认 / 恢复流程。
+  Future<void> _restoreLocalBackup(LocalBackupEntry entry) async {
+    final l10n = AppLocalizations.of(context);
+    try {
+      final bytes = await File(entry.path).readAsBytes();
+      final bundle = decodeBackupBytes(bytes);
+      if (!mounted) return;
+      if (bundle == null || !isValidBackupBundle(bundle)) {
+        _snack(l10n.importDataInvalidFormat);
+        return;
+      }
+      await _showImportPreview(bundle);
+    } on Object {
+      if (!mounted) return;
+      _snack(l10n.importDataFailed);
+    }
+  }
+
+  Future<void> _showLocalBackups(AppLocalizations l10n) async {
+    final LocalBackupEntry? picked = await showModalBottomSheet<
+        LocalBackupEntry>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTokens.radiusXl),
+        ),
+      ),
+      builder: (_) => _LocalBackupListSheet(service: _autoBackup),
+    );
+    // 列表里可能删过备份：回到页面后刷新入口摘要。
+    await _loadLocalBackups();
+    if (picked != null && mounted) await _restoreLocalBackup(picked);
+  }
+
+  /// 备份一次。[force] 为 false 时按「到点才备」检查（刚开启自动备份后的首轮
+  /// 走这里）；「立即备份」传 true，无视间隔。
+  Future<void> _runBackup(AppLocalizations l10n, {bool force = false}) async {
+    if (_backingUp) return;
+    setState(() => _backingUp = true);
+    final LocalBackupResult result =
+        await _autoBackup.runIfDue(force: force);
+    if (!mounted) return;
+    setState(() => _backingUp = false);
+    await _loadLocalBackups();
+    if (!mounted) return;
+    _snack(switch (result) {
+      LocalBackupResult.done =>
+        l10n.localBackupDone(_autoBackup.config.lastCount),
+      // 已有一轮在跑（调度器刚好触发）：不打断，按进行中提示。
+      LocalBackupResult.busy => l10n.localBackupInProgress,
+      _ => l10n.localBackupFailed,
+    });
+  }
+
+  String _formatTime(int ts) =>
+      GeneralSettingsStore.instance.settings.dateFormat
+          .format(DateTime.fromMillisecondsSinceEpoch(ts), withTime: true);
+
+  String _lastBackupLabel(AppLocalizations l10n, LocalAutoBackupConfig cfg) {
+    if (cfg.lastAttemptFailed) return l10n.localBackupLastFailed;
+    final int? at = cfg.lastBackupAt;
+    if (at == null) return l10n.localBackupNever;
+    return l10n.localBackupLastAt(_formatTime(at), cfg.lastCount);
+  }
+
+  String _intervalLabel(AppLocalizations l10n, LocalBackupInterval interval) {
+    switch (interval) {
+      case LocalBackupInterval.hour1:
+        return l10n.localBackupIntervalHour1;
+      case LocalBackupInterval.hours6:
+        return l10n.localBackupIntervalHours6;
+      case LocalBackupInterval.hours12:
+        return l10n.localBackupIntervalHours12;
+      case LocalBackupInterval.day1:
+        return l10n.localBackupIntervalDay1;
+      case LocalBackupInterval.days3:
+        return l10n.localBackupIntervalDays3;
+      case LocalBackupInterval.week1:
+        return l10n.localBackupIntervalWeek1;
+    }
+  }
+
+  void _showIntervalPicker(AppLocalizations l10n) {
+    final LocalBackupInterval current = _autoBackup.config.interval;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(l10n.localBackupInterval),
+        children: <Widget>[
+          for (final i in LocalBackupInterval.values)
+            SimpleDialogOption(
+              onPressed: () {
+                _autoBackup.setInterval(i);
+                Navigator.pop(ctx);
+              },
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: i == current
+                        ? Icon(
+                            Icons.check_rounded,
+                            color: Theme.of(ctx).colorScheme.primary,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  Text(_intervalLabel(l10n, i)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _showKeepPicker(AppLocalizations l10n) {
+    final int current = _autoBackup.config.keep;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(l10n.localBackupKeep),
+        children: <Widget>[
+          for (final n in _kKeepOptions)
+            SimpleDialogOption(
+              onPressed: () {
+                _autoBackup.setKeep(n);
+                Navigator.pop(ctx);
+              },
+              child: Row(
+                children: <Widget>[
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: n == current
+                        ? Icon(
+                            Icons.check_rounded,
+                            color: Theme.of(ctx).colorScheme.primary,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  Text(l10n.localBackupKeepValue(n)),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   // ── 导出 ───────────────────────────────────────────────────────────────
@@ -416,69 +618,278 @@ class _SettingsImportExportScreenState
     );
   }
 
+  /// 「从本地备份恢复」入口副标题。
+  String _localBackupSubtitle(AppLocalizations l10n) {
+    final List<LocalBackupEntry>? entries = _localBackups;
+    if (entries == null) return l10n.localBackupRestoreDesc;
+    if (entries.isEmpty) return l10n.localBackupRestoreEmpty;
+    return l10n.localBackupRestoreSummary(
+        entries.length, _formatTime(entries.first.timestamp));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.dataImportExportTitle)),
-      body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
-        children: <Widget>[
-          SettingsGroup(
-            header: l10n.importData,
+      body: AnimatedBuilder(
+        animation: _autoBackup,
+        builder: (context, _) {
+          final cfg = _autoBackup.config;
+          return ListView(
+            padding: context.pageInset(AppTokens.spaceLg),
             children: <Widget>[
-              SettingsTile(
-                icon: Icons.file_open_rounded,
-                title: l10n.importData,
-                subtitle: l10n.importDataDesc,
-                onTap: () => _pickImportFile(),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.spaceLg),
-          SettingsGroup(
-            header: l10n.exportData,
-            children: <Widget>[
-              SettingsTile(
-                icon: Icons.download_rounded,
-                title: l10n.exportData,
-                subtitle: l10n.exportDataDesc,
-                onTap: () => _showExportSheet(),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.spaceLg),
-          Padding(
-            padding: const EdgeInsets.all(AppTokens.spaceMd),
-            child: Container(
-              padding: const EdgeInsets.all(AppTokens.spaceMd),
-              decoration: BoxDecoration(
-                color: AppTheme.cardContainer(Theme.of(context).colorScheme),
-                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-              ),
-              child: Row(
+              SettingsGroup(
+                header: l10n.importData,
                 children: <Widget>[
-                  Icon(
-                    Icons.info_rounded,
-                    size: 18,
-                    color: Theme.of(context).colorScheme.primary,
+                  SettingsTile(
+                    icon: Icons.file_open_rounded,
+                    title: l10n.importData,
+                    subtitle: l10n.importDataDesc,
+                    onTap: () => _pickImportFile(),
                   ),
-                  const SizedBox(width: AppTokens.spaceSm),
-                  Expanded(
-                    child: Text(
-                      l10n.selectExportFolder,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                    ),
+                  SettingsTile(
+                    icon: Icons.settings_backup_restore_rounded,
+                    title: l10n.localBackupRestore,
+                    subtitle: _localBackupSubtitle(l10n),
+                    onTap: () => _showLocalBackups(l10n),
                   ),
                 ],
               ),
-            ),
+              const SizedBox(height: AppTokens.spaceLg),
+              SettingsGroup(
+                header: l10n.exportData,
+                children: <Widget>[
+                  SettingsTile(
+                    icon: Icons.download_rounded,
+                    title: l10n.exportData,
+                    subtitle: l10n.exportDataDesc,
+                    onTap: () => _showExportSheet(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.spaceLg),
+              SettingsGroup(
+                header: l10n.localAutoBackup,
+                children: <Widget>[
+                  SettingsTile(
+                    icon: Icons.backup_rounded,
+                    title: l10n.localAutoBackup,
+                    subtitle: l10n.localAutoBackupDesc,
+                    trailing: Switch(
+                      value: cfg.enabled,
+                      onChanged: (v) async {
+                        v == true
+                            ? AppHaptics.toggleOn()
+                            : AppHaptics.toggleOff();
+                        await _autoBackup.setEnabled(v);
+                        // 刚开启：先备一份，不用等到下一个调度 tick。
+                        if (v && mounted) await _runBackup(l10n);
+                      },
+                    ),
+                  ),
+                  if (cfg.enabled) ...<Widget>[
+                    SettingsTile(
+                      icon: Icons.schedule_rounded,
+                      title: l10n.localBackupInterval,
+                      subtitle: _intervalLabel(l10n, cfg.interval),
+                      onTap: () => _showIntervalPicker(l10n),
+                    ),
+                    SettingsTile(
+                      icon: Icons.auto_delete_rounded,
+                      title: l10n.localBackupKeep,
+                      subtitle: l10n.localBackupKeepValue(cfg.keep),
+                      onTap: () => _showKeepPicker(l10n),
+                    ),
+                    SettingsTile(
+                      icon: Icons.save_alt_rounded,
+                      title: l10n.localBackupNow,
+                      subtitle: _backingUp
+                          ? l10n.localBackupInProgress
+                          : _lastBackupLabel(l10n, cfg),
+                      trailing: _backingUp
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2),
+                            )
+                          : null,
+                      onTap: _backingUp
+                          ? null
+                          : () => _runBackup(l10n, force: true),
+                    ),
+                  ],
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceLg,
+                  AppTokens.spaceMd,
+                  AppTokens.spaceLg,
+                  0,
+                ),
+                child: Text(
+                  [
+                    if (_backupDir.isNotEmpty)
+                      l10n.localBackupLocation(_backupDir),
+                    l10n.localBackupHint,
+                  ].join('\n'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+              const SizedBox(height: AppTokens.spaceLg),
+              Padding(
+                padding: const EdgeInsets.all(AppTokens.spaceMd),
+                child: Container(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  decoration: BoxDecoration(
+                    color: AppTheme.cardContainer(Theme.of(context).colorScheme),
+                    borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.info_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: AppTokens.spaceSm),
+                      Expanded(
+                        child: Text(
+                          l10n.selectExportFolder,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 本地备份列表面板：点一份即恢复（返回所选条目），垃圾桶删除单份。
+class _LocalBackupListSheet extends StatefulWidget {
+  final LocalAutoBackupService service;
+
+  const _LocalBackupListSheet({required this.service});
+
+  @override
+  State<_LocalBackupListSheet> createState() => _LocalBackupListSheetState();
+}
+
+class _LocalBackupListSheetState extends State<_LocalBackupListSheet> {
+  late Future<List<LocalBackupEntry>> _future = widget.service.listBackups();
+
+  String _formatTime(int ts) =>
+      GeneralSettingsStore.instance.settings.dateFormat
+          .format(DateTime.fromMillisecondsSinceEpoch(ts), withTime: true);
+
+  Future<void> _delete(LocalBackupEntry entry) async {
+    final l10n = AppLocalizations.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AppAlertDialog(
+        title: Text(l10n.deleteConfirmTitle),
+        content: Text(l10n.localBackupDeleteConfirm),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.delete),
           ),
         ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.service.deleteBackup(entry);
+      if (!mounted) return;
+      // 必须用块写法：箭头函数会把赋值的 Future 当返回值交给 setState，框架直接抛错。
+      setState(() {
+        _future = widget.service.listBackups();
+      });
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.localBackupDeleteFailed)),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+        child: FutureBuilder<List<LocalBackupEntry>>(
+          future: _future,
+          builder: (context, snap) => ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceSm),
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceLg,
+                  AppTokens.spaceMd,
+                  AppTokens.spaceLg,
+                  AppTokens.spaceSm,
+                ),
+                child: Text(
+                  l10n.localBackupRestore,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (!snap.hasData)
+                const Padding(
+                  padding: EdgeInsets.all(AppTokens.spaceLg),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (snap.data!.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(AppTokens.spaceLg),
+                  child: Text(
+                    l10n.localBackupRestoreEmpty,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                )
+              else
+                for (final e in snap.data!)
+                  ListTile(
+                    leading: const Icon(Icons.description_rounded),
+                    title: Text(_formatTime(e.timestamp)),
+                    subtitle: Text(_formatSize(e.sizeBytes)),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      tooltip: l10n.delete,
+                      onPressed: () => _delete(e),
+                    ),
+                    onTap: () => Navigator.pop(context, e),
+                  ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -6598,5 +6598,70 @@
         "type": "int"
       }
     }
-  }
+  },
+  "cloudSyncOptionHighlights": "划线笔记",
+  "@cloudSyncOptionHighlights": {
+    "description": "云同步页「备份内容」里的划线笔记勾选项"
+  },
+  "cloudSyncOptionHighlightsDesc": "逐本与云端合并划线和笔记",
+  "localAutoBackup": "自动备份到本地",
+  "localAutoBackupDesc": "按设定间隔把全部数据备份到本机，无需联网",
+  "localBackupInterval": "备份间隔",
+  "localBackupIntervalHour1": "每 1 小时",
+  "localBackupIntervalHours6": "每 6 小时",
+  "localBackupIntervalHours12": "每 12 小时",
+  "localBackupIntervalDay1": "每天",
+  "localBackupIntervalDays3": "每 3 天",
+  "localBackupIntervalWeek1": "每周",
+  "localBackupKeep": "保留份数",
+  "localBackupKeepValue": "{count} 份",
+  "@localBackupKeepValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNow": "立即备份",
+  "localBackupInProgress": "正在备份…",
+  "localBackupLastAt": "上次备份：{time} · {count} 项",
+  "@localBackupLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNever": "尚未备份",
+  "localBackupLastFailed": "上次备份失败，稍后会自动重试",
+  "localBackupDone": "已备份到本地（{count} 项）",
+  "@localBackupDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupFailed": "备份失败",
+  "localBackupLocation": "备份位置：{path}",
+  "localBackupHint": "应用运行期间按间隔自动备份，错过的会在下次启动后补做",
+  "localBackupRestore": "从本地备份恢复",
+  "localBackupRestoreDesc": "从本机的自动备份里选一份恢复",
+  "localBackupRestoreSummary": "{count} 份 · 最近 {time}",
+  "@localBackupRestoreSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "localBackupRestoreEmpty": "还没有本地备份",
+  "localBackupDeleteConfirm": "删除这份本地备份？此操作不可撤销。",
+  "localBackupDeleteFailed": "删除备份失败"
 }

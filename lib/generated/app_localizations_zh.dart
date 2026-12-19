@@ -1024,6 +1024,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get novelParagraphSpacing => '段距';
 
   @override
+  String get novelParagraphIndent => '首行缩进';
+
+  @override
+  String get novelParagraphIndentHint => '每段首行缩进两个字符，本地导入的书同样生效';
+
+  @override
   String get novelMargin => '边距';
 
   @override
@@ -11058,4 +11064,98 @@ class AppLocalizationsZh extends AppLocalizations {
   String rssIntervalMinutes(int count) {
     return '$count 分钟';
   }
+
+  @override
+  String get cloudSyncOptionHighlights => '划线笔记';
+
+  @override
+  String get cloudSyncOptionHighlightsDesc => '逐本与云端合并划线和笔记';
+
+  @override
+  String get localAutoBackup => '自动备份到本地';
+
+  @override
+  String get localAutoBackupDesc => '按设定间隔把全部数据备份到本机，无需联网';
+
+  @override
+  String get localBackupInterval => '备份间隔';
+
+  @override
+  String get localBackupIntervalHour1 => '每 1 小时';
+
+  @override
+  String get localBackupIntervalHours6 => '每 6 小时';
+
+  @override
+  String get localBackupIntervalHours12 => '每 12 小时';
+
+  @override
+  String get localBackupIntervalDay1 => '每天';
+
+  @override
+  String get localBackupIntervalDays3 => '每 3 天';
+
+  @override
+  String get localBackupIntervalWeek1 => '每周';
+
+  @override
+  String get localBackupKeep => '保留份数';
+
+  @override
+  String localBackupKeepValue(int count) {
+    return '$count 份';
+  }
+
+  @override
+  String get localBackupNow => '立即备份';
+
+  @override
+  String get localBackupInProgress => '正在备份…';
+
+  @override
+  String localBackupLastAt(String time, int count) {
+    return '上次备份：$time · $count 项';
+  }
+
+  @override
+  String get localBackupNever => '尚未备份';
+
+  @override
+  String get localBackupLastFailed => '上次备份失败，稍后会自动重试';
+
+  @override
+  String localBackupDone(int count) {
+    return '已备份到本地（$count 项）';
+  }
+
+  @override
+  String get localBackupFailed => '备份失败';
+
+  @override
+  String localBackupLocation(Object path) {
+    return '备份位置：$path';
+  }
+
+  @override
+  String get localBackupHint => '应用运行期间按间隔自动备份，错过的会在下次启动后补做';
+
+  @override
+  String get localBackupRestore => '从本地备份恢复';
+
+  @override
+  String get localBackupRestoreDesc => '从本机的自动备份里选一份恢复';
+
+  @override
+  String localBackupRestoreSummary(int count, String time) {
+    return '$count 份 · 最近 $time';
+  }
+
+  @override
+  String get localBackupRestoreEmpty => '还没有本地备份';
+
+  @override
+  String get localBackupDeleteConfirm => '删除这份本地备份？此操作不可撤销。';
+
+  @override
+  String get localBackupDeleteFailed => '删除备份失败';
 }
