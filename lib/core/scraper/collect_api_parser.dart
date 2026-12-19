@@ -8,6 +8,7 @@ import '../models/category_entry.dart';
 import '../models/episode.dart';
 import '../models/media_item.dart';
 import '../models/plugin_config.dart';
+import '../services/config_loader.dart';
 import '../utils/utf16_sanitizer.dart';
 
 class CollectApiParser {
@@ -38,8 +39,10 @@ class CollectApiParser {
   }
 
   static MediaItem _itemFromMap(Map<dynamic, dynamic> e, PluginConfig source) {
+    // 详情地址按源当前基址（激活镜像）拼：镜像切换只记在 ConfigLoader，读声明
+    // 主域会让切镜像后的详情请求仍打到默认镜像。
     final detailUrl =
-        '${source.site.baseUrl}/api.php/provide/vod/?ac=detail&ids=${e['vod_id']}';
+        '${ConfigLoader.instance.getActiveMirror(source)}/api.php/provide/vod/?ac=detail&ids=${e['vod_id']}';
     return MediaItem(
       id: _s(e['vod_id']),
       title: _s(e['vod_name']),

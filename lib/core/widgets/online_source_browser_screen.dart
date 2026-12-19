@@ -29,6 +29,7 @@ import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/explore_kinds_panel.dart';
 import '../../../core/widgets/source_age_dot.dart';
 import '../../../features/shuyuan/presentation/shuyuan_browser_screen.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/services/source_group_store.dart';
 
@@ -531,8 +532,9 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
           trailing: IconButton(
             icon: const Icon(Icons.open_in_new_rounded),
             tooltip: l10n.openSourceWebsite,
+            // 打开的是源当前基址（激活镜像），而非声明主域。
             onPressed: () => openInAppBrowser(
-                context, source.site.baseUrl,
+                context, ConfigLoader.instance.getActiveMirror(source),
                 source: source),
           ),
         ),

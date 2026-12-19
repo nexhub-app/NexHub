@@ -50,6 +50,7 @@ import '../../../core/resolver/builtin_resolver.dart'
     show clearResolvedVideoCache;
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/services/media_server/media_server_models.dart';
 import '../../../core/services/media_server/media_server_session.dart';
@@ -859,7 +860,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (ah.userAgent != null && ah.userAgent!.isNotEmpty) {
       headers['User-Agent'] = ah.userAgent!;
     }
-    final referer = ah.referer ?? source.site.baseUrl;
+    // Referer 兜底与直连解析同一口径：源当前基址（激活镜像），而非声明主域。
+    final referer = ah.referer ?? ConfigLoader.instance.getActiveMirror(source);
     if (referer != null && referer.isNotEmpty) {
       headers['Referer'] = referer;
     }
@@ -968,7 +970,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 将 WebView 抽取 / 嗅探回传的裸直链包装为可播放结果（补齐防盗链头）。
   ///
-  /// 头优先级：源 antiHotlinking 配置（含 site.baseUrl 兜底的 Referer）优先；
+  /// 头优先级：源 antiHotlinking 配置（含当前基址兜底的 Referer）优先；
   /// 仅当配置未产出 Referer 时，才用嗅探捕获时记录的 [WebViewExtractionOutcome.extractedReferer]。
   VideoResult _capturedVideoResult(
       PluginConfig source, WebViewExtractionOutcome outcome) {
@@ -981,7 +983,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 无效甚至致 403（解析站按 Referer 白名单校验分片请求）——改用捕获页面
       // 自身的 Referer，与浏览器在该页直接播放时的请求头一致。
       final urlHost = Uri.tryParse(url)?.host ?? '';
-      final sourceHost = Uri.tryParse(source.site.baseUrl ?? '')?.host ?? '';
+      final sourceHost =
+          Uri.tryParse(ConfigLoader.instance.getActiveMirror(source))?.host ??
+              '';
       final refHost = Uri.tryParse(ref)?.host ?? '';
       final crossHost = urlHost.isNotEmpty &&
           sourceHost.isNotEmpty &&
@@ -998,11 +1002,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
   }
 
-  /// 把剧集 URL 解析为绝对页面地址（相对路径按源 baseUrl 补全；无法补全返回 null）。
+  /// 把剧集 URL 解析为绝对页面地址（相对路径按源当前基址补全；无法补全返回 null）。
+  ///
+  /// 基址必须是激活镜像而非 `site.baseUrl`：镜像切换只记在 [ConfigLoader]，源
+  /// 配置的主域不变——读主域会让切镜像后的嗅探 WebView 仍打开默认镜像。
   String? _absolutePageUrl(PluginConfig source, String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    final base = source.site.baseUrl;
-    if (base == null || base.isEmpty) return null;
+    final base = ConfigLoader.instance.getActiveMirror(source);
+    if (base.isEmpty) return null;
     return Uri.tryParse(base)?.resolve(url).toString();
   }
 

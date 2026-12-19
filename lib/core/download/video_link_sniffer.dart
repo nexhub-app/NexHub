@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert' show jsonDecode;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -27,6 +28,7 @@ import '../network/runtime/webview_source_network.dart';
 import '../resolver/webview_resolver.dart'
     show WebViewExtractionRequest, WebViewHtmlRequest;
 import '../scraper/media_api_service.dart';
+import '../services/config_loader.dart';
 import '../sniffer/sniffer_bridge.dart' show SnifferBridge;
 import '../utils/app_log.dart';
 import '../sniffer/sniffer_engine.dart' show SnifferEngine;
@@ -97,7 +99,7 @@ class VideoLinkSniffer {
     }
 
     // 2) 通用嗅探兜底：加载播放页，靠嗅探链路捕获真实直链。
-    final pageUrl = _absolutePageUrl(source, episodeUrl);
+    final pageUrl = absolutePageUrl(source, episodeUrl);
     if (pageUrl == null) return null;
     // 请求头与视频路由同一聚合口径（防盗链 → 站点 → 路由）：只带 site.headers
     // 时，声明了路由级鉴权头 / 防盗链头的源在嗅探链路上会拿到 403 空页
@@ -342,9 +344,14 @@ class VideoLinkSniffer {
   static Map<String, String>? _refHeaders(String? ref) =>
       (ref != null && ref.isNotEmpty) ? <String, String>{'Referer': ref} : null;
 
-  static String? _absolutePageUrl(PluginConfig source, String url) {
+  /// 把播放页地址解析为绝对地址：相对路径按源**当前基址**（激活镜像）补全。
+  ///
+  /// 不能读 `site.baseUrl`——镜像切换只记在 [ConfigLoader]，源配置的主域不变，
+  /// 读主域会让切镜像后的嗅探 WebView 仍加载默认镜像的播放页。
+  @visibleForTesting
+  static String? absolutePageUrl(PluginConfig source, String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    final base = source.site.baseUrl;
+    final base = ConfigLoader.instance.getActiveMirror(source);
     if (base.isEmpty) return null;
     return Uri.tryParse(base)?.resolve(url).toString();
   }

@@ -1444,8 +1444,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 IconButton(
                   icon: const Icon(Icons.public_rounded),
                   tooltip: l10n.openSourceWebsite,
+                  // 打开的是源当前基址（激活镜像），而非声明主域。
                   onPressed: () => openInAppBrowser(
-                      context, _source!.site.baseUrl,
+                      context, ConfigLoader.instance.getActiveMirror(_source!),
                       source: _source),
                 ),
                 IconButton(
@@ -2140,7 +2141,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final url = _webFavoriteTargetUrl(source, wf);
     final html = await HttpFetcher.instance.getHtml(
       url,
-      referer: source.site.baseUrl,
+      referer: ConfigLoader.instance.getActiveMirror(source),
       // 必须带上源的网络档案：源 network 块里的 IP 钉死 / 免 SNI / 自定义 DNS
       // 只有传了 net 才生效，否则这些请求会走默认通道而连接失败。
       net: NetworkConfigService.instance.effectiveFor(source),
@@ -2240,7 +2241,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final url = _webFavoriteTargetUrl(source, wf);
     final html = await HttpFetcher.instance.getHtml(
       url,
-      referer: source.site.baseUrl,
+      referer: ConfigLoader.instance.getActiveMirror(source),
       // 必须带上源的网络档案：源 network 块里的 IP 钉死 / 免 SNI / 自定义 DNS
       // 只有传了 net 才生效，否则这些请求会走默认通道而连接失败。
       net: NetworkConfigService.instance.effectiveFor(source),
@@ -2366,9 +2367,10 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   }
 
   /// 将源声明的相对 URL 解析为绝对地址（相对基址直接拼接，绝对地址原样返回）。
+  /// 基址取源当前生效的站点基址（激活镜像），与列表抓取同一口径。
   String _resolveWebFavoriteUrl(PluginConfig source, String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    final base = source.site.baseUrl;
+    final base = ConfigLoader.instance.getActiveMirror(source);
     if (base.endsWith('/') && url.startsWith('/')) {
       return '${base.substring(0, base.length - 1)}$url';
     }

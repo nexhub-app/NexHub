@@ -61,6 +61,7 @@ import '../../../core/reader/reading_queue_store.dart';
 import '../../../core/widgets/reading_queue_sheet.dart'
     show openReadingQueueSheet;
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/stats/reading_session_recorder.dart';
 import '../../../core/stats/stats_models.dart';
@@ -6404,15 +6405,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final chapter =
         widget.chapters.isEmpty ? null : widget.chapters[_chapterIndex];
     final String? chapterUrl = chapter?.url;
-    // 章节链接拼接：源返回相对路径时补 baseUrl；已是绝对 URL（http 开头）
-    // 时直接使用，避免拼出 `https://a.comhttps://b.com/...` 的非法地址。
+    // 章节链接拼接：源返回相对路径时补源当前基址（激活镜像，与抓取同一口径）；
+    // 已是绝对 URL（http 开头）时直接使用，避免拼出 `https://a.comhttps://b.com/...` 的非法地址。
+    final String base =
+        _source == null ? '' : ConfigLoader.instance.getActiveMirror(_source!);
     final String? absoluteChapterUrl =
         (chapterUrl != null && chapterUrl.isNotEmpty)
-            ? (chapterUrl.startsWith('http') ||
-                    _source == null ||
-                    _source!.site.baseUrl.isEmpty
+            ? (chapterUrl.startsWith('http') || base.isEmpty
                 ? chapterUrl
-                : _source!.site.baseUrl + chapterUrl)
+                : base + chapterUrl)
             : null;
     // 本地模式标题：文件名 · 本地文件（无章节概念）。
     final String titleText = _isLocalMode

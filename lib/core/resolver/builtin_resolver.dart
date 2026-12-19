@@ -211,7 +211,10 @@ class BuiltinResolver implements SourceResolver {
   /// 渲染后抽取入口：直接对渲染后的 [html] 用既有选择器解析（不再重新抓取）。
   ///
   /// 用于 WebView 加载页面、JS 渲染完成后取回整页 HTML 的场景
-  /// （[WebViewHtmlRequest]）。[baseUrl] 用于补全相对链接，缺省回退源主域；
+  /// （[WebViewHtmlRequest]）。[baseUrl] 用于补全相对链接，缺省回退源当前
+  /// 基址（激活镜像；未切镜像时即源主域）——镜像切换只记在 [ConfigLoader]，
+  /// 源配置的 `site.baseUrl` 恒为声明主域，直接读它会让 WebView 渲染出的镜像页
+  /// 里的相对封面 / 视频被拼回默认主域；
   /// [pageUrl] 是渲染页的真实地址，供详情路由在源未声明 `detailUrl` 选择器时
   /// 兜底（与直连路径同一契约：所有声明式源详情一定有原站链接）。
   /// 复用与 [resolveFromUrl] 相同的 `_parseHtml` + 视频增强 + 弹幕补全，
@@ -224,7 +227,8 @@ class BuiltinResolver implements SourceResolver {
     String? baseUrl,
     String? pageUrl,
   }) async {
-    final effectiveBase = baseUrl ?? source.site.baseUrl;
+    final effectiveBase =
+        baseUrl ?? ConfigLoader.instance.getActiveMirror(source);
     final net = NetworkConfigService.instance.effectiveFor(source);
     debugPrint(
       '[BuiltinResolver] resolveFromHtml 进入 apiName=$apiName '

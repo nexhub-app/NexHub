@@ -76,6 +76,7 @@ import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/scraper/media_api_service.dart';
 import '../../../core/scraper/verification_detector.dart';
 import '../../../core/services/novel_progress_sync_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../shuyuan/model/source_callback_result.dart';
 import '../../shuyuan/presentation/shuyuan_callback_host.dart';
@@ -7139,11 +7140,14 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         ? null
         : barChapters[_chapterIndex.clamp(0, barChapters.length - 1)];
     final String? chapterUrl = chapter?.url;
+    // 相对章节地址补源当前基址（激活镜像，与抓取同一口径）。
+    final String base =
+        _source == null ? '' : ConfigLoader.instance.getActiveMirror(_source!);
     final String? absoluteChapterUrl =
         (chapterUrl != null && chapterUrl.isNotEmpty)
-            ? (_source != null && _source!.site.baseUrl.isNotEmpty
-                ? _source!.site.baseUrl + chapterUrl
-                : chapterUrl)
+            ? (chapterUrl.startsWith('http') || base.isEmpty
+                ? chapterUrl
+                : base + chapterUrl)
             : null;
     // 渐变背景容器铺到屏幕最顶端（含状态栏 / 刘海区），SafeArea 只包住 Row 内容
     // 负责避让安全区（与漫画阅读器 _buildTopBar 同款修法）。

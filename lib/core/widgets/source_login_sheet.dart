@@ -20,6 +20,7 @@ import '../models/plugin_config.dart';
 import '../navigation/app_page_route.dart';
 import '../platform/platform_service.dart';
 import '../scraper/http_fetcher.dart';
+import '../services/config_loader.dart';
 import '../theme/app_tokens.dart';
 import 'app_alert_dialog.dart';
 import 'app_animations.dart';
@@ -47,7 +48,7 @@ class _SourceLoginSheet extends StatelessWidget {
 
   const _SourceLoginSheet({required this.source});
 
-  /// 该源涉及的 host：登录页 url 与站点 baseUrl（去重）。
+  /// 该源涉及的 host：登录页 url、站点 baseUrl 与当前激活镜像（去重）。
   List<String> _hosts() {
     final hosts = <String>{};
     void add(String? url) {
@@ -57,6 +58,7 @@ class _SourceLoginSheet extends StatelessWidget {
 
     add(source.comments?.login?.url);
     add(source.site.baseUrl);
+    add(ConfigLoader.instance.getActiveMirror(source));
     for (final d in source.network?.cookieDomains ?? const <String>[]) {
       final h = d.startsWith('.') ? d.substring(1) : d;
       if (h.isNotEmpty) hosts.add(h);
