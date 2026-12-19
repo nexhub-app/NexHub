@@ -5,6 +5,9 @@
 /// night mode / justify / paragraph spacing / content width) persisted through
 /// [ArticleReadingPreferencesNotifier]. A top-bar button triggers on-demand
 /// full-text fetch from the source website.
+///
+/// 订阅开着「自动抓取全文」时（[BrowseArticleDetailScreen.autoFetchFullText]），
+/// 打开 / 翻到的文章本地还没有正文就自动抓一次，抓到直接显示出来。
 library;
 
 import 'dart:async';
@@ -52,12 +55,17 @@ class BrowseArticleDetailScreen extends StatefulWidget {
   final List<RssItem> contextItems;
   final int contextIndex;
 
+  /// 所在订阅是否开着「自动抓取全文」：打开 / 翻到的文章本地还没有正文时
+  /// 自动抓一次并显示。收藏页等拿不到订阅设置的入口不传（只读缓存正文）。
+  final bool autoFetchFullText;
+
   const BrowseArticleDetailScreen({
     super.key,
     required this.item,
     this.feedId,
     this.contextItems = const <RssItem>[],
     this.contextIndex = -1,
+    this.autoFetchFullText = false,
   });
 
   @override
@@ -69,6 +77,16 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   late RssItem _item;
   bool _fetching = false;
   late int _navIndex;
+
+  /// 自动抓全文进行中（页面顶部细进度条）。
+  bool _autoFetching = false;
+
+  /// 最近一次自动抓全文的序号：翻篇后，上一篇那次抓完的结果不再往页面上贴。
+  int _autoFetchJob = 0;
+
+  /// 进度条最多显示这么久：慢站不让它一直转，正文晚点抓到仍会显示出来。
+  static const Duration _kAutoFetchIndicatorMax = Duration(seconds: 15);
+  Timer? _autoFetchHideTimer;
 
   /// 文章翻页控制器：一页一篇。
   ///
@@ -103,10 +121,12 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     _navIndex = widget.contextIndex;
     // 一进页面就算读过（包括从通知直达、没经过列表的入口）。
     unawaited(RssArticleStore.instance.markRead(_effectiveFeedId, _item));
+    unawaited(_autoFetchFullText());
   }
 
   @override
   void dispose() {
+    _autoFetchHideTimer?.cancel();
     _pageCtrl.dispose();
     super.dispose();
   }
@@ -139,6 +159,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
       _item = next;
       _navIndex = index;
     });
+    unawaited(_autoFetchFullText());
   }
 
   /// 上一篇 / 下一篇（越界时不动）。
@@ -260,6 +281,62 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         Text(label),
       ],
     );
+  }
+
+  /// 自动抓全文（按订阅开关 [BrowseArticleDetailScreen.autoFetchFullText]）。
+  ///
+  /// 本地已有正文（更新检测时已经抓好）就不抓。页面当前只有摘要的，抓到就
+  /// 替换显示；feed 自带正文的不打断阅读——只后台缓存，供下次离线读。
+  /// 失败不出声：摘要照常可读，要明确反馈用菜单里的「拉取网站解析」。
+  Future<void> _autoFetchFullText() async {
+    if (!widget.autoFetchFullText || _item.url.isEmpty) return;
+    final RssArticleStore store = RssArticleStore.instance;
+    try {
+      await store.init();
+    } on Object {
+      return;
+    }
+    if (!mounted) return;
+    final String feedId = _effectiveFeedId;
+    final RssItem target = _item;
+    final int job = ++_autoFetchJob;
+    final bool summaryOnly = target.content == null;
+
+    final String? cached = store.getContent(feedId, target);
+    if (cached != null && cached.isNotEmpty) {
+      _autoFetchHideTimer?.cancel();
+      if (_autoFetching) setState(() => _autoFetching = false);
+      if (summaryOnly) setState(() => _item = target.copyWith(content: cached));
+      return;
+    }
+
+    // 只有「页面上现在是摘要」时才显示进度：feed 自带正文的抓取用户看不见。
+    if (_autoFetching != summaryOnly) {
+      setState(() => _autoFetching = summaryOnly);
+    }
+    _autoFetchHideTimer?.cancel();
+    if (summaryOnly) {
+      _autoFetchHideTimer = Timer(_kAutoFetchIndicatorMax, () {
+        if (mounted && _autoFetchJob == job) {
+          setState(() => _autoFetching = false);
+        }
+      });
+    }
+
+    bool ok = false;
+    try {
+      ok = await store.fetchFullText(feedId, target);
+    } on Object {
+      ok = false;
+    }
+    // 等待期间翻到别的文章了：这篇的结果已经进了文章库，翻回去自然会带上。
+    if (!mounted || _autoFetchJob != job || !identical(_item, target)) return;
+    _autoFetchHideTimer?.cancel();
+    if (_autoFetching) setState(() => _autoFetching = false);
+    if (!ok || !summaryOnly) return;
+    final String? content = store.getContent(feedId, target);
+    if (content == null || content.isEmpty) return;
+    setState(() => _item = target.copyWith(content: content));
   }
 
   /// 按需拉取网站解析：抓取文章原站全文（启发式正文识别）并刷新正文。
@@ -695,30 +772,40 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
           ),
           // 一页一篇：横向模式下 PageView 跟手拖动时，当前页与相邻页同时可见，
           // 这就是「滑动时能同时看见这一章和上一章 / 下一章」。
-          body: PageView.builder(
-            controller: _pageCtrl,
-            scrollDirection:
-                prefs.verticalNav ? Axis.vertical : Axis.horizontal,
-            // 纵向模式页内还要竖向滚动，PageView 不接管手势（越界翻页见
-            // _withVerticalSwitch）。
-            physics: prefs.verticalNav
-                ? const NeverScrollableScrollPhysics()
-                : const PageScrollPhysics(),
-            itemCount: _pageCount,
-            // 预建相邻页：滑动开始的那一刻邻页内容就已经在，才谈得上
-            // 「同时看见这一章和上一章 / 下一章」。纵向模式不接管手势，无需预建。
-            allowImplicitScrolling: !prefs.verticalNav,
-            onPageChanged: _onPageChanged,
-            itemBuilder: (BuildContext context, int index) =>
-                _buildArticlePage(
-              index,
-              context: context,
-              l10n: l10n,
-              prefs: prefs,
-              bg: bg,
-              metaColor: metaColor,
-              htmlStyle: htmlStyle,
-            ),
+          body: Stack(
+            children: <Widget>[
+              PageView.builder(
+                controller: _pageCtrl,
+                scrollDirection:
+                    prefs.verticalNav ? Axis.vertical : Axis.horizontal,
+                // 纵向模式页内还要竖向滚动，PageView 不接管手势（越界翻页见
+                // _withVerticalSwitch）。
+                physics: prefs.verticalNav
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
+                itemCount: _pageCount,
+                // 预建相邻页：滑动开始的那一刻邻页内容就已经在，才谈得上
+                // 「同时看见这一章和上一章 / 下一章」。纵向模式不接管手势，无需预建。
+                allowImplicitScrolling: !prefs.verticalNav,
+                onPageChanged: _onPageChanged,
+                itemBuilder: (BuildContext context, int index) =>
+                    _buildArticlePage(
+                      index,
+                      context: context,
+                      l10n: l10n,
+                      prefs: prefs,
+                      bg: bg,
+                      metaColor: metaColor,
+                      htmlStyle: htmlStyle,
+                    ),
+              ),
+              // 自动抓全文进行中：顶部一条细进度条，不占布局，摘要照常可读。
+              if (_autoFetching)
+                const Align(
+                  alignment: Alignment.topCenter,
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+            ],
           ),
         );
       },

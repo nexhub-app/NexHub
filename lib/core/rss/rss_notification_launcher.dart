@@ -117,6 +117,9 @@ class RssNotificationLauncher {
           feedId: feed.id,
           contextItems: cached,
           contextIndex: cached.indexOf(item),
+          // 通知直达的多是刚发布的新文章，正文未必已经抓好：按订阅开关让
+          // 文章页自己抓、抓到就显示（此前这条路完全不抓，只有摘要）。
+          autoFetchFullText: feed.autoFetchFullText,
         ),
       );
       return true;
@@ -132,6 +135,7 @@ class RssNotificationLauncher {
       BrowseArticleDetailScreen(
         item: restored,
         feedId: feed.id,
+        autoFetchFullText: feed.autoFetchFullText,
       ),
     );
     return true;

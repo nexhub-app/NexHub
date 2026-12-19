@@ -18,6 +18,7 @@ import 'package:html/parser.dart' as html_parser;
 
 import '../comic/models/reader_preferences.dart';
 import '../network/network_config_service.dart';
+import '../network/url_safety.dart';
 import '../storage/file_prefs_backend.dart';
 import '../storage/legacy_prefs_migration.dart';
 import '../scraper/http_fetcher.dart';
@@ -39,6 +40,11 @@ class RssArticleRecord {
   final int? cachedAt;
   final List<RssEnclosure> enclosures;
 
+  /// 「待抓正文」：更新检测把这篇判定为新条目、所在订阅开着「自动抓取全文」，
+  /// 且本地还没有正文。抓过一次（不论成败）即清除，见
+  /// [RssArticleStore.autoFetchPendingFullText]。
+  final bool fullTextPending;
+
   const RssArticleRecord({
     required this.feedId,
     required this.itemUrl,
@@ -53,6 +59,7 @@ class RssArticleRecord {
     this.content,
     this.cachedAt,
     this.enclosures = const <RssEnclosure>[],
+    this.fullTextPending = false,
   });
 
   /// 稳定键：`feedId::itemUrl`，url 为空时回退标题。
@@ -66,6 +73,7 @@ class RssArticleRecord {
     String? content,
     int? cachedAt,
     List<RssEnclosure>? enclosures,
+    bool? fullTextPending,
   }) =>
       RssArticleRecord(
         feedId: feedId,
@@ -81,6 +89,7 @@ class RssArticleRecord {
         content: content ?? this.content,
         cachedAt: cachedAt ?? this.cachedAt,
         enclosures: enclosures ?? this.enclosures,
+        fullTextPending: fullTextPending ?? this.fullTextPending,
       );
 
   /// 还原为 [RssItem]（含缓存全文），供阅读器离线打开。
@@ -111,6 +120,7 @@ class RssArticleRecord {
         'content': content,
         'cachedAt': cachedAt,
         'enclosures': enclosures.map((e) => e.toJson()).toList(),
+        'fullTextPending': fullTextPending,
       };
 
   factory RssArticleRecord.fromJson(Map<String, dynamic> json) => RssArticleRecord(
@@ -131,6 +141,8 @@ class RssArticleRecord {
                 .map((e) => RssEnclosure.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const <RssEnclosure>[],
+        // 旧数据没有这个字段：没有待抓标记。
+        fullTextPending: json['fullTextPending'] as bool? ?? false,
       );
 }
 
@@ -152,12 +164,28 @@ class RssArticleStore {
     _states.clear();
     _loaded = false;
   }
+
   static const String _cacheKey = 'rss_feed_cache_v1';
   static const String _stateKey = 'rss_article_state_v1';
 
   final Map<String, List<RssItem>> _feedCache = {};
   final Map<String, RssArticleRecord> _states = {};
   bool _loaded = false;
+
+  /// 抓文章页的实现：默认经 [HttpFetcher]（带全局网络档案）。
+  Future<String> Function(String url) _fetchPage = _fetchPageViaHttp;
+
+  static Future<String> _fetchPageViaHttp(String url) =>
+      HttpFetcher.instance.getHtml(
+        url,
+        net: NetworkConfigService.instance.globalProfile,
+      );
+
+  /// 测试注入文章页抓取实现（不碰网络层）。
+  @visibleForTesting
+  void usePageFetcherForTest(Future<String> Function(String url) fetcher) {
+    _fetchPage = fetcher;
+  }
 
   /// 懒加载持久化数据（幂等）。
   Future<void> init() async {
@@ -308,7 +336,19 @@ class RssArticleStore {
   /// 防止频繁抓取：已有缓存且距上次抓取不足 [_fullTextMinInterval] 时直接
   /// 复用缓存（不再请求原站）；超过间隔或从未抓过才重新抓取。
   static const Duration _fullTextMinInterval = Duration(minutes: 10);
-  Future<bool> fetchFullText(String feedId, RssItem item) async {
+  Future<bool> fetchFullText(String feedId, RssItem item) =>
+      _fetchFullText(feedId, item);
+
+  /// [fetchFullText] 的执行体，供自动抓正文复用：
+  /// - [timeout]：等文章页最多这么久，到点按失败处理（底层请求取消不了，
+  ///   只是丢弃它的结果）；
+  /// - [persist]：为 false 时只写内存，由调用方攒一批再落盘。
+  Future<bool> _fetchFullText(
+    String feedId,
+    RssItem item, {
+    Duration? timeout,
+    bool persist = true,
+  }) async {
     if (item.url.isEmpty) return false;
     await init();
     final k = RssArticleRecord.key(feedId, item.url, item.title);
@@ -321,22 +361,114 @@ class RssArticleStore {
       }
     }
     try {
-      final html = await HttpFetcher.instance.getHtml(
-        item.url,
-        net: NetworkConfigService.instance.globalProfile,
-      );
+      final Future<String> page = _fetchPage(item.url);
+      final String html =
+          timeout == null ? await page : await page.timeout(timeout);
       final readable = extractReadableHtml(html);
       if (readable.trim().isEmpty) return false;
-      final prev = _states[k] ?? _recordFromItem(feedId, item);
-      _states[k] = prev.copyWith(
+      // 抓取期间可能有别的写入（标记已读等）：基于最新记录合并。
+      final latest = _states[k] ?? _recordFromItem(feedId, item);
+      _states[k] = latest.copyWith(
         content: readable,
         cachedAt: DateTime.now().millisecondsSinceEpoch,
+        fullTextPending: false,
       );
-      await _persistState();
+      if (persist) await _persistState();
       return true;
     } on Object {
       // 抓取失败不影响已有内容
       return false;
+    }
+  }
+
+  // ---- 自动抓正文（更新检测发现新条目之后） ----
+
+  /// 把检测判定的新条目标记为「待抓正文」（已有正文的不标）。
+  ///
+  /// 只留标记、不当场抓：检测要尽快出结果（未读数、系统通知），正文随后由
+  /// [autoFetchPendingFullText] 慢慢补。应用没打开时跑的后台检测同样只留
+  /// 标记——那个引擎交回结果就被销毁，等主 isolate 下次检测时补抓。
+  Future<void> markFullTextPending(String feedId, List<RssItem> items) async {
+    await init();
+    int changed = 0;
+    for (final item in items) {
+      if (item.url.isEmpty) continue;
+      final k = RssArticleRecord.key(feedId, item.url, item.title);
+      final prev = _states[k] ?? _recordFromItem(feedId, item);
+      if (prev.fullTextPending || (prev.content?.isNotEmpty ?? false)) continue;
+      _states[k] = prev.copyWith(fullTextPending: true);
+      changed++;
+    }
+    if (changed > 0) await _persistState();
+  }
+
+  /// 某订阅下待抓正文的文章，最新的在前：按条目列表顺序（feed 通常最新在
+  /// 前），已不在列表里的（被新条目挤掉）按发布时间排在其后。
+  List<RssItem> pendingFullText(String feedId) {
+    final Map<String, RssArticleRecord> waiting = <String, RssArticleRecord>{
+      for (final RssArticleRecord rec in _states.values)
+        if (rec.feedId == feedId &&
+            rec.fullTextPending &&
+            rec.itemUrl.isNotEmpty)
+          RssArticleRecord.key(feedId, rec.itemUrl, rec.title): rec,
+    };
+    final List<RssItem> out = <RssItem>[];
+    for (final RssItem item in _feedCache[feedId] ?? const <RssItem>[]) {
+      if (waiting.remove(RssArticleRecord.key(feedId, item.url, item.title)) !=
+          null) {
+        out.add(item);
+      }
+    }
+    final List<RssArticleRecord> rest = waiting.values.toList()
+      ..sort((a, b) => (b.publishedAtMs ?? 0).compareTo(a.publishedAtMs ?? 0));
+    out.addAll(rest.map((RssArticleRecord r) => r.toItem()));
+    return out;
+  }
+
+  /// 自动抓正文：处理某订阅下最多 [limit] 篇「待抓正文」的文章。
+  ///
+  /// - **每篇只自动抓一次**：抓到正文，或失败（原站拒绝、要登录、识别不出
+  ///   正文、超过 [timeout]），都清除标记。失败的还重试，等于让抓不到的源
+  ///   每轮检测白打一遍请求；用户点开时仍会按需再抓（[fetchFullText]）。
+  /// - **无人值守**：地址来自 feed 内容，发请求前过 [isSafeRequestUrl]，
+  ///   本机 / 内网 / 保留地址直接跳过（同样清除标记）。
+  /// - 每批（[concurrency] 篇）落盘一次：状态是整映射重写，逐篇落盘太重。
+  ///
+  /// 返回抓到正文的篇数 `fetched` 与处理篇数 `handled`（含失败与跳过）。
+  Future<({int fetched, int handled})> autoFetchPendingFullText(
+    String feedId, {
+    int limit = 10,
+    Duration timeout = const Duration(seconds: 20),
+    int concurrency = 3,
+  }) async {
+    await init();
+    final List<RssItem> queue = pendingFullText(feedId);
+    if (queue.isEmpty || limit <= 0) return (fetched: 0, handled: 0);
+    final List<RssItem> batch = queue.take(limit).toList();
+    final int width = concurrency < 1 ? 1 : concurrency;
+    int fetched = 0;
+    for (var i = 0; i < batch.length; i += width) {
+      final List<RssItem> chunk = batch.skip(i).take(width).toList();
+      final List<bool> results = await Future.wait(<Future<bool>>[
+        for (final RssItem item in chunk)
+          isSafeRequestUrl(item.url)
+              ? _fetchFullText(feedId, item, timeout: timeout, persist: false)
+              : Future<bool>.value(false),
+      ]);
+      for (var j = 0; j < chunk.length; j++) {
+        if (results[j]) fetched++;
+        _clearFullTextPending(feedId, chunk[j]);
+      }
+      await _persistState();
+    }
+    return (fetched: fetched, handled: batch.length);
+  }
+
+  void _clearFullTextPending(String feedId, RssItem item) {
+    final k = RssArticleRecord.key(feedId, item.url, item.title);
+    final RssArticleRecord? rec = _states[k];
+    if (rec != null && rec.fullTextPending) {
+      _states[k] = rec.copyWith(fullTextPending: false);
     }
   }
 
@@ -385,6 +517,7 @@ class RssArticleStore {
       content: prev?.content,
       cachedAt: prev?.cachedAt,
       enclosures: item.enclosures,
+      fullTextPending: prev?.fullTextPending ?? false,
     );
     _states[k] = merged;
     return merged;

@@ -142,12 +142,11 @@ class _RssSearchScreenState extends State<RssSearchScreen> {
           feedId: hit.feed.id,
           contextItems: navItems,
           contextIndex: index,
+          // 自动抓全文交给文章页（抓到就显示），与订阅详情页同一条路。
+          autoFetchFullText: hit.feed.autoFetchFullText,
         ),
       ),
     );
-    if (hit.feed.autoFetchFullText) {
-      RssArticleStore.instance.fetchFullText(hit.feed.id, hit.item);
-    }
   }
 
   @override

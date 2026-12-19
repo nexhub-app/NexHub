@@ -192,6 +192,10 @@ void main() {
     setUp(() {
       backend = InMemoryBackend();
       RssArticleStore.instance.useBackendForTest(backend);
+      // 检测收尾会自动抓新文章正文：替身掉文章页抓取，不碰网络层。
+      RssArticleStore.instance.usePageFetcherForTest(
+        (_) async => '<html><body><p>正文</p></body></html>',
+      );
       rssManager = _StubRssManager(backend: backend);
       port = _FakeBackgroundPort();
     });
@@ -309,6 +313,10 @@ void main() {
     setUp(() {
       backend = InMemoryBackend();
       RssArticleStore.instance.useBackendForTest(backend);
+      // 检测收尾会自动抓新文章正文：替身掉文章页抓取，不碰网络层。
+      RssArticleStore.instance.usePageFetcherForTest(
+        (_) async => '<html><body><p>正文</p></body></html>',
+      );
       rssManager = _StubRssManager(backend: backend);
     });
 

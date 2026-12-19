@@ -21,6 +21,13 @@ import 'rss_article_store.dart';
 import 'rss_feed.dart';
 import 'rss_parser.dart';
 
+/// 订阅源抓取函数的形态：`(地址, 请求头) → HttpFetcher.fetchBytes 风格的结果映射`
+/// （`status` / `headers` / `bytes`）。生产走 [HttpFetcher]，测试可替换。
+typedef FeedBytesFetcher = Future<Map<String, dynamic>> Function(
+  String url,
+  Map<String, String>? headers,
+);
+
 /// RSS 订阅管理器——全应用单例（Provider 注入）。
 class RssManager extends ChangeNotifier {
   RssManager({PrefsBackend? backend})
@@ -49,6 +56,14 @@ class RssManager extends ChangeNotifier {
   List<RssFeed> feedsFor(SourceType? type) {
     if (type == null) return feeds;
     return List.unmodifiable(_feeds.where((f) => f.moduleType == type));
+  }
+
+  /// 按 id 取订阅列表里的最新一份；列表里没有这个订阅时为 null。
+  RssFeed? feedById(String id) {
+    for (final RssFeed f in _feeds) {
+      if (f.id == id) return f;
+    }
+    return null;
   }
 
   /// 未绑定模块的订阅源（浏览页全局 RSS）。
@@ -418,6 +433,25 @@ class RssManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 抓订阅源内容的实现：默认经 [HttpFetcher]（带全局网络档案）。
+  FeedBytesFetcher _fetchFeedBytes = _fetchFeedBytesViaHttp;
+
+  static Future<Map<String, dynamic>> _fetchFeedBytesViaHttp(
+    String url,
+    Map<String, String>? headers,
+  ) =>
+      HttpFetcher.instance.fetchBytes(
+        url,
+        headers: headers,
+        net: NetworkConfigService.instance.globalProfile,
+      );
+
+  /// 测试注入订阅源抓取实现（不碰网络层）。
+  @visibleForTesting
+  void useFeedFetcherForTest(FeedBytesFetcher fetcher) {
+    _fetchFeedBytes = fetcher;
+  }
+
   /// 抓取并解析订阅源内容。
   ///
   /// [net] 显式传全局网络档案，使代理/SNI/DNS/hosts 对 RSS 生效（铁律）。
@@ -427,37 +461,42 @@ class RssManager extends ChangeNotifier {
   /// 条件 GET（-1）：若本订阅已缓存 [etag]/[lastModified]，则带上
   /// `If-None-Match`/`If-Modified-Since`；服务端返回 304 时直接复用本地缓存条目，
   /// 省去重复下载。响应头里的 `ETag`/`Last-Modified` 会回写进订阅并持久化。
+  ///
+  /// 抓取与回写都以**订阅列表里的最新一份**为准（按 [RssFeed.id] 取，[feed]
+  /// 只是它的定位）：调用方手里常是打开页面时的旧快照，拿它回写会把这期间改过
+  /// 的字段（「自动抓取全文」开关、标题、分组……）一并冲回旧值。
   Future<ParsedFeed> fetchFeed(RssFeed feed, {bool force = false}) async {
+    final RssFeed current = feedById(feed.id) ?? feed;
     final headers = <String, String>{};
     if (!force) {
-      if (feed.etag != null && feed.etag!.isNotEmpty) {
-        headers['If-None-Match'] = feed.etag!;
+      if (current.etag != null && current.etag!.isNotEmpty) {
+        headers['If-None-Match'] = current.etag!;
       }
-      if (feed.lastModified != null && feed.lastModified!.isNotEmpty) {
-        headers['If-Modified-Since'] = feed.lastModified!;
+      if (current.lastModified != null && current.lastModified!.isNotEmpty) {
+        headers['If-Modified-Since'] = current.lastModified!;
       }
     }
 
-    final resp = await HttpFetcher.instance.fetchBytes(
-      feed.url,
-      headers: headers.isEmpty ? null : headers,
-      net: NetworkConfigService.instance.globalProfile,
+    final resp = await _fetchFeedBytes(
+      current.url,
+      headers.isEmpty ? null : headers,
     );
 
     // 304 Not Modified：复用本地缓存条目（离线/省流量）。
     if (resp['status'] == 304) {
       await RssArticleStore.instance.init();
-      final cached = RssArticleStore.instance.getFeedItems(feed.id);
+      final cached = RssArticleStore.instance.getFeedItems(current.id);
       if (cached.isNotEmpty) {
-        dev.log('[RssManager] fetchFeed 304 命中缓存 id=${feed.id} '
+        dev.log('[RssManager] fetchFeed 304 命中缓存 id=${current.id} '
             '(${cached.length} 条)');
-        return ParsedFeed(title: feed.title, items: cached);
+        return ParsedFeed(title: current.title, items: cached);
       }
       // 极端情况：服务端说没变但本地缓存为空（缓存被清），清除校验值下次整取。
-      if (feed.etag != null || feed.lastModified != null) {
-        await updateFeed(feed.copyWith(etag: null, lastModified: null));
+      // 不清的话每次都还是 304 → 永远拿不到条目。
+      if (current.etag != null || current.lastModified != null) {
+        await updateFeed(_withoutValidators(current));
       }
-      return ParsedFeed(title: feed.title, items: const <RssItem>[]);
+      return ParsedFeed(title: current.title, items: const <RssItem>[]);
     }
 
     // 按 feed 声明的字符集解码原始字节（非 UTF-8 feed 不乱码），
@@ -481,10 +520,27 @@ class RssManager extends ChangeNotifier {
       }
     }
     if (newEtag != null || newLastModified != null) {
-      await updateFeed(feed.copyWith(etag: newEtag, lastModified: newLastModified));
+      await updateFeed(
+        current.copyWith(etag: newEtag, lastModified: newLastModified),
+      );
     }
     return parsed;
   }
+
+  /// 清空条件请求校验值的副本。[RssFeed.copyWith] 用 `??` 合并字段，传 null
+  /// 清不掉，只能整份重建。
+  static RssFeed _withoutValidators(RssFeed f) => RssFeed(
+        id: f.id,
+        title: f.title,
+        url: f.url,
+        description: f.description,
+        siteUrl: f.siteUrl,
+        iconUrl: f.iconUrl,
+        moduleType: f.moduleType,
+        groups: f.groups,
+        addedAt: f.addedAt,
+        autoFetchFullText: f.autoFetchFullText,
+      );
 
   /// 抓取并尝试自动发现 feed 元信息（标题/描述/站点地址）。
   Future<ParsedFeed> discoverFeed(String url) async {

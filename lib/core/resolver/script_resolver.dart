@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -16,6 +15,7 @@ import '../models/plugin_config.dart';
 import '../network/model/effective_network_profile.dart';
 import '../network/network_config_service.dart';
 import '../network/runtime/webview_source_network.dart';
+import '../network/url_safety.dart';
 import '../scraper/http_fetcher.dart';
 import '../scraper/silent_html_capture.dart';
 import '../scraper/verification_detector.dart';
@@ -850,51 +850,9 @@ class ScriptResolver implements SourceResolver {
   static String debugResolveMetaFetchUrl(String raw, String base) =>
       _resolveMetaFetchUrl(raw, base);
 
-  /// SSRF 防护：仅接受 http/https，且 host 不是 localhost/环回/私有/保留地址。
-  /// 普通域名不在静态层判断（DNS 解析侧限制超出本层职责）。
-  static bool _isSafeHttpUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    final scheme = uri.scheme.toLowerCase();
-    final host = uri.host.toLowerCase();
-    if ((scheme != 'http' && scheme != 'https') || host.isEmpty) return false;
-    if (host == 'localhost' || host.endsWith('.localhost')) return false;
-    // IPv4-mapped IPv6（::ffff:127.0.0.1）先还原成 IPv4 再判。
-    if (host.startsWith('::ffff:') && host.contains('.')) {
-      return _isSafeIPv4(host.substring(7));
-    }
-    final addr = InternetAddress.tryParse(host);
-    if (addr == null) return true; // 域名主机名，静态层放行
-    if (addr.type == InternetAddressType.IPv4) return _isSafeIPv4(addr.address);
-    // IPv6：`::`（未指定）、`::1`（环回）、fe80::/10（链路本地）、
-    // fc00::/7（唯一本地）、ff00::/8（组播）一律拒绝。
-    if (host == '::' || host == '::1') return false;
-    final first = int.tryParse(host.split(':').first, radix: 16);
-    if (first == null) return true;
-    return !((first & 0xffc0) == 0xfe80 ||
-        (first & 0xfe00) == 0xfc00 ||
-        (first & 0xff00) == 0xff00);
-  }
-
-  /// IPv4 保留段判定：未指定(0/8)、环回(127/8)、私有(10/8、172.16/12、
-  /// 192.168/16)、链路本地(169.254/16)、CGNAT(100.64/10)、文档段与组播/保留。
-  static bool _isSafeIPv4(String address) {
-    final o =
-        address.split('.').map((e) => int.tryParse(e) ?? -1).toList();
-    if (o.length != 4 || o.any((e) => e < 0 || e > 255)) return false;
-    bool r(int v, int lo, int hi) => v >= lo && v <= hi;
-    return !(o[0] == 0 ||
-        o[0] == 10 ||
-        o[0] == 127 ||
-        (o[0] == 169 && o[1] == 254) ||
-        (o[0] == 172 && r(o[1], 16, 31)) ||
-        (o[0] == 192 && o[1] == 168) ||
-        (o[0] == 100 && r(o[1], 64, 127)) ||
-        (o[0] == 192 && o[1] == 0 && o[2] == 2) ||
-        (o[0] == 198 && o[1] == 51 && o[2] == 100) ||
-        (o[0] == 203 && o[1] == 0 && o[2] == 113) ||
-        o[0] >= 224);
-  }
+  /// SSRF 防护：仅接受 http/https，且 host 不是 localhost/环回/私有/保留地址
+  /// （判定在 [isSafeRequestUrl]，与 RSS 自动抓正文共用同一份）。
+  static bool _isSafeHttpUrl(String url) => isSafeRequestUrl(url);
 
   /// JS 引擎返回值的防御性解码。
   ///

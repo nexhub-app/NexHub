@@ -11,6 +11,9 @@
 /// - 持久化每条 feed 的已见条目键 + lastCheckedAt + newCount，
 ///   key = `rss_feed_states_v1`；系统通知开关存于 `rss_update_settings_v1`；
 ///   最近一次检测的摘要存于 `rss_last_check_v1`（设置页展示 + 回前台补查依据）。
+/// - 判定为新条目的文章，所在订阅开着「自动抓取全文」时挂上「待抓正文」，
+///   本轮检测收尾后在主 isolate 里补抓（见 [_scheduleFullTextFetch]）；
+///   后台 isolate 只留标记，等主 isolate 下次检测时补。
 library;
 
 import 'dart:async';
@@ -604,7 +607,55 @@ class RssUpdateChecker extends ChangeNotifier {
     }
     await _saveLastCheck(_lastCheck!);
     notifyListeners();
+    _scheduleFullTextFetch();
     return result;
+  }
+
+  // ── 自动抓正文（检测收尾的附带工作） ──────────────────────────────
+
+  /// 一轮检测后自动抓正文的篇数上限：单订阅 / 全部订阅合计。超出的留到
+  /// 下一轮，标记一直挂着不会丢。
+  static const int kFullTextFetchPerFeed = 10;
+  static const int kFullTextFetchPerRound = 40;
+
+  /// 正在跑的那次自动抓正文（同一时刻只跑一个）。
+  Future<void>? _fullTextFetch;
+
+  /// 一轮检测收尾：给开着「自动抓取全文」的订阅补抓新文章正文。
+  ///
+  /// 不占检测互斥锁，也不拖住检测结果——未读数和通知先落地，正文在后面
+  /// 慢慢抓（只写文章库）。应用没打开时跑的后台 isolate 不抓：它的引擎在
+  /// 交回检测结果时就被销毁，「待抓」标记留在文章库里，等主 isolate 下次
+  /// 检测（通常是打开应用那一次）再补。
+  void _scheduleFullTextFetch() {
+    if (_isBackgroundIsolate || _fullTextFetch != null) return;
+    late final Future<void> future;
+    future = _fetchPendingFullText().whenComplete(() {
+      if (identical(_fullTextFetch, future)) _fullTextFetch = null;
+    });
+    _fullTextFetch = future;
+  }
+
+  Future<void> _fetchPendingFullText() async {
+    final RssArticleStore store = RssArticleStore.instance;
+    int budget = kFullTextFetchPerRound;
+    for (final RssFeed feed in rssManager.feeds) {
+      if (budget <= 0) break;
+      if (!feed.autoFetchFullText) continue;
+      try {
+        final ({int fetched, int handled}) result = await store
+            .autoFetchPendingFullText(feed.id, limit: kFullTextFetchPerFeed);
+        budget -= result.handled;
+      } on Object {
+        // 正文是附带好处：某个订阅抓不成，不影响其它订阅和已完成的结果。
+      }
+    }
+  }
+
+  /// 测试用：等正在跑的自动抓正文结束（没有在跑则立即返回）。
+  @visibleForTesting
+  Future<void> debugFlushFullTextFetch() async {
+    await _fullTextFetch;
   }
 
   /// 系统定时唤醒、且主 isolate 还在时由原生回调：在本 isolate 里检测。
@@ -662,6 +713,7 @@ class RssUpdateChecker extends ChangeNotifier {
       // 命中自动已读关键词的条目不计入未读，并同步标记文章库已读。
       final prevSeenSet = Set<String>.from(prevSeen);
       final fresh = <RssNewItem>[];
+      final freshItems = <RssItem>[];
       for (final item in items) {
         if (prevSeenSet.contains(itemKey(item))) break;
         if (matchesAutoRead(item.title)) {
@@ -674,12 +726,28 @@ class RssUpdateChecker extends ChangeNotifier {
           title: item.title,
           url: item.url,
         ));
+        freshItems.add(item);
       }
 
       // 防止轮换/全量更新导致未读刷屏：新条目上限为列表长度的一半（至少 1）。
       const int kMaxNewRatio = 2;
       final int cap = (currentKeys.length / kMaxNewRatio).ceil();
-      if (fresh.length > cap) fresh.length = cap;
+      if (fresh.length > cap) {
+        fresh.length = cap;
+        freshItems.length = cap;
+      }
+
+      // 开着「自动抓取全文」的订阅：新文章挂上「待抓正文」，本轮检测收尾时
+      // 统一补抓（不在这里抓，检测要先出结果）。标记写不进去只是这次不自动
+      // 抓，用户点开时仍会抓。
+      if (feed.autoFetchFullText && freshItems.isNotEmpty) {
+        try {
+          await RssArticleStore.instance
+              .markFullTextPending(feed.id, freshItems);
+        } on Object {
+          // 见上。
+        }
+      }
 
       final prevNewCount = prevState?.newCount ?? 0;
       // 合并已见集合（保留上限，避免无限增长）。

@@ -5,6 +5,7 @@
 /// - 点开文章自动标记已读，并后台抓取全文缓存（之后可离线读）。
 /// - 每篇可收藏（星标切换）；已读整条置灰。
 /// - 顶部「全部标为已读」+ 筛选（全部 / 未读 / 收藏）。
+/// - 页面开着时更新检测抓到了新文章，列表自动跟上（`_onUpdateCheckerChanged`）。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../../core/rss/rss_feed.dart';
 import '../../../core/rss/rss_manager.dart';
 import '../../../core/rss/rss_article_store.dart';
+import '../../../core/rss/rss_update_checker.dart';
 import '../../../core/comic/models/reader_preferences.dart'
     show PrefsBackend, SharedPrefsBackend;
 import '../../../core/theme/app_tokens.dart';
@@ -67,13 +69,47 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   /// 菜单勾选/图标永远停在旧值（用户看到的就是「勾选状态改不了」）。
   late RssFeed _feed;
 
+  /// 更新检测器（有则监听：检测到新文章时把列表跟上）。
+  RssUpdateChecker? _checker;
+
   @override
   void initState() {
     super.initState();
     _feed = widget.feed;
+    _checker = context.read<RssUpdateChecker?>();
+    _checker?.addListener(_onUpdateCheckerChanged);
     _loadListLayout();
     _loadSortMode();
     _loadFeed();
+  }
+
+  /// 更新检测收尾时把列表跟上。
+  ///
+  /// 检测抓到的新条目已经写进本地缓存（它每次都 [RssArticleStore.cacheFeed]），
+  /// 这里直接读出来换上——此前页面开着时来了新文章只有角标在变，列表要等
+  /// 用户下拉刷新才出现，看起来就是「有新内容没自动抓」。
+  ///
+  /// 自己正在加载 / 列表没变时不动作；离线横幅、加载失败的错误态随新列表
+  /// 一并撤掉。
+  void _onUpdateCheckerChanged() {
+    if (_loading) return;
+    final cached = _store.getFeedItems(widget.feed.id);
+    if (cached.isEmpty || _sameItems(cached, _parsed?.items)) return;
+    if (!mounted) return;
+    setState(() {
+      _parsed = ParsedFeed(title: widget.feed.title, items: cached);
+      _offline = false;
+      _error = null;
+    });
+  }
+
+  /// 两份条目列表是否一致（只比地址与标题：同一批条目重抓一遍不算变化）。
+  static bool _sameItems(List<RssItem> a, List<RssItem>? b) {
+    if (b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].url != b[i].url || a[i].title != b[i].title) return false;
+    }
+    return true;
   }
 
   Future<void> _loadSortMode() async {
@@ -107,7 +143,9 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
     await RssListLayoutMode.save(_prefsBackend, mode);
   }
 
-  /// 按源开关：打开文章时自动抓取原站全文。
+  /// 按源开关：自动抓取原站全文——更新检测发现新文章时在检测后补抓；打开
+  /// 文章时本地还没有正文也会抓，见
+  /// [BrowseArticleDetailScreen.autoFetchFullText]。
   Future<void> _toggleAutoFetch() async {
     AppHaptics.selectionClick();
     final bool next = !_feed.autoFetchFullText;
@@ -151,12 +189,16 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
 
   @override
   void dispose() {
+    _checker?.removeListener(_onUpdateCheckerChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadFeed() async {
     final manager = context.read<RssManager>();
+    // 抓订阅列表里的最新一份，不用打开页面时的快照 [widget.feed]：这期间改过的
+    // 字段（「自动抓取全文」开关、RSSHub 换实例后的地址……）都要以列表为准。
+    final RssFeed current = manager.feedById(widget.feed.id) ?? _feed;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -175,7 +217,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
       });
     }
     try {
-      final result = await manager.fetchFeed(widget.feed);
+      final result = await manager.fetchFeed(current);
       if (mounted) {
         await _store.cacheFeed(widget.feed.id, result.items);
         setState(() {
@@ -271,13 +313,12 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
             feedId: widget.feed.id,
             contextItems: navItems,
             contextIndex: navIndex,
+            // 自动抓全文交给文章页：本地没有正文时它自己抓，抓到就显示出来
+            // （此前是跳转后在后台抓、结果不回显，新文章第一次打开只有摘要）。
+            autoFetchFullText: _feed.autoFetchFullText,
           ),
         ),
       );
-    }
-    // 后台抓取全文并缓存，下次离线可读（按源开关控制）。
-    if (_feed.autoFetchFullText) {
-      _store.fetchFullText(widget.feed.id, item);
     }
   }
 

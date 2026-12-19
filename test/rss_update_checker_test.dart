@@ -101,6 +101,11 @@ void main() {
       // 自动已读关键词会写文章库：单例默认走文件后端，测试必须注入内存后端，
       // 否则 path_provider 在 flutter test 下不可用（鸿蒙账 A10 迁移后新增）。
       RssArticleStore.instance.useBackendForTest(backend);
+      // 检测收尾会自动抓新文章正文（订阅默认开着「自动抓取全文」）：把文章页
+      // 抓取替身掉，既不碰网络层，用例结束后也不会还有请求在飞。
+      RssArticleStore.instance.usePageFetcherForTest(
+        (_) async => '<html><body><p>正文</p></body></html>',
+      );
       rssManager = _StubRssManager(backend: backend);
     });
 
