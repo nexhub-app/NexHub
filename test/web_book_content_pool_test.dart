@@ -97,5 +97,24 @@ void main() {
       final result = await WebBook.mapOrderedPool<int>([], 4, (_) async => 1);
       expect(result, isEmpty);
     });
+
+    test('onResult 按输入顺序释放（慢页阻挡后续页的副作用顺序）', () async {
+      final delivered = <String>[];
+      await WebBook.mapOrderedPool<String>(
+        ['a', 'b', 'c'],
+        4,
+        (url) async {
+          final delay = switch (url) {
+            'a' => const Duration(milliseconds: 50),
+            'b' => const Duration(milliseconds: 5),
+            _ => const Duration(milliseconds: 1),
+          };
+          await Future<void>.delayed(delay);
+          return url;
+        },
+        onResult: (i, value) => delivered.add('$i:$value'),
+      );
+      expect(delivered, <String>['0:a', '1:b', '2:c']);
+    });
   });
 }

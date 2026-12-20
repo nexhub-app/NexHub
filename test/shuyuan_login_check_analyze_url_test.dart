@@ -14,6 +14,8 @@ import 'package:nexhub/features/shuyuan/analyze/analyze_url.dart';
 import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 import 'package:nexhub/features/shuyuan/model/book_source.dart';
+import 'package:nexhub/features/shuyuan/model/xiaoshuo_book.dart';
+import 'package:nexhub/features/shuyuan/model/xiaoshuo_book_chapter.dart';
 
 late HttpServer _server;
 late String _origin;
@@ -215,5 +217,38 @@ result;
     });
     expect(body, contains('REAL'));
     expect(_hits, ['/go', '/final']);
+  });
+
+  test('检查脚本的 java.put/get 读写 chapter/ruleData 变量', () async {
+    final src = _source(r'''
+if (java.get('kv') !== 'fromChapter') throw new Error('chapter seed');
+if (java.get('bookName') !== '种子书') throw new Error('bookName special');
+java.put('sig', 'newSig');
+java.put('kv', 'updated');
+result;
+''');
+    final ctx = await ShuyuanSourceContext.forSource('lc-java-vars');
+    final ruleData = XiaoshuoBook(bookUrl: '$_origin/plain', name: '种子书')
+      ..variableMap['kv'] = 'fromRuleData';
+    final chapter = XiaoshuoBookChapter(
+      bookUrl: ruleData.bookUrl,
+      url: '$_origin/chapter/1',
+      title: '第一章',
+    )..variableMap['kv'] = 'fromChapter';
+    final body = await ShuyuanSourceContext.run(ctx, () async {
+      final au = AnalyzeUrl(
+        url: '$_origin/plain',
+        baseUrl: src.bookSourceUrl,
+        source: src,
+        ruleData: ruleData,
+        chapter: chapter,
+      );
+      return au.applyLoginCheck(await au.getStrResponse());
+    });
+    expect(body, contains('REAL'));
+    expect(chapter.getVariable('sig'), 'newSig');
+    expect(chapter.getVariable('kv'), 'updated');
+    // AnalyzeUrl.put：有 chapter 时写 chapter，不写 ruleData。
+    expect(ruleData.getVariable('sig'), '');
   });
 }

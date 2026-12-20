@@ -40,11 +40,21 @@ class AnalyzeRule {
   final Map<String, String> _variables = {};
   final Map<String, List<SourceRule>> _stringRuleCache = {};
 
-  /// 对齐 legado `AnalyzeRule(book, source, fromBookInfo)`：JS 绑定里的
-  /// `fromBookInfo` 标记本次求值是否来自详情页/目录更新脚本。
+  /// 对齐 legado `AnalyzeRule(book, source, preUpdateJs = false, isFromBookInfo = false)`：
+  /// JS 绑定里的 `fromBookInfo` 只由第四参 `isFromBookInfo` 决定；第三参
+  /// `preUpdateJs` 是目录前置脚本标记（基准全仓不置 isFromBookInfo=true，
+  /// 审计 §127.3.2/§128.3.3）。
   final bool fromBookInfo;
 
-  AnalyzeRule({this.book, this.chapter, this.fromBookInfo = false}) {
+  /// 本次求值是否为目录 `preUpdateJs`（legado 第三构造参数）。
+  final bool preUpdateJs;
+
+  AnalyzeRule({
+    this.book,
+    this.chapter,
+    this.fromBookInfo = false,
+    this.preUpdateJs = false,
+  }) {
     // legado 的规则变量表就是书对象的 variableMap（跨搜索/详情/目录/正文
     // 阶段共享）：以传入书为种子初始化，搜索阶段 `@put:{gid:...}` /
     // java.put 写入的变量，后续阶段 `@get:{gid}` / java.get 才读得到
@@ -494,13 +504,15 @@ class AnalyzeRule {
       // legado AnalyzeRule.getStringList(isUrl)：先绝对化、再按绝对化结果
       // 过滤空项并保序去重；`javascript:` 绝对化后得到空串必须丢弃（旧实现
       // 先按原始串过滤再绝对化，把空串收进结果，下载/脚本列表里出现空地址，
-      // 审计 §107.3.1）。
+      // 审计 §107.3.1）。`keepDuplicate`（段评按序号对齐的列）跳过按 URL
+      // 去重，否则重复头像被压缩导致各列错位（审计 §128.3.4）。
       final seen = <String>{};
       final urls = <String>[];
       for (final u in out) {
         if (u.trim().isEmpty) continue;
         final resolvedUrl = _getAbsoluteUrl(u);
-        if (resolvedUrl.isNotEmpty && seen.add(resolvedUrl)) {
+        if (resolvedUrl.isNotEmpty &&
+            (keepDuplicate || seen.add(resolvedUrl))) {
           urls.add(resolvedUrl);
         }
       }
@@ -750,8 +762,8 @@ class AnalyzeRule {
         'chapter': _chapterSeed(chapter),
         'nextChapterUrl': nextChapterUrl ?? '',
         // 对照 legado AnalyzeRule bindings：小说源无 RSS 文章对象（md3 为
-        // rssArticle=null）；fromBookInfo 由构造参数决定（目录 preUpdateJs
-        // 在 legado 明确构造 fromBookInfo=true）。
+        // rssArticle=null）；fromBookInfo 由第四构造参数决定（默认 false；
+        // 目录 preUpdateJs 是第三参 preUpdateJs，不映射到这里，审计 §127.3.2）。
         'rssArticle': null,
         'fromBookInfo': fromBookInfo,
         // 每轮都重置变量快照（不能因为当前为空就跳过）：引擎已按源池化，
@@ -1306,6 +1318,19 @@ class AnalyzeRule {
       'isVolume': ch.isVolume,
       'isVip': ch.isVip,
       'isPay': ch.isPay,
+      // 与 formatJs 快照同一字段面：脚本读 chapter.wordCount/reviewImg/
+      // resourceUrl/tocLevel/start/end/*FragmentId/titleMD5/variable 不能是
+      // undefined（legado 绑定的是完整 BookChapter 实体；审计 §127.3.4）。
+      'wordCount': ch.wordCount ?? '',
+      'reviewImg': ch.reviewImg ?? '',
+      'resourceUrl': ch.resourceUrl ?? '',
+      'tocLevel': ch.tocLevel,
+      'start': ch.start,
+      'end': ch.end,
+      'startFragmentId': ch.startFragmentId ?? '',
+      'endFragmentId': ch.endFragmentId ?? '',
+      'titleMD5': ch.titleMD5 ?? ch.effectiveTitleMD5(),
+      'variable': ch.variable ?? '',
       'variableMap': Map<String, String>.from(ch.variableMap),
       // 章节大变量表（legado RuleBigDataHelp）：不随 `variable` 入库，
       // 但跨规则/跨阶段求值必须可见。

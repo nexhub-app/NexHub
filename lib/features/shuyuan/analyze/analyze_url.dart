@@ -1725,6 +1725,12 @@ class AnalyzeUrl {
             (finalUri.scheme == 'http' || finalUri.scheme == 'https') &&
             finalUri.host.isNotEmpty) {
           lastFinalUrl = renderedFinalUrl;
+          // WebView 页面发生跳转（渲染后最终地址与请求地址不同）：置重定向
+          // 事实，供整页回退的 bookUrl 走最终地址、并随阶段缓存重放
+          //（基准 BackstageWebView 的 shouldOverrideUrlLoading 维护
+          // isRedirect，审计 §127.3.3）。loginCheck 改写 lastFinalUrl 不经过
+          // 本分支，不会误置（保持 L29-11）。
+          if (renderedFinalUrl != renderUrl) _httpRedirected = true;
         }
       }
       if (_looksLikeVerificationChallenge(rendered)) {
@@ -1829,10 +1835,12 @@ class AnalyzeUrl {
 
       // concurrentRate 限速（legado ConcurrentRateLimiter 等效，书源侧
       // 包装——按源计数，媒体源链路零影响）。运行期 putConcurrent 覆盖优先；
-      // skipRateLimit（java.ajaxAll 批请求）整批放行。type=hex 直接返回原始
-      // 字节（legado 在 withLimit 之前返回），不占并发名额。
+      // skipRateLimit（java.ajaxAll 批请求）整批放行。legado `type=hex` 的
+      // getStrResponseAwait 经 getByteArrayAwait → getResponseAwait 仍进入
+      // `concurrentRateLimiter.withLimit`，所以同样占并发名额（§128.3.7 更正
+      // 旧结论；type 只影响响应体/后处理，不参与限流判断）。
       final rateKey = source?.bookSourceUrl ?? url;
-      if (!skipRateLimit && !typeHex) {
+      if (!skipRateLimit) {
         await ConcurrentRateLimiter.gate(
             ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
             rateKey);
@@ -2716,14 +2724,20 @@ class AnalyzeUrl {
   String _evalSourceHeaderJs(String code) {
     final ctx = ShuyuanSourceContext.current;
     final engine = JsEngine.forSource(ctx?.sourceId);
+    final seed = JsEngine.baseSourceVarSeed(ctx);
     try {
       final base = (source?.bookSourceUrl.isNotEmpty ?? false)
           ? source!.bookSourceUrl
           : (baseUrl ?? '');
-      return engine.eval(code, bindings: {'baseUrl': base}).trim();
+      final out = engine.eval(code,
+          bindings: {'baseUrl': base, '__javaVars': seed});
+      return out.trim();
     } catch (_) {
       return '';
     } finally {
+      // 基准 BaseSource.evalJS 的 java.put/get 落源变量（v_ 命名空间）；
+      // 求值结束（含异常前已执行部分）都要排空回写（审计 §127.3.1）。
+      engine.drainBaseSourceVars(ctx, seed);
       if (ctx == null) engine.dispose();
     }
   }
@@ -3200,6 +3214,7 @@ class AnalyzeUrl {
             '}\n'
             'JSON.stringify({o: __lcCode, b: __lcBodyOut, u: __lcUrlOut,'
             ' h: __lcHeadersOut, m: __lcMsgOut, c: __lcCtOut})';
+        final javaSeed = _loginCheckJavaSeed();
         final r = engine.eval(wrapped,
             bindings: {
               'baseUrl': base,
@@ -3209,7 +3224,11 @@ class AnalyzeUrl {
               //（`bindings["book"] = ruleData as? Book`）：有书上下文时保持
               // 可见，无书时由引擎发布 null（审计 N29-07）。
               '__syBookPresent': ruleData != null,
+              // legado loginCheckJs 的 `java` 是 AnalyzeUrl 自身，java.put/get
+              // 读写 chapter/ruleData 变量（审计 §127.3.1）。
+              '__javaVars': javaSeed,
             });
+        _drainLoginCheckJavaVars(engine, javaSeed);
         final parsed = _parseLoginCheckResult(r, code);
         code = parsed.code;
         // 重取的响应元数据只在正文可用时一起采用：占位符正文还没被 settle
@@ -3298,6 +3317,55 @@ class AnalyzeUrl {
           '检查仍可能有未结算请求（源=${source?.bookSourceName ?? url}）');
     }
     return outcome;
+  }
+
+  /// loginCheckJs 的 `java.put/get` 变量种子：legado `AnalyzeUrl.put/get`
+  /// 读 chapter → ruleData（非空优先），特例 `bookName`=ruleData.name、
+  /// `title`=chapter.title（审计 §127.3.1）。
+  Map<String, String> _loginCheckJavaSeed() {
+    final out = <String, String>{};
+    final r = ruleData;
+    if (r != null) {
+      r.variableMap.forEach((k, v) {
+        if (v.isNotEmpty) out[k] = v;
+      });
+    }
+    final ch = chapter;
+    if (ch != null) {
+      ch.variableMap.forEach((k, v) {
+        if (v.isNotEmpty) out[k] = v;
+      });
+    }
+    if (r != null) out['bookName'] = r.name;
+    if (ch != null) out['title'] = ch.title;
+    return out;
+  }
+
+  /// 排空 loginCheckJs 的 java.put 写入并回写 `chapter ?? ruleData`。
+  void _drainLoginCheckJavaVars(JsEngine engine, Map<String, String> seed) {
+    final vars = engine.takeJavaVars();
+    final deleted = engine.takeJavaDeletedVars();
+    // 同样消费章节快照通道，避免残留到下一轮（loginCheck 不绑定 chapter）。
+    engine.takeJavaChapterVars();
+    engine.takeJavaChapterDeleted();
+    engine.takeJavaChapterBigVars();
+    final ch = chapter;
+    final r = ruleData;
+    if (ch == null && r == null) return;
+    void write(String k, String? v) {
+      if (ch != null) {
+        ch.putVariable(k, v);
+      } else {
+        r!.putVariable(k, v);
+      }
+    }
+
+    vars.forEach((k, v) {
+      if (seed[k] != v) write(k, v);
+    });
+    for (final k in deleted) {
+      write(k, null);
+    }
   }
 
   /// loginCheckJs 重取的 URL 选项快照（legado 在同一 AnalyzeUrl 实例上重取，

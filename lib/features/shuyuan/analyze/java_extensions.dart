@@ -939,7 +939,7 @@ const String sourceContextJsPrelude = r'''
   // + 登录头合并后的请求头表。脚本常用它基于源头做二次加工（签名头、
   // 覆盖 UA 再 post）。源 header 为 `@js:`/`<js>` 时交给宿主求值（走规则桥
   // 重放：首轮登记、下一轮拿到真值），不能再把脚本串当字面 JSON 解析。
-  source.getHeaderMap = function () {
+  source.getHeaderMap = function (userAgent, hasLoginHeader) {
     var c = syCtx();
     var raw = String((c.sourceMeta && c.sourceMeta.header) || '');
     var out = {};
@@ -973,7 +973,28 @@ const String sourceContextJsPrelude = r'''
       }
     }
     for (var k in resolved) out[k] = String(resolved[k]);
-    for (var lk in c.loginHeader) out[lk] = c.loginHeader[lk];
+    // legado BaseSource.getHeaderMap(userAgent, hasLoginHeader = false)：
+    // - 传入的 userAgent 仅在源 header 表没有 UA 时补入（大小写不敏感）；未传
+    //   则用当前默认 UA（宿主种子，缺省内置 UA）；
+    // - 只有 hasLoginHeader === true 才合并登录头（旧实现恒合并，匿名请求也
+    //   被塞登录 Cookie/Authorization；审计 §127.3.5）。
+    var ua = (arguments.length > 0 && userAgent != null) ? String(userAgent) : '';
+    if (!ua) ua = String((c.sourceMeta && c.sourceMeta.defaultUserAgent) || '');
+    if (!ua) {
+      ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          + '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+    }
+    var hasUa = false;
+    for (var uk in out) {
+      if (String(uk).toLowerCase() === 'user-agent') {
+        hasUa = true;
+        break;
+      }
+    }
+    if (!hasUa) out['User-Agent'] = ua;
+    if (hasLoginHeader === true) {
+      for (var lk in c.loginHeader) out[lk] = c.loginHeader[lk];
+    }
     return out;
   };
   Object.defineProperty(source, 'key', {
@@ -10675,14 +10696,21 @@ const String javaExtensionsJsPrelude = r'''
       return abs + ',' + u.substring(m.index + m[0].length);
     };
     // BookChapter.getFileName：`%05d-<md5前16>.<suffix>`，默认 nb。
+    // titleMD5 有值（脚本显式覆写或模型上已有）时优先使用，否则按 title
+    // 现算（legado ensureTitleMD5Init 只在 null 时补算；审计 §127.3.4）。
     ch.getFileName = function (suffix) {
       var idx = Number(ch.index);
       if (!isFinite(idx)) idx = 0;
       var num = String(Math.trunc(idx));
       while (num.length < 5) num = '0' + num;
-      var title = String(ch.title == null ? '' : ch.title);
-      var md5 = java.md5Encode(title);
-      var short = md5.length >= 24 ? md5.substring(8, 24) : md5;
+      var short;
+      if (ch.titleMD5 !== undefined && ch.titleMD5 !== null) {
+        short = String(ch.titleMD5);
+      } else {
+        var title = String(ch.title == null ? '' : ch.title);
+        var md5 = java.md5Encode(title);
+        short = md5.length >= 24 ? md5.substring(8, 24) : md5;
+      }
       var sfx = (suffix === undefined || suffix === null)
         ? 'nb' : String(suffix);
       return num + '-' + short + '.' + sfx;

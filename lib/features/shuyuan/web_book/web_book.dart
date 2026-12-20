@@ -459,6 +459,7 @@ class WebBook {
     required XiaoshuoBookSource source,
     required String bookUrl,
     XiaoshuoBook? seedBook,
+    bool canReName = true,
   }) async {
     final seed = (seedBook != null && seedBook.bookUrl == bookUrl)
         ? seedBook
@@ -491,6 +492,7 @@ class WebBook {
         baseUrl: bookUrl,
         redirectUrl: bookUrl,
         body: book.bookInfoHtml!,
+        canReName: canReName,
       );
       return book;
     }
@@ -522,6 +524,7 @@ class WebBook {
       baseUrl: bookUrl,
       redirectUrl: analyzeUrl.lastFinalUrl ?? analyzeUrl.url,
       body: body,
+      canReName: canReName,
     );
     return book;
   }
@@ -594,7 +597,11 @@ class WebBook {
       // legado WebBook.getChapterListAwait：`runPerJs` 失败经 getOrThrow()
       // 向上传播，目录中止。旧实现 catch 后继续用旧 tocUrl，脚本配置错误
       // 会被伪装成「旧目录仍可用」，用户看到的是过期章节。
-      final preRule = AnalyzeRule(book: book, fromBookInfo: true);
+      // legado `AnalyzeRule(book, source, preUpdateJs)` 第三参是 preUpdateJs
+      // 标记，`isFromBookInfo` 保持默认 false（全局无任何调用把它置 true）。
+      // 此前把第三参误读成 fromBookInfo 传了 true，导致 preUpdateJs 里
+      // `if (!fromBookInfo)` 分支全部走错（审计 §127.3.2）。
+      final preRule = AnalyzeRule(book: book, preUpdateJs: true);
       preRule.evalJs(preUpdateJs, null);
       preRule.variables.forEach(book.putVariable);
       // legado AnalyzeRule.refreshTocUrl：preUpdateJs 内调用时重新解析详情页，
@@ -607,6 +614,7 @@ class WebBook {
             source: source,
             bookUrl: book.bookUrl,
             seedBook: book,
+            canReName: false,
           );
         } catch (e) {
           AppLog.instance.w('[书源目录] refreshTocUrl 详情刷新失败，沿用原目录地址：'
@@ -641,6 +649,7 @@ class WebBook {
           source: source,
           bookUrl: book.bookUrl,
           seedBook: book,
+          canReName: false,
         );
       }
       AppLog.instance.i('[书源目录] preUpdateJs 完成');
@@ -846,7 +855,7 @@ class WebBook {
         tocPageLimitHit = true;
       }
       tocPagesFetched += urls.length;
-      await mapOrderedPool<List<XiaoshuoBookChapter>>(
+      final pageLists = await mapOrderedPool<List<XiaoshuoBookChapter>>(
         urls,
         await _downloadThreadCount(),
         (url) async {
@@ -868,7 +877,7 @@ class WebBook {
           }
           // 审计 TC04：空响应体与串行分页同口径——仍进入规则层，由规则
           // 命中情况与最终空目录判定决定失败形态，不在并发分支提前丢弃页面。
-          final pageChapters = await BookChapterList.analyzeChapterList(
+          return BookChapterList.analyzeChapterList(
             bookSource: source,
             book: book,
             baseUrl: url,
@@ -878,16 +887,17 @@ class WebBook {
             getNextUrl: false,
             applyReverse: false,
           );
-          // 逐页回传：并发分支此前要等**全部页**完成才 appendBatch，超长
-          // 目录在界面上表现为「等很久后一次性出现」（用户实测反馈）。
-          appendBatch(pageChapters);
-          return pageChapters;
         },
+        // 按输入顺序逐页释放已完成页（mapOrderedPool 的 onResult 会在该页
+        // 之前的页都已完成后才回调，等价基准 mapAsync 的按序发出）：既保留
+        // 渐进批次，又不会让慢页导致后续页越过它先追加/回调（审计 §128.3.1）。
+        onResult: (_, pageChapters) => appendBatch(pageChapters),
         // legado mapAsync：任一分页失败令整个目录失败，不静默丢页。
         propagateErrors: true,
       );
-      // 各页已在完成时逐页 appendBatch，这里不再重复追加（否则同一页会
-      // 在批次里出现两次；终稿合并按 URL 去重，但中间态会闪重）。
+      // 兜底：若 onResult 未实现按序释放（保持接口兼容），按返回值补一次
+      // 追加会被重复，故这里只做断言性消费：结果已由 onResult 全部追加。
+      assert(pageLists.length == urls.length);
     }
 
     if (tocPageLimitHit) {
@@ -1263,12 +1273,27 @@ class WebBook {
     int limit,
     Future<T> Function(String url) task, {
     bool propagateErrors = false,
+    void Function(int index, T value)? onResult,
   }) async {
     final results = List<T?>.filled(urls.length, null);
     if (urls.isEmpty) return results;
     final errors = List<Object?>.filled(urls.length, null);
+    final done = List<bool>.filled(urls.length, false);
     var cursor = 0;
     var failed = false;
+    var nextDeliver = 0;
+    // 按输入顺序释放已完成结果：i 完成后，只有它之前的都完成才能交付。
+    // 这样调用方的 onResult 副作用（并发目录 appendBatch/onBatch）顺序
+    // 等于声明顺序，不会因慢页被后面的快页插队（审计 §128.3.1）。
+    void flushOrdered() {
+      while (nextDeliver < urls.length && done[nextDeliver]) {
+        final idx = nextDeliver;
+        final value = results[idx] as T;
+        nextDeliver++;
+        onResult?.call(idx, value);
+      }
+    }
+
     Future<void> worker() async {
       while (cursor < urls.length) {
         // legado mapAsync：任一页抛错会取消整条 flow（未开始的任务不再
@@ -1277,6 +1302,8 @@ class WebBook {
         final i = cursor++;
         try {
           results[i] = await task(urls[i]);
+          done[i] = true;
+          flushOrdered();
         } on Object catch (e) {
           errors[i] = e;
           failed = true;

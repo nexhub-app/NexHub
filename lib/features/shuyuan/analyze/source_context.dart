@@ -82,11 +82,18 @@ class ShuyuanSourceContext {
     bookSourceUrl = bs.bookSourceUrl;
     jsLib = bs.jsLib ?? '';
     cookieJarEnabled = bs.enabledCookieJar;
+    // 源 header 助手 `source.getHeaderMap()` 未传 userAgent 时的默认 UA
+    //（legado 由调用方传 currentSettings.userAgent；审计 §127.3.5）。
+    String defaultUserAgent = '';
+    try {
+      defaultUserAgent = HttpFetcher.instance.userAgentForUrl(bs.bookSourceUrl);
+    } catch (_) {}
     sourceMeta
       ..clear()
       ..addAll(<String, dynamic>{
         'bookSourceUrl': bs.bookSourceUrl,
         'bookSourceName': bs.bookSourceName,
+        'defaultUserAgent': defaultUserAgent,
         'bookSourceGroup': bs.bookSourceGroup ?? '',
         'bookSourceType': bs.bookSourceType,
         'bookSourceComment': bs.bookSourceComment ?? '',

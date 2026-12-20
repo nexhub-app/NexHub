@@ -155,5 +155,29 @@ void main() {
       expect(source.header, isNotNull);
       expect(source.isValid, true);
     });
+
+    test('顶层包装对象 {bookSources:[...]} 展开为多条书源', () {
+      final service = ShuyuanSourceService();
+      final wrapped = jsonEncode(<String, dynamic>{
+        'bookSources': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'bookSourceUrl': 'https://a.test',
+            'bookSourceName': '源A',
+            'bookSourceType': 0,
+          },
+          <String, dynamic>{
+            'bookSourceUrl': 'https://b.test',
+            'bookSourceName': '源B',
+            'bookSourceType': 0,
+          },
+        ],
+      });
+      final sources = service.parseSources(wrapped);
+      expect(sources.map((s) => s.bookSourceName), <String>['源A', '源B']);
+      final single = service.parseSources(
+          jsonEncode(_fullLegadoSource()));
+      expect(single, hasLength(1));
+      expect(single.single.bookSourceName, '测试书源');
+    });
   });
 }

@@ -446,6 +446,41 @@ class JsEngine {
     if (!_sourceAvailable()) _ensureSourceGlobal();
   }
 
+  /// 非规则入口（源 header `@js:` / 发现脚本等）里基准把 `java` 绑成
+  /// `BaseSource`：`java.put/get` 就是 `v_<sourceKey>_<key>` 源变量（本实现
+  /// `__v:` 命名空间）。种子只暴露该命名空间给 `__javaVars`；其余源变量
+  /// 走 `source.get/put` 通道（审计 §127.3.1）。
+  static Map<String, String> baseSourceVarSeed(ShuyuanSourceContext? ctx) {
+    if (ctx == null || ctx.sourceVars.isEmpty) return const <String, String>{};
+    final out = <String, String>{};
+    ctx.sourceVars.forEach((k, v) {
+      if (k.startsWith('__v:') && k.length > 4) out[k.substring(4)] = v;
+    });
+    return out;
+  }
+
+  /// 排空 BaseSource 入口的 `java.put/delete` 并回写 `__v:` 源变量。
+  void drainBaseSourceVars(
+      ShuyuanSourceContext? ctx, Map<String, String> seed) {
+    final vars = takeJavaVars();
+    final deleted = takeJavaDeletedVars();
+    if (ctx == null) return;
+    var changed = false;
+    vars.forEach((k, v) {
+      if (seed[k] != v) {
+        ctx.sourceVars['__v:$k'] = v;
+        changed = true;
+      }
+    });
+    for (final k in deleted) {
+      if (ctx.sourceVars.remove('__v:$k') != null) changed = true;
+    }
+    if (changed) {
+      ctx.sourceVarsDirty = true;
+      ctx.persistIfNeeded();
+    }
+  }
+
   /// 取走上一轮 eval 中脚本经 `java.put` 写入的变量（取后清空）。
   /// 仅变量表持有方（AnalyzeRule）需要调用；未调用即丢弃。
   Map<String, String> takeJavaVars() {

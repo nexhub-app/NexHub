@@ -494,13 +494,12 @@ class ShuyuanSourceService {
       return _parseXml(text);
     }
 
-    if (text.startsWith('[')) {
+    if (text.startsWith('[') || text.startsWith('{')) {
+      // 顶层 `{...}` 可能是包装对象（`{"bookSources":[...]}` / `data` 等）
+      // 或单个书源；统一交给 _parseJsonArray，它会先展开包装键再回退单源
+      //（旧的 `{` 分支直接走 _parseSingleSource，包装内的书源全部丢失，
+      // 审计 §128.3.5）。
       return _parseJsonArray(text);
-    }
-
-    if (text.startsWith('{')) {
-      final single = _parseSingleSource(text);
-      return single != null ? [single] : <ShuyuanSource>[];
     }
 
     // 兜底：从内容中提取首个 JSON 数组（部分页面把书源包在 <pre>/script 里）
@@ -509,9 +508,10 @@ class ShuyuanSourceService {
       return _parseJsonArray(jsonMatch.group(0)!);
     }
 
-    // 兜底：按行解析 NDJSON
+    // 兜底：按行解析 NDJSON（用清理 BOM/代码围栏后的 text，避免原始内容的
+    // 前导字符让每行 startsWith('{') 失败；审计 §128.3.5）
     final sources = <ShuyuanSource>[];
-    for (final line in LineSplitter.split(content)) {
+    for (final line in LineSplitter.split(text)) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) continue;
       if (trimmed.startsWith('{')) {

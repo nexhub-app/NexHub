@@ -143,6 +143,13 @@ class BookList {
     }
 
     final elements = analyzeRule.getElements(listRule);
+    // 变量贯通：列表规则自身的 `@put`/`java.put` 写进临时 `ruleDataObj`，
+    // 后续条目与整页回退都必须继承这份最新快照（基准 `ruleData` 是同一
+    // 对象，贯穿 URL → 列表 → 条目/回退详情；审计 §128.3.2）。
+    final stageVars = <String, String>{
+      ...?ruleData,
+      ...analyzeRule.variables,
+    };
 
     if (elements.isEmpty) {
       // legado：列表为空且未声明 bookUrlPattern → 整页按详情解析
@@ -150,7 +157,7 @@ class BookList {
       if ((bookSource.bookUrlPattern ?? '').isEmpty) {
         final detail = _detailPageAsSearchBook(
             bookSource, body, baseUrl, filter,
-            detailBookUrl: detailBookUrl, ruleData: ruleData);
+            detailBookUrl: detailBookUrl, ruleData: stageVars);
         if (detail == null) return const <SearchBook>[];
         detail.infoHtml = body;
         detail.tocHtml = body;
@@ -183,7 +190,7 @@ class BookList {
         ruleIntro,
         ruleWordCount,
         filter,
-        ruleData,
+        stageVars,
       );
       if (book != null && book.name.isNotEmpty) {
         // legado BookList：列表基址就是这本书的地址时，整页响应即详情
@@ -371,6 +378,9 @@ class BookList {
         coverUrl: coverUrl,
         kind: kind,
         lastChapter: lastChapter,
+        // legado getSearchItem：构造后直接赋值全量 `latestChapterTitle`
+        //（`lastChapter` 才是构造器 200 截断别名；审计 §125.2.1）。
+        latestChapterTitle: itemBook.latestChapterTitle,
         // legado 每项都直接赋值（可能为空串），不把空串归一成 null——
         // 空串与"规则未配置"在名单序列化和后续覆盖判断里语义不同。
         intro: intro,
@@ -496,9 +506,10 @@ class BookList {
       return null;
     }
     if (book.name.isEmpty) return null;
-    // legado 两个回退分支的截断方向相反：普通列表把全量写
-    // `latestChapterTitle`、`lastChapter` 截 200；整页回退是从 Book 转
-    // SearchBook，同样要保留全量字段后才截别名。
+    // legado `Book.toSearchBook()` 把全量 `latestChapterTitle` 传入
+    // `SearchBook` 构造参数，构造器 `init` 对参数做 `take(200)`；故整页
+    // 回退的全量字段同样截 200，只有普通列表的「构造后赋值」保留全量
+    //（审计 §128.3.6）。
     final latest = book.latestChapterTitle ?? book.lastChapter;
     final lastChapterAlias = (latest != null && latest.length > 200)
         ? latest.substring(0, 200)
@@ -510,7 +521,7 @@ class BookList {
       coverUrl: book.coverUrl,
       kind: book.kind,
       lastChapter: lastChapterAlias,
-      latestChapterTitle: latest,
+      latestChapterTitle: lastChapterAlias,
       intro: book.intro,
       tocUrl: book.tocUrl,
       wordCount: book.wordCount,

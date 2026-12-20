@@ -95,7 +95,9 @@ class BookReview {
     final List<String> upCounts;
     final List<String> downCounts;
     try {
-      contents = analyzeRule.getStringList(contentRule);
+      // 段评各列必须按同一序号对齐：内容规则默认去重会把重复文本（多条
+      // 「谢谢分享」）压成一条，导致后续头像/时间/段号错位（审计 §128.3.4）。
+      contents = analyzeRule.getStringList(contentRule, keepDuplicate: true);
       // 头像 / 时间同样按序号对齐：属性取值默认会去重（legado 语义），多条段评
       // 共用同一头像地址或同一时间戳时会被压成更少的值，按下标合并后错位或为空。
       avatars =

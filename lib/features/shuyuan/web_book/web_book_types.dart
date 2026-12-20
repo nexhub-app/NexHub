@@ -239,11 +239,15 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
         ' globalThis.__shuyuanInfoOut = JSON.stringify(infoMap); } catch (e) {}\n'
         '  return __out;\n'
         '})()';
+    final javaSeed = JsEngine.baseSourceVarSeed(ctx);
     final bindings = <String, dynamic>{
       // legado 的 baseUrl 恒有定义（书源 getKey()），未提供时绑定空串，
       // 让 `if (baseUrl)` 之类的脚本分支不因 ReferenceError 中断。
       'baseUrl': baseUrl ?? '',
       if (infoMap != null) 'infoMap': Map<String, String>.from(infoMap),
+      // legado BaseSource.evalJS：java 绑为 BaseSource，java.put/get 落源变量
+      //（v_ 命名空间，本实现 `__v:`）；审计 §127.3.1。
+      '__javaVars': javaSeed,
     };
     // 求值前先记一条可定位的轨迹：发现页「什么都没有、日志也空」时，这条
     // 至少能说明脚本有没有跑到、以及引擎里 `source` / `java` 到底在不在。
@@ -255,6 +259,9 @@ const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\
     // ReferenceError: source is not defined（且上层只看到一行文本）。
     jsEngine.ensureGlobals();
     final outcome = jsEngine.evalChecked(wrapped, bindings: bindings);
+    // 发现脚本里的 java.put/delete 等价 BaseSource.put/get（源变量持久层），
+    // 求值后按变化回写 `__v:` 命名空间并持久化（审计 §127.3.1）。
+    jsEngine.drainBaseSourceVars(ctx, javaSeed);
     final out = outcome.value.trim();
     AppLog.instance.i('[书源发现] 分类脚本结果 长度=${out.length} '
         '错误=${outcome.error ?? '无'} '

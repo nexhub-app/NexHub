@@ -319,5 +319,32 @@ void main() {
       );
       expect(reviews, isEmpty);
     });
+
+    test('重复内容与重复头像仍按序号对齐（不被去重压缩）', () {
+      const String body = '''
+<div id="list">
+  <div class="item"><img src="/a.png"><p class="text">谢谢分享</p></div>
+  <div class="item"><img src="/a.png"><p class="text">谢谢分享</p></div>
+  <div class="item"><img src="/a.png"><p class="text">不同</p></div>
+</div>''';
+      final reviews = BookReview.parseReviews(
+        rule: ReviewRule(
+          reviewUrl: 'https://api.test/reviews',
+          contentRule: '#list .item .text@text',
+          avatarRule: '#list .item img@src',
+        ),
+        body: body,
+        baseUrl: 'https://src.test/c/1.html',
+        redirectUrl: 'https://src.test/c/1.html',
+      );
+      expect(reviews.map((r) => r.content).toList(),
+          <String>['谢谢分享', '谢谢分享', '不同']);
+      expect(reviews.map((r) => r.avatar).toList(), <String>[
+        'https://src.test/a.png',
+        'https://src.test/a.png',
+        'https://src.test/a.png',
+      ]);
+      expect(reviews.map((r) => r.index).toList(), <int>[0, 1, 2]);
+    });
   });
 }
