@@ -42,6 +42,34 @@ Future<HttpServer> _startServer({
 String _origin(HttpServer server) =>
     'http://${server.address.address}:${server.port}';
 
+/// loopback 捕获服务器：记录收到的每个请求（方法/体/小写头名 → 合并值）。
+Future<({HttpServer server, List<_CapturedRequest> requests})>
+    _startCaptureServer() async {
+  final requests = <_CapturedRequest>[];
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  server.listen((req) async {
+    final body = await utf8.decoder.bind(req).join();
+    final headers = <String, String>{};
+    req.headers.forEach((name, values) {
+      headers[name.toLowerCase()] = values.join(',');
+    });
+    requests.add(_CapturedRequest(req.method, body, headers));
+    req.response
+      ..statusCode = 200
+      ..headers.contentType = ContentType.html
+      ..write('OK');
+    await req.response.close();
+  });
+  return (server: server, requests: requests);
+}
+
+class _CapturedRequest {
+  final String method;
+  final String body;
+  final Map<String, String> headers;
+  _CapturedRequest(this.method, this.body, this.headers);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
@@ -109,15 +137,27 @@ void main() {
   });
 
   group('POST form 编码（legado encodeParams）', () {
-    test('无 charset：空格转 +，中文按 UTF-8，补 form Content-Type', () {
-      final au = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST","body":"q={{key}}&a b=c d"}',
-        key: '中文',
-        baseUrl: 'http://h.test/',
-      );
-      expect(au.requestUrl, 'http://h.test/api');
-      expect(au.requestBody, 'q=%E4%B8%AD%E6%96%87&a+b=c+d');
-      expect(au.headerMap['Content-Type'], 'application/x-www-form-urlencoded');
+    test('无 charset：空格转 +，中文按 UTF-8，补 form Content-Type', () async {
+      final cap = await _startCaptureServer();
+      try {
+        final origin = _origin(cap.server);
+        final au = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST","body":"q={{key}}&a b=c d"}',
+          key: '中文',
+          baseUrl: origin,
+        );
+        expect(au.requestUrl, '$origin/api');
+        expect(au.requestBody, 'q=%E4%B8%AD%E6%96%87&a+b=c+d');
+        // §133.3.3：自动补出的类型只在请求组装时携带，不回写持久 headerMap。
+        expect(au.headerMap['Content-Type'], isNull);
+        expect(await au.getStrResponse(), 'OK');
+        final req = cap.requests.single;
+        expect(req.method, 'POST');
+        expect(req.body, 'q=%E4%B8%AD%E6%96%87&a+b=c+d');
+        expect(req.headers['content-type'], 'application/x-www-form-urlencoded');
+      } finally {
+        await cap.server.close(force: true);
+      }
     });
 
     test('已编码值不重复编码', () {
@@ -138,58 +178,154 @@ void main() {
       expect(au.headerMap['Content-Type'], 'text/plain');
     });
 
-    test('JSON 请求体原样发送并补 application/json', () {
-      final au = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST","body":"{\\"q\\":\\"中文\\"}"}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(au.body, '{"q":"中文"}');
-      expect(au.headerMap['Content-Type'], 'application/json; charset=UTF-8');
+    test('JSON 请求体原样发送并补 application/json', () async {
+      final cap = await _startCaptureServer();
+      try {
+        final origin = _origin(cap.server);
+        final au = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST","body":"{\\"q\\":\\"中文\\"}"}',
+          baseUrl: origin,
+        );
+        expect(au.body, '{"q":"中文"}');
+        expect(au.headerMap['Content-Type'], isNull);
+        expect(await au.getStrResponse(), 'OK');
+        final req = cap.requests.single;
+        expect(req.body, '{"q":"中文"}');
+        expect(req.headers['content-type'], 'application/json; charset=UTF-8');
+      } finally {
+        await cap.server.close(force: true);
+      }
     });
 
-    test('Jsoup 表单内部选项：指定字符集编码 + 带 charset 的表单头（审计 §109）', () {
-      final au = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST","body":"q=中",'
-            '"_syFormCharset":"gbk",'
-            '"_syFormContentType":"application/x-www-form-urlencoded; charset=gbk"}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(au.requestBody, 'q=%D6%D0%CE%C4');
-      expect(au.headerMap['Content-Type'],
-          'application/x-www-form-urlencoded; charset=gbk');
-      // 空 POST 同样使用垫片传入的带 charset 表单头。
-      final empty = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST",'
-            '"_syFormContentType":"application/x-www-form-urlencoded; charset=UTF-8"}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(empty.requestBody, '');
-      expect(empty.headerMap['Content-Type'],
-          'application/x-www-form-urlencoded; charset=UTF-8');
+    test('Jsoup 表单内部选项：指定字符集编码 + 带 charset 的表单头（审计 §109）', () async {
+      final cap = await _startCaptureServer();
+      try {
+        final origin = _origin(cap.server);
+        final au = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST","body":"q=中文",'
+              '"_syFormCharset":"gbk",'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=gbk"}',
+          baseUrl: origin,
+        );
+        expect(au.requestBody, 'q=%D6%D0%CE%C4');
+        expect(au.headerMap['Content-Type'], isNull);
+        // 空 POST 同样使用垫片传入的带 charset 表单头。
+        final empty = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST",'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=UTF-8"}',
+          baseUrl: origin,
+        );
+        expect(empty.requestBody, '');
+        expect(empty.headerMap['Content-Type'], isNull);
+        expect(await au.getStrResponse(), 'OK');
+        expect(await empty.getStrResponse(), 'OK');
+        final req = cap.requests[0];
+        expect(req.body, 'q=%D6%D0%CE%C4');
+        expect(req.headers['content-type'],
+            'application/x-www-form-urlencoded; charset=gbk');
+        final emptyReq = cap.requests[1];
+        expect(emptyReq.body, '');
+        expect(emptyReq.headers['content-type'],
+            'application/x-www-form-urlencoded; charset=UTF-8');
+      } finally {
+        await cap.server.close(force: true);
+      }
     });
 
-    test('POST 空/缺失 body 仍补表单 Content-Type 与零长度体（审计 §106.3.4）', () {
-      final au = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST"}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(au.method, 'POST');
-      expect(au.headerMap['Content-Type'], 'application/x-www-form-urlencoded');
-      expect(au.requestBody, '');
-      // 显式声明 Content-Type 不被覆盖。
-      final typed = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST",'
-            '"headers":{"Content-Type":"text/plain"}}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(typed.headerMap['Content-Type'], 'text/plain');
-      expect(typed.requestBody, '');
-      // `_syRawBody`（java.post 原文）仍不补 Content-Type。
-      final raw = AnalyzeUrl(
-        url: 'http://h.test/api,{"method":"POST","_syRawBody":true}',
-        baseUrl: 'http://h.test/',
-      );
-      expect(raw.headerMap['Content-Type'], isNull);
+    test('Jsoup 带体方法（PUT/DELETE）补表单头并按字符集编码（§109.6）', () async {
+      final cap = await _startCaptureServer();
+      try {
+        final origin = _origin(cap.server);
+        final put = AnalyzeUrl(
+          url: '$origin/api,{"method":"PUT","_syArbitraryMethod":true,'
+              '"body":"q=%E4%B8%AD%E6%96%87",'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=UTF-8"}',
+          baseUrl: origin,
+        );
+        expect(put.requestBody, 'q=%E4%B8%AD%E6%96%87');
+        expect(put.headerMap['Content-Type'], isNull);
+        final putGbk = AnalyzeUrl(
+          url: '$origin/api,{"method":"PUT","_syArbitraryMethod":true,'
+              '"body":"q=中文",'
+              '"_syFormCharset":"gbk",'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=gbk"}',
+          baseUrl: origin,
+        );
+        expect(putGbk.requestBody, 'q=%D6%D0%CE%C4');
+        final empty = AnalyzeUrl(
+          url: '$origin/api,{"method":"DELETE","_syArbitraryMethod":true,'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=UTF-8"}',
+          baseUrl: origin,
+        );
+        expect(await put.getStrResponse(), 'OK');
+        expect(await putGbk.getStrResponse(), 'OK');
+        expect(await empty.getStrResponse(), 'OK');
+        final req = cap.requests[0];
+        expect(req.method, 'PUT');
+        expect(req.body, 'q=%E4%B8%AD%E6%96%87');
+        expect(req.headers['content-type'],
+            'application/x-www-form-urlencoded; charset=UTF-8');
+        final reqGbk = cap.requests[1];
+        expect(reqGbk.method, 'PUT');
+        expect(reqGbk.body, 'q=%D6%D0%CE%C4');
+        expect(reqGbk.headers['content-type'],
+            'application/x-www-form-urlencoded; charset=gbk');
+        final reqEmpty = cap.requests[2];
+        expect(reqEmpty.method, 'DELETE');
+        expect(reqEmpty.body, '');
+        expect(reqEmpty.headers['content-type'],
+            'application/x-www-form-urlencoded; charset=UTF-8');
+        // 显式 Content-Type 不被覆盖，但 jsoup 带字符集的表单仍按该字符集编码。
+        final explicit = AnalyzeUrl(
+          url: '$origin/api,{"method":"PUT","_syArbitraryMethod":true,'
+              '"body":"q=中文",'
+              '"_syFormCharset":"gbk",'
+              '"_syFormContentType":"application/x-www-form-urlencoded; charset=gbk",'
+              '"headers":{"Content-Type":"application/json"}}',
+          baseUrl: origin,
+        );
+        expect(await explicit.getStrResponse(), 'OK');
+        final reqEx = cap.requests[3];
+        expect(reqEx.headers['content-type'], 'application/json');
+        expect(reqEx.body, 'q=%D6%D0%CE%C4');
+      } finally {
+        await cap.server.close(force: true);
+      }
+    });
+
+    test('POST 空/缺失 body 仍补表单 Content-Type 与零长度体（审计 §106.3.4）', () async {
+      final cap = await _startCaptureServer();
+      try {
+        final origin = _origin(cap.server);
+        final au = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST"}',
+          baseUrl: origin,
+        );
+        expect(au.method, 'POST');
+        expect(au.requestBody, '');
+        // §133.3.3：自动补出的表单头不在持久 headerMap，只在请求时携带。
+        expect(au.headerMap['Content-Type'], isNull);
+        expect(await au.getStrResponse(), 'OK');
+        final req = cap.requests.single;
+        expect(req.body, '');
+        expect(req.headers['content-type'], 'application/x-www-form-urlencoded');
+        // 显式声明 Content-Type 不被覆盖。
+        final typed = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST",'
+              '"headers":{"Content-Type":"text/plain"}}',
+          baseUrl: origin,
+        );
+        expect(typed.headerMap['Content-Type'], 'text/plain');
+        expect(typed.requestBody, '');
+        // `_syRawBody`（java.post 原文）仍不补 Content-Type。
+        final raw = AnalyzeUrl(
+          url: '$origin/api,{"method":"POST","_syRawBody":true}',
+          baseUrl: origin,
+        );
+        expect(raw.headerMap['Content-Type'], isNull);
+      } finally {
+        await cap.server.close(force: true);
+      }
     });
   });
 
@@ -369,12 +505,14 @@ void main() {
         expect(contentType, isNull);
         expect(au.headerMap['Content-Type'], isNull);
         // 对照：无 `_syRawBody` 的声明式 POST 仍按 legado analyzeFields 补头。
+        // §133.3.3：类型在请求组装时携带，不写回持久 headerMap。
         final normal = AnalyzeUrl(
           url: '$origin/p,{"method":"POST","body":${jsonEncode(raw)}}',
           baseUrl: origin,
         );
-        expect(
-            normal.headerMap['Content-Type'], 'application/json; charset=UTF-8');
+        expect(normal.headerMap['Content-Type'], isNull);
+        expect(await normal.getStrResponse(), 'OK');
+        expect(contentType, 'application/json');
       } finally {
         await server.close(force: true);
       }

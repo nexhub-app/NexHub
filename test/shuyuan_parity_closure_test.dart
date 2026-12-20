@@ -232,9 +232,12 @@ void main() {
 
     test('受支持谓词仍正常过滤（回归锁）', () {
       final a = AnalyzeByXPath(html);
-      expect(a.getStringList('//li[contains(@class,"x")]'), ['三']);
-      expect(a.getStringList('//li[@class="item"]'), ['一', '二']);
-      expect(a.getStringList('//li[2]'), ['二']);
+      // §134.3.5：元素节点按 Legado JXNode 口径字符串化为 outerHtml。
+      expect(a.getStringList('//li[contains(@class,"x")]'),
+          ['<li class="item x">三</li>']);
+      expect(a.getStringList('//li[@class="item"]'),
+          ['<li class="item">一</li>', '<li class="item">二</li>']);
+      expect(a.getStringList('//li[2]'), ['<li class="item">二</li>']);
     });
   });
 }

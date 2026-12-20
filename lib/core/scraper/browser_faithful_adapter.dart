@@ -124,8 +124,23 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
       var method = options.method.toUpperCase();
       var redirectCount = 0;
       final redirectRecords = <RedirectRecord>[];
+      // 重定向链内逐跳下发的 Cookie：基准 HttpHelper 的 network interceptor
+      // 每一跳都 loadRequest → proceed → saveResponse，第 1 跳下发的 Cookie
+      // 必须进入第 2 跳请求头（审计 §133.3.2）。原始请求的 Cookie 头保留为
+      // 基底，跳 Cookie 按目标 host/path/secure 匹配后按名覆盖。
+      final baseCookieHeader = headers['cookie'];
+      final hopJar = <_HopCookie>[];
 
       while (true) {
+        // 每跳按目标地址重新组装 Cookie 头（跨域跳转不会把上一域的 Cookie
+        // 带给新域；同名以跳内新值为准）。
+        final composedCookie =
+            _composeHopCookieHeader(baseCookieHeader, hopJar, currentUri);
+        if (composedCookie != null) {
+          headers['cookie'] = composedCookie;
+        } else {
+          headers.remove('cookie');
+        }
         final resp = await _perform(
           currentUri,
           method,
@@ -145,11 +160,20 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
             resp.location != null &&
             resp.location!.isNotEmpty &&
             redirectCount < maxRedirects) {
-          // 中间跳下发的 Set-Cookie 交给调用方按该跳地址落库（legado 的
-          // cookie 拦截器挂在 RetryAndFollowUp 内，每一跳都保存；审计
-          // §119.3.2）。
+          final next = _resolveLocation(currentUri, resp.location!);
+          final sc = resp.headers['set-cookie'];
+          // 中间跳下发的 Set-Cookie：
+          // 1) 解析属性进入跳内 Cookie 罐，下一跳按目标地址匹配后带上
+          //    （legado 每跳 saveResponse → 下一跳 loadRequest，§133.3.2）；
+          // 2) 交给调用方按该跳地址落库（整次请求结束后再写 Cookie 存储，
+          //    §119.3.2）。
+          if (sc != null && sc.isNotEmpty) {
+            for (final raw in sc) {
+              final parsed = _parseHopCookie(raw, currentUri);
+              if (parsed != null) hopJar.add(parsed);
+            }
+          }
           if (hopSink is List) {
-            final sc = resp.headers['set-cookie'];
             if (sc != null && sc.isNotEmpty) {
               hopSink.add(<String, dynamic>{
                 'url': currentUri.toString(),
@@ -158,7 +182,6 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
             }
           }
           redirectCount++;
-          final next = _resolveLocation(currentUri, resp.location!);
           redirectRecords.add(RedirectRecord(resp.status, method, next));
           // 301/302/303 → 浏览器改用 GET 且丢弃请求体，307/308 保持原样。
           if (resp.status == 301 || resp.status == 302 || resp.status == 303) {
@@ -189,6 +212,112 @@ class BrowserFaithfulHttpClientAdapter implements HttpClientAdapter {
       // 请求体在上面已被收进内存：必须用缓冲区重放，不能把吃空的流再传
       // 下去（旧实现回落时 POST 体是空的，服务端收到 0 字节，审计 U31）。
       return _fallback.fetch(options, _replayRequestStream(curBody), cancelFuture);
+    }
+  }
+
+  /// 重定向链内一跳下发的 Cookie（`Set-Cookie` 解析结果）。
+  static _HopCookie? _parseHopCookie(String raw, Uri responseUri) {
+    final parts = raw.split(';');
+    if (parts.isEmpty) return null;
+    final nv = parts.first;
+    final eq = nv.indexOf('=');
+    if (eq <= 0) return null;
+    final name = nv.substring(0, eq).trim();
+    if (name.isEmpty) return null;
+    final value = nv.substring(eq + 1).trim();
+    String? domain;
+    String? pathAttr;
+    var secure = false;
+    var expired = false;
+    for (final p in parts.skip(1)) {
+      final t = p.trim();
+      if (t.isEmpty) continue;
+      final i = t.indexOf('=');
+      final k = (i < 0 ? t : t.substring(0, i)).trim().toLowerCase();
+      final v = i < 0 ? '' : t.substring(i + 1).trim();
+      switch (k) {
+        case 'domain':
+          var d = v.toLowerCase();
+          while (d.startsWith('.')) {
+            d = d.substring(1);
+          }
+          if (d.isNotEmpty) domain = d;
+          break;
+        case 'path':
+          if (v.startsWith('/')) pathAttr = v;
+          break;
+        case 'secure':
+          secure = true;
+          break;
+        case 'max-age':
+          final n = int.tryParse(v);
+          if (n != null && n <= 0) expired = true;
+          break;
+        case 'expires':
+          final dt = _parseHopCookieExpires(v);
+          if (dt != null && !dt.isAfter(DateTime.now())) expired = true;
+          break;
+      }
+    }
+    return _HopCookie(
+      name: name,
+      value: value,
+      originHost: responseUri.host.toLowerCase(),
+      domain: domain,
+      path: pathAttr ?? _defaultCookiePath(responseUri.path),
+      secure: secure,
+      expired: expired,
+    );
+  }
+
+  /// RFC 6265 5.1.4 默认路径：请求路径去掉最后一段。
+  static String _defaultCookiePath(String requestPath) {
+    if (requestPath.isEmpty || !requestPath.startsWith('/')) return '/';
+    final last = requestPath.lastIndexOf('/');
+    if (last <= 0) return '/';
+    return requestPath.substring(0, last);
+  }
+
+  /// 把原始 Cookie 头与跳内 Cookie 按目标地址组装成 Cookie 头。
+  ///
+  /// 优先级：跳内新下发的同名 Cookie 覆盖原始头的同名项；过期（Max-Age<=0 /
+  /// Expires 已过）则删除同名项。不匹配目标 host/path/secure 的跳 Cookie 不带上。
+  static String? _composeHopCookieHeader(
+    String? baseCookieHeader,
+    List<_HopCookie> hopJar,
+    Uri target,
+  ) {
+    final jar = <String, String>{};
+    if (baseCookieHeader != null && baseCookieHeader.isNotEmpty) {
+      for (final part in baseCookieHeader.split(';')) {
+        final p = part.trim();
+        if (p.isEmpty) continue;
+        final eq = p.indexOf('=');
+        if (eq <= 0) continue;
+        jar[p.substring(0, eq).trim()] = p.substring(eq + 1).trim();
+      }
+    }
+    final host = target.host.toLowerCase();
+    final path = target.path.isEmpty ? '/' : target.path;
+    final https = target.scheme.toLowerCase() == 'https';
+    for (final c in hopJar) {
+      if (!c.matches(host, path, https)) continue;
+      if (c.expired) {
+        jar.remove(c.name);
+      } else {
+        jar[c.name] = c.value;
+      }
+    }
+    if (jar.isEmpty) return null;
+    return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  /// `Expires=Wed, 21 Oct 2015 07:28:00 GMT`（HTTP-date，RFC 1123）。
+  static DateTime? _parseHopCookieExpires(String raw) {
+    try {
+      return HttpDate.parse(raw);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -531,4 +660,38 @@ class _RawResponse {
   final List<int> body;
   final String? location;
   final String? reason;
+}
+
+/// 重定向链内一跳下发的 Cookie（属性已解析；originHost 为空时仅匹配该域）。
+class _HopCookie {
+  const _HopCookie({
+    required this.name,
+    required this.value,
+    required this.originHost,
+    required this.domain,
+    required this.path,
+    required this.secure,
+    required this.expired,
+  });
+
+  final String name;
+  final String value;
+  final String originHost;
+  final String? domain;
+  final String path;
+  final bool secure;
+  final bool expired;
+
+  /// 该 Cookie 是否应随 [target] 发出（RFC 6265 domain/path/secure 匹配）。
+  bool matches(String targetHost, String targetPath, bool https) {
+    if (secure && !https) return false;
+    final d = domain;
+    final hostOk = d != null
+        ? (targetHost == d || targetHost.endsWith('.$d'))
+        : targetHost == originHost;
+    if (!hostOk) return false;
+    if (targetPath == path) return true;
+    if (path.endsWith('/')) return targetPath.startsWith(path);
+    return targetPath.startsWith('$path/');
+  }
 }

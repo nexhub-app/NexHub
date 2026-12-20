@@ -49,7 +49,7 @@ const String sourceContextJsPrelude = r'''
       global.__shuyuanCtx = { sourceId: '', sourceVars: {}, sourceMeta: {},
         temporaryVars: {},
         bookVars: {}, bookInfo: {}, cookies: {}, loginInfo: {}, loginHeader: {},
-        cache: {}, cacheBytes: {} };
+        cache: {}, cacheBytes: {}, cacheMemory: {} };
     }
     return global.__shuyuanCtx;
   }
@@ -875,6 +875,9 @@ const String sourceContextJsPrelude = r'''
       }
       var s = String(v == null ? '' : v);
       syCtx().cache[String(k)] = s;
+      // legado CacheManager.put：文本同时写内存层与持久层（putMemory + 落库）。
+      var cm = syCtx().cacheMemory || (syCtx().cacheMemory = {});
+      cm[String(k)] = s;
       if (syCtx().cacheBytes) delete syCtx().cacheBytes[String(k)];
       // 传字符串快照：宿主 cache 是 Map<String,String>，对象直传会在排空
       // 时类型失配；同时保证占位符守卫看到的就是最终缓存值。
@@ -882,32 +885,41 @@ const String sourceContextJsPrelude = r'''
       syOp('cachePut', k, s, saveTime);
       return null;
     },
-    get: function (k) {
-      var v = syCtx().cache[String(k)];
+    get: function (k, onlyDisk) {
+      var key = String(k);
+      var c = syCtx();
+      if (!onlyDisk) {
+        var cm = c.cacheMemory;
+        if (cm && cm[key] != null) return cm[key];
+      }
+      var v = c.cache[key];
       // legado CacheManager.get 返回 String?（缺省 null）：源脚本用
       // `obj === undefined` / `JSON.parse(cache.get(...))` 探测缓存，
       // 返回空串会让 JSON.parse('') 抛 SyntaxError 中断整个发现页脚本。
       // 字节条目在 legado 里是 ByteArray，`get` 取不到文本 → null。
       if (v == null) return null;
+      // legado CacheManager.get：磁盘命中后回填内存层（putMemory）。
+      if (!onlyDisk) {
+        var cm2 = c.cacheMemory || (c.cacheMemory = {});
+        cm2[key] = v;
+        syOp('cacheMemPut', k, v);
+      }
       return v;
     },
-    // legado CacheManager 数值/内存族（内存层与磁盘层同源：本实现 put 后
-    // 两处都写，数值 getter 直接按字符串解析，缺失/非数值返回 null）。
+    // legado CacheManager 内存族：内存层独立于持久层（putMemory 不落盘，
+    // deleteMemory 只清内存层，get(k, true) 跳过内存层）。
     getFromMemory: function (k) {
-      var key = String(k);
-      var mem = syCtx().cacheMemoryCleared;
-      // legado `CacheManager.deleteMemory` 只清 LRU 内存层：`get` 仍能从
-      // 持久层读到同一个值（审计 RJ105，旧实现把 deleteMemory 接成 delete，
-      // 连磁盘/持久条目一起删掉）。
-      if (mem && mem[key]) return null;
-      return cache.get(key);
+      var cm = syCtx().cacheMemory;
+      if (!cm) return null;
+      var v = cm[String(k)];
+      return v == null ? null : v;
     },
     getMemory: function (k) { return cache.get(k); },
     // legado `CacheManager.deleteMemory`：仅内存层失效，不落盘删除。
     deleteMemory: function (k) {
-      var key = String(k);
-      var mem = syCtx().cacheMemoryCleared || (syCtx().cacheMemoryCleared = {});
-      mem[key] = 1;
+      var cm = syCtx().cacheMemory;
+      if (cm) delete cm[String(k)];
+      syOp('cacheMemDel', k, '');
       return null;
     },
     // legado `CacheManager.getByteArray(key): ByteArray?`：命中返回字节副本
@@ -922,6 +934,8 @@ const String sourceContextJsPrelude = r'''
       delete syCtx().cache[String(k)];
       var cb = syCtx().cacheBytes;
       if (cb) delete cb[String(k)];
+      var cm = syCtx().cacheMemory;
+      if (cm) delete cm[String(k)];
       syOp('cacheDel', k, '');
       return null;
     },
@@ -929,7 +943,14 @@ const String sourceContextJsPrelude = r'''
     getLong: function (k) { return __cacheToInt(cache.get(k)); },
     getDouble: function (k) { return __cacheToDouble(cache.get(k)); },
     getFloat: function (k) { return __cacheToDouble(cache.get(k)); },
-    putMemory: function (k, v) { return cache.put(k, v); },
+    putMemory: function (k, v) {
+      var key = String(k);
+      var s = String(v == null ? '' : v);
+      var cm = syCtx().cacheMemory || (syCtx().cacheMemory = {});
+      cm[key] = s;
+      syOp('cacheMemPut', k, s);
+      return null;
+    },
     putFile: function (k, v, saveTime) { return cache.put(k, v, saveTime); },
     getFile: function (k) { return cache.get(k); },
   };
@@ -1624,6 +1645,32 @@ const String sourceContextJsPrelude = r'''
         var to = (c === undefined || c === null) ? 30000 : c;
         return syResp(key, global.java.__ajaxReq(key, to), true);
       }
+      // loginCheckJs 的 `java` 绑定是 AnalyzeUrl 而非 AnalyzeRule：单参
+      // get 走 AnalyzeUrl.get（bookName=书名、title=章节标题、其余按
+      // chapter 变量 → ruleData 变量），宿主已按该优先级物化进 __javaVars
+      // 种子（`_loginCheckJavaSeed`），这里直接读它；不能落到 AnalyzeRule
+      // 口径的 syRuleGet（那里 bookName/title 走 syCtx 的当前书/章节，
+      // 登录检查时二者可能不在上下文里，会盖掉种子值）。
+      if (global.__syLogin) {
+        var lk = String(a == null ? '' : a);
+        var st = global.__syLogin;
+        // legado AnalyzeUrl.get 的两个特例恒返回实体字段（不走变量表）：
+        // 即使脚本本轮 java.put 写入了同名变量，也仍读到实体值（审计
+        // §129.5②）。实体不存在时落到变量表，与基准的 `?.let{return}`
+        // 一致。
+        if (st.hasBook && lk === 'bookName') return st.bookName;
+        if (st.hasChapter && lk === 'title') return st.title;
+        var lv = global.__javaVars;
+        return lv && lv[lk] != null ? String(lv[lk]) : '';
+      }
+      // baseSourceJava（源 header `@js:` 等 BaseSource.evalJS 口径）：
+      // 基准 BaseSource.get 只读 `v_<sourceKey>_<key>` 源变量（`__v:`
+      // 种子），没有 AnalyzeRule 的 bookName/title/chapter/book 链（§129.5①）。
+      if (global.__syBaseSourceJava) {
+        var bk = String(a == null ? '' : a);
+        var bv = global.__javaVars;
+        return bv && bv[bk] != null ? String(bv[bk]) : '';
+      }
       return syRuleGet(String(a == null ? '' : a));
     };
     // POST 记录组合键 url||POST||body（宿主 settle 拆分后组装选项串；
@@ -1818,19 +1865,23 @@ const String sourceContextJsPrelude = r'''
                 var method = req._method || '';
                 // 未显式 method：有 data 视为 POST（历史兼容），否则 GET。
                 if (!method) method = req._data.length > 0 ? 'POST' : 'GET';
-                var isPost = method === 'POST';
+                // jsoup 1.16.2 `Method.hasBody()`：POST/PUT/DELETE/PATCH 带
+                // 请求体（即便 data 为空也设表单 Content-Type）；GET/HEAD/
+                // OPTIONS/TRACE 不带体，data 拼进查询串（审计 §109.6）。
+                var hasBody = method === 'POST' || method === 'PUT'
+                    || method === 'DELETE' || method === 'PATCH';
                 var charsetName = (req._charset && req._charset.length > 0)
                     ? req._charset : 'UTF-8';
-                // 实测 jsoup 1.16.2：postDataCharset 只影响 POST 表单体与
+                // 实测 jsoup 1.16.2：postDataCharset 只影响带体方法的表单体与
                 // Content-Type；GET 的 data 始终按 UTF-8 URLEncoder 编码（即便
                 // postDataCharset('gbk') 也输出 `%E4%B8%AD%E6%96%87`，已编码
                 // `%` 二次编码成 `%25`），且不改变响应解码字符集（审计 §109）。
-                var useCharset = isPost &&
+                var useCharset = hasBody &&
                     charsetName.toLowerCase().replace(/_/g, '-') !== 'utf-8';
                 var form = useCharset ? req._dataRaw.join('&') : req._data.join('&');
-                if (isPost) {
-                  // 真实 jsoup 的表单/空 POST 都带 `; charset=…` 的 Content-
-                  // Type；交给宿主内部选项按 form 编码并补头。
+                if (hasBody) {
+                  // 真实 jsoup 的带体方法（含空 data）都带 `; charset=…` 的
+                  // Content-Type；交给宿主内部选项按 form 编码并补头。
                   opts._syFormContentType =
                       'application/x-www-form-urlencoded; charset=' + charsetName;
                   if (useCharset) opts._syFormCharset = charsetName;
@@ -1840,17 +1891,28 @@ const String sourceContextJsPrelude = r'''
                   // 静默降级成 GET（审计 U29-09）。GET/HEAD 由 URL 承载数据。
                   opts.method = method;
                 }
-                if (isPost && form) {
-                  // POST 表单沿用 `url||POST||body` 组合键（settle 拆分后发
-                  // POST）；带 charset 时改走 opts.body，让宿主按该字符集编码。
-                  if (useCharset) opts.body = form;
-                } else if (form && method !== 'GET') {
-                  // 非 POST 方法的表单体：jsoup 同样作为请求体发送。
-                  opts.body = form;
+                if (method !== 'GET' && method !== 'POST' && method !== 'HEAD') {
+                  // AnalyzeUrl 的 URL 选项只认 GET/POST/HEAD；带体/无体扩展
+                  // 方法（PUT/DELETE/PATCH/OPTIONS/TRACE）用内部标记保留真
+                  // 实方法，由 _prepareRequestParams 的 jsoup 分支处理表单头
+                  // 与字符集（审计 §109.6）。
+                  opts._syArbitraryMethod = true;
                 }
-                // jsoup：GET 上的 `data()` 拼进查询串（旧实现整段丢弃，
-                // `Jsoup.connect(u).data("p", 2).get()` 少了参数，审计 §91）。
-                if (!isPost && method === 'GET' && form) {
+                if (hasBody && form) {
+                  // POST 表单沿用 `url||POST||body` 组合键（settle 拆分后发
+                  // POST）；UTF-8 表单已在 `_data` 里编码好。其余带体方法
+                  // （PUT/DELETE/PATCH）一律写 opts.body；非 UTF-8 时再经
+                  // `_syFormCharset` 让宿主按该字符集重编码（审计 §109.6）。
+                  if (method === 'POST' && !useCharset) {
+                    // 走组合键
+                  } else {
+                    opts.body = form;
+                  }
+                }
+                // jsoup 1.16.2：不带体的方法（GET/HEAD/OPTIONS/TRACE）上的
+                // `data()` 拼进查询串，不写请求体（旧实现整段丢弃 GET 数据、
+                // 给 HEAD/OPTIONS 误发请求体，审计 §91/§109.6）。
+                if (!hasBody && form) {
                   var sep = req._url.indexOf('?') >= 0 ? '&' : '?';
                   var hash = req._url.indexOf('#');
                   req._url = hash >= 0
@@ -1862,7 +1924,7 @@ const String sourceContextJsPrelude = r'''
                 opts._syHeaderMode = 'replace';
                 if (req._follow != null) opts.followRedirects = req._follow;
                 var finalUrl = syWithHeaders(req._url, null, opts);
-                var key = isPost && form && !useCharset
+                var key = method === 'POST' && form && !useCharset
                     ? finalUrl + '||POST||' + form
                     : finalUrl;
                 var rec = {};
@@ -1927,8 +1989,9 @@ const String sourceContextJsPrelude = r'''
     // 后返回结果。同步沙箱内不能真开 WebView，故与 ajax 同款重放：
     // 首轮记录 op 返回占位符，宿主 settle 抓取后写入 __webviewCache，重放命中。
     // sourceRegex（资源 URL 嗅探）与 overrideUrlRegex（跳转 URL 拦截）由宿主
-    // 在 settleWebview 里分别按 args[5]/args[6] 解读；cacheFirst 是 legado 的
-    // Android WebView cacheMode 开关，重放宿主无缓存层，接受但不参与。
+    // 在 settleWebview 里分别按 args[5]/args[6] 解读；cacheFirst（legado 的
+    // Android WebView cacheMode 开关）落 args[8]，由 fetcher 映射为
+    // LOAD_CACHE_ELSE_NETWORK / LOAD_DEFAULT。
     function syWebviewReplay(prefix, html, url, js, delayTime, sourceRegex,
         overrideUrlRegex, sp, op, cacheFirst) {
       var h = html == null ? '' : String(html);
@@ -1950,7 +2013,7 @@ const String sourceContextJsPrelude = r'''
       var c = global.__webviewCache;
       if (c && c[key] != null) return c[key];
       syOp('webview', key, JSON.stringify(
-          [h, u, j, String(delay), '', src, ovr]));
+          [h, u, j, String(delay), '', src, ovr, '0', String(cf)]));
       global.__wvN = (global.__wvN || 0) + 1;
       return sp + (global.__wvN) + op;
     }
@@ -2194,6 +2257,8 @@ const String sourceContextJsPrelude = r'''
         return '';
       }
       syOp('fileOp', key, JSON.stringify([b64, '']));
+      // 与 readTxtFile 一致：本轮登记了解码请求 → 结算前保留目录（RJ104）。
+      global.__fileOpPending = (global.__fileOpPending | 0) + 1;
       return '';
     }
     function syUnarchive(zipPath) {
@@ -2259,25 +2324,34 @@ const String sourceContextJsPrelude = r'''
       // 传入 URL 而非路径时先缓存再读（legado 同样接受 URL）。cacheFile
       // 返回正文（审计 RJ103），这里要的是路径，走内部 helper。
       if (/^https?:\/\//i.test(p)) p = syCacheFilePath(p);
-      var cs = charsetName == null ? '' : String(charsetName);
+      var explicit = charsetName != null;
+      var cs = explicit ? String(charsetName) : '';
       var files = global.__cacheFiles;
-      if (files[p] != null) return files[p];
       var b64 = global.__fsBytes[p];
-      if (b64 == null) return '';
-      var key = 'tx:' + syMd5Hex16(b64 + '|' + cs) + '|' + cs;
+      // 基准先判 exists：文件不存在直接返回空串，不进入解码（未知 charset 也不抛）。
+      if (files[p] == null && b64 == null) return '';
+      // 显式空/纯空白标签：Java `Charset.forName("")` 抛 IllegalCharsetNameException；
+      // 只有「未传标签」才是自动探测，二者不能折叠（审计 §124.5②）。
+      if (explicit && cs.trim() === '') {
+        throw new Error('java.io.UnsupportedEncodingException: ' + cs);
+      }
+      if (files[p] != null) return files[p];
+      var key = 'tx:' + syMd5Hex16(b64 + '|' + cs) + '|' + cs +
+          (explicit ? '|x' : '');
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
-        try {
-          var o = JSON.parse(r);
-          if (o && typeof o.t === 'string') {
-            if (!cs) files[p] = o.t;
-            return o.t;
-          }
-        } catch (e) {}
+        var o = null;
+        try { o = JSON.parse(r); } catch (e) {}
+        // 宿主解码失败（未知 charset）：按 Java 式异常上抛，脚本可 try/catch。
+        if (o && typeof o.e === 'string') throw new Error(o.e);
+        if (o && typeof o.t === 'string') {
+          if (!explicit) files[p] = o.t;
+          return o.t;
+        }
         return '';
       }
-      syOp('fileOp', key, JSON.stringify([b64, cs]));
+      syOp('fileOp', key, JSON.stringify([b64, cs, explicit ? '1' : '0']));
       global.__fileOpPending = (global.__fileOpPending | 0) + 1;
       return '';
     };
@@ -2343,7 +2417,8 @@ const String sourceContextJsPrelude = r'''
       var u = String(url == null ? '' : url);
       var e = String(entry == null ? '' : entry);
       if (!e) return '';
-      var cs = charsetName == null ? '' : String(charsetName);
+      var explicit = charsetName != null;
+      var cs = explicit ? String(charsetName) : '';
       var b64 = null;
       if (/^https?:\/\//i.test(u)) {
         b64 = global.__ajaxBytesCache && global.__ajaxBytesCache[u];
@@ -2354,22 +2429,26 @@ const String sourceContextJsPrelude = r'''
       } else {
         // 严格 hex：legado `hexToByteArray` 对奇数长度/非法字符抛异常，
         // 脚本用 catch 区分「载荷损坏」与「包内无条目」。宽松解码会把损坏
-        // 载荷静默变成空字节。
-        var bytes = hexStrictBytes(u);
+        // 载荷静默变成空字节。严格解码器定义在第二段 javaExtensions 预置
+        // （本段作用域取不到其函数声明），经已挂载的 `java` 对象调用。
+        var bytes = global.java.hexDecodeToByteArray(u);
         if (!bytes.length) return '';
         b64 = global.__syB64FromBytes(bytes.map(function (x) { return x & 0xff; }));
       }
-      var key = 'zc:' + syMd5Hex16(b64) + ':' + e + '|' + cs;
+      var key = 'zc:' + syMd5Hex16(b64) + ':' + e + '|' + cs +
+          (explicit ? '|x' : '');
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
-        try {
-          var o = JSON.parse(r);
-          if (o && typeof o.t === 'string') return o.t;
-        } catch (err) {}
+        var o = null;
+        try { o = JSON.parse(r); } catch (err) {}
+        // 显式 charset 未知：宿主回传 `{e}`，重放轮上抛（脚本可 try/catch）；
+        // 未命中条目仍是 `{}` → 空串（基准先判包内条目存在再解码）。
+        if (o && typeof o.e === 'string') throw new Error(o.e);
+        if (o && typeof o.t === 'string') return o.t;
         return '';
       }
-      syOp('fileOp', key, JSON.stringify([b64, e, cs]));
+      syOp('fileOp', key, JSON.stringify([b64, e, cs, explicit ? '1' : '0']));
       return '';
     };
     // legado getZipByteArrayContent：同上的「包内取条目」，返回字节数组
@@ -2386,8 +2465,8 @@ const String sourceContextJsPrelude = r'''
           return [];
         }
       } else {
-        // 严格 hex（同 getZipStringContent）。
-        var bytes = hexStrictBytes(u);
+        // 严格 hex（同 getZipStringContent，经 java.hexDecodeToByteArray 跨段调用）。
+        var bytes = global.java.hexDecodeToByteArray(u);
         if (!bytes.length) return [];
         b64 = global.__syB64FromBytes(bytes.map(function (x) { return x & 0xff; }));
       }
@@ -2605,6 +2684,10 @@ const String sourceContextJsPrelude = r'''
         body: s.body == null ? '' : String(s.body),
         options: (s.options && typeof s.options === 'object') ? s.options : null,
         headerMap: hm,
+        hasBook: !!s.hasBook,
+        bookName: s.bookName == null ? '' : String(s.bookName),
+        hasChapter: !!s.hasChapter,
+        title: s.title == null ? '' : String(s.title),
       };
     };
     global.__syLoginEnd = function () { global.__syLogin = null; };
@@ -10415,19 +10498,26 @@ const String javaExtensionsJsPrelude = r'''
         if (global.__javaVars && typeof global.__javaVars === 'object') {
           delete global.__javaVars[key];
         }
-        var chDel = global.chapter;
-        if (chDel != null && chDel.variableMap &&
-            typeof chDel.variableMap === 'object') {
-          delete chDel.variableMap[key];
+        // baseSourceJava（源 header `@js:` 等 BaseSource.evalJS 口径）：
+        // java 是源本身，只动 `__v:` 源变量，不碰章节变量（§129.5①）。
+        if (!global.__syBaseSourceJava) {
+          var chDel = global.chapter;
+          if (chDel != null && chDel.variableMap &&
+              typeof chDel.variableMap === 'object') {
+            delete chDel.variableMap[key];
+          }
         }
         return null;
       }
       var s = String(v);
       // legado AnalyzeRule.put：有章节时先写章节 variableMap，随后
       // java.get 的 chapter 层优先命中新值；无章节由宿主排空写 ruleData。
-      var ch = global.chapter;
-      if (ch != null && ch.variableMap && typeof ch.variableMap === 'object') {
-        ch.variableMap[key] = s;
+      // baseSourceJava 口径只写 __javaVars（宿主排空回 `__v:`）。
+      if (!global.__syBaseSourceJava) {
+        var ch = global.chapter;
+        if (ch != null && ch.variableMap && typeof ch.variableMap === 'object') {
+          ch.variableMap[key] = s;
+        }
       }
       if (!global.__javaVars || typeof global.__javaVars !== 'object') {
         global.__javaVars = {};

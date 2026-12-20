@@ -314,8 +314,11 @@ class BookContent {
     return blocks;
   }
 
+  // 基准 AppPattern.kt 无 `^` 锚：`find(title)` 可从任意位置起匹配，多行标题
+  //（如 `第一行\nhttp://…jpg`）也能把图片尾巴切出来。带 `^` 时 `(.*)` 不跨行，
+  // 换行后的 URL 接不上，整串被当标题、reviewImg 丢失。
   static final RegExp _chapterImgRegex =
-      RegExp(r'^(.*)((?:data|https?):[\s\S]+)$');
+      RegExp(r'(.*)((?:data|https?):[\s\S]+)$');
 
   /// legado BookContent 外层标题规则：在页拼接后求值一次；命中
   /// `图片地址` 尾巴时剥离为章节名（图片部分存入章节
@@ -385,9 +388,12 @@ class BookContent {
     required AnalyzeRule analyzeRule,
     required bool mediaSource,
   }) {
-    if (blocks.isEmpty) return blocks;
     final replaceRule = contentRule.replaceRegex;
     final hasReplace = replaceRule != null && replaceRule.isNotEmpty;
+    final wasEmpty = blocks.isEmpty;
+    // 空正文块 + 替换规则：基准 BookContent 对空串照样求值 replaceRegex（JS
+    // 规则可直接产出公告/占位正文）。只有无替换规则时才早退。
+    if (wasEmpty && !hasReplace) return blocks;
 
     if (mediaSource) {
       var text =
@@ -419,6 +425,9 @@ class BookContent {
       text = text.split('\n').map((line) => line.trim()).join('\n');
       text = applyReplaceRules(text, replaceRule, analyzeRule: analyzeRule);
     }
+    // 空块章节：替换产出为空则仍为空章节（保持 JS 空结果保留原文的既有超集），
+    // 产出非空则继续走下面的清洗/缩进/图块还原（替换只跑这一次）。
+    if (wasEmpty && text.trim().isEmpty) return const <NovelBlock>[];
 
     // 还原时按 URL 依次取用队列里的下一份（顺序即原文出现顺序）。
     final imageCursor = <String, int>{};

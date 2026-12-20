@@ -913,6 +913,63 @@ void main() {
           '|-|30000|中文正');
     });
 
+    test('Jsoup 带体方法补表单头/字符集，非带体方法 data 进查询串（§109.6）', () {
+      final e = engine();
+      final out = e.eval(r'''
+        (function () {
+          var seen = [];
+          java.__ajaxReq = function (key, timeout) { seen.push(key); return 'OK'; };
+          function optsOf(k) {
+            var p = k.indexOf('||POST||');
+            if (p >= 0) k = k.substring(0, p);
+            var i = k.indexOf(',{');
+            return i < 0 ? {} : JSON.parse(k.substring(i + 1));
+          }
+          function take() {
+            var k = seen[seen.length - 1]; seen = [];
+            return {k: k, o: optsOf(k)};
+          }
+          org.jsoup.Jsoup.connect('https://x/p').method('PUT')
+              .data('q', '中文').execute();
+          var put = take();
+          org.jsoup.Jsoup.connect('https://x/p').method('PUT')
+              .postDataCharset('gbk').data('q', '中文').execute();
+          var putGbk = take();
+          org.jsoup.Jsoup.connect('https://x/d').method('DELETE').execute();
+          var del = take();
+          org.jsoup.Jsoup.connect('https://x/o').method('OPTIONS')
+              .data('q', 'a b').execute();
+          var opt = take();
+          org.jsoup.Jsoup.connect('https://x/h').method('HEAD')
+              .data('q', '1').execute();
+          var head = take();
+          org.jsoup.Jsoup.connect('https://x/e').method('PUT')
+              .data('q', '中文').header('Content-Type', 'application/json')
+              .execute();
+          var explicit = take();
+          return [
+            put.o.method, put.o._syFormContentType,
+            put.o._syFormCharset === undefined ? '-' : put.o._syFormCharset,
+            put.o.body,
+            putGbk.o._syFormContentType, putGbk.o._syFormCharset, putGbk.o.body,
+            del.o.method, del.o._syFormContentType,
+            del.o.body === undefined ? '-' : del.o.body,
+            opt.k.indexOf('?q=a+b') > 0, opt.o.method,
+            opt.o.body === undefined ? '-' : opt.o.body,
+            opt.o._syFormContentType === undefined ? '-' : opt.o._syFormContentType,
+            head.k.indexOf('?q=1') > 0,
+            head.o.body === undefined ? '-' : head.o.body,
+            explicit.o.headers['Content-Type'], explicit.o.body,
+          ].join('|');
+        })()
+      ''');
+      expect(out, 'PUT|application/x-www-form-urlencoded; charset=UTF-8|-|'
+          'q=%E4%B8%AD%E6%96%87|'
+          'application/x-www-form-urlencoded; charset=gbk|gbk|q=中文|'
+          'DELETE|application/x-www-form-urlencoded; charset=UTF-8|-|'
+          'true|OPTIONS|-|-|true|-|application/json|q=%E4%B8%AD%E6%96%87');
+    });
+
     test('okhttp 头名大小写归一 + multipart 二进制通道', () {
       final e = engine();
       final out = e.eval(r'''

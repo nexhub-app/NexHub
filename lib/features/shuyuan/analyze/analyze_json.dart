@@ -75,6 +75,62 @@ class AnalyzeByJson {
     return _jsonValueText(result);
   }
 
+  /// 同 [getString]，但「路径缺失」与「显式 null」返回 `null` 而不是 `''` /
+  /// `'null'`。供规则层 Map 内容默认模式字段直读使用：legado NativeObject /
+  /// LinkedTreeMap 分支是 `result[rule]?.toString()`，缺键或值为 null 时
+  /// 结果为 null，调用方据此跳过 `##` 替换并最终回落空串（审计 R37-01）。
+  /// 无值前的路径解析、占位符展开与嵌套值文本化（紧凑 JSON）与 [getString]
+  /// 完全一致，属有意保留的增强口径。
+  String? getStringOrNull(String rule) {
+    if (rule.isEmpty) return null;
+    final ra = RuleAnalyzer(rule, code: true);
+    final rules = ra.splitRule(const <String>['&&', '||']);
+    if (rules.length > 1) {
+      final parts = <String>[];
+      for (final rl in rules) {
+        final temp = getStringOrNull(rl);
+        if (temp != null && temp.isNotEmpty) {
+          parts.add(temp);
+          if (ra.elementsType == '||') break;
+        }
+      }
+      return parts.isEmpty ? null : parts.join('\n');
+    }
+    final single = rules.isEmpty ? rule : rules[0];
+    final inner = _replaceInnerRules(single);
+    if (inner != null && inner.isNotEmpty) return inner;
+    final result = _resolvePath(single);
+    if (identical(result, _pathMissing)) return null;
+    if (result == null) return null;
+    if (result is List) {
+      return result.map(_jsonValueText).join('\n');
+    }
+    return _jsonValueText(result);
+  }
+
+  /// Map 内容默认模式字段直读的列表语境（§105.5 残余）：
+  /// legado `getStringList` 的 NativeObject 分支 Default 走 `result[rule]`
+  /// 字段直读，字段值是 JS 数组时保持为列表（外层 `##` 替换逐项执行、
+  /// 不再按换行二次拆分）；字符串/标量/嵌套对象沿用 [getStringOrNull] 的
+  /// 单值口径（外层随后 split('\n')）。缺键与显式 null 返回 null（外层按
+  /// 空列表处理，与 R37-01 一致）。
+  dynamic getStringListFieldValue(String rule) {
+    if (rule.isEmpty) return null;
+    final ra = RuleAnalyzer(rule, code: true);
+    final rules = ra.splitRule(const <String>['&&', '||']);
+    if (rules.length > 1) return getStringOrNull(rule);
+    final single = rules.isEmpty ? rule : rules[0];
+    final inner = _replaceInnerRules(single);
+    if (inner != null && inner.isNotEmpty) return inner;
+    final result = _resolvePath(single);
+    if (identical(result, _pathMissing)) return null;
+    if (result == null) return null;
+    if (result is List) {
+      return result.map(_jsonValueText).toList();
+    }
+    return _jsonValueText(result);
+  }
+
   /// 基准 JsonSmart `toString()`：对象/数组输出紧凑 JSON（`{"a":1}` /
   /// `[1,"x"]`），标量按 Java 文本化。Dart `Map/List.toString()` 是
   /// `{a: 1}` / `[a, b]`，`@json:$.meta` 后续 `jsonDecode` 或 `##` 正则

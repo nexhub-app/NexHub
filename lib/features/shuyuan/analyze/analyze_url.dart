@@ -207,6 +207,14 @@ class AnalyzeUrl {
   String? _syFormCharset;
   String? _syFormContentType;
 
+  /// 自动补出的 POST `Content-Type`（表单 / JSON）。
+  ///
+  /// 基准 AnalyzeUrl 只在请求组装时由 `postForm`/`postJson` 携带类型，从不把
+  /// 自动类型写回 `headerMap`（审计 §133.3.3）：写回会污染 `java.headerMap`
+  /// 快照，并在 `java.initUrl()` 重解析后让旧类型残留。这里只作为本次请求
+  /// 组装头部的局部值，声明型 `headerMap` 保持原样。
+  String? _autoContentType;
+
   /// 内部标记 `_syBodyB64`：okhttp3 垫片的二进制请求体（base64）。
   /// legado 走真实 OkHttp，`RequestBody.create(mediaType, byte[])` 原样发送
   /// 字节；本实现只有解析后的文本通道会破坏密文，故单独传原始字节。
@@ -759,6 +767,7 @@ class AnalyzeUrl {
     urlNoQuery = url;
     encodedQuery = null;
     encodedForm = null;
+    _autoContentType = null;
 
     // data: 内联载荷不是网络地址：`?` 属于 base64/参数内容，不能按 query
     // 切分（切了会把载荷截断成无效 URI）。
@@ -767,7 +776,21 @@ class AnalyzeUrl {
     // okhttp3 垫片透传的任意方法（PUT/DELETE/PATCH/OPTIONS）：legado 这里
     // 走真实 OkHttp，不经过 AnalyzeUrl 的 query/form 编码。保持 URL 原文，
     // 避免已编码 query 被二次编码（`%E4%B8%AD` → `%25E4...`）。
-    if (m != null && m != 'GET' && m != 'POST' && m != 'HEAD') return;
+    // jsoup 1.16.2 的带请求体方法（PUT/DELETE/PATCH）例外：`data()` 表单
+    // 未声明 Content-Type 时补 `application/x-www-form-urlencoded;
+    // charset=…`，并按 postDataCharset 编码表单体（审计 §109.6）。
+    if (m != null && m != 'GET' && m != 'POST' && m != 'HEAD') {
+      if (_syFormContentType != null) {
+        if (_declaredContentType() == null) {
+          _autoContentType = _syFormContentType;
+        }
+        final b = body;
+        if (b != null && b.isNotEmpty && _syFormCharset != null) {
+          encodedForm = _encodeFormLegado(b, _syFormCharset);
+        }
+      }
+      return;
+    }
 
     if (m == 'POST') {
       // java.post：原文发送，不编码、不补 Content-Type（legado Jsoup
@@ -780,8 +803,8 @@ class AnalyzeUrl {
         // 变成无 Content-Type 的空 POST（审计 §106.3.4）。
         encodedForm = '';
         if (_declaredContentType() == null) {
-          headerMap.putIfAbsent('Content-Type',
-              () => _syFormContentType ?? 'application/x-www-form-urlencoded');
+          _autoContentType =
+              _syFormContentType ?? 'application/x-www-form-urlencoded';
         }
         return;
       }
@@ -789,18 +812,24 @@ class AnalyzeUrl {
         // JSON/XML 请求体：按原文发送；isJson 补 legado postJson 的
         // Content-Type（含 charset），XML 不声明类型。
         if (_looksLikeJsonBody(b) && _declaredContentType() == null) {
-          _putHeader(
-              headerMap, 'Content-Type', 'application/json; charset=UTF-8');
+          _autoContentType = 'application/json; charset=UTF-8';
         }
         return;
       }
       // legado analyzeFields 仅在未声明 Content-Type 时执行（源 header 的
       // 声明同样算已声明；审计 §120.3.2）。
-      if (_declaredContentType() != null) return;
+      // jsoup 1.16.2 的 `data()` 表单例外：即便显式声明了 Content-Type
+      // （如 application/json），带明确字符集的表单仍按 postDataCharset
+      // 编码键值（实测 CT=application/json 时体仍是 `q=%E4%B8%AD%E6%96%87`）。
+      if (_declaredContentType() != null) {
+        if (_syFormCharset != null && b.isNotEmpty) {
+          encodedForm = _encodeFormLegado(b, _syFormCharset);
+        }
+        return;
+      }
       encodedForm = _encodeFormLegado(b, _syFormCharset ?? cs);
-      headerMap.putIfAbsent(
-          'Content-Type',
-          () => _syFormContentType ?? 'application/x-www-form-urlencoded');
+      _autoContentType =
+          _syFormContentType ?? 'application/x-www-form-urlencoded';
       return;
     }
 
@@ -836,10 +865,9 @@ class AnalyzeUrl {
   /// 排查「源声明的字符集/编码是否符合预期」时看这个值。
   String get requestUrl => _requestUrl;
 
-  /// 诊断用只读快照：POST 实际发送的载荷（声明了 charset 时为表单编码结果，
-  /// 其余情况与 [body] 相同）。
-  String? get requestBody =>
-      (method?.toUpperCase() == 'POST') ? (encodedForm ?? body) : body;
+  /// 诊断用只读快照：实际发送的载荷（声明了 charset 或 jsoup 表单垫片时为
+  /// 表单编码结果，其余情况与 [body] 相同）。
+  String? get requestBody => encodedForm ?? body;
 
   /// JSON / XML 请求体判定（这类体不做 form 编码，按原文发送）。
   ///
@@ -1300,46 +1328,43 @@ class AnalyzeUrl {
     bool includeRuntimeCookies = true,
   }) {
     final requestHeaders = <String, String>{};
-    if (!_headerMapReplaced) {
-      // 全应用统一 UA（中心真源）：过验证的 UA 与后续 HttpFetcher 重试的
-      // UA 必须一致，否则反爬把 Cookie 绑定到 UA+IP，UA 漂移 → Cookie 失效
-      // → 验证死循环。最终 UA：默认中心化指纹 UA；若源 header 显式声明 UA
-      // （如移动端 UA），则改用源的 UA——移动站点加固反爬后会拒绝桌面 UA。
-      // 无论哪种 UA，都按 host 注册到 HttpFetcher，保证 WebView 验证与后续
-      // 重试复用同一 UA → 会话 Cookie 绑定一致，避免验证死循环。
-      //
-      // 默认头不注入 Referer（legado AnalyzeUrl 同样只补 UA/Accept）；源要用
-      // 参考来源须在 header 里显式声明。bookSourceUrl 允许携带 `##备注` 后缀
-      // 且原样保存，把整串当默认 Referer 会因非 ASCII 头值让请求发送失败。
-      requestHeaders['User-Agent'] =
-          HttpFetcher.instance.userAgentForUrl(url);
-      requestHeaders['Accept'] =
-          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
-      requestHeaders['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8';
+    // 全应用统一 UA（中心真源）：过验证的 UA 与后续 HttpFetcher 重试的
+    // UA 必须一致，否则反爬把 Cookie 绑定到 UA+IP，UA 漂移 → Cookie 失效
+    // → 验证死循环。最终 UA：默认中心化指纹 UA；若源 header 显式声明 UA
+    // （如移动端 UA），则改用源的 UA——移动站点加固反爬后会拒绝桌面 UA。
+    // 无论哪种 UA，都按 host 注册到 HttpFetcher，保证 WebView 验证与后续
+    // 重试复用同一 UA → 会话 Cookie 绑定一致，避免验证死循环。
+    //
+    // 默认头不注入 Referer（legado AnalyzeUrl 同样只补 UA/Accept）。replace
+    // 头模式（headerMapF）也补缺失的默认值：基准构造期 headerMap 已含
+    // getHeaderMap(全局 UA) 的默认头，仅替换源 header/登录头（§134.3.4）。
+    requestHeaders['User-Agent'] =
+        HttpFetcher.instance.userAgentForUrl(url);
+    requestHeaders['Accept'] =
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+    requestHeaders['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8';
 
-      if (source?.header != null && source!.header!.isNotEmpty) {
-        try {
-          final sourceHeader = Map<String, String>.from(_sourceHeaders());
-          // 源 header 的 User-Agent 必须生效（尊重「源即插件」：源作者配的
-          // UA 即意图）。提取后按 host 注册到 HttpFetcher，使 WebView 验证
-          // 复用同一 UA。
-          String? sourceUa;
-          for (final key in sourceHeader.keys.toList()) {
-            if (key.toLowerCase() == 'user-agent') {
-              sourceUa = sourceHeader.remove(key);
-              break;
-            }
+    if (!_headerMapReplaced &&
+        source?.header != null &&
+        source!.header!.isNotEmpty) {
+      try {
+        final sourceHeader = Map<String, String>.from(_sourceHeaders());
+        // 源 header 的 User-Agent 必须生效（尊重「源即插件」：源作者配的
+        // UA 即意图）。注册时机延后到占位符校验通过之后（§134.3.2）：源
+        // header 的 @js 可能用 java.ajax 得到 `__AJAX_n__` 占位符，校验前
+        // 注册会把占位符当 host UA 污染 settle 抓取。
+        String? sourceUa;
+        for (final key in sourceHeader.keys.toList()) {
+          if (key.toLowerCase() == 'user-agent') {
+            sourceUa = sourceHeader.remove(key);
+            break;
           }
-          if (sourceUa != null && sourceUa.isNotEmpty) {
-            requestHeaders['User-Agent'] = sourceUa;
-            final host = Uri.tryParse(url)?.host;
-            if (host != null && host.isNotEmpty) {
-              HttpFetcher.instance.registerHostUserAgent(host, sourceUa);
-            }
-          }
-          sourceHeader.forEach((k, v) => _putHeader(requestHeaders, k, v));
-        } catch (_) {}
-      }
+        }
+        if (sourceUa != null && sourceUa.isNotEmpty) {
+          requestHeaders['User-Agent'] = sourceUa;
+        }
+        sourceHeader.forEach((k, v) => _putHeader(requestHeaders, k, v));
+      } catch (_) {}
     }
 
     // 登录头在 URL 选项头之前合并（legado：loginHeader 属于源 header，
@@ -1363,6 +1388,13 @@ class AnalyzeUrl {
       headers.forEach((k, v) => _putHeader(requestHeaders, k, v));
     }
 
+    // 自动补出的 POST Content-Type（表单/JSON）只在请求组装时携带，不写回
+    // 声明型 headerMap；显式声明/显式 headers 已给出类型时不覆盖（§133.3.3）。
+    final autoCt = _autoContentType;
+    if (autoCt != null && _headerValue(requestHeaders, 'Content-Type') == null) {
+      _putHeader(requestHeaders, 'Content-Type', autoCt);
+    }
+
     // 请求级 Cookie 覆盖层与共享罐在真正发请求前（并发闸门之后）才合并，
     // 对齐基准 `withLimit { setCookie(); … }`（审计 §119.3.3）；缓存键计算
     // 另用一份独立的副本（见 `_mergeRuntimeCookies` 调用点），不影响原有
@@ -1376,6 +1408,21 @@ class AnalyzeUrl {
     // 401/空页，整条链路归零——此处提前抛出让外层 settle 循环重放。
     if (requestHeaders.values.any(_hasReplayPlaceholder)) {
       throw Exception('请求头含待重放占位符，等待 settle 抓取：$url');
+    }
+
+    // 最终 UA（经由源 header / loginHeader / URL 选项头 / 显式 headers 覆盖
+    // 之后）注册到 HttpFetcher：WebView 验证、重试与同 host 后续请求才能与
+    // 当前请求 UA 一致（§134.3.3）。replace 头模式来自基准 headerMapF 语义，
+    // 不注册（保持既有替换语义，§133.3.3/§134.3.3）。
+    if (!_headerMapReplaced) {
+      final host = Uri.tryParse(url)?.host;
+      final finalUa = _headerValue(requestHeaders, 'User-Agent');
+      if (host != null &&
+          host.isNotEmpty &&
+          finalUa != null &&
+          finalUa.isNotEmpty) {
+        HttpFetcher.instance.registerHostUserAgent(host, finalUa);
+      }
     }
 
     return requestHeaders;
@@ -1409,28 +1456,6 @@ class AnalyzeUrl {
           _mergeCookieStrings(
               _headerValue(requestHeaders, 'Cookie'), sharedCookie));
     }
-  }
-
-  /// WebView 分支的 per-source Cookie 覆盖层合并（闸门后调用；缓存键复制
-  /// 副本时也用同一口径）。
-  void _mergeWebviewOverlay(
-    Map<String, String> headers,
-    ShuyuanSourceContext? activeCtx,
-    String host,
-  ) {
-    if (activeCtx == null || !activeCtx.cookieJarEnabled || host.isEmpty) return;
-    final reqUri = Uri.tryParse(url);
-    final overlay = activeCtx.cookiesForHost(
-      host,
-      path: reqUri?.path ?? '/',
-      secure: reqUri?.scheme.toLowerCase() == 'https',
-    );
-    if (overlay.isEmpty) return;
-    _putHeader(
-        headers,
-        'Cookie',
-        _mergeCookieStrings(_headerValue(headers, 'Cookie'),
-            overlay.entries.map((e) => '${e.key}=${e.value}').join('; ')));
   }
 
   /// 流式下载到文件（PE202）。
@@ -1611,13 +1636,15 @@ class AnalyzeUrl {
       Map<String, String>? webviewKeyHeaders;
       if (activeCtx != null) {
         webviewKeyHeaders = Map<String, String>.from(webHeaders);
-        _mergeWebviewOverlay(webviewKeyHeaders, activeCtx, host);
+        _applyRuntimeCookies(webviewKeyHeaders, activeCtx);
       }
       webviewCacheKey = activeCtx == null
           ? null
           : _pageCacheKey(jsStr, sourceRegex ?? _injectedSourceRegex,
               webviewKeyHeaders ?? webHeaders);
-      if (activeCtx != null && webviewCacheKey != null) {
+      // skipPageCache（同脚本重复 java.ajax 的 DUP 标记 / 登录检查 / HEAD 探测）
+      // 必须绕过阶段缓存，与 HTTP 分支同口径（审计 §133.3.1）。
+      if (activeCtx != null && webviewCacheKey != null && !skipPageCache) {
         final hit = activeCtx.pageCache[webviewCacheKey];
         if (hit != null) {
           // 重放命中：恢复该响应当初的最终地址（legado 重放=重跑，res.url 不变）。
@@ -1647,7 +1674,7 @@ class AnalyzeUrl {
             ConcurrentRateLimiter.effectiveRate(source?.concurrentRate, rateKey),
             rateKey);
       }
-      _mergeWebviewOverlay(webHeaders, activeCtx, host);
+      _applyRuntimeCookies(webHeaders, activeCtx);
       // 与下方 HTTP 分支同款护栏：源 header 的 @js 可能调用 java.ajax，首轮
       // 拿到的是 __AJAX_n__ 占位符（`__WEBVIEW_n__` 同理）。带着占位符进
       // WebView 既取不到真页，还会把占位符 UA 按 host 注册进 HttpFetcher
@@ -1756,7 +1783,7 @@ class AnalyzeUrl {
           if (m != null) out = m.groupCount > 0 ? (m.group(1) ?? out) : out;
         } catch (_) {}
       }
-      if (activeCtx != null && webviewCacheKey != null) {
+      if (activeCtx != null && webviewCacheKey != null && !skipPageCache) {
         _lastCacheKey = webviewCacheKey;
         activeCtx.pageCachePut(webviewCacheKey, out,
             finalUrl: lastFinalUrl, redirected: _httpRedirected);
@@ -1916,10 +1943,12 @@ class AnalyzeUrl {
           } else if (m != null && m != 'GET') {
             // okhttp3 垫片的 PUT/DELETE/PATCH/OPTIONS：legado 用真实 OkHttp
             // 原样发送方法与请求体（不做表单编码、不降级 GET）。请求体优先
-            // 取二进制通道（`_syBodyB64`），其次按原文发送 body。
+            // 取二进制通道（`_syBodyB64`），其次 jsoup 表单编码结果（带
+            // charset 时）或按原文发送 body。
+            final textBody = encodedForm ?? this.body;
             final payload = _bodyB64 != null
                 ? base64Decode(_bodyB64!)
-                : (this.body == null ? null : utf8.encode(this.body!));
+                : (textBody == null ? null : utf8.encode(textBody));
             response = await dio.request<List<int>>(
               requestUrl,
               data: payload,
@@ -3075,6 +3104,14 @@ class AnalyzeUrl {
         'method': method?.toUpperCase() ?? '',
         'body': this.body ?? '',
         'options': _loginCheckOptionSnapshot(),
+        // legado AnalyzeUrl.get 的两个特例恒返回实体字段（不走变量表）：
+        // `bookName` = ruleData.name、`title` = chapter.title；脚本在本轮用
+        // java.put 写了同名变量也不覆盖（审计 §129.5②）。has* 区分
+        // 「实体存在但字段为空」与「实体不存在（落到变量表）」。
+        'hasBook': ruleData != null,
+        'bookName': ruleData?.name ?? '',
+        'hasChapter': chapter != null,
+        'title': chapter?.title ?? '',
       });
       // legado 里检查脚本拿到的是 StrResponse：url() 为重定向后的最终地址，
       // headers() 为真实响应头（okhttp `Headers.toMap()` 同名多值取**最后
@@ -3269,8 +3306,13 @@ class AnalyzeUrl {
           activeCtx.initUrlRequested = false;
           if (initUrlApplied) {
             // 重放轮：initUrl 已生效，跳过（副作用按 op 去重）。
+            activeCtx.ajaxAfterInitUrl.clear();
           } else {
             initUrlApplied = true;
+            // initUrl 调用点**之后**发出的请求是按旧模板 URL 排队的（同步
+            // 沙箱无法在调用点重解析模板）：丢弃这些旧键，让重放轮按新
+            // 模板重新发起。
+            activeCtx.dropAjaxAfterInitUrl();
             // 基准里 `java.ajax` 是同步的：initUrl 调用点**之前**发出的请求
             // 已经真的发出去了，不能因为「模板要换」就丢弃（旧实现在这里按
             // 快照差集删掉它们，登录脚本带前置请求时少发一次）。

@@ -200,4 +200,80 @@ void main() {
     final out = await ShuyuanSourceContext.run(ctx, () => _run(e, ctx, js));
     expect(out, '中文内容#中文内容');
   });
+
+  test('readTxtFile 显式未知/空 charset 抛错（脚本可 catch），有效 charset 仍可读',
+      () async {
+    final e = JsEngine();
+    final ctx = ShuyuanSourceContext('file-archive-charset');
+    final hex = _hex(Uint8List.fromList(gbk.encode('中文内容')));
+    final js = '''
+(function(){
+  var p = java.downloadFile('$hex', 'https://x.test/x.txt,{"type":"txt"}');
+  var bad = '';
+  try { bad = 'ok:' + java.readTxtFile(p, 'no-such-charset'); }
+  catch (err) { bad = 'ERR:' + String(err); }
+  var empty = '';
+  try { empty = 'ok:' + java.readTxtFile(p, ''); }
+  catch (err) { empty = 'ERR:' + String(err); }
+  var missing = java.readTxtFile('shuyuan_cache/none.txt', 'no-such-charset');
+  var good = java.readTxtFile(p, 'gbk');
+  return [bad, empty, missing, good].join('|');
+})()''';
+    final out = await ShuyuanSourceContext.run(ctx, () => _run(e, ctx, js));
+    final parts = out.split('|');
+    expect(parts[0], startsWith('ERR:'));
+    expect(parts[0], contains('no-such-charset'));
+    expect(parts[1], startsWith('ERR:'));
+    expect(parts[2], '');
+    expect(parts[3], '中文内容');
+  });
+
+  test('getZipStringContent 显式未知 charset 抛错，未命中条目仍返回空串',
+      () async {
+    final e = JsEngine();
+    final ctx = ShuyuanSourceContext('file-archive-zip-charset');
+    final hex = _hex(_zipBytes());
+    final js = '''
+(function(){
+  var bad = '';
+  try { bad = 'ok:' + java.getZipStringContent('$hex', 'a.txt', 'no-such-charset'); }
+  catch (err) { bad = 'ERR:' + String(err); }
+  var blank = '';
+  try { blank = 'ok:' + java.getZipStringContent('$hex', 'a.txt', ''); }
+  catch (err) { blank = 'ERR:' + String(err); }
+  var miss = java.getZipStringContent('$hex', 'none.txt', 'no-such-charset');
+  var good = java.getZipStringContent('$hex', 'a.txt');
+  return [bad, blank, miss, good].join('|');
+})()''';
+    final out = await ShuyuanSourceContext.run(ctx, () => _run(e, ctx, js));
+    final parts = out.split('|');
+    expect(parts[0], startsWith('ERR:'));
+    expect(parts[0], contains('no-such-charset'));
+    expect(parts[1], startsWith('ERR:'));
+    expect(parts[2], '');
+    expect(parts[3], _utf8Text);
+  });
+
+  test('readTxtFile/getZipStringContent 显式 GBK 遇非法字节按 U+FFFD 容错解码',
+      () async {
+    final e = JsEngine();
+    final ctx = ShuyuanSourceContext('file-archive-charset-lenient');
+    // 合法 GBK「中文」+ 一个孤立非法字节 0x81：基准 `new String(bytes, "GBK")`
+    // 应替换为 U+FFFD 继续解出其余文本，而非整段失败/回落成空串。
+    final raw = <int>[...gbk.encode('中文'), 0x81];
+    final hex = _hex(Uint8List.fromList(raw));
+    final archive = Archive();
+    archive.addFile(ArchiveFile('bad.txt', raw.length, raw));
+    final zipHex = _hex(Uint8List.fromList(ZipEncoder().encode(archive)!));
+    final js = '''
+(function(){
+  var p = java.downloadFile('$hex', 'https://x.test/x.txt,{"type":"txt"}');
+  var a = java.readTxtFile(p, 'gbk');
+  var b = java.getZipStringContent('$zipHex', 'bad.txt', 'gbk');
+  var c = java.readTxtFile(p);
+  return [a, b, c].join('|');
+})()''';
+    final out = await ShuyuanSourceContext.run(ctx, () => _run(e, ctx, js));
+    expect(out, '中文\uFFFD|中文\uFFFD|中文\uFFFD');
+  });
 }

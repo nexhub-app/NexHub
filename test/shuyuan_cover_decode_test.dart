@@ -150,6 +150,26 @@ void main() {
           ShuyuanImageDecoder.decodeCover(config, 'https://x/c.jpg', bytes),
           isNull);
     });
+
+    test('解码脚本读取持久 cache（同步上下文补种，§130.4①）', () async {
+      final config = _config(
+        coverDecodeJs: 'var k = cache.get("coverKey"); '
+            'if (k == null) { result } else { '
+            'result.map(function (b) { return b ^ parseInt(k, 10); }) }',
+      );
+      final writer = await ShuyuanSourceContext.forSource(config.id);
+      final engine = JsEngine();
+      ShuyuanSourceContext.run(writer, () {
+        engine.eval("cache.put('coverKey', '3', 300);");
+      });
+      await writer.persistIfNeeded();
+      ShuyuanSourceContext.resetForTest();
+      await ShuyuanSourceContext.warmCookieCache();
+      final bytes = Uint8List.fromList(<int>[0, 1]);
+      final out = ShuyuanImageDecoder.decodeCover(
+          config, 'https://x/c.jpg', bytes);
+      expect(out, Uint8List.fromList(<int>[3, 2]));
+    });
   });
 
   test('register 后 core 钩子可用并走同一解码', () {

@@ -355,12 +355,61 @@ void main() {
       final e = engine();
       final ctx = ShuyuanSourceContext('cf-delmem');
       ShuyuanSourceContext.run(ctx, () {
-        e.eval("java.cache.put('k1', 'v1')");
-        expect(e.eval("java.cache.get('k1')"), 'v1');
-        e.eval("java.cache.deleteMemory('k1')");
+        e.eval("cache.put('k1', 'v1')");
+        expect(e.eval("cache.get('k1')"), 'v1');
+        e.eval("cache.deleteMemory('k1')");
         // legado CacheManager.deleteMemory：仅 LRU 失效，get 仍走持久层。
-        expect(e.eval("java.cache.getFromMemory('k1')"), isNull);
-        expect(e.eval("java.cache.get('k1')"), 'v1');
+        expect(e.eval("cache.getFromMemory('k1') === null"), 'true');
+        expect(e.eval("cache.get('k1')"), 'v1');
+      });
+    });
+
+    test('cache 内存层与持久层分离：onlyDisk / putMemory / deleteMemory（§149）',
+        () async {
+      final e = engine();
+      final ctx = ShuyuanSourceContext('cf-onlydisk');
+      ShuyuanSourceContext.run(ctx, () {
+        // putMemory 只写内存层：不落盘（ctx.cache 无此键）、不标脏。
+        e.eval("cache.putMemory('m', 'mem')");
+        expect(ctx.cacheDirty, isFalse);
+        expect(ctx.cache.containsKey('m'), isFalse);
+        expect(ctx.cacheMemory['m'], 'mem');
+        expect(e.eval("cache.get('m')"), 'mem');
+        expect(e.eval("cache.get('m', true) === null"), 'true');
+        expect(e.eval("cache.getFromMemory('m')"), 'mem');
+        // put 写两层；同键 putMemory 覆盖内存视图，onlyDisk 仍读持久层。
+        e.eval("cache.put('p', 'disk')");
+        e.eval("cache.putMemory('p', 'memview')");
+        expect(e.eval("cache.get('p')"), 'memview');
+        expect(e.eval("cache.get('p', true)"), 'disk');
+        // deleteMemory 只清内存层：get 回落持久层并回填内存层。
+        e.eval("cache.deleteMemory('p')");
+        expect(e.eval("cache.getFromMemory('p') === null"), 'true');
+        expect(e.eval("cache.get('p')"), 'disk');
+        expect(e.eval("cache.getFromMemory('p')"), 'disk');
+        // delete 同时清两层。
+        e.eval("cache.delete('p')");
+        expect(e.eval("cache.get('p') === null"), 'true');
+        expect(e.eval("cache.get('p', true) === null"), 'true');
+        expect(ctx.cache.containsKey('p'), isFalse);
+        expect(ctx.cacheMemory.containsKey('p'), isFalse);
+      });
+      // 同进程内同源的新上下文共享内存层（legado 进程级内存缓存）；异源不串。
+      final ctx2 = ShuyuanSourceContext('cf-onlydisk');
+      ShuyuanSourceContext.run(ctx2, () {
+        expect(e.eval("cache.getFromMemory('m')"), 'mem');
+        expect(e.eval("cache.get('m', true) === null"), 'true');
+      });
+      final other = ShuyuanSourceContext('cf-onlydisk-other');
+      ShuyuanSourceContext.run(other, () {
+        expect(e.eval("cache.getFromMemory('m') === null"), 'true');
+        expect(e.eval("cache.get('m') === null"), 'true');
+      });
+      // 删除源时内存层一并清理。
+      await ShuyuanSourceContext.forget('cf-onlydisk');
+      final ctx3 = ShuyuanSourceContext('cf-onlydisk');
+      ShuyuanSourceContext.run(ctx3, () {
+        expect(e.eval("cache.getFromMemory('m') === null"), 'true');
       });
     });
   });

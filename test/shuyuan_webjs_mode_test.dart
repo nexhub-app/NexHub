@@ -67,6 +67,10 @@ void main() {
       expect(args[4], '"第一章"');
       expect(args[5], '');
       expect(args[6], '');
+      // 规则片：ruleMode=1（isRule 别名）且 legado getWebJsResult 固定
+      // cacheFirst=true。
+      expect(args[7], '1');
+      expect(args[8], '1');
     });
 
     test('settleWebview 注入 window.result 并把返回串写回缓存', () async {
@@ -91,6 +95,7 @@ void main() {
           ctx, () => ar.getString('#t@webjs:window.result.length'));
       expect(await ShuyuanSourceContext.settleWebview(ctx), 1);
       expect(seenJs, contains('window.result = "第一章";'));
+      expect(ShuyuanWebviewFetcher.lastFetchCacheFirst, isTrue);
       final out = ShuyuanSourceContext.run(
           ctx, () => ar.getString('#t@webjs:window.result.length'));
       expect(out, '章节正文');

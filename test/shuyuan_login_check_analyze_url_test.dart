@@ -251,4 +251,61 @@ result;
     // AnalyzeUrl.put：有 chapter 时写 chapter，不写 ruleData。
     expect(ruleData.getVariable('sig'), '');
   });
+
+  test('java.put 写 bookName/title 后 java.get 仍返回实体字段', () async {
+    // 基准 AnalyzeUrl.get：bookName 恒 ruleData.name、title 恒 chapter.title
+    // （`?.let { return it.name }`），不受本轮 put 写入的同名变量影响。
+    final src = _source(r'''
+java.put('bookName', '改书名');
+java.put('title', '改章名');
+if (java.get('bookName') !== '种子书') throw new Error('bookName special after put');
+if (java.get('title') !== '第一章') throw new Error('title special after put');
+if (java.get('kv') !== 'fromChapter') throw new Error('plain variable');
+result;
+''');
+    final ctx = await ShuyuanSourceContext.forSource('lc-java-special');
+    final ruleData = XiaoshuoBook(bookUrl: '$_origin/plain', name: '种子书')
+      ..variableMap['kv'] = 'fromRuleData';
+    final chapter = XiaoshuoBookChapter(
+      bookUrl: ruleData.bookUrl,
+      url: '$_origin/chapter/1',
+      title: '第一章',
+    )..variableMap['kv'] = 'fromChapter';
+    final body = await ShuyuanSourceContext.run(ctx, () async {
+      final au = AnalyzeUrl(
+        url: '$_origin/plain',
+        baseUrl: src.bookSourceUrl,
+        source: src,
+        ruleData: ruleData,
+        chapter: chapter,
+      );
+      return au.applyLoginCheck(await au.getStrResponse());
+    });
+    expect(body, contains('REAL'));
+    // put 仍按基准写入变量表（chapter 优先）。
+    expect(chapter.getVariable('bookName'), '改书名');
+    expect(chapter.getVariable('title'), '改章名');
+  });
+
+  test('无书/无章节时 java.get 的 bookName/title 落到变量表', () async {
+    // 基准：`(ruleData as? Book)?.let { return it.name }` 只在实体存在时
+    // 短路；无实体时走变量表，脚本 put 的同名变量可读回。
+    final src = _source(r'''
+java.put('bookName', '纯变量书名');
+java.put('title', '纯变量章名');
+if (java.get('bookName') !== '纯变量书名') throw new Error('bookName fallback');
+if (java.get('title') !== '纯变量章名') throw new Error('title fallback');
+result;
+''');
+    final ctx = await ShuyuanSourceContext.forSource('lc-java-special-null');
+    final body = await ShuyuanSourceContext.run(ctx, () async {
+      final au = AnalyzeUrl(
+        url: '$_origin/plain',
+        baseUrl: src.bookSourceUrl,
+        source: src,
+      );
+      return au.applyLoginCheck(await au.getStrResponse());
+    });
+    expect(body, contains('REAL'));
+  });
 }

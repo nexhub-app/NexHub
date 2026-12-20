@@ -4,6 +4,7 @@ library;
 
 import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
+import 'regex_compat.dart';
 import 'rule_analyzer.dart';
 import 'source_rule.dart';
 import 'string_utils.dart';
@@ -92,6 +93,26 @@ class AnalyzeByJsoup {
     'textarea',
   };
 
+  /// jsoup 1.16.2 `Tag.formatAsBlock()==false` 的已注册标签（`Tag` 静态表
+  /// 140 项里非块级/可内联的 80 项）。不在该表里的标签——无论是块级还是
+  /// 未注册的自定义标签——`formatAsBlock()` 都是 true（jsoup 对未知标签
+  /// 默认 `formatAsBlock = true`）。
+  static const Set<String> _jsoupFormatAsBlockFalse = {
+    'a', 'abbr', 'acronym', 'address', 'area', 'b', 'base', 'basefont', 'bdi',
+    'bdo', 'bgsound', 'big', 'br', 'button', 'cite', 'code', 'command', 'data',
+    'datalist', 'del', 'device', 'dfn', 'em', 'embed', 'font', 'h1', 'h2', 'h3',
+    'h4', 'h5', 'h6', 'i', 'iframe', 'img', 'input', 'ins', 'kbd', 'keygen',
+    'label', 'legend', 'li', 'map', 'mark', 'menuitem', 'meter', 'mi', 'mn',
+    'mo', 'msup', 'mtext', 'nobr', 'object', 'optgroup', 'option', 'output',
+    'p', 'param', 'pre', 'progress', 'q', 'rb', 'rp', 'rt', 'rtc', 'ruby', 's',
+    'samp', 'script', 'select', 'small', 'source', 'span', 'strike', 'strong',
+    'style', 'sub', 'summary', 'sup', 'td', 'text', 'textarea', 'th', 'time',
+    'title', 'track', 'tt', 'u', 'var', 'wbr',
+  };
+
+  static bool _formatAsBlock(String name) =>
+      !_jsoupFormatAsBlockFalse.contains(name);
+
   static bool _isJsoupActualWhitespace(int c) =>
       c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0xA0;
 
@@ -143,7 +164,10 @@ class AnalyzeByJsoup {
           }
         }
       }
-      if (isBlock && !out.isEmpty && out.last != 0x20 && _nextSiblingIsText(el)) {
+      if (isBlock &&
+          !out.isEmpty &&
+          out.last != 0x20 &&
+          _nextSiblingIsTextOrInline(el)) {
         out.write(' ');
       }
     }
@@ -152,12 +176,21 @@ class AnalyzeByJsoup {
     return StringUtils.trimAscii(out.toString());
   }
 
-  static bool _nextSiblingIsText(Element el) {
+  /// jsoup `Element$TextAccumulator.tail`：块元素之后紧跟文本节点，或紧跟
+  /// `formatAsBlock()==false` 的行内元素（`<span>`/`<a>`/`<p>` 等）时补一个
+  /// 空格；注释、`<script>`/`<style>`、未知标签等不补。
+  static bool _nextSiblingIsTextOrInline(Element el) {
     final parent = el.parentNode;
     if (parent == null) return false;
     final nodes = parent.nodes;
     final index = nodes.indexOf(el);
-    return index >= 0 && index + 1 < nodes.length && nodes[index + 1] is Text;
+    if (index < 0 || index + 1 >= nodes.length) return false;
+    final next = nodes[index + 1];
+    if (next is Text) return true;
+    if (next is Element) {
+      return !_formatAsBlock((next.localName ?? '').toLowerCase());
+    }
+    return false;
   }
 
   /// jsoup `Element.ownText()`（legado `getResultLast("ownText")`）。
@@ -221,6 +254,12 @@ class AnalyzeByJsoup {
   /// jsoup `Element.data()`：拼接 script/style 的数据节点内容。
   static String _jsoupData(Element root) {
     final buf = StringBuffer();
+    // root 自身是 `<script>`/`<style>` 时，其内容就是自己节点下的数据
+    // （jsoup `element.data()` 遍历 childNodes 时直接遇到 DataNode）。
+    final selfName = (root.localName ?? '').toLowerCase();
+    if (selfName == 'script' || selfName == 'style') {
+      buf.write(root.text);
+    }
     void walk(Element el) {
       for (final node in el.nodes) {
         if (node is! Element) continue;
@@ -235,6 +274,37 @@ class AnalyzeByJsoup {
 
     walk(root);
     return buf.toString();
+  }
+
+  /// jsoup `TextNode.isBlank()`：整串只由 ASCII 空白 `\t \n \f \r 空格` 组成
+  /// （不含 VT、NBSP、全角空格等其它 Unicode 空白）；空串视为空白。
+  static bool _isJsoupBlank(String text) {
+    for (final c in text.codeUnits) {
+      if (c != 0x20 && c != 0x09 && c != 0x0A && c != 0x0C && c != 0x0D) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// jsoup 1.16.2 `Evaluator.IsEmpty`：注释 / XML 声明 / doctype 不计内容；
+  /// 遇到第一个 TextNode 就返回它是否空白（不再看后面的兄弟节点——这是
+  /// jsoup 的原样行为：`<div> <span></span></div>` 也命中 `:empty`）；
+  /// 其它节点（元素、script/style 的 DataNode）直接判非空。
+  static bool _isJsoupEmpty(Element el) {
+    final name = (el.localName ?? '').toLowerCase();
+    if (name == 'script' || name == 'style') {
+      // script/style 的文本在 jsoup 里是 DataNode（extends LeafNode，不是
+      // TextNode）：有内容即非空；package:html 把它落成 Text 节点，这里
+      // 单独区分。空元素（没有任何子节点）才算 empty。
+      return el.nodes.isEmpty;
+    }
+    for (final node in el.nodes) {
+      if (node is Text) return _isJsoupBlank(node.text);
+      if (node is Comment || node is DocumentType) continue;
+      return false;
+    }
+    return true;
   }
 
   /// jsoup `Element.attr()`：属性名大小写不敏感，缺失返回空串。
@@ -268,21 +338,47 @@ class AnalyzeByJsoup {
   }
 
   /// `[attr~=v]` 的正则缓存：按「大小写标志 + 原文」缓存编译结果，
-  /// 编译失败缓存 null，由调用方回落到分词比较。
+  /// 翻译/编译失败缓存 null，由调用方回落到分词比较。
   static final Map<String, RegExp?> _attrValueRegexCache = <String, RegExp?>{};
+
+  /// jsoup `:matches*` / `[attr~=v]` 编译后的 Java 正则缓存（key 带大小写策略）。
+  static final Map<String, RegExp?> _jsoupRegexCache = <String, RegExp?>{};
 
   static RegExp? _attrValueRegex(String value, bool caseInsensitive) {
     final key = '${caseInsensitive ? 'i' : 's'}:$value';
     if (_attrValueRegexCache.containsKey(key)) return _attrValueRegexCache[key];
-    RegExp? re;
-    try {
-      re = RegExp(value, caseSensitive: !caseInsensitive);
-    } catch (_) {
-      re = null;
-    }
+    final re = _compileJavaRegex(value, forceCaseInsensitive: caseInsensitive);
     // 源站属性值种类有限，超过上限直接整体失效，避免长会话里无限增长。
     if (_attrValueRegexCache.length > 512) _attrValueRegexCache.clear();
     _attrValueRegexCache[key] = re;
+    return re;
+  }
+
+  /// 把规则原文里的 Java 方言正则翻译并编译成 Dart `RegExp`。
+  ///
+  /// 内联标志 `(?i)`/`(?s)`/`\Q..\E`/占有量词/`\p{…}` 等经 [RegexCompat]
+  /// 就地翻译；无法忠实翻译（如反向引用、不支持的属性类）或编译失败时
+  /// 返回 null——调用方按「不匹配」处理（legado 里同样被 catch 吞成空）。
+  /// [forceCaseInsensitive] 为 true 时强制不区分大小写（NexHub 的 `i` 标志），
+  /// 为 null 时沿用翻译结果的标志位（Java 正则默认区分大小写）。
+  static RegExp? _compileJavaRegex(String source, {bool? forceCaseInsensitive}) {
+    final key = '${forceCaseInsensitive == true ? 'I' : forceCaseInsensitive == false ? 'S' : 'D'}:$source';
+    if (_jsoupRegexCache.containsKey(key)) return _jsoupRegexCache[key];
+    RegExp? re;
+    try {
+      final compat = RegexCompat.translate(source);
+      re = RegExp(
+        compat.pattern,
+        caseSensitive: forceCaseInsensitive == true ? false : compat.caseSensitive,
+        dotAll: compat.dotAll,
+        multiLine: compat.multiLine,
+        unicode: compat.unicode,
+      );
+    } catch (_) {
+      re = null;
+    }
+    if (_jsoupRegexCache.length > 512) _jsoupRegexCache.clear();
+    _jsoupRegexCache[key] = re;
     return re;
   }
 
@@ -927,8 +1023,18 @@ class AnalyzeByJsoup {
         flag = m.group(2)!;
       }
     }
-    // `~=` 必须自己求值：jsoup 把值当正则找子串，CSS 是分词整词相等。
-    if (op != '!=' && op != '~=' && flag.isEmpty) return null;
+    // jsoup 的 `=`/`!=`/`^=`/`$=`/`*=` 值大小写口径与 CSS 标准不同（jsoup
+    // 一律按属性名/值小写比较），`~=` 把值当 Java 正则；统一自己求值。
+    // `|=` 等其余写法在无标志时仍交给原生 CSS。
+    if (op != '!=' &&
+        op != '~=' &&
+        op != '=' &&
+        op != '^=' &&
+        op != r'$=' &&
+        op != '*=' &&
+        flag.isEmpty) {
+      return null;
+    }
     // 引号内是字面值（`[a!="v"]`、`[a~="a b"]`）：去掉引号再比较，否则
     // 会把引号本身算进值里。
     return (name, op, _unquote(value), flag);
@@ -1147,7 +1253,7 @@ class AnalyzeByJsoup {
           if (!_regexMatch(arg, _jsoupOwnText(el))) return false;
           break;
         case 'empty':
-          if (el.nodes.isNotEmpty) return false;
+          if (!_isJsoupEmpty(el)) return false;
           break;
         // `:first-of-type` / `:last-of-type` / `:only-of-type` / `:root`：
         // package:html 没有这几个伪类（`querySelectorAll` 遇到时抛错被吞掉，
@@ -1197,39 +1303,64 @@ class AnalyzeByJsoup {
     return true;
   }
 
-  /// `[attr!=v]` / `[attr=v i]` 求值，语义对齐 jSoup shim 的 `matchAttr`。
+  /// jsoup 扩展属性条件求值（`=`/`!=`/`^=`/`$=`/`*=`/`~=`/`|=`/`^`）。
+  ///
+  /// 对齐 jsoup 1.16.2（真实 jar 探针）：
+  /// - `=`：值 trim + 小写后与「属性值 trim + 小写」相等；
+  /// - `!=`：属性值（不 trim，缺属性按 ""）与值（trim + 小写）不等——缺属性
+  ///   只有值非空才命中（`[a!='']` 不命中缺属性元素）；
+  /// - `^=` / `$=`：值只小写不 trim；`*=`：值 trim + 小写；
+  /// - `~=`：值当 Java 正则 find（默认区分大小写，仅 ` i` 标志忽略大小写），
+  ///   经 `regex_compat` 翻译。
+  /// NexHub 既有的 ` i` / ` s` 标志（jsoup 本身不支持）保留：`s` 强制区分
+  /// 大小写，`i` 与缺省均不区分大小写。
   static bool _matchAttrCond(Element el, String inner) {
     final parsed = _attrCondInner(inner);
     if (parsed == null) return false;
     final (name, op, rawValue, flag) = parsed;
-    final ci = flag == 'i';
-    final want = ci ? rawValue.toLowerCase() : rawValue;
+    final ci = flag != 's';
     final exists = _hasAttrJsoup(el, name);
     final actual = _attrJsoup(el, name);
     final have = ci ? actual.toLowerCase() : actual;
     switch (op) {
       case '=':
-        return exists && have == want;
+        final want = ci ? rawValue.trim().toLowerCase() : rawValue;
+        if (!exists) return false;
+        // jsoup `Evaluator.AttributeWithValue.matches`：
+        // `value.equalsIgnoreCase(el.attr(key).trim())`——属性值一侧会 trim，
+        // 查询值在解析时已 trim。
+        final haveTrimmed = ci ? actual.trim().toLowerCase() : actual.trim();
+        return haveTrimmed == want;
       case '!=':
-        // jsoup：属性缺失也算「不等于」，这是它最常用的写法（过滤广告位）。
-        return !exists || have != want;
+        final want = ci ? rawValue.trim().toLowerCase() : rawValue;
+        // jsoup：属性缺失时 attr() 返回 ""，按空串参与比较。
+        return have != want;
       case '^=':
+        final want = ci ? rawValue.toLowerCase() : rawValue;
         return exists && have.startsWith(want);
       case r'$=':
+        final want = ci ? rawValue.toLowerCase() : rawValue;
         return exists && have.endsWith(want);
       case '*=':
+        final want = ci ? rawValue.trim().toLowerCase() : rawValue;
         return exists && have.contains(want);
       case '~=':
         if (!exists) return false;
         // jsoup `Evaluator.AttributeWithValueMatching`：值当正则 find（不锚定）。
-        // 编译失败时回落到 CSS 的分词比较——只会更宽，不会把原本能命中的变空。
-        final re = _attrValueRegex(rawValue, ci);
+        // 与其它运算符不同：jsoup 的 `~=` 默认区分大小写（只有正则内嵌
+        // `(?i)` 才忽略）；NexHub 既有的 ` i` 标志仍作大小写不敏感超集。
+        final regexCi = flag == 'i';
+        final re = _attrValueRegex(rawValue, regexCi);
         if (re != null) return re.hasMatch(actual);
         if (rawValue.isEmpty) return false;
-        return have
+        // 正则编译失败时回落到 CSS 分词比较（既有超集行为，保持不动）。
+        final want = regexCi ? rawValue.toLowerCase() : rawValue;
+        final haveWord = regexCi ? actual.toLowerCase() : actual;
+        return haveWord
             .split(RegExp(r'[ \t\n\r\f]+'))
             .any((w) => w.isNotEmpty && w == want);
       case '|=':
+        final want = ci ? rawValue.toLowerCase() : rawValue;
         return exists && (have == want || have.startsWith('$want-'));
       case '^':
         // jsoup `[^attrPrefix]`：任一属性名以该前缀开头（jsoup 属性名小写归一）。
@@ -1327,12 +1458,12 @@ class AnalyzeByJsoup {
     return s;
   }
 
+  /// jsoup `:matches*` 的正则匹配：去掉外层引号后按 Java 正则 find（不锚定、
+  /// 区分大小写）。规则原文里的 Java 方言经 [RegexCompat] 翻译；翻译或
+  /// 编译失败返回 false（不再按字面回落）。
   static bool _regexMatch(String pattern, String text) {
-    try {
-      return RegExp(_unquote(pattern)).hasMatch(text);
-    } catch (_) {
-      return text.contains(_unquote(pattern));
-    }
+    final re = _compileJavaRegex(_unquote(pattern));
+    return re != null && re.hasMatch(text);
   }
 
   /// 单元素是否命中选择器（`:_cond` 的 `:not` / `:is` 用）。统一委托
@@ -2262,4 +2393,3 @@ class _JsoupTextBuf {
   @override
   String toString() => _buf.toString();
 }
-

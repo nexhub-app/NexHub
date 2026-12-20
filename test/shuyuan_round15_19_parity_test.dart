@@ -137,6 +137,67 @@ void main() {
     expect(ctx.sourceVars['__v:hdrKey'], 'HV');
   });
 
+  test('规则 JS source.getHeaderMap() 求值 @js: header：java.put/get 只落源变量层', () {
+    final src = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://hdr-rule-js.test',
+      'bookSourceName': 'header-rule-js-put',
+      'bookSourceType': 0,
+      'header': '@js:'
+          'var before = java.get("hdrKey");'
+          'var bn = java.get("bookName");'
+          'var rk = java.get("ruleKey");'
+          'java.put("hdrKey", "HV2");'
+          'java.put("ruleKey", "fromHeader");'
+          'java.put("tmpKey", null);'
+          'java.put("delKey", null);'
+          'JSON.stringify({"X-A":"1","X-Before":before,'
+          '"X-BookName":bn,"X-RuleKey":rk})',
+    });
+    final book = XiaoshuoBook.fromJson(<String, dynamic>{
+      'bookUrl': 'https://hdr-rule-js.test/b/1',
+      'name': '种子书',
+    });
+    final chapter = XiaoshuoBookChapter(
+      bookUrl: 'https://hdr-rule-js.test/b/1',
+      url: 'https://hdr-rule-js.test/c/1',
+      title: '第一章',
+      index: 1,
+    );
+    final ctx = ShuyuanSourceContext('header-rule-js-put')..bindSource(src);
+    ctx.sourceVars['__v:hdrKey'] = 'HV1';
+    ctx.sourceVars['__v:tmpKey'] = 'T';
+    ShuyuanSourceContext.run(ctx, () {
+      final rule = AnalyzeRule(book: book, chapter: chapter)
+        ..setContent('<div>x</div>');
+      // 规则层变量（有章节时落 chapter.variableMap）
+      rule.put('ruleKey', 'ruleValue');
+      rule.put('delKey', 'keepRule');
+      final out = jsonDecode(
+              rule.getString('<js>JSON.stringify(source.getHeaderMap())</js>'))
+          as Map<String, dynamic>;
+      expect(out['X-A'], '1');
+      // BaseSource.get 只读 v_<sourceKey>_<key> 源变量：__v:hdrKey 命中；
+      // bookName/title 不是 AnalyzeRule 的特例键（书/章节变量不参与）。
+      expect(out['X-Before'], 'HV1');
+      expect(out['X-BookName'], '');
+      // 规则层已有 ruleKey，但 header 脚本的 java.get 只读源变量层。
+      expect(out['X-RuleKey'], '');
+      // java.put 落 __v: 源变量（覆盖 + 新增），不动规则/书/章节变量层。
+      expect(ctx.sourceVars['__v:hdrKey'], 'HV2');
+      expect(ctx.sourceVars['__v:ruleKey'], 'fromHeader');
+      // java.put(k, null) 只删源 __v: 键，规则层同名变量保留。
+      expect(ctx.sourceVars.containsKey('__v:tmpKey'), isFalse);
+      expect(chapter.variableMap['delKey'], 'keepRule');
+      expect(chapter.variableMap.containsKey('tmpKey'), isFalse);
+      expect(chapter.variableMap['ruleKey'], 'ruleValue');
+      expect(chapter.variableMap.containsKey('hdrKey'), isFalse);
+      expect(book.variableMap.containsKey('hdrKey'), isFalse);
+      // 规则 JS 正常口径不受影响：仍读规则层变量。
+      final rv = rule.getString("<js>java.get('ruleKey')</js>");
+      expect(rv, 'ruleValue');
+    });
+  });
+
   test('规则 JS 的 chapter 字段面与 getFileName 采用已设 titleMD5', () {
     final ch = XiaoshuoBookChapter(
       bookUrl: 'https://ch.test/b/1',

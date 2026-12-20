@@ -440,6 +440,34 @@ class ShuyuanCharset {
     throw ShuyuanUnsupportedCharsetException(label ?? cs);
   }
 
+  /// 容错解码：非法/截断字节序列按 Java `new String(bytes, cs)` 口径替换为
+  /// U+FFFD 并继续解出其余文本，不整体失败；未知字符集仍抛
+  /// [ShuyuanUnsupportedCharsetException]（脚本可捕获）。
+  ///
+  /// [decode] 对 GBK 保持严格（编码探测/严格判定路径依赖其失败可见），
+  /// 文件读口与脚本 `bytesToStr` 等「解码展示」路径走这里补容错重解。
+  static String decodeLenient(List<int> bytes, String? label) {
+    try {
+      return decode(bytes, label);
+    } on ShuyuanUnsupportedCharsetException {
+      rethrow;
+    } on Object {
+      final normalized = normalize(label);
+      if (normalized == 'gb18030') {
+        // 四字节区 + U+FFFD 替换，本身不抛错。
+        return Gb18030Codec.decode(bytes);
+      }
+      if (normalized == 'gbk') {
+        // fast_gbk 的 allowMalformed 会把截断前导字节后的下一个 ASCII 字节
+        // 一并吞掉（如 `[0x81, '.']` 只出一个 U+FFFD、`.` 丢失），Java
+        // `new String(bytes, "GBK")` 则是前导字节单独替换、后续 ASCII 保留。
+        // 这里改用逐段前缀重解，保持 ASCII 不被坏字节吞掉。
+        return _legacyDecode(bytes, gbk);
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+
   /// 日韩旧编码的容错解码。
   ///
   /// 这些库遇到截断序列会越界抛 `RangeError`/`FormatException`（EUC-JP 一次

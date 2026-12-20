@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:archive/archive.dart';
 import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 import 'package:nexhub/features/shuyuan/analyze/webview_fetcher.dart';
@@ -384,7 +385,34 @@ void main() {
               js: "(function () { cache.putMemory('m', '3');"
                   " cache.deleteMemory('m');"
                   " return String(cache.getFromMemory('m')) + '|' + cache.get('m'); })()"),
-          'null|3');
+          'null|null');
+    });
+
+    test('cache 内存层与持久层分离：putMemory 不落盘，onlyDisk 跳过内存层（§149）', () {
+      // put 同时写两层：置入仅内存的值后 get 取内存值、onlyDisk 取持久值；
+      // 删内存层后 get 回落持久值、getFromMemory 为空。
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "(function () {"
+                  " cache.putMemory('only', 'mem');"
+                  " cache.put('both', 'disk');"
+                  " var r1 = cache.get('only') + '|' + String(cache.get('only', true)) + '|' + String(cache.getFromMemory('only'));"
+                  " cache.putMemory('both', 'newmem');"
+                  " var r2 = cache.get('both') + '|' + String(cache.get('both', true));"
+                  " cache.deleteMemory('both');"
+                  " var r3 = cache.get('both') + '|' + String(cache.getFromMemory('both'));"
+                  " return r1 + '#' + r2 + '#' + r3; })()"),
+          'mem|null|mem#newmem|disk#disk|null');
+      // 种子里的持久层条目 c：get 命中会回填内存层 → getFromMemory 也能读到。
+      expect(
+          _runPage(ctx,
+              hostCall: false,
+              host: _echoHost,
+              js: "(function () { var a = cache.get('c');"
+                  " return a + '|' + String(cache.get('c', true)) + '|' + String(cache.getFromMemory('c')); })()"),
+          '1|1|1');
     });
 
     test('java.encodeURI 按 Java URLEncoder 口径；bytesToStr 非法字节替换 U+FFFD', () {
@@ -419,6 +447,9 @@ void main() {
               " cache.put('n', '9', 60);"
               " cache.put('old', '1');"
               " cache.delete('old');"
+              " cache.putMemory('mem', '7');"
+              " cache.putMemory('gone', '1');"
+              " cache.deleteMemory('gone');"
               " source.putLoginInfo('{\"p\":\"7\"}');"
               " return JSON.stringify(window.__syRuleWrites);"
               " })()");
@@ -426,11 +457,336 @@ void main() {
       expect(ctx.sourceVars['a'], '1');
       expect(ctx.sourceVars['__v:t'], '2');
       expect(ctx.cache['n'], '9');
+      expect(ctx.cacheMemory['n'], '9');
       expect(ctx.cacheDeadlines.containsKey('n'), isTrue);
       expect(ctx.cache.containsKey('old'), isFalse);
+      expect(ctx.cacheMemory.containsKey('old'), isFalse);
+      expect(ctx.cacheMemory['mem'], '7');
+      expect(ctx.cache.containsKey('mem'), isFalse);
+      expect(ctx.cacheMemory.containsKey('gone'), isFalse);
       expect(ctx.loginInfo['p'], '7');
       expect(ctx.loginInfo.containsKey('u'), isFalse);
       expect(ctx.loginDirty, isTrue);
     });
   });
+
+  group('宿主回取：JsExtensions 字符串/编码/时间/设备/文件族（§142）', () {
+    late ShuyuanSourceContext ctx;
+    late HttpServer server;
+    late String origin;
+    late List<int> zipBytes;
+
+    setUp(() async {
+      HttpOverrides.global = null;
+      ShuyuanSourceContext.resetForTest();
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      origin = 'http://${server.address.address}:${server.port}';
+      zipBytes = _pageZipBytes();
+      server.listen((request) {
+        if (request.uri.path == '/book.zip') {
+          request.response
+            ..headers.contentType = ContentType('application', 'zip')
+            ..add(zipBytes);
+        } else {
+          request.response.statusCode = 404;
+        }
+        request.response.close();
+      });
+      ctx = await ShuyuanSourceContext.forSource('page-host-js-ext');
+      ctx.bindSource(XiaoshuoBookSource(
+        bookSourceUrl: 'https://page.test/',
+        bookSourceName: '预置源',
+        enabledCookieJar: false,
+      ));
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+    });
+
+    Future<Map> pageCall(String method, List<Object?> args) async {
+      final raw = await ctx.evalPageHostCall(method, args);
+      return jsonDecode(raw) as Map;
+    }
+
+    String ruleCall(String expr) {
+      final e = JsEngine();
+      try {
+        return ShuyuanSourceContext.run(ctx, () => e.eval(expr));
+      } finally {
+        e.dispose();
+      }
+    }
+
+    test('纯计算族与规则上下文 java 同口径', () async {
+      final cases = <String, List<Object?>>{
+        'htmlFormat': <Object?>['<p>a<br>b</p>'],
+        't2s': <Object?>['繁體中文'],
+        's2t': <Object?>['繁体中文'],
+        'toNumChapter': <Object?>['第一百二十三章 标题'],
+        'timeFormat': <Object?>[0],
+        'timeFormatUTC': <Object?>[0, 'yyyy-MM-dd HH:mm:ss', 28800000],
+        'encodeURI': <Object?>['a b~!*&c=中文'],
+        'base64Encode': <Object?>['中文abc'],
+        'base64Encode:flags': <Object?>['ÿÿ', 8],
+        'base64Decode': <Object?>['5Lit5paH'],
+        'base64Decode:charset': <Object?>['5Lit5paH', 'UTF-8'],
+        'hexEncodeToString': <Object?>['中文'],
+        'hexDecodeToString': <Object?>['e4b8ade69687'],
+        'getCookie': <Object?>['page.test'],
+        'getWebViewUA': <Object?>[],
+        'getThemeMode': <Object?>[],
+        'getReadBookConfig': <Object?>[],
+        'getThemeConfig': <Object?>[],
+      };
+      for (final entry in cases.entries) {
+        final method = entry.key.split(':').first;
+        final args = entry.value;
+        final argsJs = args.map(jsonEncode).join(', ');
+        final expected = ruleCall('java.$method($argsJs)');
+        final env = await pageCall(method, args);
+        expect(env['ok'], isTrue, reason: '$method: $env');
+        expect(jsonEncode(env['v']), jsonEncode(expected), reason: method);
+      }
+      // 两个重载各自带出了与单参版不同的结果（确认 flags / charset 真的生效）。
+      final flags =
+          (await pageCall('base64Encode', <Object?>['ÿÿ', 8]))['v'] as String;
+      // android.util.Base64 在未带 NO_WRAP(2) 时结尾带换行（基准 flags=8 同口径）。
+      expect(flags, 'w7_Dvw==\n');
+      expect((await pageCall('timeFormatUTC',
+          <Object?>[0, 'yyyy-MM-dd HH:mm:ss', 28800000]))['v'],
+          '1970-01-01 08:00:00');
+      expect((await pageCall('hexEncodeToString', <Object?>['中文']))['v'],
+          'e4b8ade69687');
+      expect((await pageCall('hexDecodeToString', <Object?>['e4b8ade69687']))['v'],
+          '中文');
+    });
+
+    test('randomUUID / androidId 返回可用值', () async {
+      final uuid = (await pageCall('randomUUID', <Object?>[]))['v'] as String;
+      expect(
+          uuid,
+          matches(RegExp(
+              r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')));
+      final aid = (await pageCall('androidId', <Object?>[]))['v'] as String;
+      expect(aid, isNotEmpty);
+    });
+
+    test('文件族跨回取链：downloadFile → unzipFile → readTxtFile', () async {
+      final dl = await pageCall('downloadFile', <Object?>['$origin/book.zip']);
+      expect(dl['ok'], isTrue, reason: '$dl');
+      final path = dl['v'] as String;
+      expect(path, startsWith('shuyuan_cache/'));
+      final un = await pageCall('unzipFile', <Object?>[path]);
+      expect(un['ok'], isTrue, reason: '$un');
+      final dir = un['v'] as String;
+      expect(dir, startsWith('ArchiveTemp/'));
+      final a = await pageCall('readTxtFile', <Object?>['$dir/a.txt']);
+      expect(a['ok'], isTrue, reason: '$a');
+      expect(a['v'], '第一章 合成');
+      // 不在开放名单的副作用/界面方法仍拒绝。
+      final banned = await pageCall('openUrl', <Object?>['https://page.test/']);
+      expect(banned['ok'], isFalse);
+    });
+
+    test('页面预置把字符串/时间/文件族路由到宿主，布尔与列表保持原类型', () {
+      const payload = '{"m":"htmlFormat","a":["<p>a<br>b</p>"]}';
+      expect(
+          _runPage(ctx,
+              hostCall: true,
+              host: _echoHost,
+              js: "java.htmlFormat('<p>a<br>b</p>') + '|' + window.__uploaded()"),
+          '回传:${payload.length}|$payload');
+      expect(
+          _runPage(ctx,
+              hostCall: true,
+              host: "function (p) { return JSON.stringify({ ok: true, v: false }); }",
+              js: "java.deleteFile('x') === false ? 'bool-false' : 'other'"),
+          'bool-false');
+      expect(
+          _runPage(ctx,
+              hostCall: true,
+              host: "function (p) { return JSON.stringify({ ok: true, v: ['甲', '乙'] }); }",
+              js: "java.getStringList('a', '', false).join('+')"),
+          '甲+乙');
+      final out = _runPage(
+        ctx,
+        hostCall: true,
+        host: "function (p) { var r = JSON.parse(p);"
+            " return JSON.stringify(r.m === 'readTxtFile' && r.a[0] === 'missing.txt'"
+            " ? { ok: false, e: '文件不存在' } : { ok: false, e: 'unexpected' }); }",
+        js: "(function () { try { java.readTxtFile('missing.txt'); return 'NO-THROW'; }"
+            " catch (e) { return 'THROW:' + e.message; } })()",
+      );
+      expect(out, 'THROW:文件不存在');
+    });
+  });
+
+  group('页面 source.login()：登录脚本经宿主重放（§143）', () {
+    late ShuyuanSourceContext ctx;
+    late HttpServer server;
+    late String origin;
+    final loginBodies = <String>[];
+    var sourceSeq = 0;
+
+    setUp(() async {
+      HttpOverrides.global = null;
+      ShuyuanSourceContext.resetForTest();
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      loginBodies.clear();
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      origin = 'http://${server.address.address}:${server.port}';
+      server.listen((request) async {
+        if (request.uri.path == '/login') {
+          final body = await utf8.decoder.bind(request).join();
+          loginBodies.add(body);
+          request.response
+            ..headers.contentType = ContentType.text
+            ..write('tok-123');
+        } else {
+          request.response.statusCode = 404;
+        }
+        await request.response.close();
+      });
+      // 每个用例用独立 sourceId：静态登录缓存按 sourceId 保存，跨用例复用
+      // 同一个 id 会把上一用例写入的登录态带进来。
+      ctx = await ShuyuanSourceContext.forSource(
+          'page-source-login-${sourceSeq++}');
+      ctx.bindSource(XiaoshuoBookSource(
+        bookSourceUrl: '$origin/',
+        bookSourceName: '登录回取源',
+        loginUrl: "@js:function login(){"
+            " var r = java.post('$origin/login', 'u=1').body();"
+            " source.putVariable('token', r);"
+            " cache.put('login-cache', 'lc');"
+            " java.putLoginInfo(JSON.stringify({'token': r}));"
+            " java.putLoginHeader(JSON.stringify({'X-Token': r}));"
+            "}",
+        enabledCookieJar: false,
+      ));
+    });
+
+    tearDown(() async {
+      await server.close(force: true);
+    });
+
+    test('页面预置：login() 走宿主回取，调用前的写入随负载上行、回传状态同页立即可见', () {
+      const host = "function (p) { window.__loginRequest = p;"
+          " return JSON.stringify({ ok: true, v: {"
+          " vars: { token: 'tk', pre: 'p1' },"
+          " login: { u: 'new' },"
+          " loginHeader: '{\"X-Login\":\"1\"}' } }); }";
+      final out = _runPage(
+        ctx,
+        hostCall: true,
+        host: host,
+        js: "source.putVariable('pre', '1');"
+            " source.putLoginInfo({ old: '1' });"
+            " source.login();"
+            " var req = JSON.parse(window.__loginRequest);"
+            " var overlay = JSON.parse(req.a[0]);"
+            " JSON.stringify({ m: req.m, pre: overlay.vars.pre,"
+            "  old: overlay.login.old,"
+            "  login: source.getLoginInfo(),"
+            "  token: source.getVariable('token'),"
+            "  kept: source.getVariable('pre'),"
+            "  header: source.getLoginHeader(),"
+            "  wlogin: window.__syRuleWrites.login });",
+      );
+      final r = jsonDecode(out) as Map;
+      expect(r['m'], '__sourceLogin');
+      expect(r['pre'], '1');
+      expect(r['old'], '1');
+      expect(jsonDecode(r['login'] as String), {'u': 'new'});
+      expect(r['token'], 'tk');
+      expect(r['kept'], 'p1');
+      expect(r['header'], '{"X-Login":"1"}');
+      expect(r['wlogin'], {'u': 'new'});
+    });
+
+    test('页面预置：宿主失败时 login() 把错误抛回页面脚本', () {
+      const host = "function (p) { return JSON.stringify({"
+          " ok: false, e: 'Function login not implements!!!' }); }";
+      final out = _runPage(
+        ctx,
+        hostCall: true,
+        host: host,
+        js: "(function () { try { source.login(); return 'NO-THROW'; }"
+            " catch (e) { return 'THROW:' + e.message; } })()",
+      );
+      expect(out, 'THROW:Function login not implements!!!');
+    });
+
+    test('页面预置：宿主回取未启用时 login() 静默返回 undefined（不抛错）', () {
+      final out = _runPage(
+        ctx,
+        hostCall: false,
+        host: _echoHost,
+        js: "typeof source.login() === 'undefined' ? 'is-undef' : 'other'",
+      );
+      expect(out, 'is-undef');
+    });
+
+    test('宿主：执行 login() 并回传最新源变量 / 登录信息 / 登录头，外层实例同步刷新', () async {
+      final raw = await ctx.evalPageHostCall(
+        '__sourceLogin',
+        <Object?>[
+          jsonEncode(<String, Object?>{
+            // 页面 putVariable 两参写法会同步整段 JSON（__variable），
+            // 归一以整段为权威，覆盖层必须带上它。
+            'vars': <String, String>{
+              'pre': 'p1',
+              '__variable': '{"pre":"p1"}',
+            },
+            'login': null,
+            'loginDel': <String>[],
+          })
+        ],
+      );
+      final env = jsonDecode(raw) as Map;
+      expect(env['ok'], isTrue, reason: '$env');
+      expect(loginBodies, ['u=1']);
+      final v = env['v'] as Map;
+      expect((v['vars'] as Map)['token'], 'tok-123');
+      expect((v['vars'] as Map)['pre'], 'p1');
+      expect((v['login'] as Map)['token'], 'tok-123');
+      expect(v['loginHeader'], '{"X-Token":"tok-123"}');
+      // 外层实例（解析器缓存的 ctx）也从存储刷新到内层登录脚本的写入。
+      expect(ctx.loginInfo['token'], 'tok-123');
+      expect(ctx.sourceVars['token'], 'tok-123');
+      expect(ctx.sourceVars['pre'], 'p1');
+      expect(ctx.cache['login-cache'], 'lc');
+      expect(ctx.loginHeaderRaw, '{"X-Token":"tok-123"}');
+    });
+
+    test('宿主：loginUrl 为空直接成功返回当前状态；脚本无 login() 函数按基准原文报错', () async {
+      ctx.bindSource(XiaoshuoBookSource(
+        bookSourceUrl: '$origin/',
+        bookSourceName: '无登录源',
+        enabledCookieJar: false,
+      ));
+      final blank = jsonDecode(
+          await ctx.evalPageHostCall('__sourceLogin', const <Object?>[])) as Map;
+      expect(blank['ok'], isTrue, reason: '$blank');
+      expect((blank['v'] as Map)['login'], isEmpty);
+
+      ctx.bindSource(XiaoshuoBookSource(
+        bookSourceUrl: '$origin/',
+        bookSourceName: '无函数源',
+        loginUrl: '@js:var notAFunction = 1;',
+        enabledCookieJar: false,
+      ));
+      final missing = jsonDecode(await ctx.evalPageHostCall(
+          '__sourceLogin', const <Object?>[])) as Map;
+      expect(missing['ok'], isFalse);
+      expect('${missing['e']}', contains('Function login not implements!!!'));
+    });
+  });
+}
+
+List<int> _pageZipBytes() {
+  final archive = Archive();
+  final a = utf8.encode('第一章 合成');
+  archive.addFile(ArchiveFile('a.txt', a.length, a));
+  return ZipEncoder().encode(archive)!;
 }

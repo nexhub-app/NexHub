@@ -147,4 +147,14 @@ void main() {
       expect(methods, isEmpty);
     });
   });
+
+  test('Content-Disposition 声明 GBK 遇非法字节按 U+FFFD 容错解出文件名', () {
+    // 合法 GBK「中文」+ 孤立非法字节 0x81：与 Java `new String(bytes, cs)`
+    // 一致替换 U+FFFD 继续解，不能因一个坏字节把文件名解析整段抛掉。
+    expect(
+      webFileNameFromContentDisposition(
+          "attachment; filename*=GBK''%D6%D0%CE%C4%81.txt"),
+      '中文\uFFFD.txt',
+    );
+  });
 }

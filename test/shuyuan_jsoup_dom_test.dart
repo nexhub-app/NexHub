@@ -138,7 +138,9 @@ void main() {
               '.get().select("li.item").size()'),
           '2');
       expect(
-          e.eval('java.get("https://x.com/page").parse()'
+          // legado JsExtensions.get 只有 (url, headers[, timeout]) 重载；
+          // 单参 java.get 是 AnalyzeRule.get 的变量查询，不发请求。
+          e.eval('java.get("https://x.com/page", {}).parse()'
               '.select("a").first().text()'),
           '标题 一');
       e.dispose();
@@ -223,6 +225,61 @@ JSON.stringify(out);
       expect(e.eval("${d}doc.select('p.ent').text()"), "€Α '");
       expect(
           e.eval("${d}doc.select('p.ent').text().indexOf('&euro;')"), '-1');
+    });
+  });
+
+  group('属性选择器大小写/trim 与 Java 正则方言（§136.5① 对齐 §135.3.2/§135.3.3）',
+      () {
+    const html = '''
+<html><body>
+<div id="r">
+<span data-x=" abc ">i1</span>
+<span data-x="ABC">i2</span>
+<span data-x="ABC def">i3</span>
+<span data-x="">i5</span>
+</div>
+<div id="m">
+<p>Second</p><p>second</p><p>SECOND</p><p>a.b</p><p>m4</p><p>m6</p>
+</div>
+<div id="l"><span lang="EN">en</span><span lang="en-US">us</span></div>
+</body></html>
+''';
+
+    test('属性 =/!=/^=/\$=/*=/|= 默认忽略大小写，= 两侧 trim，s 强制区分', () {
+      final e = JsEngine();
+      final d = 'var doc = org.jsoup.Jsoup.parse(${jsonEncode(html)});\n';
+      String n(String css) =>
+          e.eval("${d}doc.select(${jsonEncode(css)}).size()");
+      expect(n('#r span[data-x=ABC]'), '2');
+      expect(n('#r span[data-x="ABC"]'), '2');
+      expect(n('#r span[data-x=ABC s]'), '1');
+      expect(n('#r span[data-x^=ABC]'), '2');
+      expect(n('#r span[data-x\$=def]'), '1');
+      expect(n('#r span[data-x*=ABC]'), '3');
+      expect(n('#r span[data-x!=ABC]'), '3');
+      expect(n('#r span[data-x!=abc s]'), '4');
+      expect(n('#l span[lang|=en]'), '2');
+      expect(n('#l span[lang|=EN s]'), '1');
+      expect(n('#r span[data-x]'), '4');
+      expect(n('#r span[data-x=""]'), '1');
+    });
+
+    test(r'[attr~=…] 与 :matches* 走 Java 正则方言（内联标志/\Q…\E/占有量词/\p{…}）',
+        () {
+      final e = JsEngine();
+      final d = 'var doc = org.jsoup.Jsoup.parse(${jsonEncode(html)});\n';
+      String n(String css) =>
+          e.eval("${d}doc.select(${jsonEncode(css)}).size()");
+      expect(n(r'#r span[data-x~=(?i)^abc$]'), '1');
+      expect(n(r'#r span[data-x~=(?i)abc]'), '3');
+      expect(n(r'#r span[data-x~=^ABC$]'), '1');
+      expect(n(r'#m p:matches((?i)^second$)'), '3');
+      expect(n(r'#m p:matches((?s).)'), '6');
+      expect(n(r'#m p:matches(\Qa.b\E)'), '1');
+      expect(n(r'#m p:matches(\p{L}+)'), '6');
+      expect(n(r'#m p:matches(\d++)'), '2');
+      expect(n(r'#m p:matches([)'), '0');
+      expect(n(r'#m p:matchesOwn((?i)^second$)'), '3');
     });
   });
 }

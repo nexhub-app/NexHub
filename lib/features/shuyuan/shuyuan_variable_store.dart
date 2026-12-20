@@ -28,6 +28,14 @@ class ShuyuanVariableStore {
   /// 每源内存缓存：`sourceId → 变量表`。
   static Map<String, Map<String, String>> _cache = <String, Map<String, String>>{};
 
+  /// 运行期内存镜像：`sourceId → 最新源变量表`（可能尚未落盘）。
+  ///
+  /// 主上下文解析中经 `@put` / JS `source.putVariable` 等写下的源变量在
+  /// `persistIfNeeded()` 前只存在内存里；同步读取入口（取图/封面解码脚本
+  /// 走 [peek]）必须能看到这些新值（审计 §130.4②）。有镜像时以镜像为准：
+  /// 它是写方上下文的完整源变量视图（含删除），不能再用旧缓存键回填。
+  static Map<String, Map<String, String>> _live = <String, Map<String, String>>{};
+
   static Future<void> _ensureMigrated() async {
     if (_migrated) return;
     _migrated = true;
@@ -58,11 +66,21 @@ class ShuyuanVariableStore {
     return _cache[sourceId] = out;
   }
 
+  /// 运行期上下文源变量有写时同步进来（尚未落盘也立即可见）。
+  ///
+  /// 传入写方上下文的完整 `sourceVars` 视图；空表也要镜像（表示该源变量
+  /// 已全部删除），因此不做 isEmpty 短路。
+  static void mirrorLive(String sourceId, Map<String, String> vars) {
+    if (sourceId.isEmpty) return;
+    _live[sourceId] = Map<String, String>.from(vars);
+  }
+
   /// 同步读取已缓存的源变量（取图/封面解码这类同步入口不能 await 存储）。
   ///
-  /// 未加载过或为空返回空表；返回归一后的快照副本，避免调用方改动缓存。
+  /// 有运行期镜像（主上下文尚未落盘的内存写）时以镜像为准；未加载过或为
+  /// 空返回空表；返回归一后的快照副本，避免调用方改动缓存。
   static Map<String, String> peek(String sourceId) {
-    final mine = _cache[sourceId];
+    final mine = _live[sourceId] ?? _cache[sourceId];
     if (mine == null || mine.isEmpty) return const <String, String>{};
     return normalizeSourceVariables(Map<String, String>.from(mine));
   }
@@ -70,9 +88,11 @@ class ShuyuanVariableStore {
   /// 读取某源的变量表（快照副本）。
   ///
   /// 按权威口径归一：`__variable` 是 JSON 对象时，键值镜像由它重建（审计
-  /// PE201）。归一放在读写边界，运行期 JS 侧同口径处理。
+  /// PE201）。归一放在读写边界，运行期 JS 侧同口径处理。有运行期镜像时
+  /// 以镜像为准，避免新建上下文读到尚未落盘的旧表（审计 §130.4②）。
   static Future<Map<String, String>> load(String sourceId) async {
-    final mine = await _readOne(sourceId);
+    final live = _live[sourceId];
+    final mine = live ?? await _readOne(sourceId);
     return normalizeSourceVariables(Map<String, String>.from(mine));
   }
 
@@ -81,36 +101,42 @@ class ShuyuanVariableStore {
     final normalized = normalizeSourceVariables(vars);
     if (normalized.isEmpty) {
       _cache.remove(sourceId);
+      _live.remove(sourceId);
       await _shard.remove(sourceId);
       return;
     }
     _cache[sourceId] = Map<String, String>.from(normalized);
+    _live[sourceId] = Map<String, String>.from(normalized);
     await _shard.writeRaw(sourceId, jsonEncode(normalized));
   }
 
   /// 单键写入（P1 引擎 source.putVariable 通道）。
   static Future<void> put(String sourceId, String key, String value) async {
-    final mine = Map<String, String>.from(await _readOne(sourceId));
+    final mine = Map<String, String>.from(
+        _live[sourceId] ?? await _readOne(sourceId));
     mine[key] = value;
     _cache[sourceId] = mine;
+    _live[sourceId] = Map<String, String>.from(mine);
     await _shard.writeRaw(sourceId, jsonEncode(mine));
   }
 
   /// 单键读取（P1 引擎 source.getVariable 通道）。
   static Future<String> get(String sourceId, String key) async {
-    final mine = await _readOne(sourceId);
+    final mine = _live[sourceId] ?? await _readOne(sourceId);
     return mine[key] ?? '';
   }
 
   /// 删除某源的全部变量（删除源时调用）。
   static Future<void> forget(String sourceId) async {
     _cache.remove(sourceId);
+    _live.remove(sourceId);
     await _shard.remove(sourceId);
   }
 
   /// 测试隔离用：清空内存缓存。
   static void resetCacheForTest() {
     _cache = <String, Map<String, String>>{};
+    _live = <String, Map<String, String>>{};
     _migrated = false;
   }
 }

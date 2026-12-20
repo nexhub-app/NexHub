@@ -54,6 +54,20 @@ final String _jsoupDomBody = r'''
     h2:1, h3:1, h4:1, h5:1, h6:1, header:1, hr:1, li:1, main:1, nav:1,
     ol:1, p:1, pre:1, section:1, table:1, tbody:1, td:1, tfoot:1, th:1,
     thead:1, tr:1, ul:1};
+  // jsoup 1.16.2 `Tag.formatAsBlock()==false` 的已注册标签（`Tag` 静态表
+  // 140 项里非块级的 80 项）。不在表里的标签——块级或未注册自定义标签——
+  // `formatAsBlock()` 都是 true。仅用于 `text()` 的块尾补空格判定。
+  var FMT_FALSE = {a:1, abbr:1, acronym:1, address:1, area:1, b:1, base:1,
+    basefont:1, bdi:1, bdo:1, bgsound:1, big:1, br:1, button:1, cite:1,
+    code:1, command:1, data:1, datalist:1, del:1, device:1, dfn:1, em:1,
+    embed:1, font:1, h1:1, h2:1, h3:1, h4:1, h5:1, h6:1, i:1, iframe:1,
+    img:1, input:1, ins:1, kbd:1, keygen:1, label:1, legend:1, li:1, map:1,
+    mark:1, menuitem:1, meter:1, mi:1, mn:1, mo:1, msup:1, mtext:1, nobr:1,
+    object:1, optgroup:1, option:1, output:1, p:1, param:1, pre:1, progress:1,
+    q:1, rb:1, rp:1, rt:1, rtc:1, ruby:1, s:1, samp:1, script:1, select:1,
+    small:1, source:1, span:1, strike:1, strong:1, style:1, sub:1, summary:1,
+    sup:1, td:1, text:1, textarea:1, th:1, time:1, title:1, track:1, tt:1,
+    u:1, var:1, wbr:1};
   // jsoup `Tag.isPreserveWhitespace`：这些元素内的文本不折叠空白。
   var PRESERVE = {pre:1, plaintext:1, title:1, textarea:1};
   var CLOSES = {
@@ -651,13 +665,14 @@ final String _jsoupDomBody = r'''
           walk(n.__children[i], i, n);
         }
         if (block) {
-          // jsoup `Element.text()` 的 tail：只有紧跟文本节点时才补空格
-          // （`</div>Two` → "Two" 前加空格；`</div><a>` 不加）。旧实现对
-          // 每个块元素无条件补空格，`:root`/容器取 text 时会多出空格。
-          // 下标由调用方带入，避免每层一次 indexOf（宽树时是 O(n²)）。
+          // jsoup `Element.text()` 的 tail（1.16.2 TextAccumulator）：块元素
+          // 后紧跟文本节点，或紧跟 `formatAsBlock()==false` 的行内元素
+          // （`<span>`/`<a>`/`<p>` 等）时补空格；注释、`<script>`/`<style>`、
+          // 未知标签不补。下标由调用方带入，避免每层一次 indexOf。
           if (parent) {
             var sib = parent.__children[sibIdx + 1];
-            if (sib && sib.__kind === "text") {
+            if (sib && (sib.__kind === "text" ||
+                (sib.__kind === "el" && FMT_FALSE[sib.__tag]))) {
               out.push({t: " ", raw: false});
             }
           }
@@ -1094,35 +1109,203 @@ final String _jsoupDomBody = r'''
     return false;
   }
 
+  // ── Java 正则方言 → JS RegExp（对齐 analyze_jsoup.dart 的 RegexCompat 路径）──
+  // JS 引擎正则与 Java `Pattern` 的差异同样影响 `@js:` 规则里 `doc.select(...)`：
+  // 开头的整段内联标志 `(?i)`/`(?s)`/`(?m)`、`\Q…\E` 字面量、占有量词
+  // `*+`/`++`/`?+`/`{n,m}+`、`\p{…}` 属性类（QuickJS 需 `u` 标志）。
+  // 无法翻译/编译时返回 null（调用方按不匹配处理，与 Dart 侧一致）。
+  var javaRegexCache = {};
+  var javaRegexCacheCount = 0;
+
+  function _escapeRegexLiteral(s) {
+    return String(s).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  }
+
+  function _mapJavaUnicodeProp(prop) {
+    var p = String(prop);
+    // Java 的 `\p{Alpha}`/`\p{Lower}`/… 单字别名与 JS 的 Unicode 属性名不同。
+    if (p === "Alpha") return "Alphabetic";
+    if (p === "Lower") return "Lowercase";
+    if (p === "Upper") return "Uppercase";
+    if (p === "Digit") return "Nd";
+    if (p === "Space") return "White_Space";
+    if (p === "Punct") return "P";
+    if (p.indexOf("Is") === 0) {
+      var rest = p.substring(2);
+      // Java `IsLatin`/`IsHan` 是脚本名；`IsAlphabetic` 是二元属性。
+      if (/^(Alphabetic|Lowercase|Uppercase|White_Space|Digit|Space|Alpha|Lower|Upper|Punct|ASCII|Join_Control)$/.test(rest)) {
+        return _mapJavaUnicodeProp(rest);
+      }
+      return "Script=" + rest;
+    }
+    return p;
+  }
+
+  function _translateJavaRegex(src) {
+    var flags = "";
+    var s = String(src);
+    // 1) 开头的整段内联标志（Java 允许 `(?i)(?s)` 重复叠加）。
+    var fm = /^\(\?([ismxuUd]+)\)/.exec(s);
+    while (fm) {
+      var f = fm[1];
+      for (var fi = 0; fi < f.length; fi++) {
+        var fc = f.charAt(fi);
+        if (fc === "i" || fc === "s" || fc === "m") {
+          if (flags.indexOf(fc) < 0) flags += fc;
+        } else if (fc === "u" || fc === "U" || fc === "d") {
+          if (flags.indexOf("u") < 0) flags += "u";
+        }
+      }
+      s = s.substring(fm[0].length);
+      fm = /^\(\?([ismxuUd]+)\)/.exec(s);
+    }
+    var out = "";
+    var i = 0;
+    var inClass = 0;
+    var hadUnicodeProp = false;
+    while (i < s.length) {
+      var c = s.charAt(i);
+      if (c === "\\") {
+        var n = s.charAt(i + 1);
+        if (n === "Q") {
+          var end = s.indexOf("\\E", i + 2);
+          var lit = end < 0 ? s.substring(i + 2) : s.substring(i + 2, end);
+          out += _escapeRegexLiteral(lit);
+          i = end < 0 ? s.length : end + 2;
+          continue;
+        }
+        if (n === "E") { i += 2; continue; }
+        if (n === "p" || n === "P") {
+          if (s.charAt(i + 2) === "{") {
+            var close = s.indexOf("}", i + 3);
+            if (close > 0) {
+              out += "\\" + n + "{" + _mapJavaUnicodeProp(s.substring(i + 3, close)) + "}";
+              hadUnicodeProp = true;
+              if (flags.indexOf("u") < 0) flags += "u";
+              i = close + 1;
+              continue;
+            }
+          }
+          out += c + n; i += 2; continue;
+        }
+        if (n === "A") { out += "^"; i += 2; continue; }
+        if (n === "z" || n === "Z") { out += "$"; i += 2; continue; }
+        if (n === "R") {
+          out += "(?:\\r\\n|[\\r\\n\\u0085\\u2028\\u2029])";
+          i += 2; continue;
+        }
+        if (n === "0" && /[0-7]/.test(s.charAt(i + 2))) {
+          var om = /^0([0-7]{1,3})/.exec(s.substring(i));
+          if (om) {
+            out += "\\x" + ("0" + parseInt(om[1], 8).toString(16)).slice(-2);
+            i += om[0].length; continue;
+          }
+        }
+        out += c + n; i += 2; continue;
+      }
+      if (c === "[") inClass++;
+      else if (c === "]") { if (inClass > 0) inClass--; }
+      // 占有量词 `*+`/`++`/`?+`/`{n,m}+`：JS 无占有语义，降级为贪婪量词
+      //（匹配/查找语义等价，仅回溯性能不同）。
+      if (!inClass && (c === "*" || c === "+" || c === "?") && s.charAt(i + 1) === "+") {
+        out += c; i += 2; continue;
+      }
+      if (!inClass && c === "}" && s.charAt(i + 1) === "+") {
+        out += c; i += 2; continue;
+      }
+      out += c; i++;
+    }
+    return {pattern: out, flags: flags, hadUnicodeProp: hadUnicodeProp};
+  }
+
+  function compileJavaRegex(src, forceCi) {
+    var key = (forceCi === true ? "i:" : "s:") + String(src);
+    if (Object.prototype.hasOwnProperty.call(javaRegexCache, key)) {
+      return javaRegexCache[key];
+    }
+    var re = null;
+    try {
+      var tr = _translateJavaRegex(src);
+      var flags = tr.flags;
+      if (forceCi === true && flags.indexOf("i") < 0) flags += "i";
+      try {
+        re = new RegExp(tr.pattern, flags);
+      } catch (e1) {
+        if (flags.indexOf("u") >= 0 && !tr.hadUnicodeProp) {
+          re = new RegExp(tr.pattern, flags.replace(/u/g, ""));
+        } else {
+          re = null;
+        }
+      }
+    } catch (e2) {
+      re = null;
+    }
+    if (javaRegexCacheCount > 512) {
+      javaRegexCache = {};
+      javaRegexCacheCount = 0;
+    }
+    javaRegexCache[key] = re;
+    javaRegexCacheCount++;
+    return re;
+  }
+
   function matchAttr(el, a) {
     if (a.op === "never") return false;
     if (a.op === "^") return hasAttrPrefix(el, a.name);
+    var exists = Object.prototype.hasOwnProperty.call(el.__attrs, a.name);
     var v = el.__attrs[a.name];
-    if (a.op == null) return v != null;
-    var s = v == null ? "" : String(v);
-    var t = a.value;
-    if (a.flag === "i") {
-      // jsoup `[attr=value i]`：值比较不看大小写（`s` 标志是默认行为，忽略）。
-      s = s.toLowerCase();
-      t = String(t).toLowerCase();
+    if (a.op == null) return exists;
+    // jsoup 1.16.2：`=`/`!=`/`^=`/`$=`/`*=`/`|=` 默认不区分大小写；` s` 强制
+    // 区分（NexHub 既有超集标志），` i` 仍是忽略大小写（对 `~=` 也生效）。
+    // 与 analyze_jsoup.dart `_matchAttrCond` 同口径（真实 jar 探针见 §135.3.2）。
+    var ci = a.flag !== "s";
+    var actual = v == null ? "" : String(v);
+    var have = ci ? actual.toLowerCase() : actual;
+    var raw = String(a.value == null ? "" : a.value);
+    var lower = raw.toLowerCase();
+    if (a.op === "=") {
+      if (!exists) return false;
+      var wantEq = ci ? raw.trim().toLowerCase() : raw;
+      var haveTrimmed = ci ? actual.trim().toLowerCase() : actual.trim();
+      return haveTrimmed === wantEq;
     }
-    if (a.op === "=") return v != null && s === t;
-    if (a.op === "!=") return v == null || s !== t;
-    if (a.op === "^=") return s.indexOf(t) === 0;
+    if (a.op === "!=") {
+      var wantNe = ci ? raw.trim().toLowerCase() : raw;
+      return have !== wantNe;
+    }
+    if (a.op === "^=") {
+      var wantPre = ci ? lower : raw;
+      return exists && have.indexOf(wantPre) === 0;
+    }
     if (a.op === "$=") {
-      return t.length <= s.length && s.substring(s.length - t.length) === t;
+      var wantSuf = ci ? lower : raw;
+      return exists && wantSuf.length <= have.length &&
+        have.substring(have.length - wantSuf.length) === wantSuf;
     }
-    if (a.op === "*=") return s.indexOf(t) >= 0;
+    if (a.op === "*=") {
+      var wantSub = ci ? raw.trim().toLowerCase() : raw;
+      return exists && have.indexOf(wantSub) >= 0;
+    }
     if (a.op === "~=") {
-      // jsoup `Evaluator.AttributeWithValueMatching`：值当正则 find（不锚定）。
-      // 编译失败回落到 CSS 的分词比较——只会更宽，不会把原本能命中的变空。
-      try {
-        return new RegExp(String(a.value), a.flag === "i" ? "i" : "")
-          .test(String(v == null ? "" : v));
-      } catch (_) {}
-      return (" " + s + " ").indexOf(" " + t + " ") >= 0;
+      if (!exists) return false;
+      // jsoup `Evaluator.AttributeWithValueMatching`：值当 Java 正则 find
+      //（不锚定、默认区分大小写，仅 ` i` 或内联标志忽略大小写）。
+      var regexCi = a.flag === "i";
+      var re = compileJavaRegex(raw, regexCi);
+      if (re != null) return re.test(actual);
+      if (!raw) return false;
+      var wantWord = regexCi ? lower : raw;
+      var haveWord = regexCi ? actual.toLowerCase() : actual;
+      var words = haveWord.split(/[ \t\n\r\f]+/);
+      for (var wi = 0; wi < words.length; wi++) {
+        if (words[wi] && words[wi] === wantWord) return true;
+      }
+      return false;
     }
-    if (a.op === "|=") return s === t || s.indexOf(t + "-") === 0;
+    if (a.op === "|=") {
+      var wantLang = ci ? lower : raw;
+      return exists && (have === wantLang || have.indexOf(wantLang + "-") === 0);
+    }
     return false;
   }
 
@@ -1156,9 +1339,18 @@ final String _jsoupDomBody = r'''
       return nthMatch(elemIndex(el, true, true), arg);
     }
     if (name === "empty") {
-      // jsoup `Evaluator.IsEmpty`：没有任何子节点才算空——空白文本节点也
-      // 算有内容（旧实现跳过纯空白，`<div> </div>` 被误判为空）。
-      return el.__children.length === 0;
+      // jsoup 1.16.2 `Evaluator.IsEmpty`：注释/声明不计；遇到第一个文本
+      // 节点直接返回它是否空白（只认 ASCII 空白 `\t\n\f\r `，空白文本即使
+      // 后面还有元素也判空）；元素或 script/style 的 data 文本判非空。
+      for (var i = 0; i < el.__children.length; i++) {
+        var c = el.__children[i];
+        if (c.__kind === "text") {
+          if (c.__data) return false;
+          return !/[^\t\n\f\r ]/.test(c.__text || "");
+        }
+        return false;
+      }
+      return true;
     }
     if (name === "contains") {
       // jsoup `ContainsText`：搜索文本同样归一空白并 trim，否则多打一个空格
@@ -1187,17 +1379,17 @@ final String _jsoupDomBody = r'''
         .indexOf(unquote(arg).toLowerCase()) >= 0;
     }
     if (name === "matcheswholetext") {
-      try { return new RegExp(unquote(arg)).test(wholeTextOf(el)); }
-      catch (_) { return false; }
+      var reW = compileJavaRegex(unquote(arg), false);
+      return reW != null && reW.test(wholeTextOf(el));
     }
     if (name === "matcheswholeowntext") {
-      try { return new RegExp(unquote(arg)).test(wholeOwnTextOf(el)); }
-      catch (_) { return false; }
+      var reWO = compileJavaRegex(unquote(arg), false);
+      return reWO != null && reWO.test(wholeOwnTextOf(el));
     }
     if (name === "hastext") return normText(textOf(el)).length > 0;
     if (name === "matchtext") {
-      try { return new RegExp(unquote(arg)).test(wholeTextOf(el)); }
-      catch (_) { return false; }
+      var reT = compileJavaRegex(unquote(arg), false);
+      return reT != null && reT.test(wholeTextOf(el));
     }
     if (name === "eq" || name === "lt" || name === "gt") {
       var pos = siblingPos(el);
@@ -1219,12 +1411,12 @@ final String _jsoupDomBody = r'''
       return hit.indexOf(el) >= 0;
     }
     if (name === "matches") {
-      try { return new RegExp(unquote(arg)).test(textOf(el)); }
-      catch (_) { return false; }
+      var reM = compileJavaRegex(unquote(arg), false);
+      return reM != null && reM.test(textOf(el));
     }
     if (name === "matchesown") {
-      try { return new RegExp(unquote(arg)).test(ownTextOf(el)); }
-      catch (_) { return false; }
+      var reMO = compileJavaRegex(unquote(arg), false);
+      return reMO != null && reMO.test(ownTextOf(el));
     }
     if (name === "root") return !parentEl(el) || el.__parent.__kind === "doc";
     if (name === "header") return /^h[1-6]$/.test(el.__tag);

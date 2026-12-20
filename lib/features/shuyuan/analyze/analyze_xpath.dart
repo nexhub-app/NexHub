@@ -163,36 +163,111 @@ class AnalyzeByXPath {
       wrapper = w.$1;
       expr = w.$2.trim();
     }
-    expr = _normalizeExpr(expr);
-    final attrOnly = _isAttrOnly(expr);
-    final result = _query(expr);
-    if (result == null) return <String>[];
-    final valueOnly = _isValueOnly(expr);
     final values = <String>[];
-    for (var i = 0; i < result.nodes.length; i++) {
-      final attr = i < result.attrs.length ? result.attrs[i] : null;
-      var value = attr ?? (valueOnly ? null : result.nodes[i].text);
-      value ??= '';
-      if (wrapper == 'normalize-space') {
-        value =
-            value.replaceAll(RegExp(r'[ \t\n\x0B\f\r]+'), ' ');
-      } else if (attrOnly) {
-        // 属性值原样保留，仅去首尾空白。
-      } else {
-        // jsoup Element.text() 语义：空白折叠，避免源站格式化换行污染结果。
-        // Java `\s`/XML normalize-space 都只含 ASCII 空白，不含 U+3000。
-        value =
-            value.replaceAll(RegExp(r'[ \t\n\x0B\f\r]+'), ' ');
+    for (final branch in _splitUnion(expr)) {
+      final b = _normalizeExpr(branch.trim());
+      if (b.isEmpty) continue;
+      if (_isTextTail(b)) {
+        // Legado（JsoupXpath 2.5.5）把 `/text()` 求值为「每个直接文本节点一项」，
+        // JXNode 再按 ownText 折叠空白并 trim。xpath_selector 的 text() 步返回
+        // 的是整元素 text（含后代），这里改为选元素后逐直接文本节点输出。
+        // 例：`<div>a<b>b</b>c</div>` 的 `//div/text()` → `['a', 'c']`。
+        final slash = b.lastIndexOf('/');
+        final rawBase = slash < 0 ? '' : b.substring(0, slash).trim();
+        final descendant = rawBase.endsWith('/');
+        final base =
+            descendant ? rawBase.replaceFirst(RegExp(r'/+$'), '') : rawBase;
+        final nodes = <Node>[];
+        if (slash < 0) {
+          nodes.addAll(_root.nodes.whereType<Text>());
+        } else if (base.isEmpty) {
+          // `//text()`：文档内所有文本节点，按文档顺序。
+          nodes.addAll(_allTextNodes(_root));
+        } else {
+          final result = _query(base);
+          if (result == null) continue;
+          for (final n in result.nodes) {
+            if (n is! Element) continue;
+            if (descendant) {
+              nodes.addAll(_allTextNodes(n));
+            } else {
+              nodes.addAll(n.nodes.whereType<Text>());
+            }
+          }
+        }
+        for (final node in nodes) {
+          if (node is! Text) continue;
+          // 空文本节点也保留占位（基准每个 JXNode 都 asString 后 join）。
+          values.add(_finishValue(node.data, wrapper: wrapper));
+          if (wrapper == 'string') break;
+        }
+        if (wrapper == 'string' && values.isNotEmpty) break;
+        continue;
       }
-      value = StringUtils.trimAscii(value);
-      // 空值保留占位：基准（AnalyzeByXPath）对每个 JXNode 无条件
-      // `asString()` 后 `join("\n")`，`["A","","B"]` → `A\n\nB`。旧实现
-      // 直接跳过空值，后续 `%%` 按索引交错、`$N` 按位取分组整体错位
-      //。
-      values.add(value);
-      if (wrapper == 'string') break;
+      final attrOnly = _isAttrOnly(b);
+      final result = _query(b);
+      if (result == null) continue;
+      final valueOnly = _isValueOnly(b);
+      for (var i = 0; i < result.nodes.length; i++) {
+        final attr = i < result.attrs.length ? result.attrs[i] : null;
+        final node = result.nodes[i];
+        // 属性取值但该节点没有这个属性：NexHub 既有口径是跳过（不回落取文本）。
+        if (attr == null && valueOnly) continue;
+        String value;
+        var html = false;
+        if (attr != null) {
+          value = attr;
+        } else if (valueOnly) {
+          value = '';
+        } else if (node is Element) {
+          // Legado：元素节点（非 @attr / text() 取值）按 outerHtml 字符串化。
+          value = node.outerHtml;
+          html = true;
+        } else {
+          value = node.text ?? '';
+        }
+        // 空值保留占位：基准（AnalyzeByXPath）对每个 JXNode 无条件
+        // `asString()` 后 `join("\n")`，`["A","","B"]` → `A\n\nB`。旧实现
+        // 直接跳过空值，后续 `%%` 按索引交错、`$N` 按位取分组整体错位。
+        values.add(_finishValue(value,
+            wrapper: wrapper, attrOnly: attrOnly, html: html));
+        if (wrapper == 'string') break;
+      }
+      if (wrapper == 'string' && values.isNotEmpty) break;
     }
     return values;
+  }
+
+  /// `/text()` 结尾：按直接文本节点取值（见 [_valuesOf]）。
+  static bool _isTextTail(String expr) =>
+      RegExp(r'(^|/)text\(\)\s*$').hasMatch(expr);
+
+  /// 子树内所有文本节点，按文档顺序（`//text()` 与 `//a//text()` 用）。
+  static Iterable<Text> _allTextNodes(Node node) sync* {
+    for (final child in node.nodes) {
+      if (child is Text) {
+        yield child;
+      } else if (child is Element) {
+        yield* _allTextNodes(child);
+      }
+    }
+  }
+
+  /// 取值收尾：normalize-space / 文本 / 元素 outerHtml 的空白策略。
+  /// - 属性值原样，仅去首尾 ASCII 空白；
+  /// - 文本（含 text() 直接文本节点）按 jsoup ownText 语义折叠 ASCII 空白；
+  /// - 元素 outerHtml 保留标记内空白（属性值、pre 等不能被破坏）。
+  static String _finishValue(String value,
+      {String? wrapper, bool attrOnly = false, bool html = false}) {
+    if (wrapper == 'normalize-space') {
+      value = value.replaceAll(RegExp(r'[ \t\n\x0B\f\r]+'), ' ');
+    } else if (attrOnly || html) {
+      // 原样保留。
+    } else {
+      // Java `\s`/XML normalize-space 都只含 ASCII 空白，不含 U+3000。
+      value = value.replaceAll(RegExp(r'[ \t\n\x0B\f\r]+'), ' ');
+    }
+    return StringUtils.trimAscii(value);
   }
 
   List<dynamic> _queryNodes(String xpath) {
@@ -204,96 +279,139 @@ class AnalyzeByXPath {
   }
 
   /// 查询执行：xpath_selector 对部分谓词（`[@attr]`、`[not(@attr)]`、
-  /// `[tag]`、`and @attr` 组合）直接抛 UnsupportedError。这里先原样执行；
-  /// 失败时把不支持的谓词从表达式移除，再对结果节点做等价后置过滤：
-  /// - 末级步骤的谓词直接逐节点求值（[filters]）；
+  /// `[tag]`、`and @attr` 组合）直接抛 UnsupportedError；另一些谓词（如
+  /// `@attr>n` 数值比较）引擎会按错误语义静默求值。这里先看翻译表：含引擎
+  /// 不支持 / 不可信的谓词时直接把该步谓词撤下，再对结果节点做等价后置过滤：
+  /// - 末级步骤的谓词按原顺序逐节点求值（[finalPreds]），位置谓词在过滤后的
+  ///   候选集上计序；
   /// - 中间步骤的谓词按「存在匹配该步 + 谓词的祖先」求值
   ///   （[ancestorFilters]），不再静默丢弃。
   ({List<Node> nodes, List<dynamic> attrs})? _query(String expr) {
-    try {
-      final r = HtmlXPath.node(_root).query(expr);
-      return (
-        nodes: r.nodes.map((n) => n.node).toList(),
-        attrs: r.attrs,
-      );
-    } catch (_) {}
     final translated = _translatePredicates(expr);
-    if (translated != null) {
+    if (translated == null) {
       try {
-        final r = HtmlXPath.node(_root).query(translated.expr);
-        var nodes = r.nodes.map((n) => n.node).toList();
-        var attrs = r.attrs;
-        final filters = <bool Function(Node)>[
-          ...translated.filters,
-          for (final af in translated.ancestorFilters) af.matches,
-        ];
-        if (filters.isNotEmpty) {
-          final keep = <int>[];
-          for (var i = 0; i < nodes.length; i++) {
-            if (filters.every((f) => f(nodes[i]))) keep.add(i);
-          }
-          nodes = [for (final i in keep) nodes[i]];
-          attrs = attrs.length == r.nodes.length
-              ? [for (final i in keep) attrs[i]]
-              : attrs;
-        }
-        return (nodes: nodes, attrs: attrs);
-      } catch (_) {}
+        final r = HtmlXPath.node(_root).query(expr);
+        return (
+          nodes: r.nodes.map((n) => n.node).toList(),
+          attrs: r.attrs,
+        );
+      } catch (_) {
+        return null;
+      }
     }
-    // 兜底：**不**去谓词重查。去掉谓词等于把「带条件的路径」退化成全量命中，
-    // 调用方拿到一堆不该出现的节点且无从察觉（旧实现这么做，`ends-with(...)`
-    // 一类引擎不支持的谓词会静默全量进宫）。无法等价求值时按失败返回空结果，
-    // 让问题在规则层暴露（审计 §76.3.1）。
-    return null;
+    try {
+      final r = HtmlXPath.node(_root).query(translated.expr);
+      var nodes = r.nodes.map((n) => n.node).toList();
+      var attrs = r.attrs;
+      final total = nodes.length;
+      if (translated.finalPreds.isNotEmpty) {
+        var idxs = List<int>.generate(total, (i) => i);
+        for (final p in translated.finalPreds) {
+          idxs = _filterStepIdxs(nodes, idxs, p);
+        }
+        if (attrs.length == total) {
+          attrs = [for (final i in idxs) attrs[i]];
+        }
+        nodes = [for (final i in idxs) nodes[i]];
+      }
+      if (translated.ancestorFilters.isNotEmpty) {
+        final keep = <int>[];
+        for (var i = 0; i < nodes.length; i++) {
+          if (translated.ancestorFilters.every((af) => af.matches(nodes[i]))) {
+            keep.add(i);
+          }
+        }
+        if (attrs.length == total) {
+          attrs = [for (final i in keep) attrs[i]];
+        }
+        nodes = [for (final i in keep) nodes[i]];
+      }
+      return (nodes: nodes, attrs: attrs);
+    } catch (_) {
+      // 兜底：**不**去谓词重查。去掉谓词等于把「带条件的路径」退化成全量命中，
+      // 调用方拿到一堆不该出现的节点且无从察觉（旧实现这么做，`ends-with(...)`
+      // 一类引擎不支持的谓词会静默全量进宫）。无法等价求值时按失败返回空结果，
+      // 让问题在规则层暴露（审计 §76.3.1）。
+      return null;
+    }
   }
 
-  /// 谓词翻译：保留 xpath_selector 支持的谓词，移除不支持的谓词；末级步骤
-  /// 生成逐节点过滤器，中间步骤生成「祖先满足」过滤器（谓词作用于该步元素，
-  /// 不能只对叶子节点求值）。
-  ({
-    String expr,
-    List<bool Function(Node)> filters,
-    List<_AncestorPredFilter> ancestorFilters,
-  })? _translatePredicates(String expr) {
-    final out = StringBuffer();
-    final filters = <bool Function(Node)>[];
-    final ancestorFilters = <_AncestorPredFilter>[];
+  /// 对同一步骤的候选节点按谓词**顺序**求值（XPath 1.0：`li[@class][1]`
+  /// 先按 @class 过滤，再在过滤后的集合里取第 1 个；位置谓词不能先于
+  /// 过滤谓词交给引擎）。[idxs] 是该步当前候选在原节点列表中的下标。
+  static List<int> _filterStepIdxs(
+      List<Node> nodes, List<int> idxs, String rawPred) {
+    final p = rawPred.trim();
+    if (p.isEmpty) return idxs;
+    final n = int.tryParse(p);
+    if (n != null) {
+      if (n < 1 || n > idxs.length) return const <int>[];
+      return [idxs[n - 1]];
+    }
+    if (p == 'last()') {
+      return idxs.isEmpty ? const <int>[] : [idxs.last];
+    }
+    final posCmp =
+        RegExp(r'^position\(\)\s*(=|!=|>=|<=|>|<)\s*(\d+)$').firstMatch(p);
+    if (posCmp != null) {
+      final op = posCmp.group(1)!;
+      final num = int.parse(posCmp.group(2)!);
+      return [
+        for (var k = 0; k < idxs.length; k++)
+          if (_cmpInt(k + 1, op, num)) idxs[k],
+      ];
+    }
+    return [
+      for (final i in idxs)
+        if (_predMatches(nodes[i], p)) i,
+    ];
+  }
+
+  static bool _cmpInt(int pos, String op, int n) {
+    return switch (op) {
+      '=' => pos == n,
+      '!=' => pos != n,
+      '>=' => pos >= n,
+      '<=' => pos <= n,
+      '>' => pos > n,
+      _ => pos < n,
+    };
+  }
+
+  /// 把路径表达式拆成步骤（前导分隔符 + 基点 + 谓词列表）；谓词内的 `/`、
+  /// 括号与引号由 `_predicateEnd` 跳过。
+  static List<_XPathStep>? _splitSteps(String expr) {
+    final steps = <_XPathStep>[];
     var i = 0;
-    var changed = false;
-    // 当前步骤起点（用于取该步的标签名）。
-    var stepStart = 0;
+    var sep = '';
     while (i < expr.length) {
-      final c = expr[i];
-      if (c != '[') {
-        out.write(c);
-        if (c == '/') stepStart = i + 1;
-        i++;
+      if (expr[i] == '/') {
+        sep = expr.startsWith('//', i) ? '//' : '/';
+        i += sep.length;
         continue;
       }
-      final end = _predicateEnd(expr, i);
-      if (end < 0) return null;
-      final pred = expr.substring(i + 1, end);
-      if (_predicateSupported(pred)) {
-        out.write(expr.substring(i, end + 1));
-      } else {
-        changed = true;
-        final p = pred.trim();
-        if (_isLastStep(expr, end + 1)) {
-          filters.add((node) => _predMatches(node, p));
-        } else {
-          final stepBase = expr.substring(stepStart, i).trim();
-          final tag = RegExp(r'^([\w*-]+)').firstMatch(stepBase)?.group(1) ?? '';
-          ancestorFilters.add(_AncestorPredFilter(tag: tag, pred: p));
-        }
+      final baseStart = i;
+      while (i < expr.length && expr[i] != '/' && expr[i] != '[') {
+        i++;
       }
-      i = end + 1;
+      final base = expr.substring(baseStart, i);
+      final preds = <String>[];
+      while (i < expr.length && expr[i] == '[') {
+        final end = _predicateEnd(expr, i);
+        if (end < 0) return null;
+        preds.add(expr.substring(i + 1, end));
+        i = end + 1;
+      }
+      steps.add(_XPathStep(sep, base, preds));
+      sep = '';
     }
-    if (!changed) return null;
-    return (
-      expr: out.toString(),
-      filters: filters,
-      ancestorFilters: ancestorFilters,
-    );
+    return steps;
+  }
+
+  /// 取值尾步（`/text()`、`/@attr`）不算新的过滤步骤。
+  static bool _isValueTail(String base) {
+    final b = base.trim();
+    return b == 'text()' || RegExp(r'^@[\w-]+$').hasMatch(b);
   }
 
   /// 谓词右边界（方括号平衡、忽略引号内括号）。
@@ -322,12 +440,53 @@ class AnalyzeByXPath {
     return -1;
   }
 
-  /// 谓词之后是否还有路径步骤（`]/a`、`]//*` 等）；尾部 `/text()`、
-  /// `/@attr` 不算新步骤。
-  static bool _isLastStep(String s, int afterClose) {
-    var rest = s.substring(afterClose).trim();
-    rest = rest.replaceFirst(RegExp(r'^/(text\(\)|@[\w-]+)\s*$'), '');
-    return !rest.contains('/');
+  /// 谓词翻译：保留 xpath_selector 支持的谓词，移除不支持的谓词；含不支持
+  /// 谓词的步骤**整步**谓词撤下（含位置谓词），按原顺序在 [_filterStepIdxs]
+  /// 中对该步候选集求值——否则 `li[@class][1]` 会先取位置再过滤而错位。
+  /// 末级步骤（忽略尾部 `/text()`、`/@attr`）生成后置过滤，中间步骤生成
+  /// 「祖先满足」过滤器（谓词作用于该步元素，不能只对叶子节点求值）。
+  ({
+    String expr,
+    List<String> finalPreds,
+    List<_AncestorPredFilter> ancestorFilters,
+  })? _translatePredicates(String expr) {
+    final steps = _splitSteps(expr);
+    if (steps == null) return null;
+    var changed = false;
+    for (final s in steps) {
+      if (s.preds.any((p) => !_predicateSupported(p))) changed = true;
+    }
+    if (!changed) return null;
+    var lastPredStep = steps.length - 1;
+    while (lastPredStep > 0 && _isValueTail(steps[lastPredStep].base)) {
+      lastPredStep--;
+    }
+    final out = StringBuffer();
+    final finalPreds = <String>[];
+    final ancestorFilters = <_AncestorPredFilter>[];
+    for (var k = 0; k < steps.length; k++) {
+      final s = steps[k];
+      out.write(s.sep);
+      out.write(s.base);
+      final unsupported = s.preds.any((p) => !_predicateSupported(p));
+      if (!unsupported) {
+        for (final p in s.preds) {
+          out.write('[$p]');
+        }
+      } else if (k == lastPredStep) {
+        finalPreds.addAll(s.preds);
+      } else {
+        final tag =
+            RegExp(r'^([\w*-]+)').firstMatch(s.base.trim())?.group(1) ?? '';
+        ancestorFilters
+            .add(_AncestorPredFilter(tag: tag, preds: List.of(s.preds)));
+      }
+    }
+    return (
+      expr: out.toString(),
+      finalPreds: finalPreds,
+      ancestorFilters: ancestorFilters,
+    );
   }
 
   /// xpath_selector 已验证支持的谓词形态（临时探针
@@ -342,6 +501,10 @@ class AnalyzeByXPath {
   static bool _predicateSupported(String pred) {
     var p = pred.trim();
     if (p.isEmpty) return true;
+    // 引擎用 `\[(?<predicate>.+?)\]` 非贪婪切谓词（reg.dart:22），字符串字面量
+    // 里出现 `[`/`]`（如 contains(@title, 'see [position()=1]')）会被切坏、
+    // 静默不命中；这类谓词交后置过滤（`_splitSteps` 自己按引号跳过括号）。
+    if (p.contains('[') || p.contains(']')) return false;
     if (RegExp(r'^\d+$').hasMatch(p)) return true;
     if (p == 'last()') return true;
     // 顶层 and/or 拆分：全部子句支持才算支持。
@@ -362,9 +525,10 @@ class AnalyzeByXPath {
     if (RegExp(r'^(contains|starts-with|text)\(').hasMatch(p)) {
       return true;
     }
-    // `@a="v"` / `@a!="v"` / 数值比较。
-    if (RegExp(r'''^@[\w-]+\s*(=|!=|>=|<=|>|<)\s*("[^"]*"|'[^']*'|-?\d+(\.\d+)?)$''')
-        .hasMatch(p)) {
+    // `@a="v"` / `@a!="v"`：字符串字面量比较（引擎可正确处理）。
+    // `@a>n` 一类数值比较**不**交给引擎：xpath_selector 的 predicateChild
+    // 忽略 `@`，按同名子元素整数文本比较且不抛错，回退不会触发（§134.3.7）。
+    if (RegExp(r'''^@[\w-]+\s*(=|!=)\s*("[^"]*"|'[^']*')$''').hasMatch(p)) {
       return true;
     }
     return false;
@@ -431,14 +595,7 @@ class AnalyzeByXPath {
       final pos = _siblingPosition(node);
       if (pos == null) return false;
       final n = int.parse(posCmp.group(2)!);
-      return switch (posCmp.group(1)) {
-        '=' => pos == n,
-        '!=' => pos != n,
-        '>=' => pos >= n,
-        '<=' => pos <= n,
-        '>' => pos > n,
-        _ => pos < n,
-      };
+      return _cmpInt(pos, posCmp.group(1)!, n);
     }
     final eq = RegExp(
             r'''^@([\w-]+)\s*(=|!=)\s*("[^"]*"|'[^']*')$''')
@@ -447,6 +604,26 @@ class AnalyzeByXPath {
       final v = node.attributes[eq.group(1)!] ?? '';
       final lit = eq.group(3)!.substring(1, eq.group(3)!.length - 1);
       return eq.group(2) == '=' ? v == lit : v != lit;
+    }
+    // XPath 1.0 数值比较：`number(@attr)`，非数值为 NaN（NaN 与任何数相等/大小
+    // 比较为 false，`!=` 为 true）。
+    final numCmp = RegExp(
+            r'^@([\w-]+)\s*(=|!=|>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)$')
+        .firstMatch(p);
+    if (numCmp != null) {
+      final raw = node.attributes[numCmp.group(1)!];
+      final v = raw == null
+          ? double.nan
+          : (double.tryParse(raw.trim()) ?? double.nan);
+      final lit = double.parse(numCmp.group(3)!);
+      return switch (numCmp.group(2)!) {
+        '=' => v == lit,
+        '!=' => v != lit,
+        '>=' => v >= lit,
+        '<=' => v <= lit,
+        '>' => v > lit,
+        _ => v < lit,
+      };
     }
     final fn = RegExp(
             r'''^(contains|starts-with|ends-with)\(\s*@([\w-]+)\s*,\s*("[^"]*"|'[^']*')\s*\)$''')
@@ -484,11 +661,39 @@ class AnalyzeByXPath {
 
   /// 语法糖归一：`[position()=N]` → `[N]`（xpath_selector 不支持等值
   /// position 比较，但支持 `[N]`/`[last()]` 与 `>`/`<` 比较）。
+  /// 只改写引号外（或谓词外）的语法糖：字符串字面量里的
+  /// `'see [position()=1]'` 必须原样保留（§134.3.11）。
   static String _normalizeExpr(String expr) {
-    return expr.replaceAllMapped(
-      RegExp(r'\[\s*position\(\)\s*=\s*(\d+|last\(\))\s*\]'),
-      (m) => '[${m.group(1)}]',
-    );
+    final out = StringBuffer();
+    var i = 0;
+    while (i < expr.length) {
+      final c = expr[i];
+      if (c == "'" || c == '"') {
+        final start = i;
+        i++;
+        while (i < expr.length) {
+          if (expr[i] == c) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        out.write(expr.substring(start, i));
+        continue;
+      }
+      if (c == '[') {
+        final m = RegExp(r'^\[\s*position\(\)\s*=\s*(\d+|last\(\))\s*\]')
+            .firstMatch(expr.substring(i));
+        if (m != null) {
+          out.write('[${m.group(1)}]');
+          i += m.end;
+          continue;
+        }
+      }
+      out.write(c);
+      i++;
+    }
+    return out.toString();
   }
 
   /// 表达式是否为纯属性取值（`@attr` 结尾），用于区分属性值/文本值的
@@ -578,10 +783,10 @@ class AnalyzeByXPath {
 /// 中间步骤（非末级）被移除的谓词：按「祖先链中存在满足该步标签+谓词
 /// 的元素」求值，避免只照顾末级而静默放宽路径。
 class _AncestorPredFilter {
-  const _AncestorPredFilter({required this.tag, required this.pred});
+  const _AncestorPredFilter({required this.tag, required this.preds});
 
   final String tag;
-  final String pred;
+  final List<String> preds;
 
   bool matches(Node node) {
     Node? cur = node.parent;
@@ -589,10 +794,65 @@ class _AncestorPredFilter {
       if (cur is Element) {
         final tagOk =
             tag.isEmpty || tag == '*' || cur.localName == tag.toLowerCase();
-        if (tagOk && AnalyzeByXPath._predMatches(cur, pred)) return true;
+        if (tagOk && _matchesAsStep(cur)) return true;
       }
       cur = cur.parent;
     }
     return false;
   }
+
+  /// 该祖先作为其步骤候选集（同父同标签兄弟）的一员，按谓词顺序求值后是否
+  /// 仍保留（位置谓词因此只在该步的候选集内计序）。
+  bool _matchesAsStep(Element el) {
+    final parent = el.parent;
+    final List<Element> candidates;
+    if (parent == null) {
+      candidates = [el];
+    } else if (tag.isEmpty || tag == '*') {
+      candidates = parent.children;
+    } else {
+      candidates =
+          parent.children.where((e) => e.localName == el.localName).toList();
+    }
+    final self = candidates.indexOf(el);
+    if (self < 0) return false;
+    var idxs = List<int>.generate(candidates.length, (i) => i);
+    for (final raw in preds) {
+      final p = raw.trim();
+      if (p.isEmpty) continue;
+      final n = int.tryParse(p);
+      if (n != null) {
+        idxs = (n >= 1 && n <= idxs.length) ? [idxs[n - 1]] : const [];
+        continue;
+      }
+      if (p == 'last()') {
+        idxs = idxs.isEmpty ? const [] : [idxs.last];
+        continue;
+      }
+      final posCmp =
+          RegExp(r'^position\(\)\s*(=|!=|>=|<=|>|<)\s*(\d+)$').firstMatch(p);
+      if (posCmp != null) {
+        idxs = [
+          for (var k = 0; k < idxs.length; k++)
+            if (AnalyzeByXPath._cmpInt(
+                k + 1, posCmp.group(1)!, int.parse(posCmp.group(2)!)))
+              idxs[k],
+        ];
+        continue;
+      }
+      idxs = [
+        for (final i in idxs)
+          if (AnalyzeByXPath._predMatches(candidates[i], p)) i,
+      ];
+    }
+    return idxs.contains(self);
+  }
+}
+
+class _XPathStep {
+  const _XPathStep(this.sep, this.base, this.preds);
+
+  final String sep;
+  final String base;
+  final List<String> preds;
 }

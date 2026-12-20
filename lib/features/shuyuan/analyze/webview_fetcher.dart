@@ -101,6 +101,10 @@ class ShuyuanWebviewFetcher {
     String? overrideUrlRegex,
   })? debugFetchOverride;
 
+  /// 最近一次 [fetch] 收到的 `cacheFirst`（供测试断言宿主透传口径）。
+  @visibleForTesting
+  static bool lastFetchCacheFirst = false;
+
   /// legado `BackstageWebView.EvalJsRunnable`：JS 结果为空/`null` 时每秒
   /// 重试，`retry > 30` 才判超时（次数/预算见 [ShuyuanWebviewTuning]）。
   static const Duration _jsRetryInterval = Duration(seconds: 1);
@@ -236,7 +240,9 @@ class ShuyuanWebviewFetcher {
       return utf8.decode(bytes, allowMalformed: true);
     }
     try {
-      return ShuyuanCharset.decode(bytes, label);
+      // 与 Java `new String(bytes, cs)` 一致：合法字符集遇坏字节替换
+      // U+FFFD 继续解，不整体回落成 UTF-8 乱码。
+      return ShuyuanCharset.decodeLenient(bytes, label);
     } on Object {
       return utf8.decode(bytes, allowMalformed: true);
     }
@@ -286,10 +292,12 @@ class ShuyuanWebviewFetcher {
     Map<String, String>? headers,
     String? sourceRegex,
     String? overrideUrlRegex,
+    bool cacheFirst = false,
     ShuyuanWebviewTuning tuning = const ShuyuanWebviewTuning(),
     String? rulePrelude,
     ShuyuanPageHostCall? hostCall,
   }) async {
+    lastFetchCacheFirst = cacheFirst;
     final override = debugFetchOverride;
     if (override != null) {
       return override(
@@ -365,6 +373,11 @@ class ShuyuanWebviewFetcher {
           domStorageEnabled: true,
           databaseEnabled: true,
           mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+          // legado BackstageWebView：cacheFirst=true 走 LOAD_CACHE_ELSE_NETWORK
+          // （有缓存就用，过期也先用），否则 WebView 默认 LOAD_DEFAULT。
+          cacheMode: cacheFirst
+              ? CacheMode.LOAD_CACHE_ELSE_NETWORK
+              : CacheMode.LOAD_DEFAULT,
           // 基准默认 blockNetworkImage=true（后台取 HTML 不需要图片）；
           // 嗅探模式例外——图片 URL 本身就是我们要的正文，不能拦。
           blockNetworkImage: !sniffing,

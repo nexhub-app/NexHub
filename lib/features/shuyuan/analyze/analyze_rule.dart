@@ -168,10 +168,10 @@ class AnalyzeRule {
     final ctx = ShuyuanSourceContext.current;
     if (ctx != null) {
       if (value == null) {
-        if (ctx.sourceVars.remove(key) != null) ctx.sourceVarsDirty = true;
+        if (ctx.sourceVars.remove(key) != null) ctx.markSourceVarsDirty();
       } else if (ctx.sourceVars[key] != value) {
         ctx.sourceVars[key] = value;
-        ctx.sourceVarsDirty = true;
+        ctx.markSourceVarsDirty();
       }
     }
   }
@@ -578,8 +578,19 @@ class AnalyzeRule {
         // 对象上无意义（legado 同样取不到），保持空串。
         if (result is Map) {
           final key = rule.trim();
-          if (key.isEmpty || key.startsWith('@')) return '';
-          return _getJsonAnalyzer(result).getString(key);
+          if (key.isEmpty || key.startsWith('@')) return null;
+          // 基准 AnalyzeRule.stringify 的 NativeObject / LinkedTreeMap 分支：
+          // `result[rule]?.toString()`。缺键与显式 null 都是 null——调用方
+          // 据此跳过 `##` 替换（`replaceRegex` 只作用于非空结果）并回落空串，
+          // getStringList 得到空列表（审计 R37-01）。嵌套 Map/List 仍按紧凑
+          // JSON 文本化，是相对基准 Rhino/Java `toString` 的有意增强。
+          // 列表语境（getStringList 的 Map 快捷路径 / 通用循环）保留数组字段
+          // 的列表形态：基准 Default 分支字段直读得到 JS 数组后，`##` 替换
+          // 逐项执行、结果不再按换行二次拆分（§105.5 残余）。
+          if (!single) {
+            return _getJsonAnalyzer(result).getStringListFieldValue(key);
+          }
+          return _getJsonAnalyzer(result).getStringOrNull(key);
         }
         final analyzer = _getJsoupAnalyzer(result);
         if (isUrl) {
@@ -707,7 +718,9 @@ class AnalyzeRule {
   }
 
   dynamic _evalJs(String jsStr, dynamic result,
-      {Map<String, dynamic>? extraBindings, bool structured = false}) {
+      {Map<String, dynamic>? extraBindings,
+      bool structured = false,
+      bool baseSourceJava = false}) {
     // 定位「规则求值」面包屑没有出现时的卡点：_evalJs 入口先落一条，
     // 若某条规则只有「准备」没有「规则求值」，卡点就在 bindings 构建/
     // 引擎获取阶段（纯 Dart）；两者都有但无「完成」，则卡在 QuickJS。
@@ -742,12 +755,18 @@ class AnalyzeRule {
       //（book 是 `@put` 的实际写入实体，新鲜值必须压过构造期快照 `_variables`；
       // 旧顺序把陈旧快照放在 book 之后，反向覆盖 URL/loginCheck 刚写入的新值，
       // 审计 §119.3.1）。
-      final seedJavaVars = <String, String>{
-        ...?activeCtx?.sourceVars,
-        ..._variables,
-        ...?book?.variableMap,
-        ...?chapter?.variableMap,
-      };
+      // baseSourceJava：legado `BaseSource.evalJS` 的 bindings 把 `java`
+      // 绑成源本身（不是 AnalyzeRule）。`java.put/get` 只读写源变量
+      // `CacheManager` 的 `v_<sourceKey>_<key>`（本实现 `__v:` 命名空间），
+      // 不能把规则层/书/章节变量灌进种子或回写（审计 §129.5①）。
+      final seedJavaVars = baseSourceJava && activeCtx != null
+          ? JsEngine.baseSourceVarSeed(activeCtx)
+          : <String, String>{
+              ...?activeCtx?.sourceVars,
+              ..._variables,
+              ...?book?.variableMap,
+              ...?chapter?.variableMap,
+            };
       final bindings = <String, dynamic>{
         // `java` 对象由 java_extensions 预置脚本提供（引擎侧跳过同名绑定）；
         // 变量表经 __javaVars 种子注入（动态 java.get 可读），脚本内 java.put
@@ -770,6 +789,9 @@ class AnalyzeRule {
         // 会跨书/跨章存活；若沿用上一轮的 __javaVars，`java.get` 会读到
         // 别的书的变量。
         '__javaVars': seedJavaVars,
+        // 供 java_extensions 的 java.put/get 分派 BaseSource 口径
+        // （legado `BaseSource.evalJS` 里 `java` 就是源对象）。
+        '__syBaseSourceJava': baseSourceJava,
         // 本轮是否有书上下文：无书时 JS `book` 必须是 null（legado
         // `bindings["book"] = book`，审计 R29-14），由引擎在注入绑定后按
         // 该标记发布 `globalThis.book`。
@@ -823,6 +845,20 @@ class AnalyzeRule {
           ..['canUpdate'] = '${target.canUpdate}';
       }
       final out = _evalJsWithRuleBridge(jsStr, bindings, structured: structured);
+      if (baseSourceJava && activeCtx != null) {
+        // header `@js:` 的 java.put/delete 只落当前源 `__v:` 变量并持久化
+        // （对齐 `BaseSource.evalJS` → `BaseSource.put/get`）。引擎快照
+        // 通道按轮消费：其余层（章节/书/规则）的残留快照一并丢弃，
+        // 避免泄漏到下一次求值。
+        _jsEngine!.drainBaseSourceVars(activeCtx, seedJavaVars);
+        _jsEngine!.takeJavaChapterVars();
+        _jsEngine!.takeJavaChapterDeleted();
+        _jsEngine!.takeJavaChapterBigVars();
+        activeCtx.takeBookVarsDeleted();
+        activeCtx.bookInfoTouched.clear();
+        activeCtx.bookBigVarsDeleted.clear();
+        return out;
+      }
       final javaVars = _jsEngine!.takeJavaVars();
       // 只回写 JS 实际改动的键：__javaVars 同时是种子表，整表 put 会把
       // 章节/书/源变量灌进规则层变量表（后续 get 链顺序失真、跨阶段残留）。
@@ -982,9 +1018,11 @@ class AnalyzeRule {
     final cached = ctx.webviewCache[key];
     if (cached != null) return cached;
     // 参数位与 settleWebview 对齐：
-    // [html, url, js, delayMs, window.result, sourceRegex, overrideUrlRegex, ruleMode]
+    // [html, url, js, delayMs, window.result, sourceRegex, overrideUrlRegex,
+    //  ruleMode, cacheFirst]
     // 规则片标记 ruleMode=1：页面上下文注入 legado `isRule` 模式的
-    // cache/source/java 别名（规则求值才需要，普通取源路径不暴露）。
+    // cache/source/java 别名（规则求值才需要，普通取源路径不暴露）；
+    // cacheFirst=1：legado `AnalyzeRule.getWebJsResult` 固定 true。
     ctx.webviewArgs[key] = <String>[
       html,
       url,
@@ -993,6 +1031,7 @@ class AnalyzeRule {
       resultJson,
       '',
       '',
+      '1',
       '1',
     ];
     if (!ctx.webviewPending.contains(key)) {
@@ -1263,7 +1302,9 @@ class AnalyzeRule {
     if (text.isEmpty) return <String, String>{};
     final lower = text.toLowerCase();
     String evalHeader(String code) {
-      final v = _evalJs(code, null, structured: true);
+      // legado AnalyzeRule.getHeaderMap 对 `@js:`/`<js>` 走 BaseSource.evalJS：
+      // `java` 绑源本身，java.put/get 落源变量而非规则变量。
+      final v = _evalJs(code, null, structured: true, baseSourceJava: true);
       if (v is Map) return jsonEncode(v);
       return v?.toString() ?? '';
     }
@@ -1556,8 +1597,10 @@ class AnalyzeRule {
   /// - `$N`（多位数字按 Java 规则增长：超过组数就停止增长，只剩首位仍
   ///   越界时抛错）
   /// - `${name}` 命名分组（`(?<name>…)`）
-  /// - `\$` / `\\` 反斜杠转义（其余反斜杠序列原样保留，避免破坏
-  ///   `C:\path` 这类替换文本）
+  /// - `\x`：反斜杠吃掉自己并原样输出下一字符（Java `Matcher.appendExpanded-
+  ///   Replacement`：`\n` → `n`、`\.` → `.`、`\\` → `\`、`\$` → `$`）；
+  ///   末尾孤立 `\` 抛 `IllegalArgumentException("character to be escaped is
+  ///   missing")`，由调用方回退到「整条按字面量替换」。
   ///
   /// 组号真正越界时按 Java `Matcher` 抛错，由调用方回退到「整条按字面量
   /// 替换」——旧实现把越界组号吞成空串，输出既不是模板也不是原文。
@@ -1578,16 +1621,11 @@ class AnalyzeRule {
     while (i < replacement.length) {
       final ch = replacement[i];
       if (ch == r'\') {
-        if (i + 1 < replacement.length) {
-          final next = replacement[i + 1];
-          if (next == r'$' || next == r'\') {
-            out.write(next);
-            i += 2;
-            continue;
-          }
+        if (i + 1 >= replacement.length) {
+          throw ArgumentError('character to be escaped is missing');
         }
-        out.write(ch);
-        i++;
+        out.write(replacement[i + 1]);
+        i += 2;
         continue;
       }
       if (ch == r'$' && i + 1 < replacement.length) {

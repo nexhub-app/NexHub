@@ -104,8 +104,12 @@ class BookInfo {
       try {
         final kinds = analyzeRule.getStringList(bookInfoRule.kind!);
         if (kinds.isNotEmpty) {
-          book.kind = kinds.join(',');
-          if (book.kind!.length > 1000) book.kind = book.kind!.substring(0, 1000);
+          var kind = kinds.join(',');
+          if (kind.length > 1000) kind = kind.substring(0, 1000);
+          // legado BookInfo：`joinToString(",").take(1000)` 后还有
+          // `isNotEmpty` 守卫。空命中时 getStringList 返回 `[""]`，
+          // 直接赋值会把搜索/发现带入的 kind 种子覆盖成空串（§138.3）。
+          if (kind.isNotEmpty) book.kind = kind;
         }
       } catch (_) {}
     }

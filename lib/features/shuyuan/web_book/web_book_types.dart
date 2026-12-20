@@ -149,7 +149,8 @@ String _expandFilterQuery(String query, Map<String, String> vars) {
 /// putAll/keySet/values/containsValue`。纯对象只有下标访问，缺方法会
 /// TypeError 中断整个发现页脚本（分类全空）。方法以非枚举属性挂上，
 /// `JSON.stringify(infoMap)` 仍只输出数据键（审计 L29-06）。
-const String infoMapCompatJs = '  if (infoMap && typeof infoMap === "object") {\n'
+const String infoMapCompatJs =
+    '  if (typeof infoMap !== "undefined" && infoMap && typeof infoMap === "object") {\n'
     '    var __def = function (n, f) {\n'
     '      try { Object.defineProperty(infoMap, n, {value: f,'
     ' enumerable: false, configurable: true, writable: true}); } catch (e) {}\n'

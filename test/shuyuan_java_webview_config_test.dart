@@ -110,16 +110,43 @@ void main() {
   });
 
   group('java.webViewGetOverrideUrl', () {
-    test('登记 [html,url,js,delay,"","",overrideUrlRegex]', () {
+    test('登记 [html,url,js,delay,"","",overrideUrlRegex,0,cacheFirst]', () {
       final ctx = ShuyuanSourceContext('wvo_test');
       ShuyuanSourceContext.run(ctx, () {
         engine().eval(r"java.webViewGetOverrideUrl('', 'https://v.test/p', '', "
             r"'https://v\\.test/go.*', true, 0)");
         final args = ctx.webviewArgs[ctx.webviewPending.single]!;
-        expect(args.length, 7);
+        expect(args.length, 9);
         expect(args[5], '');
         expect(args[6], r'https://v\.test/go.*');
+        expect(args[7], '0');
+        expect(args[8], '1');
       });
+    });
+
+    test('settleWebview 透传 cacheFirst 到 fetcher（§114.5）', () async {
+      final ctx = ShuyuanSourceContext('wvo_cache_first');
+      ShuyuanWebviewFetcher.debugFetchOverride = ({
+        String? html,
+        String? url,
+        String? js,
+        int delayMs = 0,
+        Map<String, String>? headers,
+        String? sourceRegex,
+        String? overrideUrlRegex,
+      }) async =>
+          const ShuyuanWebviewResult(html: 'ok', finalUrl: '');
+      final e = engine();
+      ShuyuanSourceContext.run(
+          ctx,
+          () => e.eval("java.webViewGetSource('', 'https://v.test/p', '', "
+              "'a.*', true, 0)"));
+      expect(await ShuyuanSourceContext.settleWebview(ctx), 1);
+      expect(ShuyuanWebviewFetcher.lastFetchCacheFirst, isTrue);
+      ShuyuanSourceContext.run(
+          ctx, () => e.eval("java.webView('', 'https://v.test/p', '')"));
+      expect(await ShuyuanSourceContext.settleWebview(ctx), 1);
+      expect(ShuyuanWebviewFetcher.lastFetchCacheFirst, isFalse);
     });
 
     test('settleWebview 透传 overrideUrlRegex', () async {

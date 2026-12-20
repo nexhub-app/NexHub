@@ -40,14 +40,16 @@ void main() {
     final a = _analyzer();
     expect(a.getStringList('#ws@text'), ['a bc d']);
     expect(a.getStringList('#blocks@text'), ['a b']);
-    // jsoup 只在块级元素后「紧跟文本节点」时补尾部空格。
-    expect(a.getStringList('#mixed@text'), ['ax']);
+    // jsoup 1.16.2（Tag 注册表 formatAsBlock）：块级元素后的下一个兄弟是
+    // 文本节点，或是 formatAsBlock()=false 的内联元素（span/b/a/…）时补空格。
+    expect(a.getStringList('#mixed@text'), ['a x']);
     expect(a.getStringList('#br@text'), ['a b']);
   });
 
   test('@text 块级元素后只在紧跟文本节点时补空格', () {
     final a = _analyzer();
-    // jsoup tail 访问器：`</div>Two` 补空格，`</div><b>` 不补。
+    // jsoup tail 访问器：`</div>Two` 补空格；`<b>` 前是文本节点不涉及
+    // tail，`<b>` 本身作为行内元素 head 不补空格。
     expect(a.getStringList('#tail@text'), ['a Twoc']);
   });
 

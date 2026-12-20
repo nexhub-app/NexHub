@@ -724,8 +724,6 @@ class RegexCompat {
       if (flags.contains('s')) dotAll = true;
       if (flags.contains('m')) multiLine = true;
       pattern = pattern.substring(fm.end);
-      // `(?x)` = COMMENTS：忽略空白与 `#` 行注释（转义空白与字符类内除外）。
-      if (flags.contains('x')) pattern = _stripComments(pattern);
       leadingFlags = flags;
     }
 
@@ -738,18 +736,22 @@ class RegexCompat {
     pattern = _translateQuote(pattern);
     pattern = _translateProperties(pattern, unicode: unicode);
     // 中途标志，或开头的 `(?d)`（UNIX_LINES 会影响 `.` 与多行锚点），或
-    // 开头的 `(?U)` 且模式里确有受影响的转义，都必须按作用域展开；只有
-    // `(?i)`/`(?s)`/`(?m)`/`(?x)`/`(?u)` 且无中途切换时走全局标志。
+    // 开头的 `(?x)`（COMMENTS 需要按作用域保留状态：中途 `(?-x)`/`(?x:…)`
+    // 必须能恢复/重新开启空白忽略），或开头的 `(?U)` 且模式里确有受影响的
+    // 转义，都必须按作用域展开；只有 `(?i)`/`(?s)`/`(?m)`/`(?u)` 且无中途
+    // 切换时走全局标志。
     final unicodeClass = leadingFlags.contains('U');
     final unicodeCase = leadingFlags.contains('u') || unicodeClass;
     if (_hasInlineFlagGroups(pattern) ||
         leadingFlags.contains('d') ||
+        leadingFlags.contains('x') ||
         (unicodeClass && _hasUnicodeClassEscape(pattern))) {
       pattern = _expandInlineFlags(
         pattern,
         i: !caseSensitive,
         s: dotAll,
         m: multiLine,
+        x: leadingFlags.contains('x'),
         u: unicodeClass,
         uc: unicodeCase,
         unixLines: leadingFlags.contains('d'),
@@ -770,80 +772,6 @@ class RegexCompat {
       multiLine: multiLine,
       unicode: unicode,
     );
-  }
-
-  /// Java `Pattern.COMMENTS`（`(?x)`）：忽略空白与 `#…` 行注释。
-  ///
-  /// 字符类内的空白、`\\` 转义的空格、以及 `\Q…\E` 引用段都保留原义
-  ///（审计 G29-04：旧实现只把 `x` 从标志组里剥掉，带注释的模式会按字面
-  /// 空白匹配而失败）。
-  static String _stripComments(String p) {
-    final out = StringBuffer();
-    var inClass = false;
-    var inQuote = false;
-    var i = 0;
-    while (i < p.length) {
-      final c = p[i];
-      if (inQuote) {
-        if (c == r'\' && i + 1 < p.length && p[i + 1] == 'E') {
-          out.write(r'\E');
-          i += 2;
-          inQuote = false;
-          continue;
-        }
-        out.write(c);
-        i++;
-        continue;
-      }
-      if (c == r'\') {
-        if (i + 1 < p.length) {
-          final n = p[i + 1];
-          if (n == 'Q') {
-            inQuote = true;
-            out.write(r'\Q');
-            i += 2;
-            continue;
-          }
-          out.write(c);
-          out.write(n);
-          i += 2;
-          continue;
-        }
-        out.write(c);
-        i++;
-        continue;
-      }
-      if (inClass) {
-        out.write(c);
-        if (c == ']') inClass = false;
-        i++;
-        continue;
-      }
-      if (c == '[') {
-        inClass = true;
-        out.write(c);
-        i++;
-        continue;
-      }
-      if (c == '#') {
-        while (i < p.length && p[i] != '\n') {
-          i++;
-        }
-        continue;
-      }
-      if (c == ' ' ||
-          c == '\t' ||
-          c == '\n' ||
-          c == '\r' ||
-          c == '\f' ||
-          c == '\v') {
-        i++;
-        continue;
-      }
-      out.write(c);
-      i++;
-    }
-    return out.toString();
   }
 
   /// 中途 / 作用域内联标志组（Java `(?i)`、`(?-i)`、`(?i:…)`）。
@@ -913,6 +841,9 @@ class RegexCompat {
   /// - `d`（UNIX_LINES）：`.` → `[^\n]`，多行锚点只认 `\n`；
   /// - `m`：`^` / `$` 展开成行终止符断言（`\r\n` 按 Java 当一个整体：`^` 不
   ///   在 `\r` 与 `\n` 之间匹配，`$` 也只在 `\r\n` 前的一个位置匹配）；
+  /// - `x`（COMMENTS）：按当前作用域忽略未转义的 ASCII 空白与 `#…` 行注释；
+  ///   字符类内、`\\` 转义的空白、`\Q…\E` 引用段（已由 [_translateQuote]
+  ///   转成 `\xHH` 保护）保留原义；
   /// - `u` / `U`：本身不改写文本，但 `U` 作用域内 `\w`/`\d`/`\s`/`\b` 换成
   ///   Unicode 口径（`\p{…}` 与环视词边界）；该口径需要码点语义，调用方
   ///   必须以 `unicode: true` 构造。
@@ -924,6 +855,7 @@ class RegexCompat {
     bool i = false,
     bool s = false,
     bool m = false,
+    bool x = false,
     bool u = false,
     bool uc = false,
     bool unixLines = false,
@@ -933,12 +865,41 @@ class RegexCompat {
     var curI = i;
     var curS = s;
     var curM = m;
+    var curX = x;
     var curU = u;
     var curUC = uc;
     var curD = unixLines;
     var k = 0;
     while (k < p.length) {
       final c = p[k];
+      if (curX) {
+        // COMMENTS：未转义空白与 `#…` 行注释不参与匹配（字符类在下面单独
+        // 整段复制，不受影响；`\ ` 等转义在反斜杠分支原样保留）。
+        if (c == ' ' ||
+            c == '\t' ||
+            c == '\n' ||
+            c == '\r' ||
+            c == '\f' ||
+            c == '\v') {
+          k++;
+          continue;
+        }
+        if (c == '#') {
+          k++;
+          while (k < p.length) {
+            final d = p[k];
+            if (d == '\n' ||
+                d == '\r' ||
+                d == '\u0085' ||
+                d == '\u2028' ||
+                d == '\u2029') {
+              break;
+            }
+            k++;
+          }
+          continue;
+        }
+      }
       if (c == r'\') {
         final end = _escapeEnd(p, k);
         if (curU && k + 1 < p.length) {
@@ -981,7 +942,7 @@ class RegexCompat {
             (negated ? off : on).add(ch);
           }
           for (final ch in <String>{...on, ...off}) {
-            if (!'ismuUd'.contains(ch)) {
+            if (!'ismxuUd'.contains(ch)) {
               throw RegexCompatUnsupportedException('内联标志 (${m.group(0)}');
             }
           }
@@ -990,6 +951,7 @@ class RegexCompat {
           final nextI = nextOf('i', curI);
           final nextS = nextOf('s', curS);
           final nextM = nextOf('m', curM);
+          final nextX = nextOf('x', curX);
           final nextU = nextOf('U', curU);
           // Java：`U`（UNICODE_CHARACTER_CLASS）隐含 `u`（UNICODE_CASE）。
           final nextUC = nextU || nextOf('u', curUC);
@@ -1006,6 +968,7 @@ class RegexCompat {
               i: nextI,
               s: nextS,
               m: nextM,
+              x: nextX,
               u: nextU,
               uc: nextUC,
               unixLines: nextD,
@@ -1019,6 +982,7 @@ class RegexCompat {
           curI = nextI;
           curS = nextS;
           curM = nextM;
+          curX = nextX;
           curU = nextU;
           curUC = nextUC;
           curD = nextD;
@@ -1061,6 +1025,7 @@ class RegexCompat {
           i: curI,
           s: curS,
           m: curM,
+          x: curX,
           u: curU,
           uc: curUC,
           unixLines: curD,
@@ -1541,7 +1506,13 @@ class RegexCompat {
       final end = p.indexOf(r'\E', start + 2);
       final literal =
           end < 0 ? p.substring(start + 2) : p.substring(start + 2, end);
-      buf.write(_escapeSpecial(literal));
+      // 引用段是字面量：除语法字符外，空白与 `#` 也必须保护——`(?x)` 的
+      // COMMENTS 展开会忽略未转义空白、把 `#` 当行注释起点。统一写成
+      // `\xHH`（Dart/Java 同义），避免对空白做 `\ ` 身份转义在 unicode
+      // 模式下不合法。
+      buf.write(_escapeSpecial(literal).replaceAllMapped(
+          RegExp(r'[ \t\n\r\f\v#]'),
+          (m) => '\\x${m.group(0)!.codeUnitAt(0).toRadixString(16).padLeft(2, '0')}'));
       if (end < 0) break;
       i = end + 2;
     }

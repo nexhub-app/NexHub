@@ -186,6 +186,26 @@ void main() {
       expect(RegexCompat.translate(r'(?x)a\ b').pattern, r'a\ b');
     });
 
+    test('(?x) 作用域与中途切换：作用域内忽略空白/注释，退出后恢复', () {
+      // 作用域 `(?x:…)`：组内忽略空白与注释，组外空白仍按字面量。
+      final scoped = RegexCompat.translate('a(?x: b # 注释\n d ) e');
+      expect(RegExp(scoped.pattern).hasMatch('abd e'), isTrue);
+      expect(RegExp(scoped.pattern).hasMatch('abde'), isFalse);
+      // 中途开启 `(?x)` 与中途关闭 `(?-x)`。
+      expect(RegexCompat.translate(r'a(?x) b c(?-x) d e').pattern, 'abc d e');
+      expect(RegexCompat.translate(r'(?x) a b (?-x) c d').pattern, 'ab c d');
+      // x 下字符类、转义空格、`\Q…\E` 引用段里的空白与 `#` 保留原义。
+      final quoted = RegexCompat.translate(r'(?x) \Qa b#c\E');
+      expect(RegExp(quoted.pattern).hasMatch('a b#c'), isTrue);
+      expect(RegExp(RegexCompat.translate(r'(?x)[a# b]').pattern).hasMatch('#'),
+          isTrue);
+      expect(RegExp(RegexCompat.translate(r'(?x)a\ b').pattern).hasMatch('a b'),
+          isTrue);
+      // 嵌套作用域：内层 `(?-x:…)` 恢复空白字面量。
+      final nested = RegexCompat.translate(r'(?x) a (?-x: b ) c');
+      expect(RegExp(nested.pattern).hasMatch('a b c'), isTrue);
+    });
+
     test(r'(?u)/(?U) 是码点语义标志，无受影响转义时文本不变', () {
       expect(RegexCompat.translate(r'(?u)abc').pattern, 'abc');
       expect(RegexCompat.translate(r'(?u)abc').unicode, isTrue);

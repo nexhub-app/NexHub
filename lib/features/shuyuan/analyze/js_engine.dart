@@ -476,7 +476,7 @@ class JsEngine {
       if (ctx.sourceVars.remove('__v:$k') != null) changed = true;
     }
     if (changed) {
-      ctx.sourceVarsDirty = true;
+      ctx.markSourceVarsDirty();
       ctx.persistIfNeeded();
     }
   }

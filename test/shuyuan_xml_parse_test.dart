@@ -31,13 +31,17 @@ void main() {
     test('标签大小写保留（xpath 名字测试大小写敏感）', () {
       const src =
           '<?xml version="1.0"?><BookList><Book>名</Book></BookList>';
-      expect(AnalyzeByXPath(src).getString('/BookList/Book'), '名');
+      // 元素节点按 Legado 字符串化为 outerHtml；取文本用 /text()。
+      expect(AnalyzeByXPath(src).getString('/BookList/Book'), '<Book>名</Book>');
+      expect(AnalyzeByXPath(src).getString('/BookList/Book/text()'), '名');
     });
 
     test('命名空间前缀名可直接选择', () {
       const src =
           '<?xml version="1.0"?><feed:entry>你好</feed:entry>';
-      expect(AnalyzeByXPath(src).getString('/feed:entry'), '你好');
+      expect(AnalyzeByXPath(src).getString('/feed:entry'),
+          '<feed:entry>你好</feed:entry>');
+      expect(AnalyzeByXPath(src).getString('/feed:entry/text()'), '你好');
     });
 
     test('实体引用解码', () {

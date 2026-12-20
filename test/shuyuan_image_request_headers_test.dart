@@ -114,6 +114,26 @@ void main() {
       expect(h?['x-token'], 'VT');
     });
 
+    test('动态图片头读取持久 cache（同步上下文补种，§130.4①）', () async {
+      final cfg = ShuyuanAdapter.toPluginConfig(_source({
+        'header': '@js:'
+            'JSON.stringify({"x-sig": String(cache.get("sig") || "")})',
+      }));
+      // 主上下文写入并落盘脚本缓存（legado CacheManager 对等）。
+      final writer = await ShuyuanSourceContext.forSource(cfg.id);
+      final engine = JsEngine();
+      ShuyuanSourceContext.run(writer, () {
+        engine.eval("cache.put('sig', 'S1', 300);");
+      });
+      await writer.persistIfNeeded();
+      // 模拟重启：清空内存镜像，由启动预热重新读入。
+      ShuyuanSourceContext.resetForTest();
+      await ShuyuanSourceContext.warmCookieCache();
+      final h = ShuyuanImageHeaders.resolve(
+          cfg, 'http://img.example/1.jpg');
+      expect(h?['x-sig'], 'S1');
+    });
+
     test('fetchHeadersFor 合并动态头并覆盖同名静态头', () {
       final cfg = ShuyuanAdapter.toPluginConfig(_source({
         'header': '@js:'

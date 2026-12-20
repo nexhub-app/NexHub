@@ -49,6 +49,13 @@ void main() {
           'data:text/html;base64,5Lit5paH'),
       '中文',
     );
+    // 声明了合法 GBK 但混入非法字节：按 U+FFFD 替换继续解，不整体回落成
+    // UTF-8 乱码（Java `new String(bytes, cs)` 口径）。
+    expect(
+      ShuyuanWebviewFetcher.dataUrlToHtml(
+          'data:text/html;charset=gbk,%D6%D0%CE%C4%81'),
+      '中文\uFFFD',
+    );
   });
 
   test('AnalyzeUrl useWebView 透传源 header/覆盖层 Cookie 并回写 Cookie', () async {

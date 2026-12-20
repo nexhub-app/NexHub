@@ -20,7 +20,6 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fast_gbk/fast_gbk.dart';
 
 import 'charset_registry.dart';
 
@@ -91,23 +90,9 @@ class CharsetCodecHost {
       RegExp(r'[\u{10000}-\u{10FFFF}]', unicode: true);
 
   /// 解码：非法字节序列替换为 U+FFFD（Java `new String(bytes, cs)`）。
-  /// GBK 系在注册表里是严格解码（文件读取口依赖它的失败可见性），这里补
-  /// 一次容错重解，避免脚本因一个坏字节整段异常。
+  /// 统一走 [ShuyuanCharset.decodeLenient]（GBK 系在注册表里是严格解码，
+  /// 由它补一次容错重解），避免脚本因一个坏字节整段异常。
   static String _decodeLenient(Uint8List bytes, String label) {
-    try {
-      return ShuyuanCharset.decode(bytes, label);
-    } on ShuyuanUnsupportedCharsetException {
-      rethrow;
-    } on Object {
-      final normalized = ShuyuanCharset.normalize(label);
-      if (normalized == 'gb18030') {
-        // 四字节区 + U+FFFD 替换，本身不抛错。
-        return Gb18030Codec.decode(bytes);
-      }
-      if (normalized == 'gbk') {
-        return gbk.decode(bytes, allowMalformed: true);
-      }
-      return utf8.decode(bytes, allowMalformed: true);
-    }
+    return ShuyuanCharset.decodeLenient(bytes, label);
   }
 }

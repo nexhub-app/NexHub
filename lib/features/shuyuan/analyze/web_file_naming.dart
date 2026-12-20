@@ -148,7 +148,9 @@ String _decodeRfc5987(String encoded, String charset) {
   final label = charset.trim();
   if (label.isEmpty) return utf8.decode(bytes, allowMalformed: true);
   try {
-    return ShuyuanCharset.decode(bytes, label);
+    // 非法/截断字节按 Java `new String(bytes, cs)` 口径替换 U+FFFD 继续解，
+    // 不让一个坏字节把文件名解析整段抛掉。
+    return ShuyuanCharset.decodeLenient(bytes, label);
   } on ShuyuanUnsupportedCharsetException {
     return utf8.decode(bytes, allowMalformed: true);
   }
