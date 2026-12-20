@@ -1,12 +1,12 @@
-# NexHub v4.0.0-beta.8
+# NexHub v4.0.0-beta.9
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the eighth test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 24 commits relative to v4.0.0-beta.7 — background scheduled RSS checks (Android / HarmonyOS), one notification per article with tap-to-open, swipe between articles and looping long titles, RSSHub route subscriptions; plus source SOCKS proxies, page host callbacks, request-header aggregation and a secure-storage downgrade fix. **Core features are complete and upgrading is safe.**
+> ⚠️ **This is the ninth test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 25 commits relative to v4.0.0-beta.8 — a large batch of source-parsing alignments (variable chains / network / encoding / JSONPath / crypto), local auto-backup and a simpler cloud-sync page, RSS auto-fetch full text with inline display, a novel first-line indent toggle, and RSS / player settings moving to separate file storage. **Core features are complete and upgrading is safe.**
 >
-> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
+> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; RSS subscriptions and player settings now use separate file storage with automatic migration on first launch; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
 > - **Recommendation**: This is a beta; if a non-standard source fails to parse, please report it with the in-app "Runtime Log", including device model and scenario for audio / live-stream paths.
 
@@ -27,7 +27,8 @@ This is NexHub's all-in-one media aggregation client (anime / comics / novels / 
 - **Wide-screen two-pane** (added in v3.5.0): On wide windows, see the list and details together on one screen, with a draggable width and a toggle; HarmonyOS tablets native full-screen, comics support automatic wide-screen double-page.
 - **Novel continuous scroll and TTS** (added in v3.6.0): Scrolling seamlessly continues into the next chapter at chapter end, TTS position remembered separately, continue-reading at chapter end on by default; the player supports automatic orientation following the video and portrait-mode pages.
 - **Book source compatibility layer** (added in v4.0.0-beta.1): Legado-style book source import fidelity, the `java.*` rule bridge with crypto / font / network capabilities, dynamic rule replay, the discover page option bar, and multi-type dispatch.
-- **RSS feeds** (enhanced in v4.0.0-beta.*): background scheduled checks (Android system task / HarmonyOS deferred task), one notification per article with tap-to-open, left/right or up/down swiping between articles, page-by-page reading, looping long titles, RSSHub route subscriptions and instance migration.
+- **RSS feeds** (enhanced in v4.0.0-beta.*): background scheduled checks (Android system task / HarmonyOS deferred task), one notification per article with tap-to-open, left/right or up/down swiping between articles, page-by-page reading, looping long titles, RSSHub route subscriptions and instance migration; auto-fetch full text with inline display.
+- **Local auto-backup** (added in v4.0.0-beta.9): backs up all data to the app directory at a configurable interval, keeping only the most recent copies with automatic retry on failure; restorable from a local backup list.
 - **Download management / history and update tracking / Material 3 dynamic color / multi-language / cross-platform**.
 
 ## 📌 General Upgrade Notes
@@ -38,7 +39,30 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 
 ## 📝 Changelog (reverse order · newest first)
 
+### 📝 Changelog (v4.0.0-beta.8 → v4.0.0-beta.9)
+
+> 🧪 **Pre-release beta.** 25 commits, still from the `feature/legado-booksource-compat` branch. A large batch of source-parsing alignments lead, with backups, RSS and reading experience alongside. No breaking data changes; RSS / player settings move to separate file storage with automatic migration.
+
+**Backup and sync**
+- `c1fbcde1`: cloud-sync "Backup content" collapses into one card (data categories + highlight/novel-export checkboxes + status summary), removing the standalone upload switch and status cards; highlight-notes switch persists as `syncHighlights` (on by default). Adds `LocalAutoBackupService` (interval backup to the app support directory, temp-file rename, keep only the most recent N, 5-minute retry on failure) scheduled in `AutoSyncScheduler` (catch-up 20s after launch + every-minute tick); import/export page gains an auto-backup group and a restore list. Fixes auto-sync never firing when nothing had been uploaded (treat as due immediately, retry in 5 minutes on failure, check on toggle/frequency change). 3 new test files, 57 cases pass.
+
+**RSS feeds**
+- `afe55309`: auto-fetch full text changes from "fetch once after navigation with no display" to "fetch after detection and show inline" — new items with the toggle on get a persisted pending-fetch marker, the main isolate fetches at the end of each check, the headless isolate only marks; each item is fetched at most once. The reader gains `autoFetchFullText` (fetch when no local body, replace inline with a thin progress bar capped at 15s), wired into feed detail / search / notification direct-open. Fixes `RssManager.fetchFeed` where a stale snapshot reverted the toggle and 304-with-empty-cache kept the list empty. Unattended fetches pass `isSafeRequestUrl` (http/https only, rejecting localhost / internal / reserved addresses). 116 RSS cases pass.
+- `0d794773`: RSS feeds/groups, article cache and read state, per-episode player settings and line memory move to `FilePrefsBackend` (separate JSON + atomic write + backup fallback), matching favorites / downloads / history; `legacy_prefs_migration` auto-migrates old preference keys on first read. Backup categories add `episode_player_settings_v1` / `episode_line_selection_v1` (migrate under "progress").
+
+**Novel reading**
+- `a29103c1`: first-line indent is now controlled by reading settings (on by default, two full-width spaces), adjustable both in-reader and in global settings; indent moves from parsing to rendering so local imports (TXT/EPUB/PDF) and online sources share the switch; TTS and translation strip leading indent; fixes the chapter-title block losing its title style after Traditional/Simplified conversion.
+
+**Source compatibility and parsing (the bulk)**
+- `7d28586b`: after a mirror switch, entry points follow the active mirror — player / download-sniff addresses, `BuiltinResolver` default base, open-source-site, in-app chapter browser, login WebView UA/cookie hosts, verification reverse lookup, web-favorite address and Referer, API detail, bearer-token cookie fallback; adds a contract test.
+- `c20d3ff4` / `cb59cf03`: list entries keep the full `latestChapterTitle` (whole-page fallback capped at 200); list-rule `@put` flows into entries and fallback; `loginCheckJs`, source-header `@js:` and discovery-script `java.put/get` land in the right variable scopes; `preUpdateJs` no longer maps `fromBookInfo`; concurrent TOC releases `onBatch` in input order; image-header and cover/illustration decoding contexts gain persisted source variables (`ShuyuanVariableStore.peek`).
+- `07c44b7a` / `13730087`: variable merge prefers fresh book values, detail staged variables injected before request without overwriting; intermediate redirect `Set-Cookie` stored per hop, cookie merging moved after the concurrency gate; `Accept-Encoding` added only in transparent mode; HEAD keeps the raw query; source-header `proxy` extracted and `Content-Type` participates in POST detection; chapter assembly uses the absolute chapter URL; option-string truncation drops excess whitespace; `jsLib` same-name globals restored; AES decodes ciphertext before IV validation; redirect base guard, JSONPath inline placeholder callbacks and filter-existence checks.
+- `5b348571` / `62d7aefc`: WebFile filenames take the last segment after percent-decoding, `filename*` uses the shared charset registry (Big5/Shift_JIS/EUC-KR/GB18030), URL option strings stripped first; shared `ShuyuanCharset.detectEncoding` extracted, charset-less file text detects Big5 / GBK.
+- `15123c7d` / `2dc9ce6a` / `2c251484` / `db0b6a77` / `f24cff1d` / `5e9a9d32`: WebJS page aliases and encrypted-string decoding, invalid UTF-8 replaced with U+FFFD, unified JS host operation numbering, `@webjs` budget tightened to 10s, DOM abs keeps the base path; Jsoup.connect form headers / GET encoding / null data validation; relative `?query` / `#frag` absolutized, GET query encoded by UTF-16 code units, JSONPath text compacted, blank titles no longer overwrite chapter names; formatJs gInt accumulates across chapters, XPath getString evaluates empty segments as strings.
+- `6476cc92` / `c311b086` / `8a9bd402` / `c58be779` / `7e3116a7` / `7d3b1b29` / `94526894` / `71a700fb`: JSONPath filter grouping / path comparison / set membership / regex, reverse slicing, null checks, quote-aware operator scanning; Jsoup shortcuts and multi-member gzip; Gson results gain a Map method surface; Cipher IV generation and init-time validation; org.json null sentinel and hutool decode return types; string byte construction and array-copy semantics; Java value semantics, cookie domain isolation (host+path+name) and per-key interaction settlement.
+
 ### 📝 Changelog (v4.0.0-beta.7 → v4.0.0-beta.8)
+
 
 > 🧪 **Pre-release beta.** 24 commits, still from the `feature/legado-booksource-compat` branch. RSS feed backgrounding and reading interaction lead, with source compatibility and parsing hardening alongside. No breaking data changes.
 

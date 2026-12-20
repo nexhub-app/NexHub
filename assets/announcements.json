@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.9-announce",
+    "date": "2026-12-20",
+    "title": "NexHub 4.0.0-beta.9 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.9 (pre-release beta)",
+    "body": "4.0 第九个测试版：新增本地自动备份（定时备份、失败重试、一键恢复），云同步页精简为勾选备份内容；RSS 新文章自动抓全文并即时显示、列表跟着更新；小说新增首行缩进开关；书源解析兼容面大批对齐（镜像切换、变量链、编码、JSONPath、加密等）。",
+    "bodyEn": "The ninth 4.0 beta: local auto-backup (scheduled, auto-retry, one-tap restore) and a simpler cloud-sync page with backup-content checkboxes; RSS auto-fetches full text for new articles and shows it inline with the list following updates; a novel first-line indent toggle; and a large batch of source-parsing alignments (mirror switching, variable chains, encoding, JSONPath, crypto).",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.8-announce",
     "date": "2026-12-13",
     "title": "NexHub 4.0.0-beta.8 预发布测试版",

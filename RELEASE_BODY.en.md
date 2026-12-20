@@ -1,15 +1,15 @@
-# NexHub v4.0.0-beta.8 (pre-release)
+# NexHub v4.0.0-beta.9 (pre-release)
 
 > All-in-one media aggregator (anime / manga / novels / video) — Source-as-Plugin · co-created community.
 
 ---
 
-## The eighth 4.0 test build
+## The ninth 4.0 test build
 
-beta.8 is a major upgrade to the **RSS experience**: updates are checked in the background, notifications arrive one per article and open straight into it, articles swipe between each other, and long titles no longer get truncated. It also continues to improve **source compatibility and hardening** (SOCKS proxies, request headers, secure-storage downgrade fix, and more). 24 commits since v4.0.0-beta.7.
+beta.9 keeps refining **source compatibility**: a large batch of alignments across parsing rules, variable chains, network requests and crypto semantics (mostly edge cases that only a few sources hit), plus **local auto-backup**, **RSS auto-fetch full text with inline display**, and a **novel first-line indent toggle**. 25 commits since v4.0.0-beta.8.
 
-> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.8.
-> - **Compatibility**: no breaking data changes — existing sources, bookshelves / favorites / reading progress need no edits or re-import; the same signing key applies, so overwrite-install works.
+> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.9.
+> - **Compatibility**: no breaking data changes — RSS subscriptions and player settings now use separate file storage with automatic migration on first launch; old source JSON needs no re-import; the same signing key applies, so overwrite-install works.
 > - **Beta note**: when reporting, use Settings → Advanced → Runtime Log → Export log file; include your device model and scenario to help pinpoint issues.
 
 > ⚠️ **This app ships with no content sources.** It is empty on first launch. Import at least one source JSON before you can see anything. Sources are shared by the community; assess their compliance and legality yourself.
@@ -18,27 +18,36 @@ beta.8 is a major upgrade to the **RSS experience**: updates are checked in the 
 
 ## ✨ What's new
 
-### 📰 RSS: truly backgrounded, per-article notifications
+### 💾 Backup and sync
 
-- **Background auto-check (Android / HarmonyOS)**: feed updates are no longer checked only while the app is open. Android uses a system periodic task (15 min minimum); HarmonyOS uses a deferred task (subject to system quota), so checks still wake up in the background or after the process is reclaimed. A new "Background check" row in settings shows the system's effective interval and last result, with a retry if registration fails.
-- **Notifications list actual articles**: no more "N new items" — article titles are listed directly; tapping opens that article (falls back to history if not cached). Privacy "hide notification content" still shows only a neutral message. More than 10 items in one batch collapse into "and N more".
-- **One notification per article**: each article gets its own notification; tap the one you want. Notification IDs are stable per article, so repeated checks never produce duplicates.
-- **Feed title fallback**: when a title is empty or just the URL, the last path segment is used as a readable title; a failed RSSHub fetch no longer leaves a long URL in the list.
-- **RSSHub route subscriptions**: addresses starting with `rsshub://` are expanded with your configured RSSHub instance (preview shown as you type); switching instances migrates existing subscriptions over.
+- **Local auto-backup**: backs up all data to the app directory at a configurable interval, keeping only the most recent copies with automatic retry on failure. The import/export page lets you toggle it, set the interval and retention, back up now, and restore from a local backup list (with per-item deletion and a confirmation).
+- **Simpler cloud-sync page**: "Backup content" is now a single card with direct checkboxes; redundant switches and status cards are gone. The highlight-notes switch defaults on, so returning users are not silently disabled.
+- **Auto-sync actually triggers**: previously, if you had never uploaded, a missing baseline time meant auto-sync never fired. It now treats that as due immediately; a failed upload retries in 5 minutes instead of waiting a full cycle.
 
-### 🔧 Source compatibility and parsing hardening
+### 📰 RSS feeds
 
-- **SOCKS proxies for sources**: a source declaring `socks4://` / `socks5://` now actually connects through the proxy (including auth and remote DNS), with no silent fallback to direct. Also fixes SOCKS5 in global network settings and per-source overrides.
-- **Page host callbacks**: `@webjs` rules can synchronously call `java.ajax` / `get` / `post`; spontaneous `prompt` dialogs no longer stall headless rendering.
-- **Font anti-scraping**: glyph keys now use outline coordinate strings, so the same glyph maps across different encodings.
-- **Request headers**: silent rendering, direct fetch, verification pages and video sniffing now share the anti-hotlink / site / route header aggregation — fixing "list loads but player is blank".
-- **Rule engine**: XPath predicates no longer silently match everything when unevaluable; Base64, cookie normalization, date formatting and explicit EC curve parameters align with host semantics; file operations join replay settlement instead of spinning until the budget runs out.
-- **Probe keyword check**: when a source declares a search keyword, "Check availability" verifies results actually contain it.
+- **Auto-fetch full text, and see it**: new articles are auto-fetched after detection and displayed inline as soon as they arrive, instead of showing only a summary. The same applies when opening from a notification or when detection finds a new article.
+- **List follows updates**: the feed list refreshes automatically when new articles are detected — no manual pull-to-refresh. Fetching runs only in the main isolate, so unread counts and notifications are not slowed down.
+- **Safer fetching**: unattended fetches only allow ordinary web addresses and reject localhost / internal networks; fetches you trigger manually are unaffected.
 
-### 🔐 Stability and security
+### 📖 Novel reading
 
-- **Secure-storage downgrade is no longer permanent**: previously a single failed read/write (e.g. plugin not ready at startup) made credentials fall back to plaintext for the whole session. It now retries on the next access and returns to the encrypted path once secure storage recovers, clearing the plaintext copy.
-- **Community files**: added a code of conduct, contribution guide and security policy (both languages), with GitHub private vulnerability reporting as the security channel.
+- **First-line indent toggle**: two-space paragraph indent, adjustable both in the reader and in global reading settings, applied to local imports and online sources alike. TTS and side-by-side translation strip the indent so sentences do not pause at the start.
+- **Traditional/Simplified conversion fix**: enabling it no longer drops the chapter-title style.
+
+### 🧩 Source compatibility and parsing (the bulk of this release)
+
+- **Mirror switching takes full effect**: after switching mirrors, the player page, download sniffing, relative covers / video, login cookies, verification pages, web favorites and detail addresses all follow the active mirror instead of silently pointing at the default domain.
+- **Variable chains aligned**: variable reads/writes and write-backs in list rules, details, login checks and discovery scripts follow the reference; dynamic image headers and cover/illustration decoding scripts can now read persisted source variables.
+- **Concurrency and order**: concurrent TOC output now follows input order instead of completion order; duplicate review content is kept by sequence.
+- **Network and sessions**: cookies from intermediate redirect hops are stored per hop (no more broken login / anti-bot sessions), cookie merging timing is corrected; source-header proxies and Content-Type now take part in request construction.
+- **Encoding and filenames**: text without a charset is auto-detected as Big5 / GBK; filenames are percent-decoded, support more charsets, and strip URL option strings before extraction.
+- **Rules / JSONPath / crypto**: JSONPath gains filter grouping, path comparison, set membership and regex, reverse slicing and null checks; a batch of Java semantics and tolerance details in XPath, Jsoup, Gson, SymmetricCrypto and Cipher are aligned.
+- **Data storage**: RSS subscriptions and player settings move to separate file storage with automatic migration; these categories are also added to backups so exports no longer miss them.
+
+### 🔧 Other
+
+- Added a batch of parity assertions and unit tests (90+ across source-parsing rounds, 116 RSS, 57 backup, etc.); `dart analyze lib` reports 0 errors against the official dependency set.
 
 ---
 
@@ -49,8 +58,8 @@ beta.8 is a major upgrade to the **RSS experience**: updates are checked in the 
 
 ## 📄 Known limitations
 
-- A few paths (archive folder moves, WebDAV source refresh) still lack end-to-end automation and need on-device checks; pure-JS infinite loops still cannot be interrupted.
-- Some parsing / compatibility changes have passed code-level parity checks; on-device and real-proxy acceptance still depends on actual use.
+- Most parsing alignments come from static comparison; on-device and real-source acceptance still depends on actual use; some new tests need `flutter test` on your machine.
+- Verify cross-device behavior of auto-backup and cloud sync on a small scale before relying on them.
 
 ## 📄 Disclaimer
 
