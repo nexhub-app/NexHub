@@ -2849,6 +2849,13 @@ class ShuyuanSourceContext {
       ctx.cookies[k] = Map<String, String>.from(v);
     });
     seedLogin(ctx, _loginCache?[ctx.sourceId]);
+    // 取图/封面解码的临时上下文没有走 forSource() 的异步装载：同步补上
+    // 已缓存的源变量，否则动态图片头/解码脚本读 source.getVariable() 为空
+    //（legado 的图片走 AnalyzeUrl → BaseSource 能直接读源变量；审计 §130.2.1）。
+    final vars = ShuyuanVariableStore.peek(ctx.sourceId);
+    if (vars.isNotEmpty) {
+      ctx.sourceVars.addAll(vars);
+    }
   }
 
   /// 消费脚本累积的 `Thread.sleep`：按本轮**总和**等待一次后清空。

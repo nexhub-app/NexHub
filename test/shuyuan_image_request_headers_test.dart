@@ -16,6 +16,7 @@ import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 import 'package:nexhub/features/shuyuan/shuyuan_adapter.dart';
 import 'package:nexhub/features/shuyuan/shuyuan_source_service.dart';
+import 'package:nexhub/features/shuyuan/shuyuan_variable_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 ShuyuanSource _source(Map<String, dynamic> extra) => ShuyuanSource.fromJson({
@@ -100,6 +101,17 @@ void main() {
       final other = ShuyuanImageHeaders.resolve(
           cfg, 'http://other.example/1.jpg');
       expect(other?.containsKey('Cookie') ?? false, isFalse);
+    });
+
+    test('动态图片头读取持久源变量（同步上下文补种）', () async {
+      final cfg = ShuyuanAdapter.toPluginConfig(_source({
+        'header': '@js:'
+            'JSON.stringify({"x-token": String(source.getVariable("tk"))})',
+      }));
+      await ShuyuanVariableStore.save(cfg.id, <String, String>{'tk': 'VT'});
+      final h = ShuyuanImageHeaders.resolve(
+          cfg, 'http://img.example/1.jpg');
+      expect(h?['x-token'], 'VT');
     });
 
     test('fetchHeadersFor 合并动态头并覆盖同名静态头', () {

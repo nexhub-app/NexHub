@@ -58,6 +58,15 @@ class ShuyuanVariableStore {
     return _cache[sourceId] = out;
   }
 
+  /// 同步读取已缓存的源变量（取图/封面解码这类同步入口不能 await 存储）。
+  ///
+  /// 未加载过或为空返回空表；返回归一后的快照副本，避免调用方改动缓存。
+  static Map<String, String> peek(String sourceId) {
+    final mine = _cache[sourceId];
+    if (mine == null || mine.isEmpty) return const <String, String>{};
+    return normalizeSourceVariables(Map<String, String>.from(mine));
+  }
+
   /// 读取某源的变量表（快照副本）。
   ///
   /// 按权威口径归一：`__variable` 是 JSON 对象时，键值镜像由它重建（审计
