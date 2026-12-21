@@ -401,9 +401,24 @@ class ShuyuanSourceService {
         ));
 
   /// 从 URL 抓取书源列表。
+  ///
+  /// 对齐 legado `BookSourceViewModel.importSources`：URL 以
+  /// `#requestWithoutUA` 结尾时去掉后缀并把请求头 UA 置 `"null"`。
   Future<List<ShuyuanSource>> fetchSourcesFromUrl(String url) async {
     final resolvedUrl = _resolveUrl(url);
-    final response = await _dio.get<dynamic>(resolvedUrl);
+    String fetchUrl = resolvedUrl;
+    String? uaOverride;
+    if (fetchUrl.endsWith('#requestWithoutUA')) {
+      fetchUrl =
+          fetchUrl.substring(0, fetchUrl.length - '#requestWithoutUA'.length);
+      uaOverride = 'null';
+    }
+    final response = await _dio.get<dynamic>(
+      fetchUrl,
+      options: uaOverride == null
+          ? null
+          : Options(headers: <String, dynamic>{'User-Agent': uaOverride}),
+    );
     if (response.statusCode != 200) {
       throw Exception('HTTP ${response.statusCode}');
     }
@@ -411,7 +426,78 @@ class ShuyuanSourceService {
     // 已解码对象（List/Map），重新序列化回 JSON 文本再交给解析器。
     final raw = response.data;
     final content = _coerceToString(raw);
-    return parseSourcesInBackground(content);
+    return parseSourcesResolvingUrlLists(content);
+  }
+
+  /// 抓取导入用的单个书源 URL 文本（`#requestWithoutUA` 后缀处理同
+  /// [fetchSourcesFromUrl]）。
+  Future<String> _fetchSourceText(String url, {String? uaOverride}) async {
+    final response = await _dio.get<dynamic>(
+      url,
+      options: uaOverride == null
+          ? null
+          : Options(headers: <String, dynamic>{'User-Agent': uaOverride}),
+    );
+    if (response.statusCode != 200) {
+      throw Exception('HTTP ${response.statusCode}');
+    }
+    return _coerceToString(response.data);
+  }
+
+  /// 顶层 JSON 对象含 `sourceUrls` 数组时返回其字符串项，否则返回 null。
+  /// （只认对象顶层，与基准 `parseImportSources` 一致。）
+  static List<String>? _extractSourceUrls(String content) {
+    final text = _cleanImportText(content);
+    if (!text.startsWith('{')) return null;
+    try {
+      final decoded = json.decode(text);
+      if (decoded is Map) {
+        final raw = decoded['sourceUrls'];
+        if (raw is List) {
+          return <String>[
+            for (final e in raw)
+              if (e != null) e.toString(),
+          ];
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 解析书源文本，并展开 `{"sourceUrls":[…]}` 订阅包装（§153 R38-09）：
+  /// 逐个 URL 抓取后递归解析（可嵌套），合并去重；单个地址失败跳过，
+  /// 其余照常导入。无 `sourceUrls` 时回退到 [parseSourcesInBackground]。
+  Future<List<ShuyuanSource>> parseSourcesResolvingUrlLists(
+    String content, {
+    int depth = 0,
+  }) async {
+    final urls = _extractSourceUrls(content);
+    if (urls == null) {
+      return parseSourcesInBackground(content);
+    }
+    if (depth >= 3) return const <ShuyuanSource>[];
+    final out = <ShuyuanSource>[];
+    final seen = <String>{};
+    for (final rawUrl in urls) {
+      var url = _resolveUrl(rawUrl.trim());
+      if (url.isEmpty) continue;
+      String? uaOverride;
+      if (url.endsWith('#requestWithoutUA')) {
+        url = url.substring(0, url.length - '#requestWithoutUA'.length);
+        uaOverride = 'null';
+      }
+      try {
+        final text = await _fetchSourceText(url, uaOverride: uaOverride);
+        final nested =
+            await parseSourcesResolvingUrlLists(text, depth: depth + 1);
+        for (final s in nested) {
+          if (seen.add(s.bookSourceUrl)) out.add(s);
+        }
+      } catch (_) {
+        // 单个订阅地址失败不阻断其它地址（基准整批 runCatching 更严格）。
+      }
+    }
+    return out;
   }
 
   /// 将 Dio 响应体统一转为字符串：已解码对象重新序列化为 JSON 文本。
@@ -432,7 +518,20 @@ class ShuyuanSourceService {
   Future<List<ShuyuanSource>> fetchSourcesFromFile(String filePath) async {
     final file = File(filePath);
     final content = await file.readAsString();
-    return parseSourcesInBackground(content);
+    return parseSourcesResolvingUrlLists(content);
+  }
+
+  /// 导入文本预处理：去 BOM、去首尾空白、剥离 ```json 代码围栏。
+  static String _cleanImportText(String content) {
+    var text = content.replaceAll('\uFEFF', '').trim();
+    final fenceMatch =
+        RegExp(r'```(?:json)?\s*([\s\S]*?)```', caseSensitive: false)
+            .firstMatch(text);
+    if (fenceMatch != null) {
+      final inner = fenceMatch.group(1)!.trim();
+      if (inner.isNotEmpty) text = inner;
+    }
+    return text;
   }
 
   /// 解析书源内容字符串。
@@ -478,15 +577,7 @@ class ShuyuanSourceService {
   }
 
   List<ShuyuanSource> _parseSourceContent(dynamic content) {
-    var text = _coerceToString(content).replaceAll('\uFEFF', '').trim();
-
-    // 兼容粘贴站常见的 ```json ... ``` 代码围栏：取出围栏内的 JSON 文本。
-    final fenceMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```', caseSensitive: false)
-        .firstMatch(text);
-    if (fenceMatch != null) {
-      final inner = fenceMatch.group(1)!.trim();
-      if (inner.isNotEmpty) text = inner;
-    }
+    final text = _cleanImportText(_coerceToString(content));
 
     if (text.isEmpty) return const <ShuyuanSource>[];
 

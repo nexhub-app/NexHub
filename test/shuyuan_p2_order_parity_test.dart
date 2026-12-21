@@ -198,8 +198,9 @@ void main() {
         source,
         deadline: DateTime.now().subtract(const Duration(seconds: 1)),
       );
-      expect(ctx.ajaxCache[key],
-          startsWith(ShuyuanSourceContext.ajaxFailurePrefix));
+      expect(
+          ShuyuanSourceContext.looksLikeAjaxFailure(ctx.ajaxCache[key] ?? ''),
+          isTrue);
       expect(ctx.ajaxCache[key]!.startsWith('java'), isTrue);
     });
 
@@ -217,7 +218,7 @@ void main() {
       expect(fetched, 1);
       final cached = ctx.ajaxCache[key] ?? '';
       expect(
-        cached.isEmpty || cached.startsWith(ShuyuanSourceContext.ajaxFailurePrefix),
+        cached.isEmpty || ShuyuanSourceContext.looksLikeAjaxFailure(cached),
         isTrue,
         reason: '缓存必须是空响应或失败文本之一，实际=[$cached]',
       );

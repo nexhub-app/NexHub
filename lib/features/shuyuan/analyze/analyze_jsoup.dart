@@ -668,7 +668,38 @@ class AnalyzeByJsoup {
       }
       result.addAll(_applyAfterCombinator(hosts, after));
     }
-    return result;
+    return _sortDocOrderDedup(root, result);
+  }
+
+  /// 按 jsoup `Element.select` 口径整理逗号分组结果：去重（identity）并按
+  /// 文档序遍历顺序排序（§153 R38-03/R38-04）。`groups` 结果为空/单元素
+  /// 时直接返回，避免单组查询的额外遍历。
+  static List<Element> _sortDocOrderDedup(
+      Element root, Iterable<Element> groups) {
+    final unique = <Element>[];
+    final seen = Set<Element>.identity();
+    for (final el in groups) {
+      if (seen.add(el)) unique.add(el);
+    }
+    if (unique.length <= 1) return unique;
+    final order = <Element, int>{};
+    var seq = 0;
+    void walk(Node n) {
+      if (n is Element) order[n] = seq++;
+      for (final ch in n.children) {
+        walk(ch);
+      }
+    }
+
+    walk(root);
+    final indexed = unique.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final ai = order[a.value] ?? (1 << 30) + a.key;
+      final bi = order[b.value] ?? (1 << 30) + b.key;
+      if (ai != bi) return ai.compareTo(bi);
+      return a.key.compareTo(b.key);
+    });
+    return <Element>[for (final e in indexed) e.value];
   }
 
   /// 对 `:has(...)` 宿主应用其后的组合器（` + p` / ` > p` / ` ~ p` / ` p`），
@@ -823,7 +854,8 @@ class AnalyzeByJsoup {
         }
       }
     }
-    return result;
+    // 基准 Element.select 逗号分组结果按文档序（§153 R38-03）。
+    return _sortDocOrderDedup(root, result);
   }
 
   /// 选择器逗号分组切分：只在顶层逗号处切，跳过引号、`[...]` 与 `(...)`
@@ -1073,7 +1105,8 @@ class AnalyzeByJsoup {
         if (!result.any((e) => identical(e, el))) result.add(el);
       }
     }
-    return result;
+    // 基准逗号分组结果按文档序（§153 R38-03）。
+    return _sortDocOrderDedup(root, result);
   }
 
   /// 从第 [from] 段开始继续按组合器展开并应用伪类条件。

@@ -3066,6 +3066,12 @@ class AnalyzeUrl {
     // 复用 per-source 引擎：loginCheckJs 每次请求都会求值，不能每次新建
     // QuickJS 运行时。上下文种子由 JsEngine.eval 统一注入。
     final activeCtx = ShuyuanSourceContext.current;
+    // loginCheckJs 里 `java.getLoginInfoMap()/getLoginInfo()` 读到的应是
+    // loginUi 默认值自举后的结果（legado BaseSource.getLoginInfoMap，
+    // §153 R38-05）：脚本形态 loginUi 在解析入口已异步求值，这里兜底。
+    if (activeCtx != null) {
+      await activeCtx.ensureLoginInfoBootstrapped();
+    }
     final engine = JsEngine.forSource(activeCtx?.sourceId);
     final base = (source?.bookSourceUrl ?? '').isNotEmpty
         ? source!.bookSourceUrl

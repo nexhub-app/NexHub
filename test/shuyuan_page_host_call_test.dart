@@ -239,7 +239,7 @@ void main() {
           jsonDecode(await ctx.evalPageHostCall('ajax', <Object?>['$origin/gone']))
               as Map;
       expect(gone['ok'], isTrue);
-      expect('${gone['v']}', startsWith(ShuyuanSourceContext.ajaxFailurePrefix));
+      expect(ShuyuanSourceContext.looksLikeAjaxFailure('${gone['v']}'), isTrue);
     });
   });
 

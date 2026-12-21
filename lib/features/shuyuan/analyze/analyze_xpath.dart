@@ -305,10 +305,30 @@ class AnalyzeByXPath {
       var attrs = r.attrs;
       final total = nodes.length;
       if (translated.finalPreds.isNotEmpty) {
-        var idxs = List<int>.generate(total, (i) => i);
-        for (final p in translated.finalPreds) {
-          idxs = _filterStepIdxs(nodes, idxs, p);
+        // XPath 1.0 位置谓词以「每个父节点下的当前候选集」为计数单位：
+        // 先按父节点分组（保持组内/组间文档序），再在各组内按谓词顺序
+        // 求值；扁平全局取位会让多父节点规则 `//ul/li[position()>1]`
+        // 少取/多取（审计 §153 R38-01）。
+        final kept = <int>{};
+        final groups = <Object, List<int>>{};
+        for (var i = 0; i < total; i++) {
+          final key = nodes[i].parent ?? nodes[i];
+          groups.putIfAbsent(key, () => <int>[]).add(i);
         }
+        for (final group in groups.values) {
+          final groupNodes = <Node>[for (final i in group) nodes[i]];
+          var localIdxs = List<int>.generate(groupNodes.length, (i) => i);
+          for (final p in translated.finalPreds) {
+            localIdxs = _filterStepIdxs(groupNodes, localIdxs, p);
+          }
+          for (final li in localIdxs) {
+            kept.add(group[li]);
+          }
+        }
+        final idxs = <int>[
+          for (var i = 0; i < total; i++)
+            if (kept.contains(i)) i,
+        ];
         if (attrs.length == total) {
           attrs = [for (final i in idxs) attrs[i]];
         }
@@ -351,6 +371,19 @@ class AnalyzeByXPath {
     if (p == 'last()') {
       return idxs.isEmpty ? const <int>[] : [idxs.last];
     }
+    // `[last()-N]` / `[last()+N]` 数值位置谓词（§153 R38-02）。
+    final lastNum =
+        RegExp(r'^last\(\)\s*(?:([+-])\s*(\d+))?$').firstMatch(p);
+    if (lastNum != null) {
+      var target = idxs.length;
+      final sign = lastNum.group(1);
+      if (sign != null) {
+        final n = int.parse(lastNum.group(2)!);
+        target = sign == '+' ? target + n : target - n;
+      }
+      if (target < 1 || target > idxs.length) return const <int>[];
+      return [idxs[target - 1]];
+    }
     final posCmp =
         RegExp(r'^position\(\)\s*(=|!=|>=|<=|>|<)\s*(\d+)$').firstMatch(p);
     if (posCmp != null) {
@@ -361,10 +394,50 @@ class AnalyzeByXPath {
           if (_cmpInt(k + 1, op, num)) idxs[k],
       ];
     }
+    // `position()=last()-1` / `last()>N` 等位置算术比较（§153 R38-02）。
+    final posExpr = RegExp(
+            r'^(position\(\)|last\(\))(?:\s*([+-])\s*(\d+))?\s*'
+            r'(=|!=|>=|<=|>|<)\s*(position\(\)|last\(\)|\d+)'
+            r'(?:\s*([+-])\s*(\d+))?$')
+        .firstMatch(p);
+    if (posExpr != null) {
+      final size = idxs.length;
+      return [
+        for (var k = 0; k < size; k++)
+          if (_comparePosExpr(posExpr, k + 1, size)) idxs[k],
+      ];
+    }
     return [
       for (final i in idxs)
         if (_predMatches(nodes[i], p)) i,
     ];
+  }
+
+  static int? _posOperand(
+      String token, String? sign, String? digits, int pos, int size) {
+    int base;
+    if (token.startsWith('position')) {
+      base = pos;
+    } else if (token.startsWith('last')) {
+      base = size;
+    } else {
+      final n = int.tryParse(token);
+      if (n == null) return null;
+      base = n;
+    }
+    if (sign != null) {
+      final n = int.tryParse(digits ?? '');
+      if (n == null) return null;
+      base = sign == '+' ? base + n : base - n;
+    }
+    return base;
+  }
+
+  static bool _comparePosExpr(RegExpMatch m, int pos, int size) {
+    final lhs = _posOperand(m.group(1)!, m.group(2), m.group(3), pos, size);
+    final rhs = _posOperand(m.group(5)!, m.group(6), m.group(7), pos, size);
+    if (lhs == null || rhs == null) return false;
+    return _cmpInt(lhs, m.group(4)!, rhs);
   }
 
   static bool _cmpInt(int pos, String op, int n) {
@@ -581,6 +654,10 @@ class AnalyzeByXPath {
     if (RegExp(r'^not\([\s\S]*\)$').hasMatch(p)) {
       return !_predMatches(node, p.substring(4, p.length - 1));
     }
+    // 方括号内的相对路径存在性谓词（`[.//img]` / `[./a[@x]]`，§153 R38-02）。
+    if (p.startsWith('./') || p.startsWith('.//')) {
+      return _matchRelativePath(node, p);
+    }
     final attrOnly = RegExp(r'^@([\w-]+)$').firstMatch(p);
     if (attrOnly != null && node is Element) {
       return node.attributes.containsKey(attrOnly.group(1));
@@ -647,6 +724,50 @@ class AnalyzeByXPath {
     // 进宫（多取且无法察觉）。基准（JXDocument/XPath 1.0）会真的按该谓词
     // 过滤，这里既没有等价求值能力，就按“不匹配”处理并由调用方看到空结果。
     return false;
+  }
+
+  /// 相对路径谓词求值（只看是否存在命中）：`./child`、`.//descendant`，
+  /// 每步可带标签/`*` 与谓词（位置/属性/嵌套相对路径递归复用）。
+  static bool _matchRelativePath(Node node, String expr) {
+    final steps = _splitSteps(expr);
+    if (steps == null || steps.isEmpty || steps.first.base.trim() != '.') {
+      return false;
+    }
+    var current = <Node>[node];
+    for (var si = 1; si < steps.length; si++) {
+      final step = steps[si];
+      final base = step.base.trim();
+      if (base.isEmpty) return false;
+      final next = <Node>[];
+      final seen = <Node>{};
+      for (final cur in current) {
+        final candidates = <Node>[];
+        if (step.sep == '//') {
+          void collect(Node n) {
+            for (final ch in n.children) {
+              if (base == '*' || ch.localName == base) candidates.add(ch);
+              collect(ch);
+            }
+          }
+          collect(cur);
+        } else {
+          for (final ch in cur.children) {
+            if (base == '*' || ch.localName == base) candidates.add(ch);
+          }
+        }
+        // 每步按候选集应用谓词（位置/属性），保持顺序。
+        var idxs = List<int>.generate(candidates.length, (i) => i);
+        for (final p in step.preds) {
+          idxs = _filterStepIdxs(candidates, idxs, p);
+        }
+        for (final i in idxs) {
+          if (seen.add(candidates[i])) next.add(candidates[i]);
+        }
+      }
+      current = next;
+      if (current.isEmpty) return false;
+    }
+    return current.isNotEmpty;
   }
 
   /// 元素在同父同标签兄弟中的 1 起序号（XPath `position()`）。
@@ -818,32 +939,7 @@ class _AncestorPredFilter {
     if (self < 0) return false;
     var idxs = List<int>.generate(candidates.length, (i) => i);
     for (final raw in preds) {
-      final p = raw.trim();
-      if (p.isEmpty) continue;
-      final n = int.tryParse(p);
-      if (n != null) {
-        idxs = (n >= 1 && n <= idxs.length) ? [idxs[n - 1]] : const [];
-        continue;
-      }
-      if (p == 'last()') {
-        idxs = idxs.isEmpty ? const [] : [idxs.last];
-        continue;
-      }
-      final posCmp =
-          RegExp(r'^position\(\)\s*(=|!=|>=|<=|>|<)\s*(\d+)$').firstMatch(p);
-      if (posCmp != null) {
-        idxs = [
-          for (var k = 0; k < idxs.length; k++)
-            if (AnalyzeByXPath._cmpInt(
-                k + 1, posCmp.group(1)!, int.parse(posCmp.group(2)!)))
-              idxs[k],
-        ];
-        continue;
-      }
-      idxs = [
-        for (final i in idxs)
-          if (AnalyzeByXPath._predMatches(candidates[i], p)) i,
-      ];
+      idxs = AnalyzeByXPath._filterStepIdxs(candidates, idxs, raw);
     }
     return idxs.contains(self);
   }

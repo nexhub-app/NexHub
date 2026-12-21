@@ -115,10 +115,107 @@ class ShuyuanSourceContext {
       });
     // 页面宿主回取要按同一份源配置另建内层实例，留一份引用。
     boundSource = bs;
+    // 无保存登录值时按 loginUi 默认值自举（legado BaseSource.getLoginInfoMap）：
+    // 纯 JSON 形态在这里同步完成，脚本形态由 ensureLoginInfoBootstrapped 异步求值。
+    _bootstrapLoginInfoFromPureUi();
   }
 
   /// 最近一次 [bindSource] 装填的源配置。
   XiaoshuoBookSource? boundSource;
+
+  /// 登录信息默认值自举是否已尝试（避免每次读取重复求值 loginUi）。
+  bool _loginBootstrapTried = false;
+
+  /// 纯 JSON / 数组形态 loginUi 的同步自举（脚本形态跳过）。
+  void _bootstrapLoginInfoFromPureUi() {
+    if (loginInfo.isNotEmpty || _loginBootstrapTried) return;
+    final rawUi = boundSource?.loginUi;
+    if (rawUi == null) return;
+    final text = rawUi.trim();
+    if (text.isEmpty) return;
+    final lower = text.toLowerCase();
+    if (text.startsWith('@js:') || lower.startsWith('<js>')) return;
+    _loginBootstrapTried = true;
+    _applyLoginUiDefaults(rawUi);
+  }
+
+  /// legado `BaseSource.getLoginInfoMap` 自举（§153 R38-05）：无已保存登录
+  /// 信息且源声明了 loginUi 时，按 loginUi 的 `@js:`/`<js>` 脚本（以 loginJs
+  /// 为前缀）或纯 JSON 求值出 RowUi 数组，过滤 `button` 行后取
+  /// `{name: default ?: ""}`，非空则写入并落库。
+  ///
+  /// 调用点：解析入口 / 页面脚本桥 / `loginCheckJs` 求值前 / 登录对话框打开时。
+  Future<void> ensureLoginInfoBootstrapped() async {
+    if (loginInfo.isNotEmpty || _loginBootstrapTried) return;
+    final bs = boundSource;
+    final rawUi = bs?.loginUi;
+    if (bs == null || rawUi == null || rawUi.trim().isEmpty) return;
+    final text = rawUi.trim();
+    final lower = text.toLowerCase();
+    if (!text.startsWith('@js:') && !lower.startsWith('<js>')) {
+      _loginBootstrapTried = true;
+      _applyLoginUiDefaults(rawUi);
+      return;
+    }
+    _loginBootstrapTried = true;
+    try {
+      final jsRaw = bs.loginUrl ?? '';
+      final jsLower = jsRaw.toLowerCase();
+      var loginJs = jsRaw;
+      if (jsRaw.startsWith('@js:')) {
+        loginJs = jsRaw.substring(4);
+      } else if (jsLower.startsWith('<js>')) {
+        final end = jsRaw.lastIndexOf('<');
+        loginJs = end > 4 ? jsRaw.substring(4, end) : jsRaw.substring(4);
+      }
+      final code = text.startsWith('@js:')
+          ? text.substring(4)
+          : (() {
+              final end = text.lastIndexOf('<');
+              return end > 4 ? text.substring(4, end) : text.substring(4);
+            })();
+      final engine = JsEngine.forSource(sourceId);
+      final out = run(
+        this,
+        () => engine.eval(
+          loginJs.trim().isEmpty ? code : '$loginJs\n$code',
+          bindings: <String, dynamic>{'result': <String, String>{}},
+        ),
+      );
+      _applyLoginUiDefaults(out);
+    } catch (_) {
+      // loginUi 脚本求值失败按无默认值处理（不阻断主流程）。
+    }
+  }
+
+  /// 把 loginUi 求值结果（JSON 字符串或数组）按基准口径转成默认登录信息。
+  void _applyLoginUiDefaults(Object? ui) {
+    Object? decoded = ui;
+    if (decoded is String) {
+      final t = decoded.trim();
+      if (t.isEmpty) return;
+      try {
+        decoded = jsonDecode(t);
+      } catch (_) {
+        return;
+      }
+    }
+    if (decoded is! List) return;
+    final defaults = <String, String>{};
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final type = '${item['type'] ?? 'text'}'.trim().toLowerCase();
+      if (type == 'button') continue;
+      final name = '${item['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      defaults[name] = item['default'] == null ? '' : '${item['default']}';
+    }
+    if (defaults.isEmpty) return;
+    loginInfo
+      ..clear()
+      ..addAll(defaults);
+    loginDirty = true;
+  }
 
   /// per-source cookie 覆盖层：键 = `host\u0001path\u0001name`（RFC 6265 的
   /// 身份三元组），值 = {value, host, name, path?, secure?, expires?, s?}。
@@ -649,6 +746,7 @@ class ShuyuanSourceContext {
     beginReplayAnchor();
     // 登录界面回传通道随阶段清理（一次登录流程的瞬态状态）。
     pendingLoginData.clear();
+    pendingLoginDataReset = false;
     loginViewReloadRequested = false;
     pageCache.clear();
     pageCacheFinalUrl.clear();
@@ -854,6 +952,10 @@ class ShuyuanSourceContext {
   /// 登录脚本运行中（行 action / 提交）写的表单值先进这里，求值结束后由
   /// 登录对话框写回输入框；`reLoginView` 置位后对话框按 `loginInfo` 重载。
   final List<Map<String, String>> pendingLoginData = <Map<String, String>>[];
+
+  /// `java.upLoginData(null)` 的重置信号（legado `SourceLoginViewModel.
+  /// updateFromJs(null)`：把 loginInfo 重置为当前行默认值）。
+  bool pendingLoginDataReset = false;
   bool loginViewReloadRequested = false;
 
   /// 当前求值是否发生在登录脚本上下文（区分 `reLoginView` 的两种语义：
@@ -1991,25 +2093,31 @@ class ShuyuanSourceContext {
             kindRefreshRequested = true;
           }
         case 'loginData':
-          // `java.upLoginData(delta)`：键值对或 RowUi 形态的数组，统一归一
-          // 成 name→value 供对话框写回输入框。
+          // `java.upLoginData(data)`：`null` = 重置为当前行默认值；对象 /
+          // RowUi 数组 = 增量（对象里 `{k: null}` → 清空该字段，§153 R38-07）。
           try {
             final decoded = jsonDecode(a);
-            final delta = <String, String>{};
-            if (decoded is Map) {
-              decoded.forEach((k, v) {
-                if (k != null && v != null) delta[k.toString()] = v.toString();
-              });
-            } else if (decoded is List) {
-              for (final item in decoded) {
-                if (item is Map) {
-                  final name = item['name'] ?? item['viewName'];
-                  final value = item['value'] ?? item['text'];
-                  if (name != null) delta[name.toString()] = value?.toString() ?? '';
+            if (decoded == null) {
+              pendingLoginDataReset = true;
+            } else {
+              final delta = <String, String>{};
+              if (decoded is Map) {
+                decoded.forEach((k, v) {
+                  if (k != null) delta[k.toString()] = v?.toString() ?? '';
+                });
+              } else if (decoded is List) {
+                for (final item in decoded) {
+                  if (item is Map) {
+                    final name = item['name'] ?? item['viewName'];
+                    final value = item['value'] ?? item['text'];
+                    if (name != null) {
+                      delta[name.toString()] = value?.toString() ?? '';
+                    }
+                  }
                 }
               }
+              if (delta.isNotEmpty) pendingLoginData.add(delta);
             }
-            if (delta.isNotEmpty) pendingLoginData.add(delta);
           } catch (_) {}
         case 'loginViewReload':
           loginViewReloadRequested = true;
@@ -3497,11 +3605,76 @@ class ShuyuanSourceContext {
   /// legado `java.ajax` 失败口径：catch 后返回 `e.stackTraceStr`（异常类名 +
   /// 消息 + 栈帧），源常以 `startsWith("java")` 判定失败；失败缓存写空串会
   /// 让这类源把失败当成功继续解析。
+  /// 旧实现恒定 `java.lang.Exception:` 前缀（E8），丢掉了真实异常类名。
   static const String ajaxFailurePrefix = 'java.lang.Exception: ';
 
-  static String _ajaxFailureText(Object error) {
+  /// 失败文本的异常类名前缀集合（§153 R38-11）：脚本常按
+  /// `contains('UnknownHostException')` / `startsWith('java')` 判定失败类型。
+  static const List<String> ajaxFailureClassPrefixes = <String>[
+    'java.lang.Exception: ',
+    'java.io.IOException: ',
+    'java.net.UnknownHostException: ',
+    'java.net.SocketTimeoutException: ',
+    'java.net.ConnectException: ',
+    'java.net.SocketException: ',
+    'javax.net.ssl.SSLException: ',
+    'javax.net.ssl.SSLHandshakeException: ',
+    'org.jsoup.HttpStatusException: ',
+  ];
+
+  /// 文本是否 `java.ajax` 的失败栈文本（jsLib 下载失败判据同用）。
+  static bool looksLikeAjaxFailure(String text) {
+    for (final p in ajaxFailureClassPrefixes) {
+      if (text.startsWith(p)) return true;
+    }
+    return false;
+  }
+
+  /// 按错误内容归类为 legado（OkHttp/Jsoup）侧的真实异常类名
+  /// （§153 R38-11：ajax 失败文本不再恒为 `java.lang.Exception`）。
+  static String _ajaxFailureText(Object error, [String? url]) {
     final msg = error.toString();
-    return '$ajaxFailurePrefix$msg\n'
+    final lower = msg.toLowerCase();
+    String cls = 'java.lang.Exception';
+    var detail = msg;
+    final statusMatch = RegExp(r'网络请求失败\[(\d+)\]').firstMatch(msg);
+    if (statusMatch != null) {
+      cls = 'org.jsoup.HttpStatusException';
+      final code = statusMatch.group(1)!;
+      final u = (url ?? '').trim();
+      detail = 'HTTP error fetching URL. Status=$code${u.isEmpty ? '' : ', URL=$u'}';
+    } else if (lower.contains('failed host lookup') ||
+        lower.contains('unknownhost') ||
+        lower.contains('name or service not known') ||
+        lower.contains('nodename nor servname') ||
+        lower.contains('no address associated')) {
+      cls = 'java.net.UnknownHostException';
+    } else if (error is TimeoutException ||
+        lower.contains('timeout') ||
+        lower.contains('timed out') ||
+        lower.contains('超时')) {
+      cls = 'java.net.SocketTimeoutException';
+    } else if (lower.contains('connection refused') ||
+        lower.contains('connection was refused') ||
+        lower.contains('拒绝')) {
+      cls = 'java.net.ConnectException';
+    } else if (lower.contains('handshake') ||
+        lower.contains('certificate') ||
+        lower.contains('certpath') ||
+        lower.contains('hostname')) {
+      cls = 'javax.net.ssl.SSLHandshakeException';
+    } else if (lower.contains('ssl') || lower.contains('tls')) {
+      cls = 'javax.net.ssl.SSLException';
+    } else if (lower.contains('socket') ||
+        lower.contains('connection closed') ||
+        lower.contains('connection reset') ||
+        lower.contains('broken pipe') ||
+        lower.contains('connection terminated')) {
+      cls = 'java.net.SocketException';
+    } else if (lower.contains('ioexception') || lower.contains('i/o error')) {
+      cls = 'java.io.IOException';
+    }
+    return '$cls: $detail\n'
         '\tat io.legado.app.model.analyzeRule.AnalyzeUrl.getStrResponseAwait(AnalyzeUrl.kt)';
   }
 
@@ -3532,7 +3705,7 @@ class ShuyuanSourceContext {
       });
       return;
     }
-    if (wantBody) ctx.ajaxCache[key] = _ajaxFailureText(error);
+    if (wantBody) ctx.ajaxCache[key] = _ajaxFailureText(error, url);
     ctx.ajaxMetaCache[key] = jsonEncode(<String, dynamic>{
       'code': 0,
       'url': url,

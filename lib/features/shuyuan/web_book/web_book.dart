@@ -1020,7 +1020,8 @@ class WebBook {
         cachedTocHtml != null &&
         cachedTocHtml.isNotEmpty) {
       firstBody = cachedTocHtml;
-      firstBaseUrl = chapterUrl;
+      // 基准 WebBook.kt:414 缓存复用分支 redirectUrl 也取 getAbsoluteURL()。
+      firstBaseUrl = absoluteChapterUrl;
     } else {
       final tocBase = (book.tocUrl != null && book.tocUrl!.isNotEmpty)
           ? book.tocUrl!

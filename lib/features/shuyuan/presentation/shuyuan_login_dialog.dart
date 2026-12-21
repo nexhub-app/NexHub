@@ -264,11 +264,23 @@ List<List<(ShuyuanLoginRow, int)>> shuyuanLoginRowsLayout(
 /// 界面用（legado 的 ViewModel 直接改 loginData 再让 Compose 重组）。
 class ShuyuanLoginFormController {
   void Function(Map<String, String> delta)? _apply;
+  void Function(Map<String, String> next)? _replace;
 
   /// 把增量值写进输入框（不存在对应行的键忽略）。
   void apply(Map<String, String> delta) {
     if (delta.isEmpty) return;
     _apply?.call(delta);
+  }
+
+  /// 整表替换（`java.upLoginData(null)` 重置为行默认值，§153 R38-07）：
+  /// 清掉不在 [next] 里的旧键并按新表刷新输入框。
+  void replace(Map<String, String> next) {
+    final r = _replace;
+    if (r == null) {
+      apply(next);
+      return;
+    }
+    r(Map<String, String>.from(next));
   }
 }
 
@@ -319,6 +331,36 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
       }
     }
     widget.controller?._apply = _applyDelta;
+    widget.controller?._replace = _replaceValues;
+  }
+
+  /// 行表重建（`reLoginView` / 行脚本刷新）：为新增文本行补建输入控制器，
+  /// 移除已消失行的控制器，并按当前 values 同步文本（旧实现只在 initState
+  /// 建控制器，重建后新增文本行渲染为空、旧行控制器泄漏）。
+  @override
+  void didUpdateWidget(covariant ShuyuanLoginForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final names = <String>{};
+    for (final row in widget.rows) {
+      if (!_isTextRow(row)) continue;
+      names.add(row.name);
+      final text = widget.values[row.name] ?? '';
+      final existing = _controllers[row.name];
+      if (existing == null) {
+        _controllers[row.name] = TextEditingController(text: text);
+      } else if (existing.text != text) {
+        existing.text = text;
+      }
+    }
+    final stale = _controllers.keys.where((k) => !names.contains(k)).toList();
+    for (final name in stale) {
+      _controllers.remove(name)?.dispose();
+      _focusNodes.remove(name)?.dispose();
+    }
+    _focusWired.removeWhere((k) => !names.contains(k));
+    _focusEnterValues.removeWhere((k, _) => !names.contains(k));
+    widget.controller?._apply = _applyDelta;
+    widget.controller?._replace = _replaceValues;
   }
 
   /// 脚本回传的增量值：同步 `values`（提交/脚本读取都走它）与输入框。
@@ -333,13 +375,36 @@ class _ShuyuanLoginFormState extends State<ShuyuanLoginForm> {
     });
   }
 
+  /// 整表替换（`upLoginData(null)` 重置行默认值）：旧键清空，文本输入框
+  /// 按新表刷新。
+  void _replaceValues(Map<String, String> next) {
+    if (!mounted) return;
+    setState(() {
+      widget.values
+        ..clear()
+        ..addAll(next);
+      for (final row in widget.rows) {
+        if (!_isTextRow(row)) continue;
+        final c = _controllers[row.name];
+        final text = widget.values[row.name] ?? '';
+        if (c != null && c.text != text) c.text = text;
+      }
+    });
+  }
+
   @override
   void dispose() {
     if (widget.controller?._apply == _applyDelta) {
       widget.controller?._apply = null;
     }
+    if (widget.controller?._replace == _replaceValues) {
+      widget.controller?._replace = null;
+    }
     for (final controller in _controllers.values) {
       controller.dispose();
+    }
+    for (final node in _focusNodes.values) {
+      node.dispose();
     }
     super.dispose();
   }
@@ -696,6 +761,9 @@ Future<void> _runFormLogin(
     Map<String, dynamic>.from(xiaoshuo),
   ).toBookSource();
   ctx.bindSource(bookSource);
+  // 对齐 `SourceLoginViewModel.initialize`：`loginInfo = getLoginInfoMap()`
+  // （已保存值，或按 loginUi 默认值自举并落库，§153 R38-05）。
+  await ctx.ensureLoginInfoBootstrapped();
   final engine = JsEngine.forSource(source.id);
   final js = loginUrl.startsWith('@js:')
       ? loginUrl.substring(4)
@@ -721,7 +789,10 @@ Future<void> _runFormLogin(
             () => engine.eval(
               js.isEmpty ? code : '$js\n$code',
               bindings: <String, dynamic>{
-                'result': Map<String, String>.from(values),
+                // 基准 buildForm/evaluate 的 `result` 绑定是已保存的
+                // loginInfo（含自举默认值），不是尚未填充的输入表
+                //（§153 R38-08）。
+                'result': Map<String, String>.from(ctx.loginInfo),
               },
             ),
           );
@@ -739,7 +810,7 @@ Future<void> _runFormLogin(
             () => engine.eval(
               js.isEmpty ? script : '$js\n$script',
               bindings: <String, dynamic>{
-                'result': Map<String, String>.from(values),
+                'result': Map<String, String>.from(ctx.loginInfo),
               },
             ),
           );
@@ -788,7 +859,11 @@ Future<void> _runFormLogin(
       },
     );
     // 提交脚本里的 upLoginData 也要落到 loginInfo（表单已关闭，只走数据面）。
-    final reload = _drainLoginFormPushes(ctx, formController: formController);
+    final reload = _drainLoginFormPushes(
+      ctx,
+      formController: formController,
+      rows: rows,
+    );
     await ctx.persistIfNeeded();
     return (outcome: outcome, reload: reload);
   }
@@ -842,9 +917,18 @@ Future<void> _runFormLogin(
                     source,
                     js,
                     row,
+                    rows,
                     values,
                     formController,
                     isLongClick: isLongClick,
+                    // 行脚本 reLoginView / refreshExplore → 按新 loginUi 重建
+                    // 行表并回填（§153 R38-06，对齐 ViewModel.rebuildFromJs）。
+                    onReloadForm: () {
+                      if (!context.mounted) return;
+                      rows = resolveRows();
+                      syncValues();
+                      setDialogState(() {});
+                    },
                   ),
                 ),
               ],
@@ -1004,9 +1088,11 @@ Future<void> _runRowAction(
   PluginConfig source,
   String loginJs,
   ShuyuanLoginRow row,
+  List<ShuyuanLoginRow> rows,
   Map<String, String> values,
   ShuyuanLoginFormController formController, {
   bool isLongClick = false,
+  VoidCallback? onReloadForm,
 }) async {
   final action = row.action?.trim();
   if (action == null || action.isEmpty) return;
@@ -1031,13 +1117,20 @@ Future<void> _runRowAction(
     source,
     script,
     bindings: <String, dynamic>{
-      'result': Map<String, String>.from(values),
+      'result': Map<String, String>.from(ctx.loginInfo),
       'isLongClick': isLongClick,
     },
   );
-  // 脚本回写（upLoginData/reLoginView）落到输入框与 loginInfo。
-  _drainLoginFormPushes(ctx, formController: formController);
+  // 脚本回写（upLoginData/reLoginView）落到输入框与 loginInfo；reLoginView
+  // 触发的整表重建在此消费（旧实现丢弃返回值，行按钮改条件行后界面不变。
+  // §153 R38-06）。
+  final reload = _drainLoginFormPushes(
+    ctx,
+    formController: formController,
+    rows: rows,
+  );
   await ctx.persistIfNeeded();
+  if (reload) onReloadForm?.call();
 }
 
 /// 把脚本写入的表单增量/重载请求落到界面与 `loginInfo` 上。
@@ -1050,23 +1143,39 @@ Future<void> _runRowAction(
 bool _drainLoginFormPushes(
   ShuyuanSourceContext ctx, {
   ShuyuanLoginFormController? formController,
+  List<ShuyuanLoginRow>? rows,
 }) {
   var reload = false;
   if (ctx.loginViewReloadRequested) {
     ctx.loginViewReloadRequested = false;
     reload = true;
-    // 重载 = 按当前 loginInfo 重填（增量已在下面的合并里落库）。
-    formController?.apply(Map<String, String>.from(ctx.loginInfo));
   }
-  if (ctx.pendingLoginData.isEmpty) return reload;
-  final merged = <String, String>{};
-  for (final delta in ctx.pendingLoginData) {
-    merged.addAll(delta);
+  // `java.upLoginData(null)`：整表重置为当前行默认值（legado updateFromJs(null)，
+  // §153 R38-07）。
+  if (ctx.pendingLoginDataReset) {
+    ctx.pendingLoginDataReset = false;
+    final defaults = <String, String>{
+      for (final r in rows ?? const <ShuyuanLoginRow>[])
+        if (r.name.isNotEmpty) r.name: r.defaultValue ?? '',
+    };
+    ctx.loginInfo
+      ..clear()
+      ..addAll(defaults);
+    ctx.loginDirty = true;
+    formController?.replace(Map<String, String>.from(ctx.loginInfo));
   }
-  ctx.pendingLoginData.clear();
-  ctx.loginInfo.addAll(merged);
-  ctx.loginDirty = true;
-  formController?.apply(merged);
+  if (ctx.pendingLoginData.isNotEmpty) {
+    final merged = <String, String>{};
+    for (final delta in ctx.pendingLoginData) {
+      merged.addAll(delta);
+    }
+    ctx.pendingLoginData.clear();
+    ctx.loginInfo.addAll(merged);
+    ctx.loginDirty = true;
+    formController?.apply(merged);
+  }
+  // 重载 = 按当前 loginInfo 重填。
+  if (reload) formController?.apply(Map<String, String>.from(ctx.loginInfo));
   return reload;
 }
 

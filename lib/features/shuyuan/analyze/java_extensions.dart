@@ -821,9 +821,26 @@ const String sourceContextJsPrelude = r'''
     if (key === 'title' && ch != null) {
       return String(ch.title == null ? '' : ch.title);
     }
-    if (ch != null && ch.variableMap && ch.variableMap[key] != null) {
-      var cv = String(ch.variableMap[key]);
-      if (cv !== '') return cv;
+    if (ch != null) {
+      // legado `RuleDataInterface.getVariable = variableMap[key] ?:
+      // getBigVariable(key) ?: ""`：章节层要连大变量（≥10000 字）一起读
+      //（§153 R38-15）。
+      if (typeof ch.getVariable === 'function') {
+        var cv0 = ch.getVariable(key);
+        if (cv0 != null) {
+          var s0 = String(cv0);
+          if (s0 !== '') return s0;
+        }
+      } else {
+        var tables = [ch.variableMap, ch.__syBigVariables, ch.bigVariableMap];
+        for (var ti = 0; ti < tables.length; ti++) {
+          var t = tables[ti];
+          if (t && t[key] != null) {
+            var cv = String(t[key]);
+            if (cv !== '') return cv;
+          }
+        }
+      }
     }
     var bv = String(book.getVariable(key) || '');
     if (bv !== '') return bv;
@@ -836,6 +853,35 @@ const String sourceContextJsPrelude = r'''
     return sv == null ? '' : String(sv);
   }
 
+  // legado `CacheManager.getFromMemory(key): Any?` 的类型痕迹：内存层存的是
+  // JS 数值时，getInt/getLong/getDouble/getFloat 才会直用内存值；字符串
+  // 内存值一律跳过、只读持久层（§153 R38-17）。键带源 id 隔离；与当前
+  // cacheMemory 文本不一致（被 put 文本 / delete 覆盖）则标记失效。
+  function __syMemNumKey(key) {
+    var c = syCtx();
+    return (c.sourceId || '') + '\u0001' + String(key);
+  }
+  function __syMarkMemNum(key, v) {
+    var map = globalThis.__syMemNum || (globalThis.__syMemNum = Object.create(null));
+    var mk = __syMemNumKey(key);
+    if (typeof v === 'number' && !isNaN(v)) map[mk] = v;
+    else delete map[mk];
+  }
+  function __syClearMemNum(key) { __syMarkMemNum(key, null); }
+  function __syReadMemNum(key) {
+    var map = globalThis.__syMemNum;
+    if (!map) return null;
+    var rec = map[__syMemNumKey(key)];
+    if (typeof rec !== 'number' || isNaN(rec)) return null;
+    var cm = syCtx().cacheMemory;
+    var k = String(key);
+    if (!cm || cm[k] == null) {
+      delete map[__syMemNumKey(key)];
+      return null;
+    }
+    if (String(cm[k]) !== String(rec)) return null;
+    return rec;
+  }
   // legado CacheManager.getInt/getLong：String.toIntOrNull 口径（非整数值
   // 返回 null，而不是 0/截断）。
   function __cacheToInt(v) {
@@ -856,9 +902,11 @@ const String sourceContextJsPrelude = r'''
       // legado `CacheManager.put(key, value: Any)`：byte[] 与 String 分表存储。
       // 二进制走独立的 base64 字节表（宿主 `cacheBytes`），文本表保持
       // Map<String,String> 契约不变。
-      if (v != null && typeof v === 'object' && typeof v.length === 'number') {
-        // Base64 编码器在第二段预置脚本里（`global.__syB64FromBytes`），
-        // 跨作用域只能走全局；缺省时退化为不缓存（不能抛错中断脚本）。
+      if (v != null && typeof v === 'object' && v.__syBytes === true &&
+          typeof v.length === 'number') {
+        // 只有宿主字节数组（readFile / bodyAsBytes / getByteArray 等带
+        // `__syBytes` 标记）走二进制表；普通 JS 数组按基准 `value.toString()`
+        // 存文本 "1,2,3"（§153 R38-16）。
         var enc = global.__syB64FromBytes;
         if (typeof enc !== 'function') return null;
         var raw = [];
@@ -878,6 +926,7 @@ const String sourceContextJsPrelude = r'''
       // legado CacheManager.put：文本同时写内存层与持久层（putMemory + 落库）。
       var cm = syCtx().cacheMemory || (syCtx().cacheMemory = {});
       cm[String(k)] = s;
+      __syClearMemNum(k);
       if (syCtx().cacheBytes) delete syCtx().cacheBytes[String(k)];
       // 传字符串快照：宿主 cache 是 Map<String,String>，对象直传会在排空
       // 时类型失配；同时保证占位符守卫看到的就是最终缓存值。
@@ -912,13 +961,16 @@ const String sourceContextJsPrelude = r'''
       var cm = syCtx().cacheMemory;
       if (!cm) return null;
       var v = cm[String(k)];
-      return v == null ? null : v;
+      if (v == null) return null;
+      var num = __syReadMemNum(k);
+      return num == null ? v : num;
     },
     getMemory: function (k) { return cache.get(k); },
     // legado `CacheManager.deleteMemory`：仅内存层失效，不落盘删除。
     deleteMemory: function (k) {
       var cm = syCtx().cacheMemory;
       if (cm) delete cm[String(k)];
+      __syClearMemNum(k);
       syOp('cacheMemDel', k, '');
       return null;
     },
@@ -928,7 +980,7 @@ const String sourceContextJsPrelude = r'''
       var cb = syCtx().cacheBytes;
       var b64 = cb ? cb[String(k)] : null;
       if (b64 == null) return null;
-      return syB64ToBytes(b64);
+      return syAsBytes(syB64ToBytes(b64));
     },
     delete: function (k) {
       delete syCtx().cache[String(k)];
@@ -936,18 +988,36 @@ const String sourceContextJsPrelude = r'''
       if (cb) delete cb[String(k)];
       var cm = syCtx().cacheMemory;
       if (cm) delete cm[String(k)];
+      __syClearMemNum(k);
       syOp('cacheDel', k, '');
       return null;
     },
-    getInt: function (k) { return __cacheToInt(cache.get(k)); },
-    getLong: function (k) { return __cacheToInt(cache.get(k)); },
-    getDouble: function (k) { return __cacheToDouble(cache.get(k)); },
-    getFloat: function (k) { return __cacheToDouble(cache.get(k)); },
+    getInt: function (k) {
+      var n = __syReadMemNum(k);
+      if (n != null && Math.floor(n) === n) return n;
+      return __cacheToInt(cache.get(k, true));
+    },
+    getLong: function (k) {
+      var n = __syReadMemNum(k);
+      if (n != null && Math.floor(n) === n) return n;
+      return __cacheToInt(cache.get(k, true));
+    },
+    getDouble: function (k) {
+      var n = __syReadMemNum(k);
+      if (n != null) return n;
+      return __cacheToDouble(cache.get(k, true));
+    },
+    getFloat: function (k) {
+      var n = __syReadMemNum(k);
+      if (n != null) return n;
+      return __cacheToDouble(cache.get(k, true));
+    },
     putMemory: function (k, v) {
       var key = String(k);
       var s = String(v == null ? '' : v);
       var cm = syCtx().cacheMemory || (syCtx().cacheMemory = {});
       cm[key] = s;
+      __syMarkMemNum(k, v);
       syOp('cacheMemPut', k, s);
       return null;
     },
@@ -1065,6 +1135,11 @@ const String sourceContextJsPrelude = r'''
   global.__syBookProxy = book;
   global.book = book;
   global.cache = cache;
+  // 预置桥引用（jsLib 执行后据此还原被同名全局顶掉的 cache/cookie/source，
+  // 对齐基准「脚本 bindings 优先于 jsLib 共享作用域」，§153 R38-18）。
+  global.__syBridgeCache = cache;
+  global.__syBridgeCookie = cookie;
+  global.__syBridgeSource = source;
   // java 预置脚本（另一 IIFE）读取书源名的通道（toast 前缀/java.getTag）。
   global.__sySourceTag = function () { return source.getTag(); };
 
@@ -1147,6 +1222,20 @@ const String sourceContextJsPrelude = r'''
       }
     }
     return out;
+  }
+  // 宿主字节数组（ByteArray）标记：Java 侧 ByteArray 是独立类型，JS 里
+  // 只能靠符号数组表示，与普通 JS 数组（`[1,2,3]`）无法从形态区分。
+  // `cache.put` 只在带此标记时走二进制缓存，普通数组按基准
+  // `value.toString()` 存文本（§153 R38-16）。
+  function syAsBytes(arr) {
+    if (arr && typeof arr === 'object' && typeof arr.length === 'number') {
+      try {
+        Object.defineProperty(arr, '__syBytes', {
+          value: true, enumerable: false, configurable: true,
+        });
+      } catch (e) {}
+    }
+    return arr;
   }
   global.__webviewCache = global.__webviewCache || Object.create(null);
 
@@ -1363,9 +1452,9 @@ const String sourceContextJsPrelude = r'''
         var b64 = c && c[key];
         if (b64 == null) {
           syOp('ajaxBytes', key, '');
-          return [];
+          return syAsBytes([]);
         }
-        return syB64ToBytes(b64);
+        return syAsBytes(syB64ToBytes(b64));
       },
       // 原始多值响应头（`headers().values(n)` 用；syHeadersMap 会折叠成首值）。
       __rawHeaders: headers,
@@ -2316,7 +2405,7 @@ const String sourceContextJsPrelude = r'''
     global.java.readFile = function (path) {
       var b64 = global.__fsBytes[String(path == null ? '' : path)];
       if (b64 == null) return null;
-      return syB64ToBytes(b64);
+      return syAsBytes(syB64ToBytes(b64));
     };
     global.java.readTxtFile = function (path, charsetName) {
       var p = String(path == null ? '' : path);
@@ -2456,18 +2545,18 @@ const String sourceContextJsPrelude = r'''
     global.java.getZipByteArrayContent = function (url, entry) {
       var u = String(url == null ? '' : url);
       var e = String(entry == null ? '' : entry);
-      if (!e) return [];
+      if (!e) return syAsBytes([]);
       var b64 = null;
       if (/^https?:\/\//i.test(u)) {
         b64 = global.__ajaxBytesCache && global.__ajaxBytesCache[u];
         if (b64 == null) {
           syOp('ajaxBytes', u, '');
-          return [];
+          return syAsBytes([]);
         }
       } else {
         // 严格 hex（同 getZipStringContent，经 java.hexDecodeToByteArray 跨段调用）。
         var bytes = global.java.hexDecodeToByteArray(u);
-        if (!bytes.length) return [];
+        if (!bytes.length) return syAsBytes([]);
         b64 = global.__syB64FromBytes(bytes.map(function (x) { return x & 0xff; }));
       }
       var key = 'zc:' + syMd5Hex16(b64) + ':' + e + '|';
@@ -2476,12 +2565,12 @@ const String sourceContextJsPrelude = r'''
       if (r != null) {
         try {
           var o = JSON.parse(r);
-          if (o && typeof o.b === 'string') return syB64ToBytes(o.b);
+          if (o && typeof o.b === 'string') return syAsBytes(syB64ToBytes(o.b));
         } catch (err) {}
-        return [];
+        return syAsBytes([]);
       }
       syOp('fileOp', key, JSON.stringify([b64, e, '']));
-      return [];
+      return syAsBytes([]);
     };
     // legado RAR/7z 取条目族：宿主解包器只支持 zip，签名保留（脚本调用不再
     // 抛 TypeError），实际走同一「zip 条目」通道；不支持的格式返回空，
@@ -2794,6 +2883,19 @@ const String sourceContextJsPrelude = r'''
 const String javaExtensionsJsPrelude = r'''
 (function (global) {
   'use strict';
+
+  // 宿主字节数组标记（§153 R38-16）：java.* 返回的 ByteArray 等价物（有符号
+  // 数组）打上不可枚举标记，`cache.put` 据此区分普通 JS 数组。
+  function syAsBytes(arr) {
+    if (arr && typeof arr === 'object' && typeof arr.length === 'number') {
+      try {
+        Object.defineProperty(arr, '__syBytes', {
+          value: true, enumerable: false, configurable: true,
+        });
+      } catch (e) {}
+    }
+    return arr;
+  }
 
   // ── UTF-8 字节编解码（含代理对合并） ──
   function utf8Encode(str) {
@@ -3360,11 +3462,30 @@ const String javaExtensionsJsPrelude = r'''
   // （不带 redirectUrl）：保留 <img src>，其余标签剥掉，块级标签转换行，
   // 每段补两个全角空格缩进，并归一空白实体。旧实现只做剥标签 + 换行，
   // 没有段首缩进，与基准排版不一致。
-  function imgAttr(tag, name) {
-    var re = new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
-    var m = re.exec(tag);
-    if (!m) return null;
-    return m[1] != null ? m[1] : (m[2] != null ? m[2] : (m[3] != null ? m[3] : ''));
+  // legado HtmlFormatter.formatImagePattern 原样（三组按序熔断，IGNORE_CASE）：
+  // 组1 某处 ` src="...{...}..."` 模板参数；组2 标签内贪婪 `[^>]*` 前缀回溯
+  // 命中的**最后**一处非空 `data-src|src`；组3 最后出现的 `data-*`（值可空）。
+  // 懒加载 `<img src="占位" data-src="真图">` 基准取 data-src（§153 R38-12）。
+  var formatImgPattern = /<img[^>]*\ssrc\s*=\s*['"]([^'"{}>]*\{(?:[^{}]|\{[^}>]+\})+\})['"][^>]*>|<img[^>]*\s(?:data-src|src)\s*=\s*['"]([^'">]+)['"][^>]*>|<img[^>]*\sdata-[^=>]*=\s*['"]([^'">]*)['"][^>]*>/gi;
+
+  function formatImageHtml(g1, g2, g3) {
+    var src;
+    var param = '';
+    if (g1 != null) {
+      // 组1：模板 URL 原样保留，仅拆出尾部 `,{...}` 选项（基准 AnalyzeUrl.paramPattern）。
+      src = g1;
+      var pm = /\s*,\s*(?=\{)/.exec(src);
+      if (pm) {
+        param = ',' + src.substring(pm.index + pm[0].length);
+        src = src.substring(0, pm.index);
+      }
+    } else if (g2 != null) {
+      src = g2;
+    } else {
+      src = g3 || '';
+    }
+    // 基准 redirectUrl 为 null → getAbsoluteURL 只做 trim。
+    return '<img src="' + String(src).trim() + param + '">';
   }
 
   function htmlFormat(v) {
@@ -3379,18 +3500,10 @@ const String javaExtensionsJsPrelude = r'''
     s = s.replace(/<!--[^>]*-->/g, '');
     // 剥掉除 img 以外的全部标签。
     s = s.replace(/<\/?(?!img)[a-zA-Z]+(?=[ >])[^<>]*>/g, '');
-    // 图片重建为 <img src="…">：src 优先、data-src / data-* 兜底，其余属性
-    // 丢弃（基准用 formatImagePattern 重建标签，不做 baseUrl 绝对化）；
-    // 取不到地址时原样保留（基准的正则不匹配该标签，标签整体留在结果里）。
-    s = s.replace(/<img[^>]*>/gi, function (tag) {
-      var src = imgAttr(tag, 'src');
-      if (src == null || src === '') src = imgAttr(tag, 'data-src');
-      if (src == null || src === '') {
-        var dm = /\sdata-[\w-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-        if (dm) src = dm[1] != null ? dm[1] : dm[2];
-      }
-      if (src == null) return tag;
-      return '<img src="' + String(src).trim() + '">';
+    // 图片重建为 <img src="…">：按基准 formatImagePattern 三组取值与重建
+    // （取不到地址的 img 标签不匹配，原样保留，沿用基准行为）。
+    s = s.replace(formatImgPattern, function (tag, g1, g2, g3) {
+      return formatImageHtml(g1, g2, g3);
     });
     // 段首缩进：行间空白折叠成单个换行 + 两个全角空格。
     s = s.replace(/\s*\n+\s*/g, '\n\u3000\u3000')
@@ -10300,14 +10413,14 @@ const String javaExtensionsJsPrelude = r'''
     // 空白输入返回 null（legado base64DecodeToByteArray 口径）。
     base64DecodeToByteArray: function (s, flags) {
       if (s == null || String(s).trim() === '') return null;
-      return typeof flags === 'number' ? bytesFromB64Flags(s, flags)
-          : bytesFromB64(s);
+      return syAsBytes(typeof flags === 'number' ? bytesFromB64Flags(s, flags)
+          : bytesFromB64(s));
     },
     // legado JsExtensions.strToBytes/bytesToStr：默认 UTF-8，字节按 Java
     // byte[]（有符号）口径；charset 重载按真实字符集编解码（宿主回填，
     // 见 csStrToBytes/csBytesToStr）。
     strToBytes: function (s, charset) {
-      return csStrToBytes(s, charset);
+      return syAsBytes(csStrToBytes(s, charset));
     },
     bytesToStr: function (bytes, charset) {
       return csBytesToStr(bytes, charset);
@@ -10316,7 +10429,7 @@ const String javaExtensionsJsPrelude = r'''
     hexDecodeToString: function (s) {
       return utf8DecodeLossy(hexStrictBytes(s));
     },
-    hexDecodeToByteArray: function (s) { return hexStrictBytes(s); },
+    hexDecodeToByteArray: function (s) { return syAsBytes(hexStrictBytes(s)); },
     // AES：encode 输出 base64；decode 系列接受 base64 或 hex，输出字符串/字节数组。
     // transformation 形如 "AES/CBC/PKCS5Padding"、"AES/ECB/NoPadding"；
     // 支持 ECB/CBC/CTR/CFB/OFB/GCM（CFB 缺省 128 位段）。
@@ -10327,7 +10440,7 @@ const String javaExtensionsJsPrelude = r'''
     },
     aesDecode: function (str, key, transformation, iv) {
       var out = aesCall(false, str, key, transformation, iv);
-      return out == null ? [] : out;
+      return out == null ? [] : syAsBytes(out);
     },
     aesDecodeToString: function (str, key, transformation, iv) {
       var out = aesCall(false, str, key, transformation, iv);
@@ -10505,6 +10618,12 @@ const String javaExtensionsJsPrelude = r'''
           if (chDel != null && chDel.variableMap &&
               typeof chDel.variableMap === 'object') {
             delete chDel.variableMap[key];
+          } else if (chDel == null && global.book != null &&
+              typeof global.book.putVariable === 'function') {
+            // 无章节时 Java 绑定链下一环是书对象（legado AnalyzeRule.put
+            // 的 `book?.putVariable`）：同步写书代理镜像，避免同一次求值里
+            // `book.getVariable(k)` 仍读到旧值（审计 §153 R38-10）。
+            try { global.book.putVariable(key, null); } catch (e) {}
           }
         }
         return null;
@@ -10517,6 +10636,12 @@ const String javaExtensionsJsPrelude = r'''
         var ch = global.chapter;
         if (ch != null && ch.variableMap && typeof ch.variableMap === 'object') {
           ch.variableMap[key] = s;
+        } else if (ch == null && global.book != null &&
+            typeof global.book.putVariable === 'function') {
+          // 无章节 → 书写者（legado `chapter ?: book ?: ruleData ?: source`）。
+          // 写书代理镜像后同一次求值的 `book.getVariable` 立即可见；宿主
+          // AnalyzeRule 排空仍按 __javaVars 差量回写同一书对象。
+          try { global.book.putVariable(key, s); } catch (e) {}
         }
       }
       if (!global.__javaVars || typeof global.__javaVars !== 'object') {

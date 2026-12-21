@@ -377,6 +377,8 @@ class ShuyuanNovelResolver
     final ctx = await _contextFor(source);
     // 源 URL / jsLib（引擎首次 eval 前预执行）/ `source.<field>` 快照。
     ctx.bindSource(bookSource);
+    // 无已保存登录信息时按 loginUi 默认值自举（§153 R38-05）。
+    await ctx.ensureLoginInfoBootstrapped();
     _seedReaderProgress(ctx, vars);
     // 协作取消（审计 U32）：调用方在 vars 里带 `__cancelToken` 时，说明这次
     // 调用属于一次「可取消的批量」（如跨源搜索）。置一个探针，由 AnalyzeUrl
@@ -535,6 +537,7 @@ class ShuyuanNovelResolver
     final bookSource = shuyuanSource.toBookSource();
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
+    await ctx.ensureLoginInfoBootstrapped();
     final evaluated = await ShuyuanSourceContext.run(ctx, () async {
       // 刻意**不**清阶段缓存：页面桥接是高频重复调用（滚动分页、表情、回复），
       // 清缓存会让远端 jsLib 每次重新下载、同 URL 反复抓取。legado 的
@@ -793,6 +796,7 @@ class ShuyuanNovelResolver
     // WebView 回灌路径永远没有登录态。
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
+    await ctx.ensureLoginInfoBootstrapped();
     _seedReaderProgress(ctx, vars);
     // 渲染回灌同样从干净的重放缓存开始，避免命中上一阶段的旧响应。
     ctx.clearStageCaches();
@@ -1134,6 +1138,7 @@ class ShuyuanNovelResolver
     }
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
+    await ctx.ensureLoginInfoBootstrapped();
     return ShuyuanSourceContext.run(ctx, () async {
       ctx.clearStageCaches();
       JsEngine.resetReplayCachesFor(source.id);
@@ -1297,6 +1302,7 @@ class ShuyuanNovelResolver
     // 下一次 action 被无条件重置而失效（审计 UN32）。
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
+    await ctx.ensureLoginInfoBootstrapped();
     final scriptRefresh = ctx.kindRefreshRequested;
     if (scriptRefresh) ctx.kindRefreshRequested = false;
     if (refresh || scriptRefresh) await ShuyuanExploreKindsStore.clear(infoKey);
@@ -1585,6 +1591,7 @@ class ShuyuanNovelResolver
     final infoMap = await ShuyuanExploreInfoStore.load(infoKey);
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
+    await ctx.ensureLoginInfoBootstrapped();
     final engine = JsEngine.forSource(source.id);
     // action 脚本（如 fqClassicSelect(source, java, infoMap, "group")）直接
     // eval，求值前先确保预置全局就绪。

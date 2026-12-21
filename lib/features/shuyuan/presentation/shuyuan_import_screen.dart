@@ -119,8 +119,8 @@ class _ShuyuanImportScreenState extends State<ShuyuanImportScreen> {
       _selectedUrls.clear();
     });
     try {
-      // 后台 isolate 解析：大书源列表（上千源）在主线程解析会冻结 UI。
-      final sources = await ShuyuanSourceService.parseSourcesInBackground(text);
+      // 后台 isolate 解析大文本；含 `sourceUrls` 订阅包装时逐 URL 抓取合并。
+      final sources = await _service.parseSourcesResolvingUrlLists(text);
       if (!mounted) return;
       _setParsed(sources);
     } catch (e) {

@@ -1390,18 +1390,41 @@ class JsEngine {
       // 无活动上下文（离线单测/脱离阶段的求值）：恢复原生时间，避免沿用
       // 上一阶段冻结的时刻。
       try {
-        runtime.evaluate('if (globalThis.__syNativeDateNow)'
-            ' Date.now = globalThis.__syNativeDateNow;');
+        runtime.evaluate(
+            'try{ globalThis.__syFixedNow=null;'
+            ' if (globalThis.__syNativeDate) globalThis.Date=globalThis.__syNativeDate;'
+            ' if (globalThis.__syNativeDateNow) globalThis.Date.now=globalThis.__syNativeDateNow;'
+            '}catch(e){}');
       } catch (_) {}
       return;
     }
     try {
+      // `Date.now()` 与无参 `new Date()` / `Date()` 共用同一锚点，保证同一次
+      // 求值里两种取时自洽（§153 R38-13：旧实现只冻结 Date.now，new Date()
+      // 仍走真实时钟）。带参构造与 parse/UTC 保留原生语义。
       runtime.evaluate(
-        'globalThis.__syFixedNow = $anchor;'
-        // 只捕获一次原生实现，重复求值不会把补丁函数当成原生。
-        'if (!globalThis.__syNativeDateNow)'
-        ' globalThis.__syNativeDateNow = Date.now;'
-        'Date.now = function () { return globalThis.__syFixedNow; };',
+        '(function(g){'
+        'var a=$anchor;'
+        'g.__syFixedNow=a;'
+        'if(!g.__syNativeDate) g.__syNativeDate=Date;'
+        'if(!g.__syNativeDateNow) g.__syNativeDateNow=g.__syNativeDate.now;'
+        'var N=g.__syNativeDate, NN=g.__syNativeDateNow;'
+        'function SyDate(){'
+        'var fixed=g.__syFixedNow;'
+        'if(!(this instanceof SyDate)){'
+        'return fixed!=null?new N(fixed).toString():N();'
+        '}'
+        'if(arguments.length===0) return new N(fixed!=null?fixed:NN());'
+        'var A=[null];'
+        'for(var i=0;i<arguments.length;i++) A.push(arguments[i]);'
+        'return new (Function.prototype.bind.apply(N,A))();'
+        '}'
+        'SyDate.prototype=N.prototype;'
+        'SyDate.parse=N.parse;'
+        'SyDate.UTC=N.UTC;'
+        'SyDate.now=function(){return g.__syFixedNow!=null?g.__syFixedNow:NN();};'
+        'g.Date=SyDate;'
+        '})(globalThis);',
       );
     } catch (_) {
       // 注入失败保持原生时间：脚本照常执行，只是重放可能不收敛。
@@ -1455,7 +1478,7 @@ class JsEngine {
           final u = urls[i];
           final code = ctx.ajaxCache[u] ?? '';
           final usable = code.isNotEmpty &&
-              !code.startsWith(ShuyuanSourceContext.ajaxFailurePrefix);
+              !ShuyuanSourceContext.looksLikeAjaxFailure(code);
           if (!usable) {
             _jsLibApplied = null;
             // 前面已有库执行过 → 它们的全局必须随重试丢弃（R29-15）；首个
@@ -1479,6 +1502,7 @@ class JsEngine {
         _jsLibApplied = lib;
         _jsLibDirty = false;
         _jsLibCleanRetryFor = null;
+        _restoreBridgeGlobals();
         return _JsLibState.applied;
       }
     }
@@ -1493,7 +1517,25 @@ class JsEngine {
     _jsLibApplied = lib;
     _jsLibDirty = false;
     _jsLibCleanRetryFor = null;
+    _restoreBridgeGlobals();
     return _JsLibState.applied;
+  }
+
+  /// jsLib 在同一个 QuickJS 全局求值，`var cache/cookie/source` 会顶掉预置
+  /// 桥。基准里规则绑定的 cache/cookie/source 在独立求值作用域，始终可见；
+  /// 这里在库执行后把桥引用还原（§153 R38-18）。
+  void _restoreBridgeGlobals() {
+    final rt = _runtime;
+    if (rt == null) return;
+    try {
+      rt.evaluate('''
+try {
+  if (globalThis.__syBridgeCache) globalThis.cache = globalThis.__syBridgeCache;
+  if (globalThis.__syBridgeCookie) globalThis.cookie = globalThis.__syBridgeCookie;
+  if (globalThis.__syBridgeSource) globalThis.source = globalThis.__syBridgeSource;
+} catch (e) {}
+''');
+    } catch (_) {}
   }
 
   /// eval 成功后统一排空 java.* 桥的三类宿主交互：
