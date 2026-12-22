@@ -667,15 +667,20 @@ class RegexCompat {
   /// 先按码元语义翻译一遍：一旦用到码点语义（见 [_UnicodeRequired]），
   /// 整体重译一次并置 [RegexCompatResult.unicode]。重译而不是「就地升级」，
   /// 是因为码点语义会改变属性类/预定义类的输出形态（`\u{…}` 与代理对分段）。
-  static RegexCompatResult translate(String source) {
+  /// [multiLine] 为调用方已确定的全局 MULTILINE 语义（如整章替换里
+  /// 「裸正则按行删除」的默认值）：与模式开头的 `(?m)` 等效，让非 MULTILINE
+  /// 的 `$` 改写（[_translateEndAnchor]）不把逐行锚点改成整串末尾。
+  static RegexCompatResult translate(String source, {bool multiLine = false}) {
     // `u` / `U` 是码点级语义：Dart 的非 unicode 模式按 UTF-16 码元匹配
     //（`.` 会拆开代理对、大小写折叠表也缺长 s / 开尔文这类简单折叠对），
     // 只要模式里出现过这两个标志就直接按码点语义翻译。
-    if (_usesUnicodeFlags(source)) return _translate(source, unicode: true);
+    if (_usesUnicodeFlags(source)) {
+      return _translate(source, unicode: true, initialMultiLine: multiLine);
+    }
     try {
-      return _translate(source, unicode: false);
+      return _translate(source, unicode: false, initialMultiLine: multiLine);
     } on _UnicodeRequired {
-      return _translate(source, unicode: true);
+      return _translate(source, unicode: true, initialMultiLine: multiLine);
     }
   }
 
@@ -710,11 +715,12 @@ class RegexCompat {
     return false;
   }
 
-  static RegexCompatResult _translate(String source, {required bool unicode}) {
+  static RegexCompatResult _translate(String source,
+      {required bool unicode, bool initialMultiLine = false}) {
     var pattern = source;
     var caseSensitive = true;
     var dotAll = false;
-    var multiLine = false;
+    var multiLine = initialMultiLine;
 
     var leadingFlags = '';
     final fm = _leadingFlags.firstMatch(pattern);

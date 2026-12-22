@@ -180,9 +180,10 @@ void main() {
       );
     });
 
-    test('(?x) 忽略空白与 # 注释，字符类与转义空格保留', () {
+    test('(?x) 忽略空白与 # 注释，字符类内同样生效（R50-09），转义空格保留', () {
       expect(RegexCompat.translate('(?x) a b # 注释\n c').pattern, 'abc');
-      expect(RegexCompat.translate(r'(?x)[a b]').pattern, r'[a b]');
+      // Java COMMENTS 在字符类内也忽略未转义空白（§164 R50-09）。
+      expect(RegexCompat.translate(r'(?x)[a b]').pattern, r'[ab]');
       expect(RegexCompat.translate(r'(?x)a\ b').pattern, r'a\ b');
     });
 
@@ -194,11 +195,13 @@ void main() {
       // 中途开启 `(?x)` 与中途关闭 `(?-x)`。
       expect(RegexCompat.translate(r'a(?x) b c(?-x) d e').pattern, 'abc d e');
       expect(RegexCompat.translate(r'(?x) a b (?-x) c d').pattern, 'ab c d');
-      // x 下字符类、转义空格、`\Q…\E` 引用段里的空白与 `#` 保留原义。
+      // x 下转义空格、`\Q…\E` 引用段里的空白与 `#` 保留原义；字符类内未
+      // 转义空白与 `#` 按 Java COMMENTS 生效，注释吞掉 `]` 时显式失败。
       final quoted = RegexCompat.translate(r'(?x) \Qa b#c\E');
       expect(RegExp(quoted.pattern).hasMatch('a b#c'), isTrue);
-      expect(RegExp(RegexCompat.translate(r'(?x)[a# b]').pattern).hasMatch('#'),
-          isTrue);
+      expect(RegexCompat.translate(r'(?x)[a b]').pattern, r'[ab]');
+      expect(() => RegexCompat.translate(r'(?x)[a# b]'),
+          throwsA(isA<RegexCompatUnsupportedException>()));
       expect(RegExp(RegexCompat.translate(r'(?x)a\ b').pattern).hasMatch('a b'),
           isTrue);
       // 嵌套作用域：内层 `(?-x:…)` 恢复空白字面量。

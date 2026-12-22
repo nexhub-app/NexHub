@@ -198,10 +198,12 @@ void main() {
       expect(escaped, r'$1');
     });
 
-    test('组号超出时回退到可命中的更短组号', () {
+    test(r'组号超出时按 Java 增长规则取更短组号并保留余下数字', () {
       final rule = AnalyzeRule()..setContent('ab');
       final out = rule.getString(r'##(a)(b)##$13##');
-      expect(out, 'a');
+      // Java Matcher.appendExpandedReplacement：`$13` 只有 2 组时取第 1 组
+      // 后跟字面量 `3`（实测 `"ab".replaceAll("(a)(b)", "$13")` → `a3`）。
+      expect(out, 'a3');
     });
   });
 
@@ -353,8 +355,11 @@ void main() {
     });
 
     test('E5 配置 Map 可解析，主题模式缺省 day', () {
-      final out = js('[JSON.parse(java.getReadBookConfigMap()).textSize,'
-          'JSON.parse(java.getThemeConfigMap()).themeName,'
+      // legado `getReadBookConfigMap(): Map<String, Any>` /
+      // `getThemeConfigMap(): Map<String, Any?>` 直接返回 Map（对象），
+      // 脚本按属性读取，不需要也不能再 JSON.parse。
+      final out = js('[java.getReadBookConfigMap().textSize,'
+          'java.getThemeConfigMap().themeName,'
           'java.getThemeMode()].join("|")');
       expect(out, '20|MD3-Day|day');
     });
@@ -380,8 +385,11 @@ void main() {
     });
 
     test('E8 book.variable 读写落到变量表，durChapterIndex 可写', () {
-      final out = js(
-          'book.variable = JSON.stringify({gid: "9"});'
+      // legado 无书时绑定 `book` 为 null（N29-07），脚本读 book 字段必须
+      // 在带书的 AnalyzeRule 上求值。
+      final book = XiaoshuoBook(bookUrl: 'https://src.test/b8', name: '书');
+      final out = (AnalyzeRule(book: book)..setContent('')).getString(
+          '@js:book.variable = JSON.stringify({gid: "9"});'
           'var g = book.getVariable("gid");'
           'book.durChapterIndex = 5;'
           '[g, book.durChapterIndex, typeof book.durChapterIndex,'

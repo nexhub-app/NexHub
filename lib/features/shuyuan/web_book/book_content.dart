@@ -1276,7 +1276,10 @@ class BookContent {
 
   /// Java→Dart 正则兼容（(?i) 等内联标志原先会直接抛错被吞掉）。
   static RegExp _compileCompatRegex(String pattern, {bool multiLine = true}) {
-    final compat = RegexCompat.translate(pattern);
+    // 把调用方确定的 MULTILINE 语义交给翻译器：否则 translate 会按默认
+    // 非 MULTILINE 把 `$` 改写成「仅整串末尾」，Dart 侧的 multiLine:true
+    // 也救不回来（`^广告.*$` 裸正则删不掉中间行）。
+    final compat = RegexCompat.translate(pattern, multiLine: multiLine);
     return RegExp(
       compat.pattern,
       multiLine: multiLine,
