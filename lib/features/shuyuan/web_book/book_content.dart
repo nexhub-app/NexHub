@@ -2,6 +2,8 @@
 /// fallback 选择器探测、广告清理与 HTML 标签剥离。
 library;
 
+import 'dart:convert';
+
 import 'package:html/parser.dart' as html_parser;
 
 import 'package:meta/meta.dart';
@@ -29,17 +31,75 @@ class ChapterAssembly {
   final String? lyric;
 }
 
-/// 原始 HTML 里一张插图的地址与 URL 选项。
+/// 原始 HTML 里一张插图的地址与 URL 选项（按**出现顺序**保存，同 URL
+/// 多次出现时各自保留独立选项身份，§159 R43-02）。
 class _ImageUrlOptions {
-  const _ImageUrlOptions({
+  _ImageUrlOptions({
     required this.url,
     this.click,
     this.inline = false,
+    this.rawParam = '',
   });
 
   final String url;
   final String? click;
   final bool inline;
+
+  /// 规范化选项串 `,{...}`（无选项为空串）。
+  final String rawParam;
+  bool used = false;
+}
+
+/// 原始 HTML 插图选项表：按 URL 分组的有序队列 + 受限前缀回退。
+class _RawOptionsTable {
+  _RawOptionsTable(List<_ImageUrlOptions> entries)
+      : entries = entries,
+        byUrl = <String, List<_ImageUrlOptions>>{} {
+    for (final e in entries) {
+      (byUrl[e.url] ??= <_ImageUrlOptions>[]).add(e);
+    }
+  }
+
+  static final _RawOptionsTable empty = _RawOptionsTable(const []);
+
+  final List<_ImageUrlOptions> entries;
+  final Map<String, List<_ImageUrlOptions>> byUrl;
+
+  /// 按 URL 取该出现序号的选项（同 URL 多次出现依次取用）。
+  _ImageUrlOptions? takeExact(String url) {
+    final list = byUrl[url];
+    if (list == null) return null;
+    for (final e in list) {
+      if (!e.used) {
+        e.used = true;
+        return e;
+      }
+    }
+    return null;
+  }
+
+  /// DOM 往返把选项 JSON 拆坏后的前缀回退：只在本图地址残留 `{` 或尾随
+  /// `,`（选项残片）时启用；普通子资源 URL（`i.png?w=2` 对 `i.png`）不得
+  /// 继承其它图的选项（§159 R43-03）。
+  _ImageUrlOptions? takePrefixFallback(String mangled) {
+    if (mangled.isEmpty) return null;
+    if (!mangled.contains('{') && !mangled.endsWith(',')) return null;
+    _ImageUrlOptions? best;
+    for (final e in entries) {
+      if (e.used) continue;
+      var hit = false;
+      if (mangled.startsWith(e.url) && mangled.length > e.url.length) {
+        final next = mangled.codeUnitAt(e.url.length);
+        if (next == 0x2C /* , */ || mangled.contains('{')) hit = true;
+      }
+      if (!hit && e.url.startsWith(mangled) && mangled.endsWith(',')) {
+        hit = true;
+      }
+      if (hit && (best == null || e.url.length > best.url.length)) best = e;
+    }
+    best?.used = true;
+    return best;
+  }
 }
 
 class BookContent {
@@ -262,7 +322,7 @@ class BookContent {
     // `HtmlFormatter.formatKeepImg` 的输出（标签已剥、实体已解、`<img>`
     // 已绝对化），**不是**原始 HTML。旧实现单页入口直接把原始 HTML 喂给
     // 替换规则，两条入口的替换命中面不同；现在统一走 [finalizeChapter]。
-    final Map<String, _ImageUrlOptions> rawImageOptions =
+    final _RawOptionsTable rawImageOptions =
         _collectRawOptions(body, baseUrl, redirectUrl ?? baseUrl);
     var blocks = _formatToBlocks(
       content,
@@ -369,11 +429,6 @@ class BookContent {
     return _formatToBlocks(content, baseUrl, redirectUrl);
   }
 
-  static final RegExp _inlineImgTagRegex = RegExp(
-    r'''<img[^>]*\ssrc\s*=\s*["']([^"']+)["'][^>]*>''',
-    caseSensitive: false,
-  );
-
   /// 整章后处理（对齐 legado BookContent 外层：全部页拼接后只跑一次
   /// replaceRegex）。段首缩进不在解析层处理——由阅读器按「首行缩进」设置
   /// 统一应用，本地导入的书与在线书源共用同一开关。
@@ -408,16 +463,19 @@ class BookContent {
           : <NovelBlock>[NovelTextBlock(text)];
     }
 
-    // 同 URL 的多张图（漫画重复页、同图标多次出现）必须按**出现顺序**各自
-    // 保留自己的选项身份，不能用 Map 压成一份。
-    final imageQueues = <String, List<NovelImageBlock>>{};
+    // 基准 `HtmlFormatter.formatKeepImg` 输出每张图各自带原样 `,{...}` 选项
+    // 的 `<img src="绝对URL,param">`，外层 `replaceRegex` 直接在保留选项的
+    // 字符串上执行（§159 R43-01）。这里按出现顺序序列化并保留每张图自身
+    // 的选项；还原时按**出现顺序**匹配原块（同 URL 多图各保各的身份，
+    // §159 R43-02），规则改写/去掉选项则按新串重新解析。
+    final imageOrder = <NovelImageBlock>[];
     final lines = <String>[];
     for (final block in blocks) {
       if (block is NovelTextBlock) {
         lines.add(block.text);
       } else if (block is NovelImageBlock) {
-        (imageQueues[block.url] ??= <NovelImageBlock>[]).add(block);
-        lines.add('<img src="${block.url}">');
+        imageOrder.add(block);
+        lines.add('<img src="${block.url}${_imageParamOf(block)}">');
       }
     }
     var text = lines.join('\n');
@@ -429,14 +487,31 @@ class BookContent {
     // 产出非空则继续走下面的清洗/缩进/图块还原（替换只跑这一次）。
     if (wasEmpty && text.trim().isEmpty) return const <NovelBlock>[];
 
-    // 还原时按 URL 依次取用队列里的下一份（顺序即原文出现顺序）。
-    final imageCursor = <String, int>{};
-    NovelImageBlock nextImage(String url) {
-      final queue = imageQueues[url];
-      if (queue == null || queue.isEmpty) return NovelImageBlock(url);
-      final slot = imageCursor[url] ?? 0;
-      imageCursor[url] = slot + 1;
-      return queue[slot < queue.length ? slot : queue.length - 1];
+    var imageCursor = 0;
+    NovelImageBlock restoreImage(String src) {
+      final rawSrc = AnalyzeRule.unescapeHtml(src);
+      for (var i = imageCursor; i < imageOrder.length; i++) {
+        final b = imageOrder[i];
+        if (rawSrc == '${b.url}${_imageParamOf(b)}') {
+          imageCursor = i + 1;
+          return b;
+        }
+      }
+      // 替换规则改写了该标签（去掉/修改选项或地址）：按新串解析，并推进
+      // 同 URL 队列游标保持后续出现顺序对齐。
+      final parsed = _parseSerializedImageSrc(rawSrc);
+      for (var i = imageCursor; i < imageOrder.length; i++) {
+        if (imageOrder[i].url == parsed.url) {
+          imageCursor = i + 1;
+          break;
+        }
+      }
+      return NovelImageBlock(
+        parsed.url,
+        clickScript: parsed.click,
+        inline: parsed.inline,
+        rawParam: parsed.rawParam,
+      );
     }
 
     final out = <NovelBlock>[];
@@ -461,13 +536,13 @@ class BookContent {
       // 整行（legado 对字符串后处理的图块恢复不依赖整行形态，行内图标
       // 夹在文字中时不能退化成字面标签文本）。
       var cursor = 0;
-      for (final m in _inlineImgTagRegex.allMatches(trimmed)) {
-        final before = trimmed.substring(cursor, m.start);
+      for (final tag in _findImgTags(trimmed)) {
+        final before = trimmed.substring(cursor, tag.start);
         if (before.trim().isNotEmpty) {
           out.add(NovelTextBlock(before));
         }
-        out.add(nextImage(m.group(1)!));
-        cursor = m.end;
+        out.add(restoreImage(tag.src));
+        cursor = tag.end;
       }
       final tail = trimmed.substring(cursor);
       if (tail.trim().isNotEmpty) {
@@ -477,6 +552,142 @@ class BookContent {
     if (out.isEmpty) return const <NovelBlock>[];
     // 段首缩进交给渲染层（阅读设置里的「首行缩进」），解析层只出纯文本。
     return out;
+  }
+
+  /// 图片块序列化时的选项尾巴：优先原始 HTML 的原样 `,{...}`，其次按
+  /// clickScript/inline 重建等价的 JSON 选项（§159 R43-01）。
+  static String _imageParamOf(NovelImageBlock block) {
+    final raw = block.rawParam;
+    if (raw != null && raw.isNotEmpty) return raw;
+    final click = block.clickScript?.trim();
+    if ((click == null || click.isEmpty) && !block.inline) return '';
+    final opt = <String, dynamic>{};
+    if (click != null && click.isNotEmpty) opt['click'] = click;
+    if (block.inline) opt['style'] = 'text';
+    return ',${jsonEncode(opt)}';
+  }
+
+  /// 解析字符串形态的 `<img src>`（可能是 `url,{"click":...}`）为块字段。
+  static ({String url, String? click, bool inline, String? rawParam})
+      _parseSerializedImageSrc(String src) {
+    var s = AnalyzeRule.unescapeHtml(src);
+    String? click;
+    var inline = false;
+    String? rawParam;
+    final om = _urlOptionPattern.firstMatch(s);
+    if (om != null) {
+      final optionJson = s.substring(om.end - 1);
+      final option = AnalyzeUrl.parseJsonLenient(optionJson);
+      if (option != null) {
+        s = s.substring(0, om.start);
+        rawParam = ',$optionJson';
+        final c = option['click'];
+        if (c != null && c.toString().trim().isNotEmpty) {
+          click = c.toString().trim();
+        }
+        final style = (option['style'] ?? '').toString().trim().toLowerCase();
+        inline = style == 'text' || style == 'inline';
+      }
+    }
+    return (url: s, click: click, inline: inline, rawParam: rawParam);
+  }
+
+  /// 扫描一行内所有 `<img ...>` 标签（src 属性可能含 JSON 选项的引号/花括号，
+  /// 不能按第一个引号或 `>` 简单截断）。
+  static List<({int start, int end, String src})> _findImgTags(String line) {
+    final out = <({int start, int end, String src})>[];
+    final lower = line.toLowerCase();
+    var i = 0;
+    while (true) {
+      final start = lower.indexOf('<img', i);
+      if (start < 0) break;
+      // 扫描标签结束位置：花括号内按 JSON 字符串处理，属性引号内忽略 `>`。
+      var j = start + 4;
+      var attrQuote = '';
+      var brace = 0;
+      var jsonStr = false;
+      while (j < line.length) {
+        final c = line[j];
+        if (brace > 0) {
+          if (jsonStr) {
+            if (c == '\\' && j + 1 < line.length) {
+              j += 2;
+              continue;
+            }
+            if (c == '"') jsonStr = false;
+          } else if (c == '"') {
+            jsonStr = true;
+          } else if (c == '{') {
+            brace++;
+          } else if (c == '}') {
+            brace--;
+          }
+          j++;
+          continue;
+        }
+        if (attrQuote.isNotEmpty) {
+          if (c == '\\' && j + 1 < line.length) {
+            j += 2;
+            continue;
+          }
+          if (c == attrQuote) {
+            attrQuote = '';
+          } else if (c == '{') {
+            brace = 1;
+          }
+          j++;
+          continue;
+        }
+        if (c == '"' || c == "'") {
+          attrQuote = c;
+          j++;
+          continue;
+        }
+        if (c == '>') break;
+        j++;
+      }
+      if (j >= line.length) break;
+      final tag = line.substring(start, j + 1);
+      final src = _extractImgSrcAttr(tag);
+      out.add((start: start, end: j + 1, src: src ?? ''));
+      i = j + 1;
+    }
+    return out;
+  }
+
+  /// 从 `<img ...>` 标签串提取 `src` 属性值：属性引号内的 JSON 选项带自己的
+  /// 引号，按花括号深度/字符串状态判断真正的结束引号。
+  static String? _extractImgSrcAttr(String tag) {
+    final m = RegExp(r'''\ssrc\s*=\s*(?:"|')''', caseSensitive: false)
+        .firstMatch(tag);
+    if (m == null) return null;
+    final quote = tag[m.end - 1];
+    var i = m.end;
+    final start = i;
+    var brace = 0;
+    var inStr = false;
+    while (i < tag.length) {
+      final c = tag[i];
+      if (inStr) {
+        if (c == '\\' && i + 1 < tag.length) {
+          i += 2;
+          continue;
+        }
+        if (c == quote) inStr = false;
+        i++;
+        continue;
+      }
+      if (c == '{') {
+        brace++;
+      } else if (c == '}') {
+        if (brace > 0) brace--;
+      } else if (c == quote) {
+        if (brace == 0) return tag.substring(start, i);
+        inStr = true;
+      }
+      i++;
+    }
+    return null;
   }
 
   /// 整章装配（legado `BookContent.getContentAwait` 外层，逐页解析**之后**
@@ -627,7 +838,7 @@ class BookContent {
     String content,
     String baseUrl,
     String redirectUrl, {
-    Map<String, _ImageUrlOptions> rawOptions = const <String, _ImageUrlOptions>{},
+    _RawOptionsTable? rawOptions,
   }) {
     if (content.isEmpty) return const [];
 
@@ -692,7 +903,7 @@ class BookContent {
     RegExpMatch m,
     String baseUrl,
     String redirectUrl, {
-    Map<String, _ImageUrlOptions> rawOptions = const <String, _ImageUrlOptions>{},
+    _RawOptionsTable? rawOptions,
   }) {
     final src = m.group(1) ?? m.group(2) ?? m.group(3) ?? '';
     if (src.isEmpty) return null;
@@ -701,12 +912,14 @@ class BookContent {
     var rawSrc = AnalyzeRule.unescapeHtml(src);
     String? click;
     var inline = false;
+    String? rawParam;
     final optMatch = _urlOptionPattern.firstMatch(rawSrc);
     if (optMatch != null) {
-      final option =
-          AnalyzeUrl.parseJsonLenient(rawSrc.substring(optMatch.start + 1));
+      final optionJson = rawSrc.substring(optMatch.end - 1);
+      final option = AnalyzeUrl.parseJsonLenient(optionJson);
       if (option != null) {
         rawSrc = rawSrc.substring(0, optMatch.start);
+        rawParam = ',$optionJson';
         final c = option['click'];
         if (c != null && c.toString().trim().isNotEmpty) {
           click = c.toString().trim();
@@ -717,17 +930,27 @@ class BookContent {
     }
     var abs = _toAbsoluteUrl(rawSrc, baseUrl, redirectUrl);
     // DOM 往返（`@html` 规则）会把 `src` 里的选项 JSON 拆成多个属性：
-    // `src="data:...,{"style":"TEXT",...}"` 经解析/再序列化后变成
-    // `src="data:...,{" style":"text"...`（小写、插空格、丢引号）。
-    // 因此选项统一从**原始响应**里扫出来按 URL 前缀回填。
-    if (abs.isNotEmpty && rawOptions.isNotEmpty) {
-      final match = _matchRawOptions(abs, rawOptions);
-      if (match != null) {
-        // 原始 HTML 的解析结果优先：DOM 往返后的选项是被拆坏的版本
-        //（小写 + 插空格），只能用作兜底。
-        abs = match.url;
-        click = match.click ?? click;
-        inline = match.inline;
+    // 原始响应里的选项按**出现顺序**回填（同 URL 多图各自取自己的条目，
+    // 不再用单值 Map 覆盖，§159 R43-02）；前缀回退只在本图残留选项
+    // 语法（`{`/尾随逗号）时启用，普通子资源 URL 不继承他人选项
+    //（§159 R43-03）。
+    if (abs.isNotEmpty && rawOptions != null) {
+      var entry = rawOptions.takeExact(abs);
+      entry ??= rawOptions.takePrefixFallback(abs);
+      if (entry == null && rawSrc != abs) {
+        entry = rawOptions.takePrefixFallback(rawSrc);
+      }
+      if (entry != null) {
+        if (entry.rawParam.isNotEmpty) {
+          // 原始 HTML 的解析结果优先：DOM 往返后的选项是被拆坏的版本
+          //（小写 + 插空格），只能用作兜底。
+          abs = entry.url;
+          click = entry.click;
+          inline = entry.inline;
+          rawParam = entry.rawParam;
+        } else if (abs.contains('{')) {
+          abs = entry.url;
+        }
       }
     }
     if (!_looksLikeImage(abs)) return null;
@@ -736,60 +959,57 @@ class BookContent {
       AppLog.instance.i('[正文图] 图标 inline=$inline click=${click != null} '
           'url=${abs.length > 40 ? '${abs.substring(0, 40)}…' : abs}');
     }
-    return NovelImageBlock(abs, clickScript: click, inline: inline);
+    return NovelImageBlock(abs,
+        clickScript: click, inline: inline, rawParam: rawParam);
   }
 
-  /// 原始 HTML 里的插图 URL 选项（按**绝对地址**建索引）。
+  /// 原始 HTML 里的插图 URL 选项（按**出现顺序**建表，`_ImageUrlOptions`
+  /// 按 URL 分组队列）。
   ///
   /// 必须在 DOM 往返之前扫：`@html` 规则会把 `src` 里的 JSON 选项拆坏。
   /// 键要先用与图块同一套 base/redirect 绝对化——原始 body 里的相对
   /// `src`（`/img/a.png`）与图块的绝对地址不匹配时，选项会整份丢失。
-  static Map<String, _ImageUrlOptions> _collectRawOptions(
+  static _RawOptionsTable _collectRawOptions(
     String html,
     String baseUrl,
     String redirectUrl,
   ) {
     if (html.isEmpty || !html.contains(',{')) {
-      return const <String, _ImageUrlOptions>{};
+      return _RawOptionsTable.empty;
     }
-    final out = <String, _ImageUrlOptions>{};
+    final list = <_ImageUrlOptions>[];
     for (final m in _formatImagePattern.allMatches(html)) {
       final src = m.group(1) ?? m.group(2) ?? m.group(3) ?? '';
       if (src.isEmpty) continue;
-      final optMatch = _urlOptionPattern.firstMatch(src);
-      if (optMatch == null) continue;
-      final option =
-          AnalyzeUrl.parseJsonLenient(src.substring(optMatch.start + 1));
-      if (option == null) continue;
-      final raw = AnalyzeRule.unescapeHtml(src.substring(0, optMatch.start));
+      var raw = AnalyzeRule.unescapeHtml(src);
+      String? click;
+      var inline = false;
+      var rawParam = '';
+      final optMatch = _urlOptionPattern.firstMatch(raw);
+      if (optMatch != null) {
+        final optionJson = raw.substring(optMatch.end - 1);
+        final option = AnalyzeUrl.parseJsonLenient(optionJson);
+        if (option == null) continue;
+        raw = raw.substring(0, optMatch.start);
+        rawParam = ',$optionJson';
+        final c = option['click'];
+        if (c != null && c.toString().trim().isNotEmpty) {
+          click = c.toString().trim();
+        }
+        final style = (option['style'] ?? '').toString().trim().toLowerCase();
+        inline = style == 'text' || style == 'inline';
+      }
       if (raw.isEmpty) continue;
       final url = _toAbsoluteUrl(raw, baseUrl, redirectUrl);
       if (url.isEmpty) continue;
-      final c = option['click'];
-      final style = (option['style'] ?? '').toString().trim().toLowerCase();
-      out[url] = _ImageUrlOptions(
+      list.add(_ImageUrlOptions(
         url: url,
-        click: (c != null && c.toString().trim().isNotEmpty)
-            ? c.toString().trim()
-            : null,
-        inline: style == 'text' || style == 'inline',
-      );
+        click: click,
+        inline: inline,
+        rawParam: rawParam,
+      ));
     }
-    return out;
-  }
-
-  /// 用 DOM 里可能被拆坏的地址，去原始表里找最长前缀匹配。
-  static _ImageUrlOptions? _matchRawOptions(
-    String mangled,
-    Map<String, _ImageUrlOptions> rawOptions,
-  ) {
-    _ImageUrlOptions? best;
-    for (final e in rawOptions.entries) {
-      if (mangled.startsWith(e.key) || e.key.startsWith(mangled)) {
-        if (best == null || e.key.length > best.url.length) best = e.value;
-      }
-    }
-    return best;
+    return _RawOptionsTable(list);
   }
 
   /// 插图地址尾部选项串起点（legado `AnalyzeUrl.paramPattern` 同款）。

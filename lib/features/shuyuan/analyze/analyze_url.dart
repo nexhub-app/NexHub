@@ -638,7 +638,9 @@ class AnalyzeUrl {
   /// 唯一例外是 okhttp3 垫片（内部标记 [arbitrary]）：脚本用
   /// `Request.Builder().put(...)` 时方法必须是真实 PUT，不能被降级。
   static String? _normalizeOptionMethod(String? raw, {bool arbitrary = false}) {
-    final m = raw?.trim().toUpperCase();
+    // 基准 `UrlOption.getMethod()` 不 trim：带首尾空白的 `" POST "` 经
+    // `uppercase()` 后不匹配，落入 GET（§161 R47-02）。
+    final m = raw?.toUpperCase();
     if (m == null || m.isEmpty) return null;
     if (m == 'GET' || m == 'POST' || m == 'HEAD') return m;
     return arbitrary ? m : 'GET';
@@ -2375,7 +2377,14 @@ class AnalyzeUrl {
         '${proxy ?? ''}\n${dnsIp ?? ''}\n$retry\n'
         '${useWebView ? 'wv' : ''}\n${webJs ?? ''}\n$webViewDelayTime\n'
         '${overrideUrlRegex ?? ''}\n'
-        '${charset ?? ''}\n$h${_arbitraryMethod ? '\narb' : ''}';
+        '${charset ?? ''}\n'
+        // 响应后处理/请求形态身份（§162 R48-01）：`type`（是否 hex）与
+        // `bodyJs` 决定同一 URL 的返回形态；rawBody/表单字符集/表单头改变
+        // 实际字节与请求头，不能与普通请求共用阶段缓存。
+        '${requestType ?? ''}\n${bodyJs ?? ''}\n'
+        '${_syRawBody ? 'raw' : ''}\n${_syFormCharset ?? ''}\n'
+        '${_syFormContentType ?? ''}\n'
+        '$h${_arbitraryMethod ? '\narb' : ''}';
   }
 
   /// 响应 Set-Cookie 落库（legado `CookieManager.saveResponse` 对等）。

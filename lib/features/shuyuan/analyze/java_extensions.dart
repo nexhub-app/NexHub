@@ -3436,11 +3436,10 @@ const String javaExtensionsJsPrelude = r'''
   }
 
   // ── URL 编码（Java URLEncoder 口径：空格→'+'，.-*_ 保留） ──
-  function encoderEncode(str) {
-    var bytes = utf8Encode(String(str == null ? '' : str));
+  function urlEncodeFormBytes(bytes) {
     var out = '';
     for (var i = 0; i < bytes.length; i++) {
-      var b = bytes[i];
+      var b = bytes[i] & 0xff;
       if ((b >= 0x61 && b <= 0x7a) || (b >= 0x41 && b <= 0x5a) || (b >= 0x30 && b <= 0x39) ||
           b === 0x2e || b === 0x2d || b === 0x2a || b === 0x5f) {
         out += String.fromCharCode(b);
@@ -3451,6 +3450,10 @@ const String javaExtensionsJsPrelude = r'''
       }
     }
     return out;
+  }
+
+  function encoderEncode(str) {
+    return urlEncodeFormBytes(utf8Encode(String(str == null ? '' : str)));
   }
 
   // ── 章节号解析（legado StringUtils.stringToInt / chineseNumToInt 口径） ──
@@ -7550,7 +7553,13 @@ const String javaExtensionsJsPrelude = r'''
   var AndroidTextUtils = jmark({
     isEmpty: function (s) { return s == null || String(s).length === 0; },
     isNotEmpty: function (s) { return s != null && String(s).length > 0; },
-    equals: function (a, b) { return String(a == null ? '' : a) === String(b == null ? '' : b); },
+    // Android `TextUtils.equals`：null 只与自身相等；null 与 "" 返回 false
+    //（§160 R44-03，旧实现把 null 归一成空串）。
+    equals: function (a, b) {
+      if (a === b) return true;
+      if (a == null || b == null) return false;
+      return String(a) === String(b);
+    },
     join: function (sep, items) {
       var arr = [];
       for (var i = 1; i < arguments.length; i++) {
@@ -10175,29 +10184,62 @@ const String javaExtensionsJsPrelude = r'''
   };
 
   // ── java.net.URLEncoder / URLDecoder ──
+  // JDK 按传入 charset 编码/解码百分号字节（GBK/GB18030/Big5/ISO-8859-1
+  // 等真实字符集由宿主字符集表计算，非 UTF-8 走重放回填；未知字符集抛
+  // UnsupportedEncodingException，§160 R44-01/02）。
   var JavaURLEncoder = jmark(function URLEncoder() {}, 'java.net.URLEncoder');
   JavaURLEncoder.encode = function (s, charset) {
-    var cs = String(charset == null ? 'UTF-8' : charset).toUpperCase();
-    if (cs !== 'UTF-8' && cs !== 'UTF8') {
-      throw new Error('UnsupportedEncodingException: ' + charset);
-    }
-    return encoderEncode(s);
+    var str = String(s == null ? '' : s);
+    var label = charset == null ? 'UTF-8' : String(charset);
+    if (csIsUtf8(label)) return encoderEncode(str);
+    // 非 UTF-8：先经宿主字符集编码成字节（首轮占位 []，重放轮拿到真实字节）。
+    return urlEncodeFormBytes(csStrToBytes(str, label));
   };
   var JavaURLDecoder = jmark(function URLDecoder() {}, 'java.net.URLDecoder');
   JavaURLDecoder.decode = function (s, charset) {
-    var cs = String(charset == null ? 'UTF-8' : charset).toUpperCase();
-    if (cs !== 'UTF-8' && cs !== 'UTF8') {
-      throw new Error('UnsupportedEncodingException: ' + charset);
+    var src = String(s == null ? '' : s);
+    var label = charset == null ? 'UTF-8' : String(charset);
+    var isUtf8 = csIsUtf8(label);
+    // 字符集校验（JDK 先建 Charset，未知标签即使无 % 也抛）。
+    if (!isUtf8) csStrToBytes('', label);
+    function decodeRun(bytes) {
+      if (!bytes.length) return '';
+      if (isUtf8) return utf8DecodeLossy(bytes);
+      return csBytesToStr(bytes.slice(), label);
     }
-    var src = String(s == null ? '' : s).replace(/\+/g, ' ');
-    try {
-      return decodeURIComponent(src);
-    } catch (_) {
-      // 非法 % 序列按字面量保留（与 Java URLDecoder 宽容路径一致）。
-      return src.replace(/%([0-9a-fA-F]{2})/g, function (m, h) {
-        try { return decodeURIComponent(m); } catch (_) { return m; }
-      });
+    var out = [];
+    var run = [];
+    var i = 0;
+    var n = src.length;
+    while (i < n) {
+      var c = src.charAt(i);
+      if (c === '+') {
+        if (run.length) { out.push(decodeRun(run)); run = []; }
+        out.push(' ');
+        i++;
+        continue;
+      }
+      if (c === '%') {
+        if (i + 2 >= n) {
+          throw new Error('java.lang.IllegalArgumentException: URLDecoder: '
+              + 'Incomplete trailing escape (%) pattern');
+        }
+        var hex = src.substring(i + 1, i + 3);
+        if (!/^[0-9a-fA-F]{2}$/.test(hex)) {
+          throw new Error('java.lang.IllegalArgumentException: URLDecoder: '
+              + 'Illegal hex characters in escape (%) pattern - Error at index '
+              + i + ' in: "' + src.substring(i, i + 2) + '"');
+        }
+        run.push(parseInt(hex, 16));
+        i += 3;
+        continue;
+      }
+      if (run.length) { out.push(decodeRun(run)); run = []; }
+      out.push(c);
+      i++;
     }
+    if (run.length) out.push(decodeRun(run));
+    return out.join('');
   };
 
   // ── 包树 ──

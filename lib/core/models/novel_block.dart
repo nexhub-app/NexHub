@@ -93,12 +93,17 @@ class NovelImageBlock extends NovelBlock {
   /// 作为段尾小标记（约一行高）。
   final bool inline;
 
+  /// 图片 URL 尾部选项原始串（`,{...}` 形态，保留给正文 `replaceRegex`
+  /// 输入面使用；不参与相等比较，渲染层仍用 [url]/[clickScript]/[inline]）。
+  final String? rawParam;
+
   const NovelImageBlock(
     this.url, {
     this.source,
     this.style,
     this.clickScript,
     this.inline = false,
+    this.rawParam,
   });
 
   /// 是否为内联 SVG 图标（Flutter 不解 SVG，按插图渲染只会得到破图/整页空白）。

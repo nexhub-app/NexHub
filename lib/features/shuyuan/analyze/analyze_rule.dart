@@ -774,7 +774,10 @@ class AnalyzeRule {
         // 跨规则段共享变量的语义）。
         'result': _jsElementBinding(result) ?? result,
         'baseUrl': baseUrl ?? '',
-        'src': _jsElementBinding(content) ?? (content?.toString() ?? ''),
+        // 基准 `bindings["src"] = content` 原样绑定当前内容对象：Map / List
+        // 内容在 JS 中可 `src.xxx` / `src['k']` / `Array.isArray(src)`，不能
+        // 退化成 Dart `toString()` 文本（§158 R42-01）。
+        'src': _jsElementBinding(content) ?? content,
         'title': chapter?.title ?? '',
         // 对照 legado AnalyzeRule JS bindings：脚本可直接读 chapter.* /
         // nextChapterUrl（目录规则按章求值、正文规则拼下一章地址均依赖）。
