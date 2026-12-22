@@ -274,8 +274,56 @@ class AnalyzeByXPath {
     var expr = xpath.trim();
     final w = _matchFunctionWrapper(expr);
     if (w != null) expr = w.$2.trim();
-    final result = _query(_normalizeExpr(expr));
-    return result?.nodes ?? const <Node>[];
+    final branches = _splitUnion(expr);
+    if (branches.length <= 1) {
+      final result = _query(_normalizeExpr(expr));
+      return result?.nodes ?? const <Node>[];
+    }
+    // XPath `|` 并集由基准 `JXDocument.selN` 原生求值：每个分支独立应用
+    // 自身谓词，结果按节点集合并（去重、文档序）。旧实现不拆分支，整串
+    // 交给 `_translatePredicates`，任一分支含降级谓词会连带过滤/丢弃其它
+    // 分支（§156 R40-04）。
+    final out = <Node>[];
+    final seen = <Node>{};
+    for (final branch in branches) {
+      final b = _normalizeExpr(branch.trim());
+      if (b.isEmpty) continue;
+      final result = _query(b);
+      if (result == null) continue;
+      for (final node in result.nodes) {
+        if (seen.add(node)) out.add(node);
+      }
+    }
+    if (out.isEmpty) return const <Node>[];
+    final order = _docOrderIndex();
+    final indexed = out.asMap().entries.toList();
+    indexed.sort((x, y) {
+      final ix = order[x.value];
+      final iy = order[y.value];
+      if (ix == null || iy == null) {
+        if (ix != null) return -1;
+        if (iy != null) return 1;
+        return x.key.compareTo(y.key);
+      }
+      if (ix != iy) return ix.compareTo(iy);
+      return x.key.compareTo(y.key);
+    });
+    return <dynamic>[for (final e in indexed) e.value];
+  }
+
+  /// 根节点文档序遍历序号（并集结果按 jsoup `Elements` 文档序输出/去重）。
+  Map<Node, int> _docOrderIndex() {
+    final order = <Node, int>{};
+    var seq = 0;
+    void walk(Node n) {
+      order[n] = seq++;
+      for (final c in n.children) {
+        walk(c);
+      }
+    }
+
+    walk(_root);
+    return order;
   }
 
   /// 查询执行：xpath_selector 对部分谓词（`[@attr]`、`[not(@attr)]`、
@@ -329,7 +377,7 @@ class AnalyzeByXPath {
           for (var i = 0; i < total; i++)
             if (kept.contains(i)) i,
         ];
-        if (attrs.length == total) {
+        if (attrs.length == nodes.length) {
           attrs = [for (final i in idxs) attrs[i]];
         }
         nodes = [for (final i in idxs) nodes[i]];
@@ -341,7 +389,10 @@ class AnalyzeByXPath {
             keep.add(i);
           }
         }
-        if (attrs.length == total) {
+        // 用当前 nodes 长度（finalPreds 之后已缩短），不能再用初始 total：
+        // 两者同时裁剪时旧判断为 false 会让 attrs 整列不重排 → 属性错位
+        //（§156 R40-01）。
+        if (attrs.length == nodes.length) {
           attrs = [for (final i in keep) attrs[i]];
         }
         nodes = [for (final i in keep) nodes[i]];
@@ -408,8 +459,8 @@ class AnalyzeByXPath {
       ];
     }
     return [
-      for (final i in idxs)
-        if (_predMatches(nodes[i], p)) i,
+      for (var k = 0; k < idxs.length; k++)
+        if (_predMatches(nodes[idxs[k]], p, position: k + 1)) idxs[k],
     ];
   }
 
@@ -640,19 +691,24 @@ class AnalyzeByXPath {
   }
 
   /// 后置过滤：对节点求值 XPath 1.0 常用谓词子集。
-  static bool _predMatches(Node node, String pred) {
+  ///
+  /// [position] 是该节点在当前步骤候选集（已过滤前序谓词后的 `idxs`）中的
+  /// 1 起序号：复合谓词里的 `position()` 必须按候选集计序，不能按同父同标签
+  /// 兄弟（通配步 `*` 上两者不同，§156 R40-03）；未提供时退回兄弟序。
+  static bool _predMatches(Node node, String pred, {int? position}) {
     var p = pred.trim();
     if (p.isEmpty) return true;
     final orParts = _splitTopLevel(p, ' or ');
     if (orParts.length > 1) {
-      return orParts.any((e) => _predMatches(node, e));
+      return orParts.any((e) => _predMatches(node, e, position: position));
     }
     final andParts = _splitTopLevel(p, ' and ');
     if (andParts.length > 1) {
-      return andParts.every((e) => _predMatches(node, e));
+      return andParts.every((e) => _predMatches(node, e, position: position));
     }
     if (RegExp(r'^not\([\s\S]*\)$').hasMatch(p)) {
-      return !_predMatches(node, p.substring(4, p.length - 1));
+      return !_predMatches(node, p.substring(4, p.length - 1),
+          position: position);
     }
     // 方括号内的相对路径存在性谓词（`[.//img]` / `[./a[@x]]`，§153 R38-02）。
     if (p.startsWith('./') || p.startsWith('.//')) {
@@ -669,7 +725,7 @@ class AnalyzeByXPath {
     final posCmp =
         RegExp(r'^position\(\)\s*(=|!=|>=|<=|>|<)\s*(\d+)$').firstMatch(p);
     if (posCmp != null) {
-      final pos = _siblingPosition(node);
+      final pos = position ?? _siblingPosition(node);
       if (pos == null) return false;
       final n = int.parse(posCmp.group(2)!);
       return _cmpInt(pos, posCmp.group(1)!, n);
@@ -740,28 +796,39 @@ class AnalyzeByXPath {
       if (base.isEmpty) return false;
       final next = <Node>[];
       final seen = <Node>{};
-      for (final cur in current) {
-        final candidates = <Node>[];
-        if (step.sep == '//') {
-          void collect(Node n) {
-            for (final ch in n.children) {
-              if (base == '*' || ch.localName == base) candidates.add(ch);
-              collect(ch);
-            }
-          }
-          collect(cur);
-        } else {
-          for (final ch in cur.children) {
-            if (base == '*' || ch.localName == base) candidates.add(ch);
-          }
-        }
-        // 每步按候选集应用谓词（位置/属性），保持顺序。
-        var idxs = List<int>.generate(candidates.length, (i) => i);
-        for (final p in step.preds) {
-          idxs = _filterStepIdxs(candidates, idxs, p);
+      // 每步按「每个父节点的候选子集」应用谓词（位置谓词在该子集内计序），
+      // 而不是把所有上下文父节点的后代拼成一个扁平候选集（§156 R40-02）。
+      void collectCandidates(List<Node> cand) {
+        if (cand.isEmpty) return;
+        var idxs = List<int>.generate(cand.length, (i) => i);
+        for (final pr in step.preds) {
+          idxs = _filterStepIdxs(cand, idxs, pr);
         }
         for (final i in idxs) {
-          if (seen.add(candidates[i])) next.add(candidates[i]);
+          if (seen.add(cand[i])) next.add(cand[i]);
+        }
+      }
+
+      for (final cur in current) {
+        if (step.sep == '//') {
+          // `.//base` = descendant-or-self::node()/child::base。
+          void visit(Node p) {
+            final cand = <Node>[];
+            for (final ch in p.children) {
+              if (base == '*' || ch.localName == base) cand.add(ch);
+            }
+            collectCandidates(cand);
+            for (final ch in p.children) {
+              visit(ch);
+            }
+          }
+          visit(cur);
+        } else {
+          final cand = <Node>[];
+          for (final ch in cur.children) {
+            if (base == '*' || ch.localName == base) cand.add(ch);
+          }
+          collectCandidates(cand);
         }
       }
       current = next;

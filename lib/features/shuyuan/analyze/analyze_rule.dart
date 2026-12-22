@@ -844,7 +844,12 @@ class AnalyzeRule {
           ..['reverseToc'] = '${target.reverseToc}'
           ..['canUpdate'] = '${target.canUpdate}';
       }
-      final out = _evalJsWithRuleBridge(jsStr, bindings, structured: structured);
+      final out = _evalJsWithRuleBridge(
+        jsStr,
+        bindings,
+        structured: structured,
+        javaSeed: baseSourceJava ? null : seedJavaVars,
+      );
       if (baseSourceJava && activeCtx != null) {
         // header `@js:` 的 java.put/delete 只落当前源 `__v:` 变量并持久化
         // （对齐 `BaseSource.evalJS` → `BaseSource.put/get`）。引擎快照
@@ -1108,7 +1113,7 @@ class AnalyzeRule {
   /// 每轮开始把内容恢复到脚本入口快照（脚本内 setContent 的切换只在 op
   /// 回放中生效），结束后保留最后一轮 setContent 的内容，与 legado 一致。
   dynamic _evalJsWithRuleBridge(String jsStr, Map<String, dynamic> bindings,
-      {bool structured = false}) {
+      {bool structured = false, Map<String, String>? javaSeed}) {
     final engine = _jsEngine!;
     final entryContent = content;
     final entryBaseUrl = baseUrl;
@@ -1155,7 +1160,7 @@ class AnalyzeRule {
         }
         if (ops.isEmpty) break;
         pendingRounds = round + 1;
-        _applyJavaRuleOps(ops, engine);
+        _applyJavaRuleOps(ops, engine, javaSeed);
       }
       if (pendingRounds > _jsRuleReplayRounds) {
         AppLog.instance.w('[书源JS] java 规则桥重放未收敛'
@@ -1174,7 +1179,11 @@ class AnalyzeRule {
 
   /// 顺序回放待办：set 切换当前内容；get 在宿主侧求值并写入 JS 缓存。
   /// get 的待办键（kind|isUrl|内容签名|规则）由预置脚本生成，原样回填。
-  void _applyJavaRuleOps(List<Map<String, dynamic>> ops, JsEngine engine) {
+  void _applyJavaRuleOps(List<Map<String, dynamic>> ops, JsEngine engine,
+      [Map<String, String>? javaSeed]) {
+    // 同步本轮 `java.put` / 删除写入到宿主状态，再解析 `@get:{k}` 等规则：
+    // 基准 java 即 AnalyzeRule 本身，put 后同轮读取立即看到新值（§157 R41-02）。
+    _syncPendingJavaVars(engine, javaSeed);
     final fills = <String, String>{};
     for (final op in ops) {
       if (op['op'] == 'set') {
@@ -1196,6 +1205,20 @@ class AnalyzeRule {
           unescape: unescape);
     }
     if (fills.isNotEmpty) engine.fillRuleCache(fills);
+  }
+
+  /// 把本轮 JS 侧 `__javaVars` 相对种子的差量写回宿主变量表
+  /// （`java.put` / `java.put(k,null)`）：宿主解析同轮 `@get:{k}` 前调用。
+  void _syncPendingJavaVars(
+      JsEngine engine, Map<String, String>? javaSeed) {
+    if (javaSeed == null) return;
+    final vars = engine.peekJavaVars();
+    vars.forEach((k, v) {
+      if (javaSeed[k] != v) put(k, v);
+    });
+    for (final k in engine.peekJavaDeletedVars()) {
+      if (javaSeed.containsKey(k)) put(k, null);
+    }
   }
 
   /// JS 侧内容参数 → 宿主内容：字符串原样；元素包装取其内部 HTML
@@ -1338,6 +1361,20 @@ class AnalyzeRule {
 
   String evalJs(String jsStr, dynamic result, {Map<String, dynamic>? extraBindings}) {
     return _evalJs(jsStr, result, extraBindings: extraBindings);
+  }
+
+  /// 读取并清空 URL 求值期预置脚本维护的 `__syUrlEnv`（`java.url` /
+  /// `java.headerMap` 的写回、`java.initUrl()` 标记）；未进入 URL 求值或
+  /// 无写入时返回 null（§157 R41-06）。
+  String? takeJsUrlEnvJson() {
+    final e = _jsEngine;
+    if (e == null) return null;
+    final raw = e.evalGlobalExpr(
+        '(function(){var e=globalThis.__syUrlEnv;'
+        'globalThis.__syUrlEnv=null;globalThis.__syUrlSeed=null;'
+        'return e?JSON.stringify(e):"";})()');
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
   }
 
   /// JS 绑定的 chapter 快照（legado 直接绑定 BookChapter 对象，脚本按

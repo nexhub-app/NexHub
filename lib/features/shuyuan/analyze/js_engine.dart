@@ -489,11 +489,33 @@ class JsEngine {
     return taken;
   }
 
+  /// 只读查看上一轮 eval 的 `__javaVars` 清理后快照（不清空），供规则桥在
+  /// 宿主解析 `@get`/`java.get` 前同步 `java.put` 的写入（§157 R41-02）。
+  Map<String, String> peekJavaVars() => Map<String, String>.from(_lastJavaVars);
+
+  /// 只读查看上一轮 `java.put(k,null)` 删除集（不清空）。
+  Set<String> peekJavaDeletedVars() =>
+      Set<String>.from(_lastJavaDeletedVars);
+
   /// 取走上一轮 eval 中 `java.put(k, null)` 请求删除的键（取后清空）。
   Set<String> takeJavaDeletedVars() {
     final taken = _lastJavaDeletedVars;
     _lastJavaDeletedVars = const {};
     return taken;
+  }
+
+  /// 读取 JS 全局表达式的字符串结果（不注入种子、不派发排空/绑定重置）：
+  /// 供 AnalyzeUrl 读取 URL 求值期 `java.url/headerMap/initUrl` 的写回状态。
+  String? evalGlobalExpr(String expr) {
+    final rt = _runtime;
+    if (rt == null) return null;
+    try {
+      final r = rt.evaluate(expr);
+      if (r.isError) return null;
+      return r.stringResult;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 取走上一轮 eval 结束时 JS `chapter.variableMap` 的变量快照（取后清空）。

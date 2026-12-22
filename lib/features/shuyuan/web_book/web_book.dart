@@ -632,9 +632,10 @@ class WebBook {
         final results = await searchBook(source: source, key: name);
         SearchBook? hit;
         for (final sb in results) {
-          final authorMatch =
-              author.isEmpty || sb.author == author || sb.author.isEmpty;
-          if (sb.name == name && authorMatch) {
+          // 基准 `preciseSearchAwait` 过滤谓词 `fName == name && fAuthor ==
+          // author`：严格双向相等（空作者只匹配空作者候选），不再放宽
+          // 「任一为空即接受」（§156 R40-06）。
+          if (sb.name == name && sb.author == author) {
             hit = sb;
             break;
           }

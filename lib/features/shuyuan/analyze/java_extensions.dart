@@ -2780,6 +2780,65 @@ const String sourceContextJsPrelude = r'''
       };
     };
     global.__syLoginEnd = function () { global.__syLogin = null; };
+    // URL 求值期（`{{}}` / `@js:` / 选项 `js` / `bodyJs`）的 AnalyzeUrl 面：
+    // legado 这些位置同样绑定 `java = this`（`AnalyzeUrl`），可读写 url /
+    // headerMap、调用 initUrl 重解析（§157 R41-06）。宿主每次求值注入
+    // `__syUrlSeed`（url + 合并后的请求头），脚本改动经 `__syUrlEnv`
+    // 回传，由 AnalyzeUrl 读取后清空。
+    function syMakeHeaderFacade(src) {
+      var hm = {};
+      if (src && typeof src === 'object') {
+        for (var k in src) hm[k] = String(src[k]);
+      }
+      Object.defineProperty(hm, 'get', {
+        value: function (n) { var v = hm[String(n)]; return v == null ? null : v; },
+        enumerable: false,
+      });
+      Object.defineProperty(hm, 'put', {
+        value: function (n, v) {
+          hm[String(n)] = v == null ? '' : String(v);
+          return v;
+        },
+        enumerable: false,
+      });
+      Object.defineProperty(hm, 'putAll', {
+        value: function (o) {
+          if (o && typeof o === 'object') {
+            for (var k2 in o) hm[String(k2)] = o[k2] == null ? '' : String(o[k2]);
+          }
+        },
+        enumerable: false,
+      });
+      Object.defineProperty(hm, 'remove', {
+        value: function (n) { var v = hm[String(n)]; delete hm[String(n)]; return v; },
+        enumerable: false,
+      });
+      Object.defineProperty(hm, 'containsKey', {
+        value: function (n) { return hm[String(n)] != null; },
+        enumerable: false,
+      });
+      Object.defineProperty(hm, 'toString', {
+        value: function () {
+          var p = [];
+          for (var k3 in hm) p.push(k3 + '=' + hm[k3]);
+          return '{' + p.join(', ') + '}';
+        },
+        enumerable: false,
+      });
+      return hm;
+    }
+    function syUrlEnvEnsure() {
+      if (global.__syUrlEnv) return global.__syUrlEnv;
+      var seed = global.__syUrlSeed;
+      if (!seed || typeof seed !== 'object') return null;
+      var env = {
+        url: seed.url == null ? '' : String(seed.url),
+        headerMap: syMakeHeaderFacade(seed.headers || {}),
+        initUrlCalled: false,
+      };
+      global.__syUrlEnv = env;
+      return env;
+    }
     Object.defineProperty(global.java, 'ruleUrl', {
       configurable: true,
       get: function () {
@@ -2792,11 +2851,25 @@ const String sourceContextJsPrelude = r'''
     });
     Object.defineProperty(global.java, 'url', {
       configurable: true,
-      get: function () { return global.__syLogin ? global.__syLogin.url : ''; },
+      get: function () {
+        if (global.__syLogin) return global.__syLogin.url;
+        var e = syUrlEnvEnsure();
+        return e ? e.url : '';
+      },
+      set: function (v) {
+        var s = v == null ? '' : String(v);
+        if (global.__syLogin) { global.__syLogin.url = s; return; }
+        var e = syUrlEnvEnsure();
+        if (e) e.url = s;
+      },
     });
     Object.defineProperty(global.java, 'headerMap', {
       configurable: true,
-      get: function () { return global.__syLogin ? global.__syLogin.headerMap : {}; },
+      get: function () {
+        if (global.__syLogin) return global.__syLogin.headerMap;
+        var e = syUrlEnvEnsure();
+        return e ? e.headerMap : {};
+      },
     });
     global.java.initUrl = function () {
       // legado 在脚本执行到调用点时同步重解析 URL 模板。同步沙箱无法回跳
@@ -2804,6 +2877,13 @@ const String sourceContextJsPrelude = r'''
       // 按脚本文本预扫描 `initUrl(`，注释或未执行分支里的调用也会生效）。
       if (global.__syLogin) {
         syOp('initUrl', '', '');
+        return null;
+      }
+      var e = syUrlEnvEnsure();
+      if (e) {
+        // URL 求值期：宿主 `_initUrl` 在本次展开结束后按原始模板重跑一次
+        // 展开/选项解析（§157 R41-06）。
+        e.initUrlCalled = true;
         return null;
       }
       if (!global.__initUrlLogged) {
@@ -6182,7 +6262,13 @@ const String javaExtensionsJsPrelude = r'''
     if (v && typeof v === 'object') {
       var keys = [];
       for (var k in v) {
-        if (Object.prototype.hasOwnProperty.call(v, k)) keys.push(k);
+        if (Object.prototype.hasOwnProperty.call(v, k)) {
+          // `__syop_*` 是待回传宿主副作用的瞬态载体，不属于规则可读状态：
+          // 计入签名会让每个 syOp 后签名变化、ruleCall 永不命中缓存，
+          // 多轮重放耗尽后只拿到占位值（§157 R41-01）。
+          if (String(k).indexOf('__syop_') === 0) continue;
+          keys.push(k);
+        }
         }
       keys.sort();
       for (var i = 0; i < keys.length; i++) {

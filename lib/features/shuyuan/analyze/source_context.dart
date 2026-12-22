@@ -54,6 +54,19 @@ class ShuyuanReplaySegment {
   final Set<String> keys;
 }
 
+/// 登录表单脚本回传事件：按脚本调用顺序保存 `java.upLoginData` 的
+/// reset（`null` → 重置为行默认值）与增量（键值表），避免两类载荷分开
+/// 存放后丢失先后次序（§156 R40-05）。
+class ShuyuanLoginFormPush {
+  const ShuyuanLoginFormPush.reset() : delta = null;
+  const ShuyuanLoginFormPush.delta(Map<String, String> this.delta);
+
+  /// null = 整表重置；非 null = 增量。
+  final Map<String, String>? delta;
+
+  bool get isReset => delta == null;
+}
+
 class ShuyuanSourceContext {
   ShuyuanSourceContext(this.sourceId) {
     // 宿主实时阅读/主题配置：由阅读器写入 [ReaderConfigBridge]，新建上下文
@@ -745,8 +758,7 @@ class ShuyuanSourceContext {
     // 新阶段用新的时间锚点：上一阶段冻结的时刻不再适用。
     beginReplayAnchor();
     // 登录界面回传通道随阶段清理（一次登录流程的瞬态状态）。
-    pendingLoginData.clear();
-    pendingLoginDataReset = false;
+    pendingLoginPushes.clear();
     loginViewReloadRequested = false;
     pageCache.clear();
     pageCacheFinalUrl.clear();
@@ -947,15 +959,10 @@ class ShuyuanSourceContext {
   /// 排空时标记：本次 eval 是否有 cookie 写（需持久化）。
   bool cookiesDirty = false;
 
-  /// `java.upLoginData(delta)` / `java.reLoginView(delta)` 的界面回传载荷。
-  ///
-  /// 登录脚本运行中（行 action / 提交）写的表单值先进这里，求值结束后由
-  /// 登录对话框写回输入框；`reLoginView` 置位后对话框按 `loginInfo` 重载。
-  final List<Map<String, String>> pendingLoginData = <Map<String, String>>[];
-
-  /// `java.upLoginData(null)` 的重置信号（legado `SourceLoginViewModel.
-  /// updateFromJs(null)`：把 loginInfo 重置为当前行默认值）。
-  bool pendingLoginDataReset = false;
+  /// `java.upLoginData(delta)` / `java.reLoginView(delta)` 的界面回传载荷：
+  /// reset 与增量按脚本调用顺序入队（§156 R40-05），求值结束后由登录
+  /// 对话框按序写回输入框；`reLoginView` 置位后对话框按 `loginInfo` 重载。
+  final List<ShuyuanLoginFormPush> pendingLoginPushes = <ShuyuanLoginFormPush>[];
   bool loginViewReloadRequested = false;
 
   /// 当前求值是否发生在登录脚本上下文（区分 `reLoginView` 的两种语义：
@@ -2095,10 +2102,11 @@ class ShuyuanSourceContext {
         case 'loginData':
           // `java.upLoginData(data)`：`null` = 重置为当前行默认值；对象 /
           // RowUi 数组 = 增量（对象里 `{k: null}` → 清空该字段，§153 R38-07）。
+          // reset / 增量按调用顺序入队，先后次序不丢失（§156 R40-05）。
           try {
             final decoded = jsonDecode(a);
             if (decoded == null) {
-              pendingLoginDataReset = true;
+              pendingLoginPushes.add(const ShuyuanLoginFormPush.reset());
             } else {
               final delta = <String, String>{};
               if (decoded is Map) {
@@ -2116,7 +2124,9 @@ class ShuyuanSourceContext {
                   }
                 }
               }
-              if (delta.isNotEmpty) pendingLoginData.add(delta);
+              if (delta.isNotEmpty) {
+                pendingLoginPushes.add(ShuyuanLoginFormPush.delta(delta));
+              }
             }
           } catch (_) {}
         case 'loginViewReload':

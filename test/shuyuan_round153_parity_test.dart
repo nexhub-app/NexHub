@@ -214,13 +214,14 @@ void main() {
     });
   });
 
-  group('R38-07 upLoginData(null)/null 值', () {
-    test('null 载荷置重置信号，对象内 null 值落空串', () {
+  group('R38-07 / R40-05 upLoginData 顺序与 null 值', () {
+    test('null 载荷为重置事件，对象内 null 值落空串，顺序保留', () {
       final ctx = ShuyuanSourceContext('src_login_op');
       ctx.applyOps(<dynamic>[
         <String, dynamic>{'op': 'loginData', 'a': 'null', 'b': ''},
       ]);
-      expect(ctx.pendingLoginDataReset, isTrue);
+      expect(ctx.pendingLoginPushes.length, 1);
+      expect(ctx.pendingLoginPushes.first.isReset, isTrue);
       ctx.applyOps(<dynamic>[
         <String, dynamic>{
           'op': 'loginData',
@@ -228,9 +229,17 @@ void main() {
           'b': '',
         },
       ]);
-      expect(ctx.pendingLoginData.length, 1);
-      expect(ctx.pendingLoginData.first['token'], '');
-      expect(ctx.pendingLoginData.first['user'], 'u');
+      expect(ctx.pendingLoginPushes.length, 2);
+      expect(ctx.pendingLoginPushes[1].delta?['token'], '');
+      expect(ctx.pendingLoginPushes[1].delta?['user'], 'u');
+      // 先后次序：增量 → 重置 不能合并成 重置 → 增量
+      ctx.applyOps(<dynamic>[
+        <String, dynamic>{'op': 'loginData', 'a': '{"a":"1"}', 'b': ''},
+        <String, dynamic>{'op': 'loginData', 'a': 'null', 'b': ''},
+      ]);
+      expect(ctx.pendingLoginPushes.length, 4);
+      expect(ctx.pendingLoginPushes[2].delta?['a'], '1');
+      expect(ctx.pendingLoginPushes[3].isReset, isTrue);
     });
   });
 

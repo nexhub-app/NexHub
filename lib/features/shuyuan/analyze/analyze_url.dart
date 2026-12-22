@@ -105,6 +105,15 @@ class AnalyzeUrl {
   /// 构造时的原始 URL 模板（`initUrl()` 重新解析的起点）。
   late final String _rawUrl;
 
+  /// URL 求值期脚本调用 `java.initUrl()` 的标记（§157 R41-06）与防递归。
+  bool _urlInitRequested = false;
+  bool _initUrlRunning = false;
+
+  /// 是否已进入 `analyzeUrl()` 选项阶段：基准 `java.url` 在 `analyzeJs()` /
+  /// `replaceKeyPageJs()` 阶段仍为空串（`url` 字段到 `analyzeUrl()` 才赋值），
+  /// 选项 `js` 与 `bodyJs` 阶段才是绝对地址。
+  bool _urlPhaseParsed = false;
+
   /// legado `AnalyzeUrl.ruleUrl`：`<js>`/`{{}}` 展开后、选项后缀剥离前的
   /// 形态。loginCheckJs 里 `java.ruleUrl` 读它（重试请求定位用）。
   String ruleUrl = '';
@@ -407,16 +416,35 @@ class AnalyzeUrl {
   }
 
   void _initUrl() {
-    // 对照 legado `AnalyzeUrl.initUrl()`：`ruleUrl = mUrl` 是**第一行**，
-    // 随后 analyzeJs 才更新它。URL 模板里的脚本读 `java.ruleUrl` 时拿到
-    // 的是原始模板（拼接重试地址/去参数依赖它）；旧实现放在最后，求值期
-    // 恒为空串。
-    ruleUrl = url;
-    analyzeJs();
-    ruleUrl = url;
-    replaceKeyPageJs();
-    ruleUrl = url;
-    analyzeUrl();
+    if (_initUrlRunning) {
+      _urlInitRequested = true;
+      return;
+    }
+    _initUrlRunning = true;
+    try {
+      var restarts = 0;
+      do {
+        // URL 模板里的脚本（`{{}}`/`@js`/选项 `js`）调用 `java.initUrl()`
+        // 时按基准回到原始模板重跑一遍展开；限制重跑次数防无条件递归。
+        if (restarts > 0) url = _rawUrl;
+        _urlInitRequested = false;
+        _urlPhaseParsed = false;
+        // 对照 legado `AnalyzeUrl.initUrl()`：`ruleUrl = mUrl` 是**第一行**，
+        // 随后 analyzeJs 才更新它。URL 模板里的脚本读 `java.ruleUrl` 时拿到
+        // 的是原始模板（拼接重试地址/去参数依赖它）；旧实现放在最后，求值期
+        // 恒为空串。
+        ruleUrl = url;
+        analyzeJs();
+        ruleUrl = url;
+        replaceKeyPageJs();
+        ruleUrl = url;
+        analyzeUrl();
+        restarts++;
+      } while (_urlInitRequested && restarts <= 2);
+    } finally {
+      _initUrlRunning = false;
+      _urlInitRequested = false;
+    }
   }
 
   /// legado `AnalyzeUrl.initUrl()` 的再解析：回到原始模板重新展开。
@@ -599,7 +627,9 @@ class AnalyzeUrl {
       final ar = AnalyzeRule()..setContent(itemContext);
       return ar.getString(trimmed);
     }
-    return _evalJs(expr, url);
+    // 基准 `AnalyzeUrl.replaceKeyPageJs` 的 `{{expr}}` 走 `evalJS(it)`：
+    // `result` 缺省为 null（不是当前 URL 文本，§157 R41-03）。
+    return _evalJs(expr, null);
   }
 
   /// legado `UrlOption.setMethod`：只认 GET/POST/HEAD（大小写不敏感），
@@ -625,6 +655,7 @@ class AnalyzeUrl {
     url = _getAbsoluteUrl(urlNoOption);
     final legadoBase = _getBaseUrl(url);
     if (legadoBase != null) baseUrl = legadoBase;
+    _urlPhaseParsed = true;
 
     if (paramMatch != null && urlNoOption.length != originalUrl.length) {
       final optionStr = originalUrl.substring(paramMatch.end);
@@ -809,9 +840,10 @@ class AnalyzeUrl {
         return;
       }
       if (_looksLikeStructuredBody(b)) {
-        // JSON/XML 请求体：按原文发送；isJson 补 legado postJson 的
-        // Content-Type（含 charset），XML 不声明类型。
-        if (_looksLikeJsonBody(b) && _declaredContentType() == null) {
+        // JSON/XML 请求体：按原文发送；基准 `AnalyzeUrl` 对非表单且无
+        // Content-Type 的 POST 统一走 `postJson(body)`（JSON 与 XML 都补
+        // `application/json; charset=UTF-8`，§157 R41-05 更正旧口径）。
+        if (_declaredContentType() == null) {
           _autoContentType = 'application/json; charset=UTF-8';
         }
         return;
@@ -1132,30 +1164,64 @@ class AnalyzeUrl {
   /// 异常**原样传播**（对齐 legado `AnalyzeUrl.evalJS`：Rhino 异常不捕获）。
   /// 旧实现 catch 后返回 `currentResult`，坏脚本会被当成可继续的 URL/正文，
   /// 最终发出半展开地址或把未处理响应当成功结果——失败必须可见。
-  String _evalJs(String jsCode, String currentResult) {
+  String _evalJs(String jsCode, dynamic currentResult) {
     final analyzeRule = _urlRule ??= AnalyzeRule(book: ruleData, chapter: chapter);
     // baseUrl 可能在绝对化后被刷新、或 reinitUrl 后变化，每次求值前同步。
     analyzeRule.setBaseUrl(baseUrl);
     // URL 内 JS 的宿主绑定（对齐 legado AnalyzeUrl.evalJS）：
     // 分页偏移（`page-1`）、关键词处理等表达式依赖 page/key。
-    return analyzeRule.evalJs(jsCode, currentResult, extraBindings: {
-      'page': page,
-      'key': key ?? '',
-      'speakText': speakText ?? '',
-      // legado AnalyzeUrl.evalJS 的听书绑定：speakSpeed/音色/发音人/情感。
-      'speakSpeed': speakSpeed ?? 0,
-      'currentToneID': currentToneID ?? '',
-      'currentSpeakerName': currentSpeakerName ?? '',
-      'currentEmotionName': currentEmotionName ?? '',
-      'currentEmotionTag': currentEmotionTag ?? '',
-      // legado 绑定 `java = this`（AnalyzeUrl 实体），URL 模板脚本读
-      // `java.ruleUrl` 拿到的是**当前**规则地址：analyzeJs 期间是原始
-      // 模板，之后是展开结果。沙箱不持有宿主对象，按次注入当前值。
-      '__syRuleUrl': ruleUrl,
-      // 调用方追加占位符（如段评的 `paragraph`）：放在内置绑定之后，
-      // 同名键覆盖内置值（调用方明确知道自己在覆盖什么）。
-      ...extraBindings,
-    });
+    try {
+      final out = analyzeRule.evalJs(jsCode, currentResult, extraBindings: {
+        'page': page,
+        'key': key ?? '',
+        'speakText': speakText ?? '',
+        // legado AnalyzeUrl.evalJS 的听书绑定：speakSpeed/音色/发音人/情感。
+        'speakSpeed': speakSpeed ?? 0,
+        'currentToneID': currentToneID ?? '',
+        'currentSpeakerName': currentSpeakerName ?? '',
+        'currentEmotionName': currentEmotionName ?? '',
+        'currentEmotionTag': currentEmotionTag ?? '',
+        // legado 绑定 `java = this`（AnalyzeUrl 实体），URL 模板脚本读
+        // `java.ruleUrl` 拿到的是**当前**规则地址：analyzeJs 期间是原始
+        // 模板，之后是展开结果。沙箱不持有宿主对象，按次注入当前值。
+        '__syRuleUrl': ruleUrl,
+        // URL 求值期 `java.url`/`java.headerMap`/`java.initUrl()` 的当前快照
+        //（§157 R41-06）：脚本写入经 `__syUrlEnv` 回传，下方统一写回。
+        '__syUrlSeed': <String, dynamic>{
+          // 基准 AnalyzeUrl.url 到 analyzeUrl() 才赋值：模板展开阶段为空串，
+          // 选项 js / bodyJs 阶段是绝对地址（§157 R41-06）。
+          'url': _urlPhaseParsed ? url : '',
+          'headers': Map<String, String>.from(headerMap),
+        },
+        // 调用方追加占位符（如段评的 `paragraph`）：放在内置绑定之后，
+        // 同名键覆盖内置值（调用方明确知道自己在覆盖什么）。
+        ...extraBindings,
+      });
+      return out;
+    } finally {
+      final envJson = analyzeRule.takeJsUrlEnvJson();
+      if (envJson != null) {
+        try {
+          final env = jsonDecode(envJson);
+          if (env is Map) {
+            final rawHeaders = env['headerMap'];
+            if (rawHeaders is Map) {
+              headerMap
+                ..clear()
+                ..addAll(<String, String>{
+                  for (final e in rawHeaders.entries)
+                    e.key.toString(): e.value?.toString() ?? '',
+                });
+            }
+            final newUrl = env['url']?.toString() ?? '';
+            if (_urlPhaseParsed && newUrl.isNotEmpty && newUrl != url) {
+              url = newUrl;
+            }
+            if (env['initUrlCalled'] == true) _urlInitRequested = true;
+          }
+        } catch (_) {}
+      }
+    }
   }
 
   bool get _isValidHttpUrl {
@@ -1829,6 +1895,9 @@ class AnalyzeUrl {
     }
 
     String body;
+    // 重定向中间跳 Set-Cookie 收集槽（每次尝试开始清空，审计 §119.3.2）：
+    // 放在外层 try 之前，失败 attempt 重抛时外层异常兜底也能补存（§155 R39-01）。
+    final hopCookies = <Map<String, dynamic>>[];
     try {
       // 同 host 节流 + 验证冷却（复用 HttpFetcher 闸门）：书源链路用独立 Dio，
       // 若不过闸门，目录分页/详情/推荐背靠背连发会触发 Cloudflare 临时挑战
@@ -1837,8 +1906,6 @@ class AnalyzeUrl {
       AppLog.instance.d('[书源HTTP] ${method?.toUpperCase() ?? 'GET'} $url');
 
       final Dio dio = _dioForRequest();
-      // 重定向中间跳 Set-Cookie 收集槽（每次尝试开始清空，审计 §119.3.2）。
-      final hopCookies = <Map<String, dynamic>>[];
 
       Options buildOptions({String? httpMethod}) => Options(
             method: httpMethod,
@@ -1874,7 +1941,19 @@ class AnalyzeUrl {
       }
       // 基准 `withLimit { setCookie(); … }`：排队期间会话 Cookie 可能已被
       // 其它请求轮换，进闸后再合并最新覆盖层与共享罐（审计 §119.3.3）。
-      _applyRuntimeCookies(requestHeaders, activeCtx);
+      // 每个 attempt 发起前都从基线显式 Cookie 重新组装：失败 attempt 下发
+      // 的新 Cookie 立即落库后，下一次重试的 Cookie 头才能带上并覆盖旧值
+      //（§155 R39-01）。
+      final baseCookie = _headerValue(requestHeaders, 'Cookie');
+      void refreshRuntimeCookies() {
+        if (baseCookie == null) {
+          requestHeaders.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+        } else {
+          _putHeader(requestHeaders, 'Cookie', baseCookie);
+        }
+        _applyRuntimeCookies(requestHeaders, activeCtx);
+      }
+      refreshRuntimeCookies();
 
       Response<List<int>>? response;
       var attempt = 0;
@@ -1969,6 +2048,19 @@ class AnalyzeUrl {
             throw ShuyuanDeadlineExceededException(
                 '书源请求超出总调用截止（${httpCallBudget.inSeconds}s 或阶段预算）: $url');
           }
+          // 失败 attempt 的 Cookie 先落库：基准 Cookie 拦截器对任何状态码
+          // 无差别保存（且按该跳真实地址归属），重试 attempt / 后续请求才
+          // 能看到首响应下发的会话 Cookie（§155 R39-01）。中间跳按收集槽
+          // 逐跳归属，末响应按最终地址（不是起始 url）。
+          _storeHopCookies(activeCtx, hopCookies);
+          final errResp = e.response;
+          if (errResp != null) {
+            _storeResponseCookies(
+              activeCtx,
+              _responseRealUrl(errResp, url),
+              errResp.headers.map,
+            );
+          }
           // HTTP 412 风控（缺站点会话 Cookie）：先访问站点根域取首页下发的
           // 种子 Cookie（浏览器同款会话建立方式），并把新 Cookie 并入请求头，
           // 再原请求重试一次。站点根按上下文去重；取不到 Cookie 不重试。
@@ -1978,6 +2070,7 @@ class AnalyzeUrl {
               (source?.enabledCookieJar ?? false) &&
               await _primeSessionCookies(dio, url, requestHeaders, activeCtx)) {
             cookiePrimed = true;
+            refreshRuntimeCookies();
             continue;
           }
           // legado OkHttpUtils 不按状态码抛错：非 2xx 的响应（含空体
@@ -2006,12 +2099,14 @@ class AnalyzeUrl {
             // 源多拿几次机会；未声明（retry=0）时行为与旧实现一致。
             attempt += 1;
             if (attempt > retry) break;
+            refreshRuntimeCookies();
             continue;
           }
           // retry：书源 URL 选项声明的重试次数（网络异常/连接失败重试；
           // 验证挑战异常不在此层——由下方挑战检测分支处理）。
           attempt += 1;
           if (attempt > retry) rethrow;
+          refreshRuntimeCookies();
         }
       }
       } finally {
@@ -2096,7 +2191,17 @@ class AnalyzeUrl {
       // 错误响应（403 挑战页 / 重定向等）同样可能携带 Set-Cookie
       //（如防爬系统在挑战页下发校验 cookie），先落库再判定异常类型，
       // 让后续验证重试/下一请求能回放（legado 拦截器对状态码无差别保存）。
-      _storeResponseCookies(activeCtx, url, e.response?.headers.map);
+      // 归属地址用响应真实最终地址（旧实现传起始 url，跨站跳转后会话
+      // Cookie 挂错 host，§155 R39-01）；中间跳 Slot 补落库。
+      _storeHopCookies(activeCtx, hopCookies);
+      final errResp = e.response;
+      _storeResponseCookies(
+        activeCtx,
+        errResp == null
+            ? (lastFinalUrl ?? url)
+            : _responseRealUrl(errResp, lastFinalUrl ?? url),
+        errResp?.headers.map,
+      );
       // 非 2xx 也可能是「验证 / 反爬挑战页」：PTCMS「系统安全验证」常以 403
       // 返回挑战 HTML，此时 validateStatus 已拒收、请求体被丢给上层前必须先过
       // 一遍挑战检测；否则异常类型不对（普通 Exception 而非
@@ -2327,6 +2432,15 @@ class AnalyzeUrl {
       }
     }
     return headers;
+  }
+
+  /// 响应实际最终地址（跟随重定向后）；`realUri` 不可用时回落 [fallback]。
+  static String _responseRealUrl(Response<dynamic> resp, String fallback) {
+    try {
+      final u = resp.realUri.toString();
+      if (u.isNotEmpty) return u;
+    } catch (_) {}
+    return fallback;
   }
 
   static void _storeResponseCookies(ShuyuanSourceContext? ctx, String url,
@@ -2812,6 +2926,18 @@ class AnalyzeUrl {
         lower == 'gb2312' ||
         lower == 'gb18030' ||
         lower == 'cp936') {
+      // GB18030 有四字节区，不能折叠进 fast_gbk 双字节解码器（四字节字会
+      // 变成两个 U+FFFD）；走字符集注册表的 GB18030 实现（§157 R41-04）。
+      if (lower == 'gb18030') {
+        try {
+          return (
+            text: ShuyuanCharset.decodeLenient(bytes, 'gb18030'),
+            charset: charset,
+          );
+        } catch (_) {
+          // 注册表异常时退回下方容错解码，不阻断响应。
+        }
+      }
       // 容错解码：坏字节按 U+FFFD 处理（Java `new String(bytes, cs)` 同），
       // 不让一个坏序列把整页请求打断。
       return (

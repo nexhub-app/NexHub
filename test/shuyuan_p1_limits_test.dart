@@ -181,8 +181,8 @@ void main() {
       final ctx = ShuyuanSourceContext('src-login-push');
       final e = JsEngine();
       ShuyuanSourceContext.run(ctx, () => e.eval('java.upLoginData({u:"1"})'));
-      expect(ctx.pendingLoginData.length, 1);
-      expect(ctx.pendingLoginData.first['u'], '1');
+      expect(ctx.pendingLoginPushes.length, 1);
+      expect(ctx.pendingLoginPushes.first.delta?['u'], '1');
     });
 
     test('登录上下文里 reLoginView 只重载表单；其他上下文仍刷新分类', () {

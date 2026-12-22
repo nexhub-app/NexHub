@@ -1150,29 +1150,30 @@ bool _drainLoginFormPushes(
     ctx.loginViewReloadRequested = false;
     reload = true;
   }
-  // `java.upLoginData(null)`：整表重置为当前行默认值（legado updateFromJs(null)，
-  // §153 R38-07）。
-  if (ctx.pendingLoginDataReset) {
-    ctx.pendingLoginDataReset = false;
-    final defaults = <String, String>{
-      for (final r in rows ?? const <ShuyuanLoginRow>[])
-        if (r.name.isNotEmpty) r.name: r.defaultValue ?? '',
-    };
-    ctx.loginInfo
-      ..clear()
-      ..addAll(defaults);
-    ctx.loginDirty = true;
-    formController?.replace(Map<String, String>.from(ctx.loginInfo));
-  }
-  if (ctx.pendingLoginData.isNotEmpty) {
-    final merged = <String, String>{};
-    for (final delta in ctx.pendingLoginData) {
-      merged.addAll(delta);
+  // 按脚本调用顺序依次应用 reset / 增量：`upLoginData({a}); upLoginData(null)`
+  // 终态为全默认，反序则为默认 + a（§156 R40-05；旧实现拆成布尔 + 列表，
+  // 固定 reset 在前会把先写的增量回放到重置之后）。
+  final pushes = List<ShuyuanLoginFormPush>.of(ctx.pendingLoginPushes);
+  ctx.pendingLoginPushes.clear();
+  for (final push in pushes) {
+    if (push.isReset) {
+      // `java.upLoginData(null)`：整表重置为当前行默认值（legado
+      // updateFromJs(null)，§153 R38-07）。
+      final defaults = <String, String>{
+        for (final r in rows ?? const <ShuyuanLoginRow>[])
+          if (r.name.isNotEmpty) r.name: r.defaultValue ?? '',
+      };
+      ctx.loginInfo
+        ..clear()
+        ..addAll(defaults);
+      ctx.loginDirty = true;
+      formController?.replace(Map<String, String>.from(ctx.loginInfo));
+    } else {
+      final delta = push.delta!;
+      ctx.loginInfo.addAll(delta);
+      ctx.loginDirty = true;
+      formController?.apply(delta);
     }
-    ctx.pendingLoginData.clear();
-    ctx.loginInfo.addAll(merged);
-    ctx.loginDirty = true;
-    formController?.apply(merged);
   }
   // 重载 = 按当前 loginInfo 重填。
   if (reload) formController?.apply(Map<String, String>.from(ctx.loginInfo));
