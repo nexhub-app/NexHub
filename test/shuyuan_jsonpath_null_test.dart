@@ -61,5 +61,21 @@ void main() {
       expect(json.getList(r'$.items[?(@.cover)]').length, 1);
       expect(json.getList(r'$.items[?(@.n)]').length, 1);
     });
+
+    test('缺失路径不与 null 比较相等，只有显式 null 命中（§163 R49-01）', () {
+      final missing = AnalyzeByJson('{"a":[{"x":1},{}]}');
+      expect(missing.getList(r'$.a[?(@.missing==null)]'), isEmpty);
+      expect(missing.getList(r'$.a[?(@.missing!=null)]'), isEmpty);
+      final explicit = AnalyzeByJson('{"a":[{"x":null},{"x":1}]}');
+      expect(explicit.getList(r'$.a[?(@.x==null)]').length, 1);
+      expect(explicit.getList(r'$.a[?(@.x!=null)]').length, 1);
+    });
+
+    test('两侧路径都缺失时 @.x == @.y 不成立', () {
+      final j = AnalyzeByJson('{"a":[{}]}');
+      expect(j.getList(r'$.a[?(@.x==@.y)]'), isEmpty);
+      final bothNull = AnalyzeByJson('{"a":[{"x":null,"y":null}]}');
+      expect(bothNull.getList(r'$.a[?(@.x==@.y)]').length, 1);
+    });
   });
 }

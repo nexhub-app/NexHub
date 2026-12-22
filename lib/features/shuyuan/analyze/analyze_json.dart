@@ -901,7 +901,8 @@ class AnalyzeByJson {
     if (opIdx > 0) {
       final leftPath = e.substring(0, opIdx).trim();
       final rightRaw = e.substring(opIdx + opFound.length).trim();
-      final left = _resolveInner(item, leftPath);
+      final leftRaw = _resolveInnerRaw(item, leftPath);
+      final left = identical(leftRaw, _pathMissing) ? null : leftRaw;
       if (opFound == '=~' || opFound == '!~') {
         final hit = _regexFullMatch(left, rightRaw);
         return opFound == '=~' ? hit : !hit;
@@ -910,8 +911,11 @@ class AnalyzeByJson {
         final hit = _valueIn(item, left, rightRaw);
         return opFound == 'in' ? hit : !hit;
       }
-      return _compare(left, opFound, rightRaw,
-          resolveRight: (p) => _resolveInner(item, p));
+      // 比较运算保留缺失哨兵：缺字段与显式 null 是两种状态，缺字段在
+      // 任何比较下都不匹配（§163 R49-01，修旧实现把哨兵折成 null 后
+      // `@.missing == null` 误放行）。
+      return _compare(leftRaw, opFound, rightRaw,
+          resolveRight: (p) => _resolveInnerRaw(item, p));
     }
     // 无操作符：路径存在即真（`[?(@.cover)]`）。jayway 实测（2.9.0）：
     // 空串、0、显式 null 都算存在，只有缺键（UNDEFINED）不命中；旧实现要求
@@ -943,8 +947,11 @@ class AnalyzeByJson {
   /// `@.a == @.b`；旧实现把 `@.b` 当字面量字符串，恒不相等，审计 §98）。
   static bool _compare(dynamic left, String op, String rightRaw,
       {dynamic Function(String)? resolveRight}) {
+    if (identical(left, _pathMissing)) return false;
     if (resolveRight != null && rightRaw.startsWith('@')) {
-      return _compareValues(left, op, resolveRight(rightRaw));
+      final right = resolveRight(rightRaw);
+      if (identical(right, _pathMissing)) return false;
+      return _compareValues(left, op, right);
     }
     final rightIsNull = rightRaw.trim() == 'null';
     // jayway：null 只与 null 相等（`== null` / `!= null`）。旧实现把两侧
@@ -964,6 +971,9 @@ class AnalyzeByJson {
   /// 两值比较：两侧都能解析成数字时按数值比（保留宽松数值口径，超集不向
   /// 基准收窄），否则按文本比大小。
   static bool _compareValues(dynamic left, String op, dynamic right) {
+    if (identical(left, _pathMissing) || identical(right, _pathMissing)) {
+      return false;
+    }
     if (left == null || right == null) {
       final eq = left == null && right == null;
       return switch (op) {

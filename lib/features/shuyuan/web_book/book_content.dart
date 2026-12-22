@@ -1232,6 +1232,16 @@ class BookContent {
   }) {
     final rr = replaceRegex.trim();
     if (rr.isEmpty) return content;
+    // 整串 JS 净化脚本（多行 `@js:` / `<js>…</js>`）按 Legado 一条规则执行：
+    // `@js:` 之后直到串尾（跨行）是一个脚本，不能在 `split('\n')` 处拆碎；
+    // 只有脚本空结果时保留原文（C13 既有口径，§165 R51-01）。
+    final lead = rr.trimLeft();
+    final leadLower = lead.toLowerCase();
+    if (leadLower.startsWith('@js:') || leadLower.startsWith('<js>')) {
+      final ar = analyzeRule ?? (AnalyzeRule()..setContent(content));
+      final res = ar.getString(lead, mContent: content);
+      return res.isEmpty ? content : res;
+    }
     var out = content;
     var needUnescape = true;
     for (final raw in rr.split('\n')) {
