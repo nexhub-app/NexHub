@@ -5,7 +5,7 @@
       { "sel": "p:containsOwn(B)", "count": 1, "texts": "Bx" },
       { "sel": "p:containsOwn(x)", "count": 0, "texts": "" },
       { "sel": "p:matchesOwn(^B$)", "count": 1, "texts": "Bx" },
-      { "sel": "div:empty", "count": 1, "texts": "" },
+      { "sel": "div:empty", "count": 2, "texts": "|" },
       { "sel": "[data-x=1]", "count": 1, "texts": "D" },
       { "sel": "[DATA-X]", "count": 1, "texts": "D" },
       { "sel": "p:not(:has(span))", "count": 3, "texts": "A|C|D" },

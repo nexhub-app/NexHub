@@ -131,7 +131,8 @@ void main() {
           e.eval('${parse('<div id=r><i id=x></i><i id=y></i></div>')}'
               "doc.select('#x').first().after(doc.select('#y').first());"
               "doc.select('i').eachAttr('id').join(',')"),
-          'y,x');
+          // jsoup 1.16.2 实测：#y 原本已在 #x 之后，after 移动后顺序仍为 x,y。
+          'x,y');
       expect(
           e.eval('${parse('<div id=r><i id=x></i><i id=y></i></div>')}'
               "doc.select('#r').first().prependChild(doc.select('#y').first());"

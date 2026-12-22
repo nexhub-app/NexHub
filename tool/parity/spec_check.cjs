@@ -1,6 +1,7 @@
 // jsoup 选择器语义断言：按 `spec.json` 逐条比对命中数量与拼接文本。
-// 期望值取 jsoup 文档语义（`:eq/:lt/:gt` 为同级 0 起索引、`:empty` 要求
-// 无任何子节点、`:contains` 大小写不敏感等）。
+// 期望值取 jsoup 1.16.2 实测语义（`:eq/:lt/:gt` 为同级 0 起索引、`:empty`
+// 为首个实质节点判定——空白文本节点即判空（`<div> </div>` 是空）、`:contains`
+// 大小写不敏感等）。
 const fs = require('fs');
 
 new Function(fs.readFileSync('tool/parity/jsoup_dom.js', 'utf8'))();

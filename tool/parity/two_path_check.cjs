@@ -23,7 +23,9 @@ spec.forEach((g, gi) => {
     total++;
     let jsTexts;
     try {
-      jsTexts = doc.select(c.sel).map((e) => e.text()).join('|');
+      // legado AnalyzeByJsoup.getStringList 只收非空 text（空文本元素被跳过），
+      // 这里同样过滤空串，避免「空元素命中」被误报成两条路径不一致。
+      jsTexts = doc.select(c.sel).map((e) => e.text()).filter((t) => t !== '').join('|');
     } catch (e) {
       jsTexts = 'ERR:' + e.message;
     }

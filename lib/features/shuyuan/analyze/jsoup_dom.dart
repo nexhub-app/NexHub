@@ -14,12 +14,22 @@
 /// 不重复定义 connect。
 library;
 
+import 'dart:convert';
+
+import 'html5_entities.dart';
 import 'html4_entities.dart';
 
 /// 命名实体表在加载期由 [html4NamedEntities] 注入（252 项 HTML4 全集），
 /// 与 Dart 侧 `AnalyzeRule.unescapeHtml` 共用同一份数据，避免双份维护。
 final String jsoupDomJsPrelude = _jsoupDomBody
-    .replaceFirst(r'$__HTML4_ENT__$', _html4EntitiesJsLiteral());
+    .replaceFirst(r'$__HTML4_ENT__$', _html4EntitiesJsLiteral())
+    .replaceFirst(r'$__HTML5_ENT__$', _html5EntitiesJsLiteral());
+
+/// HTML5 命名实体全集（2125 个带分号名字），jsoup 1.16.2 的命名实体表与之一致
+/// （`&equals;`→`=`、`&lang;`→U+27E8、`&NBSP;` 不解）。以 JSON 注入 JS 侧。
+String _html5EntitiesJsLiteral() {
+  return jsonEncode(html5NamedEntities);
+}
 
 String _html4EntitiesJsLiteral() {
   final buf = StringBuffer('{');
@@ -80,19 +90,40 @@ final String _jsoupDomBody = r'''
   // HTML4 命名实体码点表（252 项全集，注入见 _html4EntitiesJsLiteral）。
   var ENT = $__HTML4_ENT__$;
 
+  // HTML5 命名实体表（2125 个带分号名字，值与 jsoup 1.16.2 同表）。
+  var ENT5 = $__HTML5_ENT__$;
+
+  // jsoup/HTML5 对数值实体 C1 控制区（0x80–0x9F）按 windows-1252 映射：
+  // `&#x80;`→€、`&#x85;`→…、`&#x9F;`→Ÿ；未列出的 0x81/0x8D/0x8F/0x90/0x9D
+  // 保持原码位。
+  var WIN1252 = {0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E,
+    0x85: 0x2026, 0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030,
+    0x8A: 0x0160, 0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018,
+    0x92: 0x2019, 0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013,
+    0x97: 0x2014, 0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A,
+    0x9C: 0x0153, 0x9E: 0x017E, 0x9F: 0x0178};
+
   // 实体解码（HTML5 容错口径，与 jsoup tokenizer 一致）：
-  // - 有分号：命名/数字实体都解；
-  // - 无分号：数字实体仍解；命名实体只解已知名字，且后继不能是字母数字
-  //   （`&ampx` 不解），属性值里后继为 `=` 时也不解（`&amp=1`）。
-  // 旧实现要求分号，源站常见的 `&amp ` / `&lt ` 会被原样保留（R30）。
-  function decodeEntityToken(e, semi, next) {
+  // - 有分号：命名实体先查 HTML5 全集（`&equals;`/`&lang;` 等），数字实体都解；
+  // - 无分号：数字实体仍解；命名实体只解已知名字（HTML5 遗留名如 `&amp`），
+  //   且后继不能是字母数字（`&ampx` 不解）；属性值里后继为 `=` 时也不解
+  //   （`&amp=1` 属性保留、文本解为 `&=1`）。
+  // - 保留超集：HTML4 大小写不敏感、无分号也解（`&NBSP;`、`&equals`）兜底。
+  function decodeEntityToken(e, semi, next, inAttr) {
     if (e.charAt(0) === "#") {
       var code = (e.charAt(1) === "x" || e.charAt(1) === "X")
         ? parseInt(e.substring(2), 16) : parseInt(e.substring(1), 10);
       if (isNaN(code)) return null;
+      if (code >= 0x80 && code <= 0x9F) {
+        if (WIN1252[code] != null) code = WIN1252[code];
+      } else if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) {
+        code = 0xFFFD;
+      }
       try { return String.fromCodePoint(code); } catch (_) { return null; }
     }
-    if (!semi && next === "=") return null;
+    if (inAttr && !semi && next === "=") return null;
+    var v5 = ENT5[e + (semi ? ";" : "")];
+    if (v5 != null) return v5;
     // HTML4 表区分大小写（`&Alpha;` 与 `&alpha;` 是不同实体），
     // 先按原样查，未命中再按小写兜底（兼容 `&NBSP;` 之类写法）。
     var v = ENT[e];
@@ -100,13 +131,13 @@ final String _jsoupDomBody = r'''
     return v != null ? String.fromCodePoint(v) : null;
   }
 
-  function unescapeHtml(s) {
+  function unescapeHtml(s, inAttr) {
     var text = String(s);
     return text.replace(
       /&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*)(;?)/g,
       function (m, e, semi, offset) {
         var next = text.charAt(offset + m.length);
-        var out = decodeEntityToken(e, !!semi, next);
+        var out = decodeEntityToken(e, !!semi, next, !!inAttr);
         return out == null ? m : out;
       });
   }
@@ -215,6 +246,10 @@ final String _jsoupDomBody = r'''
       var t = textNode(node.__text, node.__data);
       t.__parent = parent || null;
       return t;
+    }
+    if (node.__kind === "comment" || node.__kind === "doctype") {
+      return {__kind: node.__kind, __tag: "", __attrs: {}, __children: [],
+        __parent: parent || null, __text: node.__text, __order: node.__order};
     }
     var el = new SyNode(node.__kind, node.__tag, {}, parent);
     for (var k in node.__attrs) {
@@ -334,6 +369,12 @@ final String _jsoupDomBody = r'''
         if (n.__data) out.push(n.__text);
         return;
       }
+      // jsoup `Element.data()`：注释节点的数据也收（doc.data()/div.data()）。
+      if (n.__kind === "comment") {
+        out.push(n.__text);
+        return;
+      }
+      if (n.__kind !== "el" && n.__kind !== "doc") return;
       for (var i = 0; i < n.__children.length; i++) walk(n.__children[i]);
     })(root);
     return out.join("");
@@ -382,9 +423,11 @@ final String _jsoupDomBody = r'''
     while ((m = re.exec(rest))) {
       var name = String(m[1]).toLowerCase();
       if (!name) continue;
+      // jsoup/HTML5：重复属性保留首次出现的值（`<div id=a id=b>` 的 id 是 a）。
+      if (Object.prototype.hasOwnProperty.call(attrs, name)) continue;
       var val = m[2] != null ? m[2] : (m[3] != null ? m[3] :
         (m[4] != null ? m[4] : ""));
-      attrs[name] = unescapeHtml(val);
+      attrs[name] = unescapeHtml(val, true);
     }
   }
 
@@ -401,6 +444,25 @@ final String _jsoupDomBody = r'''
       var node = textNode(data ? text : unescapeHtml(text), data);
       node.__parent = parent;
       parent.__children.push(node);
+    }
+
+    // 原文文本（script/style/iframe/xmp/noembed/noframes/plaintext）：不做
+    // 实体解码，内容按字面进入文本节点；仅 script/style 记为 data 节点。
+    function addRawText(parent, text, data) {
+      if (!text) return;
+      var node = textNode(text, data);
+      node.__parent = parent;
+      parent.__children.push(node);
+    }
+
+    function addComment(parent, text) {
+      parent.__children.push({__kind: "comment", __tag: "", __attrs: {},
+        __children: [], __parent: parent, __text: text, __order: 0});
+    }
+
+    function addDoctype(parent, name) {
+      parent.__children.push({__kind: "doctype", __tag: "", __attrs: {},
+        __children: [], __parent: parent, __text: name, __order: 0});
     }
 
     function closeForStart(tag) {
@@ -433,12 +495,23 @@ final String _jsoupDomBody = r'''
       if (lt > i) addText(top(), src.substring(i, lt), false);
       if (src.substring(lt, lt + 4) === "<!--") {
         var ce = src.indexOf("-->", lt + 4);
+        addComment(top(), ce < 0 ? src.substring(lt + 4)
+          : src.substring(lt + 4, ce));
         i = ce < 0 ? n : ce + 3;
         continue;
       }
-      if (src.charAt(lt + 1) === "!" || src.charAt(lt + 1) === "?") {
+      if (src.charAt(lt + 1) === "!") {
         var de = src.indexOf(">", lt + 2);
+        var dbody = de < 0 ? src.substring(lt + 2)
+          : src.substring(lt + 2, de);
+        var dtm = /^doctype\b\s*([^\s>]*)/i.exec(dbody);
+        if (dtm) addDoctype(top(), dtm[1].toLowerCase());
         i = de < 0 ? n : de + 1;
+        continue;
+      }
+      if (src.charAt(lt + 1) === "?") {
+        var de2 = src.indexOf(">", lt + 2);
+        i = de2 < 0 ? n : de2 + 1;
         continue;
       }
       var gt = findTagEnd(src, lt + 1);
@@ -469,13 +542,30 @@ final String _jsoupDomBody = r'''
       // 属于属性值（`<a href=x/>y</a>` 的 href 是 `x/`）（§164 R50-03）。
       if (VOID[tag]) continue;
       stack.push(el);
-      if (tag === "script" || tag === "style" || tag === "textarea" ||
-          tag === "title") {
+      if (tag === "plaintext") {
+        // jsoup/HTML5：plaintext 吞掉其后全部输入（无结束标签）。
+        addRawText(el, src.substring(i), false);
+        i = n;
+        stack.pop();
+        continue;
+      }
+      var rawText = tag === "script" || tag === "style" ||
+        tag === "iframe" || tag === "xmp" || tag === "noembed" ||
+        tag === "noframes";
+      var rcData = tag === "textarea" || tag === "title";
+      if (rawText || rcData) {
         var lower = src.toLowerCase();
         var closeAt = lower.indexOf("</" + tag, i);
         var contentEnd = closeAt < 0 ? n : closeAt;
-        addText(el, src.substring(i, contentEnd), tag === "script" ||
-          tag === "style");
+        if (rawText) {
+          // rawtext：字面内容不解实体；iframe/xmp/noembed/noframes 是普通文本
+          // 节点（data() 不收），script/style 是 data 节点。
+          addRawText(el, src.substring(i, contentEnd),
+            tag === "script" || tag === "style");
+        } else {
+          // RCDATA（textarea/title）：解实体、忽略内部标签。
+          addText(el, src.substring(i, contentEnd), false);
+        }
         if (closeAt >= 0) {
           var cgt = src.indexOf(">", closeAt);
           i = cgt < 0 ? n : cgt + 1;
@@ -563,18 +653,32 @@ final String _jsoupDomBody = r'''
       var head = newEl("head", htmlEl);
       var body = newEl("body", htmlEl);
       htmlEl.__children = [head, body];
-      doc.__children = [htmlEl];
+      // 文档级保留：位于首个内容 token 之前的注释与 doctype 留在 Document
+      // 之下（`<!--pre--><!DOCTYPE html><!--b--><div>x</div><!--post-->` 的
+      // pre/doctype/b 在 doc 级，post 归 body）。
+      var docPre = [];
+      var seenContent = false;
       var seenBody = false;
       for (var j = 0; j < kids.length; j++) {
         var n = kids[j];
         // 纯空白文本节点丢弃（与 jsoup 一样不进入 body 文本）
         if (n.__kind === "text" && !/\S/.test(n.__text)) continue;
+        if (!seenContent &&
+            (n.__kind === "comment" || n.__kind === "doctype")) {
+          n.__parent = doc;
+          docPre.push(n);
+          continue;
+        }
+        seenContent = true;
         var isHead = !seenBody && n.__kind === "el" && HEAD_TAGS[n.__tag];
-        if (!isHead) seenBody = true;
-        var target = isHead ? head : body;
+        // 无 html 外壳时，head 阶段内出现的注释归 head（jsoup in-head 模式）。
+        var inHeadComment = !seenBody && n.__kind === "comment" && !isHead;
+        if (!isHead && !inHeadComment) seenBody = true;
+        var target = (isHead || inHeadComment) ? head : body;
         n.__parent = target;
         target.__children.push(n);
       }
+      doc.__children = docPre.concat([htmlEl]);
     } else {
       var htmlHead = null;
       var htmlBody = null;
@@ -612,6 +716,21 @@ final String _jsoupDomBody = r'''
           nb.__children.push(movers[m]);
         }
         htmlEl.__children.push(nb);
+        htmlBody = nb;
+      }
+      // `</html>` 之后才出现的注释/doctype 在 jsoup 中落入 body 末尾
+      // （`<div>x</div></html><!--d-->` 的 d 在 body 内）。
+      var htmlPos = doc.__children.indexOf(htmlEl);
+      if (htmlPos >= 0) {
+        var afterHtml = doc.__children.slice(htmlPos + 1);
+        for (var ai = 0; ai < afterHtml.length; ai++) {
+          var an = afterHtml[ai];
+          if (an.__kind !== "comment" && an.__kind !== "doctype") continue;
+          var apos = doc.__children.indexOf(an);
+          if (apos >= 0) doc.__children.splice(apos, 1);
+          an.__parent = htmlBody;
+          htmlBody.__children.push(an);
+        }
       }
     }
     dropStrayTableCells(doc);
@@ -805,6 +924,12 @@ final String _jsoupDomBody = r'''
         return node.__text;
       }
       return escapeText(node.__text);
+    }
+    if (node.__kind === "comment") {
+      return "<!--" + node.__text + "-->";
+    }
+    if (node.__kind === "doctype") {
+      return "<!doctype" + (node.__text ? " " + node.__text : "") + ">";
     }
     if (node.__kind === "doc") {
       var docOut = [];
@@ -1585,6 +1710,8 @@ final String _jsoupDomBody = r'''
       return textOf(this);
     },
     ownText: function () { return ownTextOf(this); },
+    wholeText: function () { return wholeTextOf(this); },
+    wholeOwnText: function () { return wholeOwnTextOf(this); },
     attr: function (key, value) {
       var raw = String(key == null ? "" : key);
       var abs = raw.toLowerCase().indexOf("abs:") === 0;
@@ -1660,6 +1787,42 @@ final String _jsoupDomBody = r'''
       var idx = i < 0 ? kids.length + i : i;
       return kids[idx] || null;
     },
+    // jsoup `Node` 的子节点访问（注释/doctype 也成为文档节点后，脚本可用
+    // `childNode(i)` / `childNodes()` / `textNodes()` / `dataNodes()` 检查）。
+    childNode: function (i) {
+      var idx = i < 0 ? this.__children.length + i : i;
+      return idx >= 0 && idx < this.__children.length
+        ? this.__children[idx] : null;
+    },
+    childNodeSize: function () { return this.__children.length; },
+    childNodes: function () {
+      var arr = this.__children.slice();
+      Object.setPrototypeOf(arr, NodesProto);
+      return arr;
+    },
+    textNodes: function () {
+      var out = [];
+      for (var i = 0; i < this.__children.length; i++) {
+        var c = this.__children[i];
+        if (c.__kind === "text" && !c.__data) out.push(c);
+      }
+      Object.setPrototypeOf(out, NodesProto);
+      return out;
+    },
+    dataNodes: function () {
+      var out = [];
+      for (var i = 0; i < this.__children.length; i++) {
+        var c = this.__children[i];
+        if (c.__kind === "text" && c.__data) out.push(c);
+      }
+      Object.setPrototypeOf(out, NodesProto);
+      return out;
+    },
+    getData: function () {
+      if (this.__kind === "comment") return this.__text;
+      if (this.__kind === "text" && this.__data) return this.__text;
+      return "";
+    },
     tagName: function (value) {
       if (arguments.length >= 1) {
         this.__tag = String(value == null ? "" : value).toLowerCase();
@@ -1668,7 +1831,13 @@ final String _jsoupDomBody = r'''
       return this.__tag;
     },
     nodeName: function () {
-      return this.__kind === "doc" ? "#document" : this.__tag.toUpperCase();
+      // jsoup `Node.nodeName()`：元素是小写 tagName，其它节点是 `#document`
+      // / `#text` / `#comment` / `#doctype`（旧实现把元素大写，与 jsoup 相反）。
+      if (this.__kind === "doc") return "#document";
+      if (this.__kind === "text") return "#text";
+      if (this.__kind === "comment") return "#comment";
+      if (this.__kind === "doctype") return "#doctype";
+      return this.__tag;
     },
     nextElementSibling: function () { return nextEl(this); },
     previousElementSibling: function () { return prevEl(this); },
@@ -1882,6 +2051,20 @@ final String _jsoupDomBody = r'''
     },
     toString: function () { return serialize(this); }
   };
+
+  // Node 列表（childNodes/textNodes/dataNodes 的返回值）：Array 子类 + jsoup
+  // `List` 习惯方法（size/get/first/last/isEmpty）。
+  var NodesProto = Object.create(Array.prototype);
+  NodesProto.size = function () { return this.length; };
+  NodesProto.get = function (i) {
+    var idx = i < 0 ? this.length + i : i;
+    return idx >= 0 && idx < this.length ? this[idx] : null;
+  };
+  NodesProto.first = function () { return this.length ? this[0] : null; };
+  NodesProto.last = function () {
+    return this.length ? this[this.length - 1] : null;
+  };
+  NodesProto.isEmpty = function () { return this.length === 0; };
 
   function SyElement() {}
   SyElement.prototype = NodeProto;
