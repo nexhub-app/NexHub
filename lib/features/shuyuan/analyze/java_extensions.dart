@@ -2274,6 +2274,13 @@ const String sourceContextJsPrelude = r'''
       var p = 'shuyuan_cache/' + syMd5Hex16(u) + '.' + syUrlSuffix(u);
       // 网络内容沿用 __ajaxReq 的确定性重放（首轮占位，宿主抓取后重放命中）。
       var content = global.java.__ajaxReq(u);
+      // 空内容/纯空白同样不登记：否则下次直接命中空文件、不再抓取，
+      // importScript 永远抛「内容获取失败或者为空」，站点恢复后也打不开
+      // （审计 R53-05：空脚本被 cacheFile 缓存路径，恢复后仍复用空文件）。
+      if (content == null || String(content).trim() === '') {
+        delete global.__cacheFiles[p];
+        return '';
+      }
       global.__cacheFiles[p] = content;
       // 占位轮不落缓存：否则下一轮命中带 `__AJAX_n__` 的脏值，永远不再抓取。
       if (!/^__AJAX_/.test(String(content))) cache.put(key, p, saveTime);

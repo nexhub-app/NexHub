@@ -875,10 +875,13 @@ class ShuyuanNovelResolver
           return _mapAndSeedSearchBooks(books, source);
         case 'detail':
           // 详情页：用 [BookInfo] 解析渲染后 HTML（与 [WebBook.getBookInfo] 同口径）。
-          // 复用搜索/发现阶段的种子书，详情规则为空时保留列表阶段字段。
+          // 与直连同口径：详情缓存优先，缺失才退回搜索/发现阶段的种子书
+          //（详情规则为空时保留已有字段）。
           final id = vars['id'] ?? vars['detailUrl'] ?? '';
           final pageUrl = _renderedPageUrl(vars, bookSource);
-          final book = _seedFor(id, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: id, name: '');
+          final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
+              _seedFor(id, bookSource.bookSourceUrl) ??
+              XiaoshuoBook(bookUrl: id, name: '');
           BookInfo.analyzeBookInfo(
             bookSource: bookSource,
             book: book,
@@ -888,6 +891,11 @@ class ShuyuanNovelResolver
             redirectUrl: pageUrl.isNotEmpty ? pageUrl : id,
             body: html,
           );
+          // 回灌解析出的 tocUrl / 书籍字段要进入跨阶段详情缓存（直连
+          // `_handleDetail` 由 `_fetchBookInfoSingleFlight` 写入）。否则后续
+          // 目录/正文阶段 `_bookInfoFor` 取不到这本书，目录会退回搜索种子
+          // 或把详情地址当目录地址（审计 R53-01）。
+          _rememberBookInfo(book, bookSource.bookSourceUrl);
           return _xiaoshuoBookToMediaItem(book, source);
         case 'toc':
         case 'chapters':
@@ -1184,6 +1192,21 @@ class ShuyuanNovelResolver
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
     await ctx.ensureLoginInfoBootstrapped();
+    // 与完整选项栏共用同一份 kinds 缓存（legado `exploreKinds()` 的
+    // exploreKindsMap/ACache：两条读取路径同一个 key）。动态 exploreUrl
+    // 只在首次/刷新时跑脚本与网络，之后分类 Tab 直接回放；脚本里调用
+    // `source.refreshExplore()` 的清缓存意图与 resolveExploreKinds 同口径
+    // 消费（审计 R53-02：此前分类列表每次展开都重跑脚本）。
+    final scriptRefresh = ctx.kindRefreshRequested;
+    if (scriptRefresh) ctx.kindRefreshRequested = false;
+    if (scriptRefresh) await ShuyuanExploreKindsStore.clear(infoKey);
+    final cached = await ShuyuanExploreKindsStore.load(
+      infoKey,
+      exploreUrl: exploreUrl,
+    );
+    if (cached != null) {
+      return _browsableCategories(cached, bookSource);
+    }
     return ShuyuanSourceContext.run(ctx, () async {
       ctx.clearStageCaches();
       JsEngine.resetReplayCachesFor(source.id);
@@ -1192,15 +1215,32 @@ class ShuyuanNovelResolver
       ctx.deferredToasts.clear();
       ctx.deferFeedback = true;
       try {
-        var entries = _exploreCategories(bookSource, infoMap);
+        var cacheable = false;
+        ({List<ExploreKind> kinds, String? error})? last;
+        var entries = const <CategoryEntry>[];
         for (var pass = 0; pass < _maxReplayPasses; pass++) {
-          if (!_hasPendingReplay(ctx)) break;
+          last = _exploreKindsRaw(bookSource, infoMap);
+          entries = _browsableCategories(last.kinds, bookSource);
+          if (!_hasPendingReplay(ctx)) {
+            cacheable = true;
+            break;
+          }
           if (!_replayAllowed(pass, deadline)) break;
           final settled =
               await _settleReplay(ctx, bookSource, source, deadline: deadline);
           deadline = deadline.add(settled.waited);
           if (settled.fetched == 0) break;
-          entries = _exploreCategories(bookSource, infoMap);
+        }
+        // 成功（有 kinds，且不是「脚本报错 + 只有 ERROR 项」）才写缓存；
+        // 失败/无进展不写，下次打开仍会重试（与 resolveExploreKinds 同口径，
+        // 部分成功带错误项的结果照常缓存）。
+        if (cacheable &&
+            last != null &&
+            last.kinds.isNotEmpty &&
+            !(last.error != null &&
+                last.kinds.every(
+                    (k) => k.title.toLowerCase().startsWith('error:')))) {
+          await ShuyuanExploreKindsStore.save(infoKey, exploreUrl, last.kinds);
         }
         return entries
             .where((e) =>
@@ -1221,13 +1261,33 @@ class ShuyuanNovelResolver
   List<CategoryEntry> _exploreCategories(
     XiaoshuoBookSource bookSource,
     Map<String, String> infoMap,
+  ) =>
+      _browsableCategories(
+          _exploreKindsRaw(bookSource, infoMap).kinds, bookSource);
+
+  /// 原始 kinds + 脚本错误（缓存落盘判定与分类过滤共用）。
+  ({List<ExploreKind> kinds, String? error}) _exploreKindsRaw(
+    XiaoshuoBookSource bookSource,
+    Map<String, String> infoMap,
   ) {
+    String? scriptError;
     final kinds = _webBook.getExploreKinds(
       bookSource,
       infoMap: infoMap,
-      onScriptError: (error) => AppLog.instance.w(
-          '[书源发现] 分类脚本异常：$error @${bookSource.bookSourceUrl}'),
+      onScriptError: (error) {
+        scriptError = error;
+        AppLog.instance.w(
+            '[书源发现] 分类脚本异常：$error @${bookSource.bookSourceUrl}');
+      },
     );
+    return (kinds: kinds, error: scriptError);
+  }
+
+  /// 可浏览分类（url 非空）+ (title, url) 去重 + 空结果诊断。
+  List<CategoryEntry> _browsableCategories(
+    List<ExploreKind> kinds,
+    XiaoshuoBookSource bookSource,
+  ) {
     final seen = <(String, String)>{};
     final categories = <ExploreCategory>[
       for (final k in kinds)
@@ -1737,6 +1797,12 @@ class ShuyuanNovelResolver
   /// 执行 action：先给 infoMap 补 Map.put/get/remove/containsKey 兼容方法
   /// （legado 的 infoMap 是 HashMap，脚本常用 `.put`），再 eval 脚本体。
   /// `baseUrl` 与 legado `BaseSource.evalJS` 一致绑定为书源 URL。
+  ///
+  /// 脚本对 infoMap 的副作用必须在**同一次**求值内快照：引擎按 legado 口径
+  /// 每次求值重置未传入的绑定（审计 R29-13），若在求值结束后另起一次
+  /// `JSON.stringify(infoMap)` 读到的是 undefined，`infoMap.put` 全部丢失
+  /// （审计 R53-04）。快照放 finally：脚本中途抛错前写入的改动同样保留
+  /// （legado 绑定的是同一个可变 InfoMap 对象）。
   void _runKindAction(
     JsEngine engine,
     String action,
@@ -1744,7 +1810,11 @@ class ShuyuanNovelResolver
     String baseUrl,
   ) {
     final wrapped = '(function () {\n$_infoMapCompatJs'
-        '  return eval(${jsonEncode(action)});\n'
+        '  try {\n'
+        '    return eval(${jsonEncode(action)});\n'
+        '  } finally {\n'
+        '    globalThis.__syKindActionInfo = JSON.stringify(infoMap);\n'
+        '  }\n'
         '})()';
     engine.eval(wrapped, bindings: <String, dynamic>{
       'infoMap': Map<String, String>.from(infoMap),
@@ -1757,7 +1827,12 @@ class ShuyuanNovelResolver
     Map<String, String> infoMap,
   ) {
     try {
-      final raw = engine.eval('JSON.stringify(infoMap)');
+      final raw = engine.eval(
+          'typeof globalThis.__syKindActionInfo === "string" ? '
+          'globalThis.__syKindActionInfo : ""');
+      try {
+        engine.eval('globalThis.__syKindActionInfo = undefined');
+      } catch (_) {}
       engine.takeJavaVars();
       if (raw.isEmpty) return;
       final decoded = jsonDecode(raw);

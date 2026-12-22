@@ -627,7 +627,10 @@ List<ExploreKind> parseExploreKinds(
     webviewKind = _usewebKind(ruleStr);
     if (webviewKind != null) return <ExploreKind>[webviewKind];
   }
-  if (ruleStr.startsWith('[')) {
+  // 对齐 legado `String?.isJsonArray()`：trim 后必须同时以 `[` 开头、以 `]`
+  // 结尾才按 JSON 数组解析。只判开头会把 `[玄幻]::/xh` 这类文本发现声明
+  // 送进 JSON 解码并整源报 ERROR（文本路径本可正常拆成分类，审计 R53-03）。
+  if (ruleStr.startsWith('[') && ruleStr.endsWith(']')) {
     return _parseKindsJson(ruleStr);
   }
   final textKinds = _parseKindsText(ruleStr,
