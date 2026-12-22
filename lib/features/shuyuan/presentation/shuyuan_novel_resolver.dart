@@ -148,6 +148,42 @@ class ShuyuanNovelResolver
     return _bookInfoCache[_cacheKey(origin, bookUrl)];
   }
 
+  /// 详情单飞（§169 R42-03）：同一「源 + 书籍地址」的详情抓取在飞行中时，
+  /// 后来的调用复用同一个 Future，不再各自发一次详情请求。详情页冷启动会
+  /// 同时发起目录与详情：目录入口的 tocUrl 补抓与随后的 detail 调用共享这次
+  /// 网络请求。条目在 Future 结束（成功或失败）后立即移除，不做结果缓存
+  /// （结果缓存仍以 [_bookInfoCache] 为准）。
+  final Map<String, Future<XiaoshuoBook>> _bookInfoInFlight = {};
+
+  Future<XiaoshuoBook> _fetchBookInfoSingleFlight(
+    String sourceId,
+    XiaoshuoBookSource bookSource,
+    String bookUrl, {
+    XiaoshuoBook? seedBook,
+  }) {
+    final key = _cacheKey(sourceId, bookUrl);
+    final existing = _bookInfoInFlight[key];
+    if (existing != null) return existing;
+    final origin = bookSource.bookSourceUrl;
+    late final Future<XiaoshuoBook> future;
+    future = _webBook
+        .getBookInfo(
+          source: bookSource,
+          bookUrl: bookUrl,
+          seedBook: seedBook ?? _seedFor(bookUrl, origin),
+        )
+        .then((book) {
+          _rememberBookInfo(book, origin);
+          return book;
+        }).whenComplete(() {
+          if (identical(_bookInfoInFlight[key], future)) {
+            _bookInfoInFlight.remove(key);
+          }
+        });
+    _bookInfoInFlight[key] = future;
+    return future;
+  }
+
   /// 搜索/发现阶段解析出的书条目，按 bookUrl 暂存，作为详情阶段的解析
   /// 种子：legado 的 Book 对象在搜索→详情链路中持续携带书名字段，详情
   /// 规则解析为空时不会清掉已有值。NexHub 各阶段只回传 id，不暂存时
@@ -353,6 +389,15 @@ class ShuyuanNovelResolver
     void Function(List<dynamic>)? onProgress,
     void Function(bool truncated)? onTruncated,
   }) {
+    // 详情单飞（§169 R42-03）：目录入口正在补抓同一本书的详情时，详情页并发的
+    // detail 调用直接复用该 in-flight Future，不排进源串行队列等它结束后重抓。
+    if (apiName == 'detail') {
+      final id = vars['id'] ?? vars['detailUrl'] ?? '';
+      final inFlight = _bookInfoInFlight[_cacheKey(source.id, id)];
+      if (inFlight != null) {
+        return inFlight.then((book) => _xiaoshuoBookToMediaItem(book, source));
+      }
+    }
     return _serialized(
       source.id,
       () => _resolveNow(source, apiName,
@@ -1935,13 +1980,12 @@ class ShuyuanNovelResolver
       throw ArgumentError('detail requires vars["id"]');
     }
     AppLog.instance.i('[书源详情] _handleDetail 开始 id=$id');
-    final book = await _webBook.getBookInfo(
-      source: bookSource,
-      bookUrl: id,
-      seedBook: _seedForSource(id, bookSource),
-    );
+    // §169 R42-03：冷启动时详情页先起目录、后发详情，目录入口的 tocUrl 补抓
+    // 可能已解析出同一本书；缓存命中直接复用，未命中走单飞抓取（与目录补抓
+    // 共享同一个 in-flight Future）。
+    final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
+        await _fetchBookInfoSingleFlight(source.id, bookSource, id);
     AppLog.instance.i('[书源详情] getBookInfo 返回 书名=${book.name}');
-    _rememberBookInfo(book, bookSource.bookSourceUrl);
     AppLog.instance.i('[书源详情] _handleDetail 完成 书名=${book.name}');
     return _xiaoshuoBookToMediaItem(book, source);
   }
@@ -2069,14 +2113,14 @@ class ShuyuanNovelResolver
     if (needsTocUrlRefetch &&
         (bookSource.ruleBookInfo?.tocUrl ?? '').trim().isNotEmpty) {
       try {
-        final refetched = await _webBook.getBookInfo(
-          source: bookSource,
-          bookUrl: id,
+        final refetched = await _fetchBookInfoSingleFlight(
+          source.id,
+          bookSource,
+          id,
           // 用已缓存的 book 作 seed，保留详情阶段 @put 的变量。
           seedBook: book ?? _seedForSource(id, bookSource),
         );
         book = refetched;
-        _rememberBookInfo(refetched, bookSource.bookSourceUrl);
         AppLog.instance.i(
             '[书源目录] 补抓详情解析 tocUrl 完成：'
             '${refetched.tocUrl ?? '（空）'}');
