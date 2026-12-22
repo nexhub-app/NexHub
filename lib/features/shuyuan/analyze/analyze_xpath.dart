@@ -167,18 +167,16 @@ class AnalyzeByXPath {
     for (final branch in _splitUnion(expr)) {
       final b = _normalizeExpr(branch.trim());
       if (b.isEmpty) continue;
-      if (_isTextTail(b)) {
+      final textTail = _parseTextTail(b);
+      if (textTail != null) {
         // Legado（JsoupXpath 2.5.5）把 `/text()` 求值为「每个直接文本节点一项」，
         // JXNode 再按 ownText 折叠空白并 trim。xpath_selector 的 text() 步返回
         // 的是整元素 text（含后代），这里改为选元素后逐直接文本节点输出。
         // 例：`<div>a<b>b</b>c</div>` 的 `//div/text()` → `['a', 'c']`。
-        final slash = b.lastIndexOf('/');
-        final rawBase = slash < 0 ? '' : b.substring(0, slash).trim();
-        final descendant = rawBase.endsWith('/');
-        final base =
-            descendant ? rawBase.replaceFirst(RegExp(r'/+$'), '') : rawBase;
+        final base = textTail.base;
+        final descendant = textTail.descendant;
         final nodes = <Node>[];
-        if (slash < 0) {
+        if (textTail.rootOnly) {
           nodes.addAll(_root.nodes.whereType<Text>());
         } else if (base.isEmpty) {
           // `//text()`：文档内所有文本节点，按文档顺序。
@@ -195,7 +193,34 @@ class AnalyzeByXPath {
             }
           }
         }
-        for (final node in nodes) {
+        var selected = nodes;
+        if (textTail.preds.isNotEmpty) {
+          // `text()[N]` / `[last()]` / `[position()=N]`：位置谓词以「每个父节点
+          // 下的直接文本节点集合」为计数单位（XPath 1.0），不能把所有元素的
+          // 文本节点拼成一个扁平列表再取第 N 个（§163 R49-10）。
+          final kept = Set<Node>.identity();
+          final groups = <Object, List<Node>>{};
+          final grouped = Set<Node>.identity();
+          for (final node in nodes) {
+            if (!grouped.add(node)) continue;
+            final key = node.parent ?? _root;
+            groups.putIfAbsent(key, () => <Node>[]).add(node);
+          }
+          for (final group in groups.values) {
+            var idxs = List<int>.generate(group.length, (i) => i);
+            for (final p in textTail.preds) {
+              idxs = _filterStepIdxs(group, idxs, p);
+            }
+            for (final i in idxs) {
+              kept.add(group[i]);
+            }
+          }
+          selected = [
+            for (final n in nodes)
+              if (kept.contains(n)) n,
+          ];
+        }
+        for (final node in selected) {
           if (node is! Text) continue;
           // 空文本节点也保留占位（基准每个 JXNode 都 asString 后 join）。
           values.add(_finishValue(node.data, wrapper: wrapper));
@@ -238,9 +263,70 @@ class AnalyzeByXPath {
     return values;
   }
 
-  /// `/text()` 结尾：按直接文本节点取值（见 [_valuesOf]）。
-  static bool _isTextTail(String expr) =>
-      RegExp(r'(^|/)text\(\)\s*$').hasMatch(expr);
+  /// 识别以 `text()`（可带位置谓词）结尾的取值步：
+  /// `//p/text()[2]` → base=`//p`、preds=[`2`]；`//p//text()` → descendant。
+  /// 非位置类谓词（contains/字符串比较等）返回 null，维持原引擎路径。
+  static ({String base, bool descendant, bool rootOnly, List<String> preds})?
+      _parseTextTail(String expr) {
+    final e = expr.trimRight();
+    var search = 0;
+    while (true) {
+      final at = e.indexOf('text()', search);
+      if (at < 0) return null;
+      search = at + 1;
+      final after = e.substring(at + 6);
+      final preds = _trailingPredicates(after);
+      if (preds == null || !preds.every(_isTextPositionPred)) continue;
+      final rawBase = e.substring(0, at).trimRight();
+      final slash = rawBase.lastIndexOf('/');
+      // `text()` 前必须是路径边界（开头或 `/`），否则是 `mytext()` 这类函数名。
+      if (slash >= 0 && slash != rawBase.length - 1) continue;
+      if (slash < 0) {
+        return (base: '', descendant: false, rootOnly: true, preds: preds);
+      }
+      final head = rawBase.substring(0, slash).trimRight();
+      final descendant = head.endsWith('/');
+      final base = descendant ? head.replaceFirst(RegExp(r'/+$'), '') : head;
+      return (
+        base: base,
+        descendant: descendant,
+        rootOnly: false,
+        preds: preds,
+      );
+    }
+  }
+
+  /// 把 `text()` 之后的尾部解析为 `[...]` 谓词列表；含其它内容返回 null。
+  static List<String>? _trailingPredicates(String s) {
+    final preds = <String>[];
+    var i = 0;
+    while (i < s.length) {
+      if (s[i].trim().isEmpty) {
+        i++;
+        continue;
+      }
+      if (s[i] != '[') return null;
+      final end = _predicateEnd(s, i);
+      if (end < 0) return null;
+      preds.add(s.substring(i + 1, end).trim());
+      i = end + 1;
+    }
+    return preds;
+  }
+
+  /// `text()` 步只接管位置类谓词（`[N]`、`[last()]`、`[position()=N]` 及其
+  /// 算术比较），其余谓词不在文本节点上误用元素谓词求值。
+  static bool _isTextPositionPred(String p) {
+    final t = p.trim();
+    if (RegExp(r'^\d+$').hasMatch(t)) return true;
+    if (t == 'last()') return true;
+    if (RegExp(r'^last\(\)\s*[+-]\s*\d+$').hasMatch(t)) return true;
+    return RegExp(
+            r'^(?:position\(\)|last\(\))(?:\s*[+-]\s*\d+)?\s*'
+            r'(?:=|!=|>=|<=|>|<)\s*'
+            r'(?:position\(\)|last\(\)|\d+)(?:\s*[+-]\s*\d+)?$')
+        .hasMatch(t);
+  }
 
   /// 子树内所有文本节点，按文档顺序（`//text()` 与 `//a//text()` 用）。
   static Iterable<Text> _allTextNodes(Node node) sync* {

@@ -174,6 +174,9 @@ final String _jsoupDomBody = r'''
     if (q >= 0 && q < cut) cut = q;
     if (h >= 0 && h < cut) cut = h;
     var dir = b.substring(0, cut);
+    // base 只有 scheme://host（没有路径）时补 `/`：否则下面 lastIndexOf("/")
+    // 落在 `//` 的第二个斜杠上，相对地址会被拼成 `https://a.html`（§164 R50-01）。
+    if (dir.indexOf("/", hostStart + 3) < 0) dir += "/";
     dir = dir.substring(0, dir.lastIndexOf("/") + 1);
     if (!dir) return u;
     var parts = (dir + u).split("/");
@@ -338,19 +341,17 @@ final String _jsoupDomBody = r'''
 
   function allDesc(root) {
     var out = [];
-    var stack = [root];
+    var stack = [];
+    for (var i = root.__children.length - 1; i >= 0; i--) {
+      if (root.__children[i].__kind === "el") stack.push(root.__children[i]);
+    }
     while (stack.length) {
       var n = stack.pop();
-      if (n.__kind !== "el" && n.__kind !== "doc") continue;
-      for (var i = n.__children.length - 1; i >= 0; i--) {
-        var c = n.__children[i];
-        if (c.__kind === "el") {
-          out.push(c);
-          stack.push(c);
-        }
+      out.push(n);
+      for (var j = n.__children.length - 1; j >= 0; j--) {
+        if (n.__children[j].__kind === "el") stack.push(n.__children[j]);
       }
     }
-    out.sort(function (a, b) { return a.__order - b.__order; });
     return out;
   }
 
@@ -454,8 +455,6 @@ final String _jsoupDomBody = r'''
         if (endName) closeTag(endName);
         continue;
       }
-      var selfClose = /\/\s*$/.test(raw);
-      if (selfClose) raw = raw.replace(/\/\s*$/, "");
       var tm = /^\s*([^\s\/>]+)/.exec(raw);
       if (!tm) continue;
       var tag = tm[1].toLowerCase();
@@ -465,7 +464,10 @@ final String _jsoupDomBody = r'''
       var el = new SyNode("el", tag, attrs, top());
       el.__order = ++orderSeq;
       top().__children.push(el);
-      if (selfClose || VOID[tag]) continue;
+      // HTML5 / jsoup：自闭合斜杠只对 void 元素生效；非 void 元素上的尾 `/`
+      // 被忽略（`<div/>z</div>` 的 z 仍在 div 内），未加引号属性值末尾的 `/`
+      // 属于属性值（`<a href=x/>y</a>` 的 href 是 `x/`）（§164 R50-03）。
+      if (VOID[tag]) continue;
       stack.push(el);
       if (tag === "script" || tag === "style" || tag === "textarea" ||
           tag === "title") {
@@ -574,28 +576,32 @@ final String _jsoupDomBody = r'''
         target.__children.push(n);
       }
     } else {
+      var htmlHead = null;
       var htmlBody = null;
       for (var k = 0; k < htmlEl.__children.length; k++) {
         var hc = htmlEl.__children[k];
-        if (hc.__kind === "el" && hc.__tag === "body") {
-          htmlBody = hc;
-          break;
+        if (hc.__kind !== "el") continue;
+        if (!htmlHead && hc.__tag === "head") htmlHead = hc;
+        if (!htmlBody && hc.__tag === "body") htmlBody = hc;
+      }
+      if (!htmlHead) {
+        // 显式 <html> 缺 <head> 时也要补 head，并把 html 直属的 head 上下文
+        // 元素（title/meta/link/base/style）移入其中（§164 R50-04）。
+        htmlHead = newEl("head", htmlEl);
+        htmlEl.__children.unshift(htmlHead);
+        var headMovers = htmlEl.__children.filter(function (c) {
+          return c.__kind === "el" && c.__tag !== "head" &&
+              c.__tag !== "body" && HEAD_TAGS[c.__tag];
+        });
+        for (var hm = 0; hm < headMovers.length; hm++) {
+          var hidx = htmlEl.__children.indexOf(headMovers[hm]);
+          if (hidx >= 0) htmlEl.__children.splice(hidx, 1);
+          headMovers[hm].__parent = htmlHead;
+          htmlHead.__children.push(headMovers[hm]);
         }
       }
       if (!htmlBody) {
         var nb = newEl("body", htmlEl);
-        var hasHead = false;
-        for (var h = 0; h < htmlEl.__children.length; h++) {
-          if (htmlEl.__children[h].__kind === "el" &&
-              htmlEl.__children[h].__tag === "head") {
-            hasHead = true;
-            break;
-          }
-        }
-        if (!hasHead) {
-          var nh = newEl("head", htmlEl);
-          htmlEl.__children.unshift(nh);
-        }
         var movers = htmlEl.__children.filter(function (c) {
           return c.__kind === "el" && c.__tag !== "head" && c.__tag !== "body";
         });
@@ -631,13 +637,29 @@ final String _jsoupDomBody = r'''
   function insertNodes(ref, nodes, after) {
     var p = ref.__parent;
     if (!p) return;
+    // jsoup `before(Node)` / `after(Node)` 是「移动」：节点先从原父节点摘下，
+    // 再插到 ref 旁（否则同一节点会出现两次，§164 R50-02 验证时暴露）。
+    var list = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n === ref) continue;
+      if (n.__parent) detach(n);
+      list.push(n);
+    }
     var idx = p.__children.indexOf(ref);
     if (idx < 0) return;
     if (after) idx += 1;
-    for (var i = 0; i < nodes.length; i++) {
-      nodes[i].__parent = p;
-      p.__children.splice(idx + i, 0, nodes[i]);
+    for (var j = 0; j < list.length; j++) {
+      list[j].__parent = p;
+      p.__children.splice(idx + j, 0, list[j]);
     }
+  }
+
+  function isNodeArg(x) {
+    return !!(x && typeof x === "object" && x.__kind);
+  }
+  function toInsertNodes(html) {
+    return isNodeArg(html) ? [html] : parseFragmentNodes(html);
   }
 
   // ── 文本与序列化 ──
@@ -1095,8 +1117,14 @@ final String _jsoupDomBody = r'''
   function hasClass(el, name) {
     var cls = el.__attrs["class"];
     if (cls == null) return false;
-    var parts = String(cls).split(/\s+/);
-    return parts.indexOf(name) >= 0;
+    // jsoup：大小写不敏感；只按 Java 空白（空格 \t \n \f \r）分隔，NBSP 不是
+    // 分隔符（§164 R50-06）。
+    var want = String(name).toLowerCase();
+    var parts = String(cls).split(/[ \t\n\f\r]+/);
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] && parts[i].toLowerCase() === want) return true;
+    }
+    return false;
   }
 
   function hasAttrPrefix(el, prefix) {
@@ -1484,6 +1512,20 @@ final String _jsoupDomBody = r'''
     return out;
   }
 
+  // jsoup 选择结果按文档序返回；DOM 被移动/插入后解析顺序号 __order 不再可信，
+  // 必须按当前树位置排序（§164 R50-02）。
+  function docRoot(n) {
+    while (n.__parent) n = n.__parent;
+    return n;
+  }
+  function compareDocOrder(a, b) {
+    if (a === b) return 0;
+    var ra = docRoot(a);
+    var rb = docRoot(b);
+    if (ra !== rb) return 0;
+    var list = allDesc(ra);
+    return list.indexOf(a) - list.indexOf(b);
+  }
   function select(root, selector) {
     var sel = String(selector == null ? "" : selector).trim();
     if (!sel) return elements([]);
@@ -1504,7 +1546,7 @@ final String _jsoupDomBody = r'''
       cand = applyColl(cand, parts[parts.length - 1].c.coll);
       out = out.concat(cand);
     }
-    out.sort(function (a, b) { return a.__order - b.__order; });
+    out.sort(function (a, b) { return all.indexOf(a) - all.indexOf(b); });
     var uniq = [];
     for (var k = 0; k < out.length; k++) {
       if (uniq.indexOf(out[k]) < 0) uniq.push(out[k]);
@@ -1717,11 +1759,27 @@ final String _jsoupDomBody = r'''
     },
     remove: function () { detach(this); return this; },
     before: function (html) {
-      insertNodes(this, parseFragmentNodes(html), false);
+      insertNodes(this, toInsertNodes(html), false);
       return this;
     },
     after: function (html) {
-      insertNodes(this, parseFragmentNodes(html), true);
+      insertNodes(this, toInsertNodes(html), true);
+      return this;
+    },
+    appendChild: function (child) {
+      if (isNodeArg(child)) {
+        if (child.__parent) detach(child);
+        child.__parent = this;
+        this.__children.push(child);
+      }
+      return this;
+    },
+    prependChild: function (child) {
+      if (isNodeArg(child)) {
+        if (child.__parent) detach(child);
+        child.__parent = this;
+        this.__children.unshift(child);
+      }
       return this;
     },
     append: function (html) {
@@ -1762,7 +1820,10 @@ final String _jsoupDomBody = r'''
     replaceWith: function (html) {
       var p = this.__parent;
       if (!p) return this;
-      var nodes = parseFragmentNodes(html);
+      var nodes = toInsertNodes(html);
+      for (var d = 0; d < nodes.length; d++) {
+        if (nodes[d] !== this && nodes[d].__parent) detach(nodes[d]);
+      }
       var idx = p.__children.indexOf(this);
       if (idx < 0) return this;
       detach(this);
@@ -1948,7 +2009,7 @@ final String _jsoupDomBody = r'''
         if (out.indexOf(sub[j]) < 0) out.push(sub[j]);
       }
     }
-    out.sort(function (a, b) { return a.__order - b.__order; });
+    out.sort(compareDocOrder);
     return elements(out);
   };
   ElementsProto.selectFirst = function (sel) {

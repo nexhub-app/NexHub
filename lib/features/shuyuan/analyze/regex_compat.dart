@@ -734,6 +734,12 @@ class RegexCompat {
     // 顺序依据：Java `\p{IsHan}*+}` 里 `*+` 作用于整个属性类；若占有量词
     // 先跑，`*+` 会落到属性文本末尾的 `}` 上。
     pattern = _translateQuote(pattern);
+    // Java 专有转义（`\A \z \Z \R \h \v \x{…}`，§164 R50-08）：先于其它改写，
+    // 避免 `_expandInlineFlags` / `_escapeEnd` 把它们当普通两字符转义原样下放。
+    pattern = _translateJavaEscapes(pattern, unicode: unicode);
+    // 字符类首 `]` 统一归一为 `\]`（§164 R50-10）：必须对所有路径生效，而不是
+    // 只在 `\p` 属性改写或内联大小写展开两条分支里。
+    pattern = _normalizeClassHeads(pattern);
     pattern = _translateProperties(pattern, unicode: unicode);
     // 中途标志，或开头的 `(?d)`（UNIX_LINES 会影响 `.` 与多行锚点），或
     // 开头的 `(?x)`（COMMENTS 需要按作用域保留状态：中途 `(?-x)`/`(?x:…)`
@@ -742,10 +748,12 @@ class RegexCompat {
     // 切换时走全局标志。
     final unicodeClass = leadingFlags.contains('U');
     final unicodeCase = leadingFlags.contains('u') || unicodeClass;
+    var expandedFlags = false;
     if (_hasInlineFlagGroups(pattern) ||
         leadingFlags.contains('d') ||
         leadingFlags.contains('x') ||
         (unicodeClass && _hasUnicodeClassEscape(pattern))) {
+      expandedFlags = true;
       pattern = _expandInlineFlags(
         pattern,
         i: !caseSensitive,
@@ -764,6 +772,11 @@ class RegexCompat {
       multiLine = false;
     }
     pattern = _translatePossessiveAndAtomic(pattern);
+    if (!expandedFlags && !multiLine) {
+      // 非 MULTILINE 的 `$`：Java 在输入末尾或最后一个行终止符之前匹配
+      // （§164 R50-07）；走内联标志展开时已由 _expandInlineFlags 按作用域改写。
+      pattern = _translateEndAnchor(pattern);
+    }
 
     return RegexCompatResult(
       pattern,
@@ -910,13 +923,36 @@ class RegexCompat {
             continue;
           }
         }
+        // `i` 作用域内转义写成的字母同样要折叠大小写：`(?i:\x41)` 在 Java
+        // 里等价于 `[Aa]`（§164 R50-10 同根因变体）。
+        if (curI) {
+          final folded = _caseFoldEscape(p, k, end, uc: curUC);
+          if (folded != null) {
+            out.write(folded);
+            k = end;
+            continue;
+          }
+        }
         out.write(p.substring(k, end));
         k = end;
         continue;
       }
       if (c == '[') {
-        final end = _skipCharClass(p, k);
-        var cls = p.substring(k, end);
+        String cls;
+        int end;
+        if (curX) {
+          // COMMENTS 在字符类内同样忽略未转义 ASCII 空白、`#` 起行注释；
+          // 注释可吞掉 `]`（Java 编译期报「未闭合字符类」，§164 R50-09）。
+          final stripped = _stripCommentsClass(p, k);
+          if (stripped == null) {
+            throw RegexCompatUnsupportedException('COMMENTS 字符类内注释吞掉 `]`');
+          }
+          cls = _normalizeClassHeads(stripped.$1);
+          end = stripped.$2;
+        } else {
+          end = _skipCharClass(p, k);
+          cls = p.substring(k, end);
+        }
         // `(?U)` 作用域内的 `[\w\d\s…]` 换成 Unicode 成员；`\W` 只能独占成类。
         final needsUnicode = curU && _classHasUnicodeEscape(cls);
         if (needsUnicode && !unicode) throw const _UnicodeRequired();
@@ -1044,11 +1080,16 @@ class RegexCompat {
         k++;
         continue;
       }
-      if (c == r'$' && curM) {
-        // `$` 在 `\r\n` 之前只匹配一次（不在 `\r` 与 `\n` 之间）。
-        out.write(curD
-            ? r'(?=\n|$)'
-            : r'(?=\r\n|\r(?!\n)|(?<!\r)\n|[\u0085\u2028\u2029]|$)');
+      if (c == r'$') {
+        if (curM) {
+          // `$` 在 `\r\n` 之前只匹配一次（不在 `\r` 与 `\n` 之间）。
+          out.write(curD
+              ? r'(?=\n|$)'
+              : r'(?=\r\n|\r(?!\n)|(?<!\r)\n|[\u0085\u2028\u2029]|$)');
+        } else {
+          // 非 MULTILINE：输入末尾或最后一个行终止符之前（Java 语义，§164 R50-07）。
+          out.write(r'(?=(?:\r\n|[\r\n\u0085\u2028\u2029])?(?![\s\S]))');
+        }
         k++;
         continue;
       }
@@ -1110,7 +1151,9 @@ class RegexCompat {
       final c = body[k];
       if (c == r'\') {
         final end = _escapeEnd(body, k);
-        out.write(body.substring(k, end));
+        final folded =
+            on ? _caseFoldEscape(body, k, end, uc: uc, inClass: true) : null;
+        out.write(folded ?? body.substring(k, end));
         k = end;
         continue;
       }
@@ -1492,31 +1535,358 @@ class RegexCompat {
   }
 
   /// `\Q…\E` → 转义后的字面量（`\E` 缺省时直到串尾都是字面量）。
+  /// 字符类内的引用段还需转义 `-`：Java 里 `[\Qa-z\E]` 是三个字面成员
+  /// `a`、`-`、`z`，不转义会被 Dart 当成区间 `a-z`（§164 R50-10 同根因）。
   static String _translateQuote(String p) {
     if (!p.contains(r'\Q')) return p;
     final buf = StringBuffer();
     var i = 0;
-    while (true) {
-      final start = p.indexOf(r'\Q', i);
-      if (start < 0) {
-        buf.write(p.substring(i));
-        break;
+    var inClass = false;
+    var classHead = false;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        if (i + 1 < p.length && p[i + 1] == 'Q') {
+          final end = p.indexOf(r'\E', i + 2);
+          final literal =
+              end < 0 ? p.substring(i + 2) : p.substring(i + 2, end);
+          // 引用段是字面量：除语法字符外，空白与 `#` 也必须保护——`(?x)` 的
+          // COMMENTS 展开会忽略未转义空白、把 `#` 当行注释起点。统一写成
+          // `\xHH`（Dart/Java 同义），避免对空白做 `\ ` 身份转义在 unicode
+          // 模式下不合法。
+          var esc = _escapeSpecial(literal).replaceAllMapped(
+              RegExp(r'[ \t\n\r\f\v#]'),
+              (m) =>
+                  '\\x${m.group(0)!.codeUnitAt(0).toRadixString(16).padLeft(2, '0')}');
+          if (inClass) esc = esc.replaceAll('-', r'\-');
+          buf.write(esc);
+          if (inClass && literal.isNotEmpty) classHead = false;
+          i = end < 0 ? p.length : end + 2;
+          continue;
+        }
+        final end = _escapeEnd(p, i);
+        buf.write(p.substring(i, end));
+        if (inClass) classHead = false;
+        i = end;
+        continue;
       }
-      buf.write(p.substring(i, start));
-      final end = p.indexOf(r'\E', start + 2);
-      final literal =
-          end < 0 ? p.substring(start + 2) : p.substring(start + 2, end);
-      // 引用段是字面量：除语法字符外，空白与 `#` 也必须保护——`(?x)` 的
-      // COMMENTS 展开会忽略未转义空白、把 `#` 当行注释起点。统一写成
-      // `\xHH`（Dart/Java 同义），避免对空白做 `\ ` 身份转义在 unicode
-      // 模式下不合法。
-      buf.write(_escapeSpecial(literal).replaceAllMapped(
-          RegExp(r'[ \t\n\r\f\v#]'),
-          (m) => '\\x${m.group(0)!.codeUnitAt(0).toRadixString(16).padLeft(2, '0')}'));
-      if (end < 0) break;
-      i = end + 2;
+      if (c == '[' && !inClass) {
+        inClass = true;
+        classHead = true;
+      } else if (c == ']' && inClass) {
+        if (classHead) {
+          classHead = false;
+        } else {
+          inClass = false;
+        }
+      } else if (inClass && classHead && c != '^') {
+        classHead = false;
+      }
+      buf.write(c);
+      i++;
     }
     return buf.toString();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Java 专有转义 / 锚点 / 字符类首 `]` 归一（§164 R50-07…R50-10）
+  // ---------------------------------------------------------------------------
+
+  static const String _horizontalWsClass =
+      r'[\x20\t\xA0\u1680\u180e\u2000-\u200a\u202f\u205f\u3000]';
+  static const String _horizontalWsBody =
+      r'\x20\t\xA0\u1680\u180e\u2000-\u200a\u202f\u205f\u3000';
+  static const String _verticalWsClass = r'[\n\x0B\f\r\u0085\u2028\u2029]';
+  static const String _verticalWsBody = r'\n\x0B\f\r\u0085\u2028\u2029';
+  static const String _anyLineBreak =
+      r'(?:\r\n|[\n\x0B\f\r\u0085\u2028\u2029])';
+
+  /// Java `\Z` / 非 MULTILINE `$`：输入末尾或最后一个行终止符之前
+  /// （`\r\n` 当作一个整体，只在 `\r` 之前匹配一次）。
+  static const String _javaEndAssertion =
+      r'(?=(?:\r\n|[\r\n\u0085\u2028\u2029])?(?![\s\S]))';
+
+  /// Java 专有转义表：`\A \z \Z \R \h \v \x{…}`；`\G` 无 Dart 等价，显式失败。
+  /// 在 `\Q…\E` 展开之后运行，因此引用段里的这些字符已是字面 `\xHH`。
+  static String _translateJavaEscapes(String p, {required bool unicode}) {
+    if (!p.contains(r'\')) return p;
+    final out = StringBuffer();
+    var i = 0;
+    var inClass = false;
+    var classHead = false;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        final end = _escapeEnd(p, i);
+        final n = i + 1 < p.length ? p[i + 1] : '';
+        if (inClass) classHead = false;
+        switch (n) {
+          case 'A':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\A]');
+            out.write(r'(?<![\s\S])');
+            i = end;
+            continue;
+          case 'z':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\z]');
+            out.write(r'(?![\s\S])');
+            i = end;
+            continue;
+          case 'Z':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\Z]');
+            out.write(_javaEndAssertion);
+            i = end;
+            continue;
+          case 'G':
+            throw RegexCompatUnsupportedException(r'\G');
+          case 'R':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\R]');
+            out.write(_anyLineBreak);
+            i = end;
+            continue;
+          case 'h':
+            out.write(inClass ? _horizontalWsBody : _horizontalWsClass);
+            i = end;
+            continue;
+          case 'H':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\H]');
+            out.write(
+                r'[^\x20\t\xA0\u1680\u180e\u2000-\u200a\u202f\u205f\u3000]');
+            i = end;
+            continue;
+          case 'v':
+            out.write(inClass ? _verticalWsBody : _verticalWsClass);
+            i = end;
+            continue;
+          case 'V':
+            if (inClass) throw RegexCompatUnsupportedException(r'[\V]');
+            out.write(r'[^\n\x0B\f\r\u0085\u2028\u2029]');
+            i = end;
+            continue;
+          case 'x':
+            if (i + 2 < p.length && p[i + 2] == '{') {
+              final close = p.indexOf('}', i + 3);
+              if (close < 0) throw RegexCompatUnsupportedException(r'\x{');
+              final hex = p.substring(i + 3, close);
+              final cp = int.tryParse(hex, radix: 16);
+              if (cp == null || cp < 0 || cp > 0x10FFFF) {
+                throw RegexCompatUnsupportedException('\\x{$hex}');
+              }
+              if (!unicode) throw const _UnicodeRequired();
+              out.write('\\u{${cp.toRadixString(16)}}');
+              i = close + 1;
+              continue;
+            }
+            out.write(p.substring(i, end));
+            i = end;
+            continue;
+          default:
+            out.write(p.substring(i, end));
+            i = end;
+            continue;
+        }
+      }
+      if (!inClass) {
+        if (c == '[') {
+          inClass = true;
+          classHead = true;
+        }
+      } else if (c == ']') {
+        if (classHead) {
+          classHead = false;
+        } else {
+          inClass = false;
+        }
+      } else if (classHead && c != '^') {
+        classHead = false;
+      }
+      out.write(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /// 把所有路径上的 Java 字符类首 `]`（`[` 或 `[^` 之后）归一为 `\]`：
+  /// Dart/JS 的 `[]` 是空类，不归一化时 `[]a]` 的成员集合与 Java 相反。
+  static String _normalizeClassHeads(String p) {
+    if (!p.contains(']')) return p;
+    final out = StringBuffer();
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        final end = _escapeEnd(p, i);
+        out.write(p.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c != '[') {
+        out.write(c);
+        i++;
+        continue;
+      }
+      out.write('[');
+      i++;
+      if (i < p.length && p[i] == '^') {
+        out.write('^');
+        i++;
+      }
+      if (i < p.length && p[i] == ']') {
+        out.write(r'\]');
+        i++;
+      }
+      while (i < p.length) {
+        final d = p[i];
+        if (d == r'\') {
+          final end = _escapeEnd(p, i);
+          out.write(p.substring(i, end));
+          i = end;
+          continue;
+        }
+        out.write(d);
+        i++;
+        if (d == ']') break;
+      }
+    }
+    return out.toString();
+  }
+
+  /// `(?x)` COMMENTS 模式下扫描一个字符类：类内未转义 ASCII 空白与 `#…`
+  /// 行注释被忽略（Java 口径）；注释可吞掉 `]`，此时返回 null（Java 编译失败）。
+  static (String, int)? _stripCommentsClass(String p, int start) {
+    final out = StringBuffer('[');
+    var i = start + 1;
+    var atHead = true;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        final end = _escapeEnd(p, i);
+        out.write(p.substring(i, end));
+        i = end;
+        atHead = false;
+        continue;
+      }
+      if (atHead && c == '^' && out.length == 1) {
+        out.write(c);
+        i++;
+        continue;
+      }
+      if (c == ' ' ||
+          c == '\t' ||
+          c == '\n' ||
+          c == '\r' ||
+          c == '\f' ||
+          c == '\v') {
+        i++;
+        continue;
+      }
+      if (c == '#') {
+        i++;
+        while (i < p.length) {
+          final d = p[i];
+          if (d == '\n' ||
+              d == '\r' ||
+              d == '\u0085' ||
+              d == '\u2028' ||
+              d == '\u2029') {
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (c == ']') {
+        if (atHead) {
+          out.write(r'\]');
+          i++;
+          atHead = false;
+          continue;
+        }
+        out.write(']');
+        return (out.toString(), i + 1);
+      }
+      out.write(c);
+      atHead = false;
+      i++;
+    }
+    return null;
+  }
+
+  /// 非 MULTILINE（未走内联标志展开）时把类外未转义的 `$` 改写为 Java 语义。
+  static String _translateEndAnchor(String p) {
+    if (!p.contains(r'$')) return p;
+    final out = StringBuffer();
+    var i = 0;
+    while (i < p.length) {
+      final c = p[i];
+      if (c == r'\') {
+        final end = _escapeEnd(p, i);
+        out.write(p.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c == '[') {
+        final end = _skipCharClass(p, i);
+        out.write(p.substring(i, end));
+        i = end;
+        continue;
+      }
+      if (c == r'$') {
+        out.write(_javaEndAssertion);
+        i++;
+        continue;
+      }
+      out.write(c);
+      i++;
+    }
+    return out.toString();
+  }
+
+  /// 解码转义序列代表的单个码点（`\xHH` / `\uHHHH` / `\u{…}`）；否则 null。
+  static int? _escapedCodePoint(String p, int i, int end) {
+    if (i + 1 >= p.length) return null;
+    final n = p[i + 1];
+    if (n == 'x' && end == i + 4) {
+      return int.tryParse(p.substring(i + 2, end), radix: 16);
+    }
+    if (n == 'u') {
+      if (i + 2 < p.length && p[i + 2] == '{') {
+        final close = p.indexOf('}', i + 3);
+        if (close >= 0 && end == close + 1) {
+          return int.tryParse(p.substring(i + 3, close), radix: 16);
+        }
+        return null;
+      }
+      if (end == i + 6) return int.tryParse(p.substring(i + 2, end), radix: 16);
+    }
+    return null;
+  }
+
+  /// `i` 作用域内把转义写成的 ASCII 字母（或 `u` 作用域的非 ASCII 字母）
+  /// 按大小写展开：`(?i:\x41)` → `[Aa]`；[inClass] 时返回类体成员（无括号）。
+  static String? _caseFoldEscape(String p, int i, int end,
+      {required bool uc, bool inClass = false}) {
+    final cp = _escapedCodePoint(p, i, end);
+    if (cp == null) return null;
+    String join(Iterable<int> cps) =>
+        cps.map(_escapeCodePoint).join();
+    if (cp < 0x80) {
+      final ch = String.fromCharCode(cp);
+      if (!_isAsciiLetter(ch)) return null;
+      if (uc) {
+        final fold = _caseFoldSet(cp);
+        if (fold != null) {
+          final members = join(fold);
+          return inClass ? members : '[$members]';
+        }
+      }
+      final members = '${ch.toLowerCase()}${ch.toUpperCase()}';
+      return inClass ? members : '[$members]';
+    }
+    if (!uc) return null;
+    final fold = _caseFoldSet(cp);
+    if (fold == null) return null;
+    final members = join(fold);
+    return inClass ? members : '[$members]';
   }
 
   static String _escapeSpecial(String s) =>

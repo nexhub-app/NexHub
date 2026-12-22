@@ -47,7 +47,8 @@ void main() {
   eq(r'(?i)笔奇部', '笔奇部', cs: false);
   eq(r'(?s)a.*b', 'a.*b', da: true);
   eq(r'(?im)x', 'x', cs: false, ml: true);
-  eq(r'(?ismxu)y', 'y', cs: false, da: true, ml: true);
+  // `x` 触发按作用域展开（§158）：`i` 也随之内联展开，`s`/`m` 作用域内展开
+  eq(r'(?ismxu)y', r'[\u0059\u0079]');
   // 中途 / 作用域标志：i 展开成 ASCII 大小写类，s 展开成 [\s\S]
   eq(r'abc(?i)def', 'abc[dD][eE][fF]');
   eq(r'a(?i:bc)d', 'a(?:[bB][cC])d');
@@ -93,8 +94,33 @@ void main() {
 
   // (?x) COMMENTS：忽略空白与 # 注释，字符类与转义空格保留
   eq('(?x) a b # 注释\n c', 'abc');
-  eq(r'(?x)[a b]', r'[a b]');
+  // Java COMMENTS 在字符类内同样忽略未转义空白（§164 R50-09）
+  eq(r'(?x)[a b]', r'[ab]');
   eq(r'(?x)a\ b', r'a\ b');
+
+  // §164 R50-07：非 MULTILINE `$` 在输入末尾或最后一个行终止符之前
+  eq(r'abc$', r'abc(?=(?:\r\n|[\r\n\u0085\u2028\u2029])?(?![\s\S]))');
+  eq(r'(?m)abc$', r'abc$', ml: true);
+  eq(r'(?-m:abc$)',
+      r'(?:abc(?=(?:\r\n|[\r\n\u0085\u2028\u2029])?(?![\s\S])))');
+  // §164 R50-08：Java 专有转义
+  eq(r'\Aab', r'(?<![\s\S])ab');
+  eq(r'abc\z', r'abc(?![\s\S])');
+  eq(r'abc\Z', r'abc(?=(?:\r\n|[\r\n\u0085\u2028\u2029])?(?![\s\S]))');
+  eq(r'a\Rb', r'a(?:\r\n|[\n\x0B\f\r\u0085\u2028\u2029])b');
+  eq(r'\x{41}', r'\u{41}');
+  eq(r'[\x{41}-\x{43}]', r'[\u{41}-\u{43}]');
+  throwsUnsupported(r'\G');
+  throwsUnsupported(r'[\R]');
+  // §164 R50-09：COMMENTS 类内空白 / 注释
+  eq('(?x)[a#c\n b]', r'[ab]');
+  throwsUnsupported('(?x)[ ]');
+  // §164 R50-10：字符类首 `]`、类内 `\Q` 的 `-`、转义写成的字母折叠
+  eq(r'[]a]', r'[\]a]');
+  eq(r'[^]a]', r'[^\]a]');
+  eq(r'[\Qa-z\E]', r'[a\-z]');
+  eq(r'(?i:\x41)', r'(?:[aA])');
+  eq(r'(?i:[\x41])', r'(?:[aA])');
 
   // u / U 是码点语义标志：无受影响转义时文本不变，但按码点模式编译
   eq(r'(?u)abc', 'abc');

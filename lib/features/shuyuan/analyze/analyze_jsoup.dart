@@ -195,9 +195,11 @@ class AnalyzeByJsoup {
 
   /// jsoup `Element.ownText()`（legado `getResultLast("ownText")`）。
   static String _jsoupOwnText(Element el) {
+    final name = (el.localName ?? '').toLowerCase();
+    // jsoup 的 script/style 内容解析为 DataNode（不是 TextNode），ownText 跳过
+    if (name == 'script' || name == 'style') return '';
     final out = _JsoupTextBuf();
-    final preserve =
-        _jsoupPreserveTags.contains((el.localName ?? '').toLowerCase());
+    final preserve = _jsoupPreserveTags.contains(name);
     for (final node in el.nodes) {
       if (node is Text) {
         preserve ? out.write(node.text) : out.writeNormalised(node.text);
@@ -239,6 +241,8 @@ class AnalyzeByJsoup {
   /// jsoup `Element.wholeOwnText()`：只取直接文本节点，不折叠、不 trim；
   /// 直接子级 `<br>` 记作换行（`appendWholeText` 对 `br` 走 `appendNewlineIfBr`）。
   static String _jsoupWholeOwnText(Element el) {
+    final name = (el.localName ?? '').toLowerCase();
+    if (name == 'script' || name == 'style') return '';
     final buf = StringBuffer();
     for (final node in el.nodes) {
       if (node is Text) {
@@ -957,6 +961,8 @@ class AnalyzeByJsoup {
         _hasComplexNot(lower) ||
         // jsoup 扩展属性运算符 `!=` 与大小写标志 ` i` / ` s`
         _hasExtendedAttr(selector) ||
+        // 类选择器：jsoup 的 hasClass 大小写不敏感，package:html 区分大小写
+        _hasClassSelector(selector) ||
         _aliasPseudoRegex.hasMatch(lower);
   }
 
@@ -980,7 +986,51 @@ class AnalyzeByJsoup {
     if (s.isEmpty) return true;
     if (s.contains(',') || s.contains(':')) return false;
     if (RegExp(r'[\s>+~]').hasMatch(s)) return false;
-    return !_hasExtendedAttr(s);
+    return !_hasExtendedAttr(s) && !_hasClassSelector(s);
+  }
+
+  /// 选择器中是否含 `.class` 类选择器（跳过属性段 `[...]` 与引号内容）。
+  static bool _hasClassSelector(String selector) {
+    final n = selector.length;
+    var i = 0;
+    var quote = '';
+    while (i < n) {
+      final ch = selector[i];
+      if (quote.isNotEmpty) {
+        if (ch == '\\') {
+          i += 2;
+          continue;
+        }
+        if (ch == quote) quote = '';
+        i++;
+        continue;
+      }
+      if (ch == '"' || ch == "'") {
+        quote = ch;
+        i++;
+        continue;
+      }
+      if (ch == '[') {
+        final close = _findClose(selector, i, '[', ']');
+        if (close < 0) return false;
+        i = close + 1;
+        continue;
+      }
+      if (ch == '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch == '.' && i + 1 < n && !_isClassTerminator(selector[i + 1])) {
+        return true;
+      }
+      i++;
+    }
+    return false;
+  }
+
+  static bool _isClassTerminator(String ch) {
+    if (ch.trim().isEmpty) return true;
+    return '. # [ ] , > + ~ : ( ) * = |'.contains(ch);
   }
 
   static bool _hasExtendedAttr(String selector) {
@@ -1323,6 +1373,10 @@ class AnalyzeByJsoup {
         case 'attr':
           if (!_matchAttrCond(el, arg)) return false;
           break;
+        // `.class`：jsoup `hasClass` 大小写不敏感，类名按 Java 空白分词
+        case 'class':
+          if (!_hasClassJsoup(el, arg)) return false;
+          break;
         case 'not':
           if (_querySingleMatch(el, arg)) return false;
           break;
@@ -1651,6 +1705,20 @@ class AnalyzeByJsoup {
         }
         continue;
       }
+      // `.class`：package:html 的类选择器区分大小写，jsoup 不区分；抽出类名
+      // 作为条件用 _hasClassJsoup 判定（含转义的类名原样留给原生路径）。
+      if (c == '.' && i + 1 < compound.length) {
+        var j = i + 1;
+        while (j < compound.length && !_isClassTerminator(compound[j])) {
+          j++;
+        }
+        final cls = compound.substring(i + 1, j);
+        if (cls.isNotEmpty && !cls.contains('\\')) {
+          conds.add(_PseudoCond('class', cls));
+          i = j;
+          continue;
+        }
+      }
       if (c != ':') {
         base.write(c);
         i++;
@@ -1929,6 +1997,8 @@ class AnalyzeByJsoup {
         // 合并为一条结果；空节点跳过，元素整体为空则不产出。
         // jsoup TextNode.text() 会折叠空白，再按 ASCII 修剪。
         for (final el in elements) {
+          final name = (el.localName ?? '').toLowerCase();
+          if (name == 'script' || name == 'style') continue;
           final tn = <String>[];
           for (final node in el.nodes.whereType<Text>()) {
             final text =
