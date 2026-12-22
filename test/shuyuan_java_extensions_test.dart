@@ -12,12 +12,19 @@ import 'package:nexhub/features/shuyuan/analyze/java_extensions.dart';
 import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
 import 'package:nexhub/features/shuyuan/model/book_source.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   // flutter_js 创建运行时需经 rootBundle 加载扩展资产（fetch polyfill），
   // 测试环境须先初始化绑定；真 QuickJS 还要求 PATH 含
   // pub cache flutter_js/windows/shared（见 test 环境约定）。
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  // java.* 桥会经 SharedPreferences 读缓存/配置：测试环境没有原生插件实现，
+  // 需装 mock 存储，否则 MissingPluginException（第四十五轮 R55-02）。
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
 
   // QuickJS 预置脚本在引擎创建时注入；每个用例独立引擎隔离全局状态。
   JsEngine engine() => JsEngine();
@@ -206,7 +213,10 @@ void main() {
       expect(
         e.eval(
             r'''java.htmlFormat('<p>你好<br>世界</p><img src="a.jpg"><span>x</span>')'''),
-        '你好\n世界\n<img src="a.jpg">x',
+        // legado HtmlFormatter.formatKeepImg：每段前补 PARAGRAPH_INDENT（两个
+        // 全角空格），见 HtmlFormatter.kt:49/75-89 与 JsExtensions.kt:701-702
+        // （第四十五轮 R55-03 修正过时期望）。
+        '　　你好\n　　世界\n　　<img src="a.jpg">x',
       );
     });
 
@@ -807,10 +817,9 @@ void main() {
       } finally {
         JavaFeedback.onLog = prev;
       }
-      // refreshTocUrl/refreshContent 已是可执行语义（宿主排空 / 忽略），
-      // 不再记「不支持」；showBrowser 仍无宿主动作，记一次运行日志。
-      expect(
-          logs, contains('[java.showBrowser] 当前运行时不支持该操作，已忽略'));
+      // refreshTocUrl/refreshContent/showBrowser 均已是可执行语义（宿主排空 /
+      // browserOpen 操作），不再记「不支持」运行日志（R55-04 修正过时断言）。
+      expect(logs, isNot(contains('[java.showBrowser] 当前运行时不支持该操作，已忽略')));
       expect(logs,
           isNot(contains('[java.refreshTocUrl] 当前运行时不支持该操作，已忽略')));
     });
@@ -850,19 +859,38 @@ void main() {
       final e = engine();
       expect(e.eval("var r = java.put('k1', 12); typeof r + ':' + r"),
           'string:12');
-      expect(e.eval("java.put('k2', null)"), 'null');
+      // null 走删除口径（putVariable(key, null)），返回值是 JS null；
+      // String(null) 才是字符串 "null"（R55-01 起字符串结果不再被吞成空串）。
+      expect(e.eval("String(java.put('k2', null))"), 'null');
+      expect(e.eval("java.get('k2')"), '');
+      expect(e.eval("java.put('k3', 'v'); String(java.put('k3', null)) + '|' + java.get('k3')"),
+          'null|');
     });
 
     test('book.putVariable 写入/删除都返回 true', () {
       final e = engine();
-      expect(e.eval("String(book.putVariable('bk', 'v'))"), 'true');
-      expect(e.eval("String(book.putVariable('bk', null))"), 'true');
+      // 无书上下文时 legado 的 book 绑定为 null（N29-07）：要测书代理方法
+      // 需声明本轮有书（引擎按 __syBookPresent 发布 __syBookProxy）。
+      const bookBindings = <String, dynamic>{'__syBookPresent': true};
+      expect(
+          e.eval("String(book.putVariable('bk', 'v'))", bindings: bookBindings),
+          'true');
+      expect(
+          e.eval("String(book.putVariable('bk', null))", bindings: bookBindings),
+          'true');
     });
 
     test('源变量写入返回 Unit（undefined/null）', () {
       final e = engine();
-      expect(e.eval("String(source.putVariable('sk', 'sv'))"), 'null');
-      expect(e.eval("String(source.setVariable('whole'))"), 'null');
+      final ctx = ShuyuanSourceContext('src-write');
+      expect(
+          ShuyuanSourceContext.run(
+              ctx, () => e.eval("String(source.putVariable('sk', 'sv'))")),
+          'null');
+      expect(
+          ShuyuanSourceContext.run(
+              ctx, () => e.eval("String(source.setVariable('whole'))")),
+          'null');
     });
 
     test('List.get 负索引/越界抛 IndexOutOfBoundsException', () {
@@ -986,8 +1014,10 @@ void main() {
               .addPart(RB.create('v1'), [['X-Part', 'p1']])
               .addFormDataPart('f', 'a.bin', RB.create([1, 2, 3]))
               .build();
+          // mp.toString() 返回 JS null（String(null) 才是 "null"）；数组 join
+          // 会把 null 成员转成空串，这里显式 String() 保留「返回 null」断言。
           return [req.__headers['X-Token'], req.__headers['x-token'] === undefined,
-                  mp.__bytes != null, mp.toString()].join('|');
+                  mp.__bytes != null, String(mp.toString())].join('|');
         })()
       ''');
       expect(out, 'c|true|true|null');

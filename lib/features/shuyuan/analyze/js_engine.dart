@@ -233,6 +233,10 @@ class JsEngine {
   /// 异步桥回调或重放路径重入了求值，记日志便于定位卡死现场。
   int _evalDepth = 0;
 
+  /// [_evalTopLevel] 暂存完成值用的全局槽位序号（每次求值独立槽名，
+  /// 防止脚本内重入求值覆盖外层结果）。
+  int _evalResultSeq = 0;
+
   /// 已推送进 JS 全局的重放缓存键（增量同步用，避免整表重灌）。
   final Set<String> _syncedAjaxKeys = <String>{};
   final Set<String> _syncedAjaxBytesKeys = <String>{};
@@ -901,7 +905,11 @@ class JsEngine {
         return JsEvalOutcome('', error: msg.isEmpty ? '脚本执行失败' : msg);
       }
       var s = result.stringResult;
-      if (s == 'null' || s == 'undefined' || s.isEmpty) {
+      // 只有真正的 undefined/null 值才归空：_evalTopLevel 已按 JS 值类型把
+      // 它们换成空串；这里不能再按文本比较，否则脚本返回的字符串 "null" /
+      // "undefined"（`typeof x`、`JSON.stringify(null)`、`String(null)`）
+      // 会被误吞成空串（R55-01）。
+      if (s.isEmpty) {
         return const JsEvalOutcome('');
       }
       // 整数结果带 .0（QuickJS 按 double 返回）时规整，避免 URL 拼接出错。
@@ -1353,12 +1361,35 @@ class JsEngine {
     if (trace) {
       AppLog.instance.i('[书源JS] evalTopLevel 进入 长度=${jsStr.length}');
     }
+    final slot = '__syEvalResult${++_evalResultSeq}';
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
           'globalThis.__asymGenSeq = 0;'
           'globalThis.__sySleepMs = 0;');
-      return runtime.evaluate('eval(${jsonEncode(jsStr)})');
+      // 完成值先落到本次求值独立的全局槽：`runtime.evaluate` 只回传字符串化
+      // 文本，无法区分「JS 值 undefined/null」与「脚本返回字符串 "undefined"/
+      // "null"」（`typeof x`、`String(null)`）。直接 eval 的完成值语义不变
+      //（var/function 仍落全局，见上），赋值表达式的值就是原完成值。
+      final r = runtime.evaluate('globalThis.$slot = eval(${jsonEncode(jsStr)})');
+      if (r.isError) return r;
+      String nullish = '';
+      try {
+        nullish = runtime
+            .evaluate('globalThis.$slot === undefined || '
+                'globalThis.$slot === null ? "1" : "0"')
+            .stringResult
+            .trim();
+      } catch (_) {}
+      if (nullish == '1') {
+        // 真正的 undefined/null 值 → 空串（书源脚本口径，见 evalChecked 注释）。
+        return NexJsEvalResult('',
+            isPromise: r.isPromise, raw: r.raw);
+      }
+      return r;
     } finally {
+      try {
+        runtime.evaluate('try{ delete globalThis.$slot; }catch(e){}');
+      } catch (_) {}
       if (trace) {
         AppLog.instance.i('[书源JS] evalTopLevel 退出 长度=${jsStr.length}');
       }
