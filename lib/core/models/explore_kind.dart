@@ -98,8 +98,15 @@ class ExploreKind {
 
   factory ExploreKind.fromJson(Map<String, dynamic> json) {
     final rawTitle = json['title'] ?? json['name'];
-    final title = rawTitle == null ? '' : '$rawTitle'.trim();
+    // legado 用 GSON 直接反序列化 ExploreKind：title 原样保留（不 trim）。
+    // title 同时是发现页显示名与 infoMap 键，trim 会让带首尾空格的源与
+    // legado 源脚本（`infoMap[' 分类 ']`）对不上（审计 §178 R60-06）。旧版本
+    // 以 trim 后的 title 为键落盘的历史值由 resolver 读取时迁移回原文键。
+    final title = rawTitle == null ? '' : '$rawTitle';
     final rawUrl = json['url'];
+    // url / viewName 保留 trim（超集宽容，不对齐）：legado 的 url 最终经
+    // OkHttp 跳过首尾 ASCII 空白、viewName 先做空白判定再按字面量/JS 分流，
+    // 与 trim 后的结果一致，不改变可取性。
     final url = rawUrl == null ? null : '$rawUrl'.trim();
     final rawChars = json['chars'];
     final chars = <String>[

@@ -1550,6 +1550,11 @@ class ShuyuanNovelResolver
     Map<String, String> infoMap,
   ) async {
     final items = <ExploreKindItem>[];
+    // 先把所有条目的旧 trim 键值迁到原始 title 键：viewName/action 脚本
+    // 可能在任意条目上直接读另一条目的原文键（审计 §178 R60-06）。
+    for (final kind in kinds) {
+      _migrateLegacyTrimmedTitleInfo(kind, infoMap);
+    }
     for (final kind in kinds) {
       if (kind.title.isEmpty && !kind.isBrowsable) continue;
       final value = _buildKindValue(kind, infoMap);
@@ -1587,6 +1592,21 @@ class ShuyuanNovelResolver
       default:
         return '';
     }
+  }
+
+  /// R60-06：`ExploreKind.title` 现按基准原样保留（不 trim）。旧版本把 trim
+  /// 后的 title 当作 infoMap 键落盘；这里在读取前把旧键值迁到原始 title 键，
+  /// 避免升级后历史选项值读不到。原文键已有值时以原文键为准（同一份
+  /// infoMap 里原文键与 trim 键并存时由原文键获胜）。
+  static void _migrateLegacyTrimmedTitleInfo(
+    ExploreKind kind,
+    Map<String, String> infoMap,
+  ) {
+    final raw = kind.title;
+    final trimmed = raw.trim();
+    if (trimmed == raw || infoMap.containsKey(raw)) return;
+    final legacy = infoMap[trimmed];
+    if (legacy != null) infoMap[raw] = legacy;
   }
 
   /// toggle/select 的可选值（legado：chars 缺失时用占位文案，不让 UI 崩）。
