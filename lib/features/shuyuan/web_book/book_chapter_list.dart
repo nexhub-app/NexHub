@@ -308,6 +308,11 @@ class BookChapterList {
     // 复用），无活动上下文时退化为独立实例。
     final engine = JsEngine.forSource(ShuyuanSourceContext.current?.sourceId);
     final bindings = <String, dynamic>{'gInt': 0};
+    // R57-01：legado 整份目录的 formatJs 在同一个 ScriptBindings 作用域里
+    // 执行，脚本顶层 `var`/`function` 跨章可见；整轮结束后作用域销毁，
+    // 临时声明不能泄漏到后续规则。
+    engine.beginSharedTopLevelScope();
+    try {
     for (var i = 0; i < chapters.length; i++) {
       final ch = chapters[i];
       bindings['index'] = i + 1;
@@ -381,6 +386,9 @@ class BookChapterList {
       // undefined，第 2 章起 `gInt++` 变 NaN（审计 §104.3.1）。
       final nextGInt = engine.readGlobalJson('gInt');
       if (nextGInt != null) bindings['gInt'] = nextGInt;
+    }
+    } finally {
+      engine.endSharedTopLevelScope();
     }
     // 回读的排空会留下本章变量快照，丢弃避免串到下一次规则求值。
     engine.takeJavaChapterVars();

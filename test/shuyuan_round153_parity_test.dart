@@ -18,6 +18,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
+  // R38-09 用 loopback HttpServer 发真实 HTTP：binding 默认装假 HttpClient
+  // （一律回 400，且请求不会到达本地服务器），测试文件须置空恢复。
+  setUpAll(() {
+    HttpOverrides.global = null;
+  });
 
   setUp(() {
     ShuyuanSourceContext.resetForTest();
@@ -42,9 +47,13 @@ void main() {
     test('last()-N 与 position() 算术比较', () {
       expect(multi.getStringList('//ul/li[last()-1]/text()'),
           ['u1two', 'u2two']);
+      // 基准 JsoupXpath 2.5.5 对 position()=last()-1 返回空（不支持该写法）；
+      // NexHub 能算出 [u1two, u2two] 属超集，按约定不对齐、保留此断言。
       expect(multi.getStringList('//ul/li[position()=last()-1]/text()'),
           ['u1two', 'u2two']);
-      expect(multi.getStringList('//ul/li[last()>1]/text()').length, 4);
+      // 基准 JsoupXpath 2.5.5 实测 `//ul/li[last()>1]/text()` 返回全部 6 个
+      // li（每个 ul 的上下文大小 last()=3 > 1）；旧断言 4 无依据。
+      expect(multi.getStringList('//ul/li[last()>1]/text()').length, 6);
     });
 
     test('相对路径谓词 [.//img] / [./a]', () {
@@ -111,12 +120,15 @@ void main() {
       ShuyuanSourceContext.run(ctx, () {
         final e = engine();
         expect(e.eval("cache.put('arr', [1,2,3]); cache.get('arr')"), '1,2,3');
-        expect(e.eval("cache.getByteArray('arr')"), 'null');
+        // JS 层的 null/undefined 经 JsEngine.eval 出口归一为空串（R55-01），
+        // 要断言「基准返回 null」须在 JS 里比较（同 java_extensions_test）。
+        expect(e.eval("cache.getByteArray('arr') === null ? 'NULL' : 'OTHER'"),
+            'NULL');
         expect(
             e.eval("var b = java.strToBytes('abc'); cache.put('kb', b); "
                 "String(cache.getByteArray('kb'))"),
             '97,98,99');
-        expect(e.eval("cache.get('kb')"), 'null');
+        expect(e.eval("cache.get('kb') === null ? 'NULL' : 'OTHER'"), 'NULL');
       });
     });
 
@@ -124,7 +136,10 @@ void main() {
       final ctx = ShuyuanSourceContext('src_cache_int');
       ShuyuanSourceContext.run(ctx, () {
         final e = engine();
-        expect(e.eval("cache.putMemory('m', '5'); cache.getInt('m')"), 'null');
+        expect(
+            e.eval("cache.putMemory('m', '5'); "
+                "cache.getInt('m') === null ? 'NULL' : 'OTHER'"),
+            'NULL');
         expect(
             e.eval("cache.put('d', '5'); cache.putMemory('d', '7'); "
                 "cache.getInt('d')"),
@@ -138,7 +153,13 @@ void main() {
       final ctx = ShuyuanSourceContext('src_put_book');
       ShuyuanSourceContext.run(ctx, () {
         final e = engine();
-        expect(e.eval("java.put('pk','PV'); book.getVariable('pk')"), 'PV');
+        // 无书上下文时基准的 book 绑定为 null（N29-07/R55-06）；要测书变量
+        // 需声明本轮有书（引擎按 __syBookPresent 发布 __syBookProxy）。
+        const bookBindings = <String, dynamic>{'__syBookPresent': true};
+        expect(
+            e.eval("java.put('pk','PV'); book.getVariable('pk')",
+                bindings: bookBindings),
+            'PV');
       });
     });
 
@@ -193,7 +214,11 @@ void main() {
         bookSourceUrl: 'https://login.example.com/js',
         bookSourceName: '登录脚本测试',
         loginUrl: '@js:var api="d";',
-        loginUi: '@js:[{"name":"user","type":"text","default":"jsguest"}]',
+        // 基准对 loginUi 脚本结果做 `.toString()` 再按 JSON 解析（Rhino 的
+        // NativeArray.toString 不是 JSON，裸数组字面量在基准取不到默认值），
+        // 脚本必须以 JSON 文本返回（同真实源写法）。
+        loginUi: '@js:JSON.stringify([{"name":"user","type":"text",'
+            '"default":"jsguest"}])',
       );
       ctx.bindSource(bs);
       await ctx.ensureLoginInfoBootstrapped();

@@ -211,16 +211,17 @@ void main() {
     test('java.getString：规则在源作用域求值，列表类型保持', () async {
       final text = await ctx.evalPageHostCall(
           'getString', <Object?>['h1@text', '<h1>标题</h1>', false]);
-      expect(jsonDecode(text), <String, Object?>{'ok': true, 'v': '标题'});
+      final textMap = jsonDecode(text) as Map;
+      expect(textMap['ok'], isTrue);
+      expect(textMap['v'], '标题');
       final list = await ctx.evalPageHostCall('getStringList', <Object?>[
         'class.name@text',
         '<p class="name">甲</p><p class="name">乙</p>',
         false,
       ]);
-      expect(jsonDecode(list), <String, Object?>{
-        'ok': true,
-        'v': <Object?>['甲', '乙'],
-      });
+      final listMap = jsonDecode(list) as Map;
+      expect(listMap['ok'], isTrue);
+      expect(listMap['v'], <Object?>['甲', '乙']);
     });
 
     test('java.head：回头的 JSON 串（基准 WebJsExtensions 口径）', () async {

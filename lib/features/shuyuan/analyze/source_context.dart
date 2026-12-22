@@ -34,6 +34,7 @@ import 'webview_fetcher.dart';
 import '../model/book_source.dart';
 import '../source_prefs_shard.dart';
 import '../shuyuan_variable_store.dart';
+import '../shuyuan_explore_kinds_store.dart';
 
 /// 一次待结算的重放调用（RJ02）：脚本里第 [seq] 次宿主调用，属于
 /// [kind]（`ajax` / `webview`），键为 [key]（与对应 pending 队列同一口径）。
@@ -379,6 +380,54 @@ class ShuyuanSourceContext {
   /// 永远读不到阅读器所处章节。这两个键以 vars 为准，实体快照不覆盖。
   final Set<String> readerProgressKeys = <String>{};
 
+  /// legado `AnalyzeRule` 的 book 绑定种子：把书目实体字段写入 [bookInfo]
+  /// （字段面与 `java_extensions` 的 `__syBookProxy` 一致，脚本可读写）。
+  ///
+  /// 阅读进度以 [readerProgressKeys] 标记的调用方值为准——书实体只保存
+  /// 目录/详情阶段的值，无条件回写会把当前章节覆盖成 0/空串。
+  /// 规则求值与页面桥/内嵌脚本动作共用（审计 §178 R60-01/R60-03）。
+  void seedBookInfo(XiaoshuoBook target) {
+    final durIndex = readerProgressKeys.contains('durChapterIndex')
+        ? bookInfo['durChapterIndex'] ?? '0'
+        : '${target.durChapterIndex}';
+    final durTitle = readerProgressKeys.contains('durChapterTitle')
+        ? bookInfo['durChapterTitle'] ?? ''
+        : target.durChapterTitle;
+    bookInfo
+      ..['name'] = target.name
+      ..['author'] = target.author
+      ..['bookUrl'] = target.bookUrl
+      ..['intro'] = target.intro ?? ''
+      ..['kind'] = target.kind ?? ''
+      ..['coverUrl'] = target.coverUrl ?? ''
+      ..['lastChapter'] = target.lastChapter ?? ''
+      ..['tocUrl'] = target.tocUrl ?? ''
+      ..['wordCount'] = target.wordCount ?? ''
+      ..['type'] = '${target.type}'
+      ..['origin'] = bookSourceUrl
+      // legado Book 实体其余可读写字段（脚本按章修正进度、读 originName
+      // 分支、写 latestChapterTitle 等都依赖它们）。
+      ..['originName'] =
+          '${sourceMeta['bookSourceName'] ?? target.originName ?? ''}'
+      ..['originOrder'] = '${target.originOrder}'
+      ..['fixedType'] = '${target.fixedType}'
+      ..['totalChapterNum'] = '${target.totalChapterNum}'
+      ..['latestChapterTitle'] =
+          target.latestChapterTitle ?? target.lastChapter ?? ''
+      ..['latestChapterTime'] = '${target.latestChapterTime}'
+      ..['durChapterIndex'] = durIndex
+      ..['durChapterTitle'] = durTitle
+      ..['durChapterPos'] = '${target.durChapterPos}'
+      ..['infoHtml'] = target.bookInfoHtml ?? ''
+      ..['tocHtml'] = target.tocHtml ?? ''
+      ..['group'] = target.group ?? ''
+      ..['customTag'] = target.customTag ?? ''
+      ..['customIntro'] = target.customIntro ?? ''
+      ..['customCoverUrl'] = target.customCoverUrl ?? ''
+      ..['reverseToc'] = '${target.reverseToc}'
+      ..['canUpdate'] = '${target.canUpdate}';
+  }
+
   /// cache 持久层（legado `CacheManager` 的数据库/ACache 层）：`put` 写入并
   /// 按源落盘，`deleteMemory` 不碰这一层。
   final Map<String, String> cache = {};
@@ -455,7 +504,9 @@ class ShuyuanSourceContext {
       if (e.kind == kind && e.key == key) return;
     }
     final step = ShuyuanReplayStep(seq ?? 0, kind, key);
-    if (seq == null || replayOrder.isEmpty || replayOrder.last.seq <= step.seq) {
+    if (seq == null ||
+        replayOrder.isEmpty ||
+        replayOrder.last.seq <= step.seq) {
       replayOrder.add(step);
       return;
     }
@@ -745,6 +796,9 @@ class ShuyuanSourceContext {
 
   /// 清掉一个键在各快照表里的全部副本身份。
   void _dropPageCacheEntry(String key) {
+    // 条目本体也要移除：旧实现只清副表，超容量循环里每轮都拿 keys.first
+    // 当「最旧」重复扣同一页的字符数，被淘汰页仍留在 pageCache 里（R62-01）。
+    pageCache.remove(key);
     pageCacheFinalUrl.remove(key);
     pageCacheStatus.remove(key);
     pageCacheMessage.remove(key);
@@ -890,8 +944,7 @@ class ShuyuanSourceContext {
       final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
       if (host.isNotEmpty) {
         try {
-          headers['User-Agent'] =
-              HttpFetcher.instance.userAgentForUrl(url);
+          headers['User-Agent'] = HttpFetcher.instance.userAgentForUrl(url);
         } catch (_) {}
         final overlay = ctx.cookieJarEnabled ? ctx.cookiesForHost(host) : null;
         if (overlay != null && overlay.isNotEmpty) {
@@ -907,10 +960,11 @@ class ShuyuanSourceContext {
           resultJson.isEmpty ? js : 'window.result = $resultJson;\n$js';
       // 规则模式：页面里的 java.ajax/getString 经 prompt 桥回宿主执行（UN28）。
       // 宿主回取与外层阶段用的是独立上下文，见 [evalPageHostCall]。
-      final pageHostCall = ruleMode && ShuyuanWebviewFetcher.promptChannelSupported
-          ? (String method, List<Object?> args) =>
-              ctx.evalPageHostCall(method, args)
-          : null;
+      final pageHostCall =
+          ruleMode && ShuyuanWebviewFetcher.promptChannelSupported
+              ? (String method, List<Object?> args) =>
+                  ctx.evalPageHostCall(method, args)
+              : null;
       try {
         // legado `AnalyzeRule.getWebJsResult`：`@webjs:` 规则片独立 10s 预算
         // （普通取源用默认 60s，本 fetcher 上限 45s）；超时按失败写入空缓存
@@ -962,7 +1016,8 @@ class ShuyuanSourceContext {
   /// `java.upLoginData(delta)` / `java.reLoginView(delta)` 的界面回传载荷：
   /// reset 与增量按脚本调用顺序入队（§156 R40-05），求值结束后由登录
   /// 对话框按序写回输入框；`reLoginView` 置位后对话框按 `loginInfo` 重载。
-  final List<ShuyuanLoginFormPush> pendingLoginPushes = <ShuyuanLoginFormPush>[];
+  final List<ShuyuanLoginFormPush> pendingLoginPushes =
+      <ShuyuanLoginFormPush>[];
   bool loginViewReloadRequested = false;
 
   /// 当前求值是否发生在登录脚本上下文（区分 `reLoginView` 的两种语义：
@@ -1070,6 +1125,36 @@ class ShuyuanSourceContext {
     for (var k2 in W.vars) if (has(W.vars, k2)) m[k2] = W.vars[k2];
     return m;
   }
+  // 整段写入后按 JSON 键重建页内镜像（与主预置 sySourceVarRebuildMirror
+  // 同口径，PE201）：新增/改值的键写入 W.vars，消失的非内部键从 W/S 快照
+  // 删除；整段不是 JSON 对象时保持「只整段」口径不变。
+  function rebuildVarMirror(whole) {
+    var obj = null;
+    if (whole) {
+      try {
+        var p = JSON.parse(whole);
+        if (p && typeof p === 'object' && Object.prototype.toString.call(p) !== '[object Array]') obj = p;
+      } catch (e) {}
+    }
+    if (!obj) return;
+    var keep = {};
+    for (var k in obj) {
+      if (!has(obj, k)) continue;
+      keep[k] = true;
+      W.vars[k] = str(obj[k] == null ? '' : obj[k]);
+    }
+    var stale = [];
+    for (var a in W.vars) {
+      if (has(W.vars, a) && a !== '__variable' && a.indexOf('__') !== 0 && !has(keep, a)) stale.push(a);
+    }
+    for (var b in S.vars) {
+      if (has(S.vars, b) && b !== '__variable' && b.indexOf('__') !== 0 && !has(keep, b)) stale.push(b);
+    }
+    for (var i = 0; i < stale.length; i++) {
+      delete W.vars[stale[i]];
+      delete S.vars[stale[i]];
+    }
+  }
   function loginMap() {
     var m = {};
     var base = (W.login != null && typeof W.login === 'object') ? W.login : S.login;
@@ -1086,6 +1171,86 @@ class ShuyuanSourceContext {
     }
     return m;
   }
+  // 页内写缓冲覆盖层（审计 §177 R59J-01）：java.getString/getStringList 的
+  // 规则在宿主独立实例里求值，必须把本页未回写的变量 / 登录 / 缓存一并带上，
+  // 规则里的 source.getVariable / getLoginInfo / cache.get 才与本页同视图
+  // （legado 页面与 WebJsExtensions 共用同一个 BaseSource / CacheManager）。
+  function overlayPayload() {
+    var o = {
+      vars: W.vars, login: W.login, loginDel: W.loginDel,
+      cache: W.cache, cacheDel: W.cacheDel, cacheTtl: W.cacheTtl,
+      cacheMem: W.cacheMem, cacheMemDel: W.cacheMemDel
+    };
+    if (W.loginHeader !== undefined) o.loginHeader = W.loginHeader;
+    return o;
+  }
+  function unmark(list, key) {
+    if (!list || !list.length) return list || [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) if (list[i] !== key) out.push(list[i]);
+    return out;
+  }
+  // 宿主回传状态并入本页写缓冲（R59J-01 规则回取 / R59J-02 login() 共用）：
+  // vars 为全量（含删除，重建页内镜像）、login 为全量、loginHeader 为字符串、
+  // cache/cacheMem 为相对调用前的增量键、cacheDel/cacheMemDel 为删除键。
+  function mergeHostState(st) {
+    if (!st || typeof st !== 'object') return;
+    if (st.vars && typeof st.vars === 'object') {
+      var keep = {};
+      var hasWhole = false;
+      for (var k in st.vars) if (has(st.vars, k)) {
+        keep[k] = true;
+        if (k === '__variable') hasWhole = true;
+        W.vars[k] = str(st.vars[k]);
+      }
+      // 宿主回传的 vars 是全量：宿主侧已无整段 __variable 时，页内旧的整段
+      // 镜像不能继续压住按键镜像（source.getVariable(k) 会先读整段）。
+      if (!hasWhole && W.vars['__variable'] !== undefined) delete W.vars['__variable'];
+      var stale = [];
+      for (var a in W.vars) {
+        if (has(W.vars, a) && a !== '__variable' && a.indexOf('__') !== 0 && !has(keep, a)) stale.push(a);
+      }
+      for (var b in S.vars) {
+        if (has(S.vars, b) && b !== '__variable' && b.indexOf('__') !== 0 && !has(keep, b)) stale.push(b);
+      }
+      for (var i = 0; i < stale.length; i++) { delete W.vars[stale[i]]; delete S.vars[stale[i]]; }
+    }
+    if (has(st, 'login') && st.login && typeof st.login === 'object') {
+      var nl = {};
+      for (var lk in st.login) if (has(st.login, lk)) nl[lk] = str(st.login[lk]);
+      W.login = nl;
+      W.loginDel = [];
+    }
+    if (typeof st.loginHeader === 'string') W.loginHeader = st.loginHeader;
+    if (st.cache && typeof st.cache === 'object') {
+      for (var ck in st.cache) if (has(st.cache, ck)) {
+        W.cache[ck] = str(st.cache[ck]);
+        W.cacheDel = unmark(W.cacheDel, ck);
+      }
+    }
+    if (st.cacheDel && st.cacheDel.length) {
+      for (var ci = 0; ci < st.cacheDel.length; ci++) {
+        var cdk = str(st.cacheDel[ci]);
+        delete W.cache[cdk];
+        W.cacheDel = unmark(W.cacheDel, cdk);
+        W.cacheDel.push(cdk);
+      }
+    }
+    if (st.cacheMem && typeof st.cacheMem === 'object') {
+      for (var mk in st.cacheMem) if (has(st.cacheMem, mk)) {
+        W.cacheMem[mk] = str(st.cacheMem[mk]);
+        W.cacheMemDel = unmark(W.cacheMemDel, mk);
+      }
+    }
+    if (st.cacheMemDel && st.cacheMemDel.length) {
+      for (var mi = 0; mi < st.cacheMemDel.length; mi++) {
+        var mdk = str(st.cacheMemDel[mi]);
+        delete W.cacheMem[mdk];
+        W.cacheMemDel = unmark(W.cacheMemDel, mdk);
+        W.cacheMemDel.push(mdk);
+      }
+    }
+  }
   // 宿主回取入口（仅 S.host 且 prompt 探针通过后可用）；source.login() 用它
   // 把登录脚本交回规则引擎执行。
   var syHostCall = null;
@@ -1096,21 +1261,41 @@ class ShuyuanSourceContext {
       if (arguments.length === 0) {
         return W.vars['__variable'] !== undefined ? W.vars['__variable'] : S.variable;
       }
+      var key = str(k);
+      // 本次页内有整段写入且整段是 JSON 对象：以整段键为准（主预置 PE201
+      // 同口径），避免旧镜像键先命中。
+      if (W.vars['__variable'] !== undefined) {
+        var wo = null;
+        try {
+          var wp = JSON.parse(W.vars['__variable']);
+          if (wp && typeof wp === 'object' && Object.prototype.toString.call(wp) !== '[object Array]') wo = wp;
+        } catch (eW) {}
+        if (wo) return wo[key] != null ? String(wo[key]) : '';
+      }
       var m = varMap();
-      if (m[str(k)] !== undefined) return m[str(k)];
+      if (m[key] !== undefined) return m[key];
       // 与主预置同口径：键值镜像未命中时回落整段 JSON 的键。
       var whole = m['__variable'] !== undefined ? m['__variable'] : S.variable;
       if (whole) {
         try {
           var obj = JSON.parse(whole);
-          if (obj && typeof obj === 'object' && obj[str(k)] != null) return String(obj[str(k)]);
+          if (obj && typeof obj === 'object' && obj[key] != null) return String(obj[key]);
         } catch (e) {}
       }
       return '';
     },
-    setVariable: function (v) { W.vars['__variable'] = str(v); },
+    setVariable: function (v) {
+      var whole = str(v);
+      W.vars['__variable'] = whole;
+      rebuildVarMirror(whole);
+    },
     putVariable: function (k, v) {
-      if (arguments.length < 2) { W.vars['__variable'] = str(k); return; }
+      if (arguments.length < 2) {
+        var whole = str(k);
+        W.vars['__variable'] = whole;
+        rebuildVarMirror(whole);
+        return;
+      }
       var key = str(k), val = str(v);
       W.vars[key] = val;
       // 两参写法（NexHub 扩展）：整段是 JSON 对象时同步合并，getVariable()
@@ -1182,27 +1367,27 @@ class ShuyuanSourceContext {
     getLoginHeader: function () {
       return W.loginHeader !== undefined ? W.loginHeader : (S.loginHeader || '');
     },
+    // legado BaseSource.putLoginHeader(String)：写入登录请求头（页内写缓冲，
+    // login()/java.getString 回取时随负载交给宿主；审计 §177 R59J-02）。
+    putLoginHeader: function (h) {
+      W.loginHeader = str(h);
+      return null;
+    },
     // legado BaseSource.login()：loginUrl 是 `@js:`/`<js>` 登录脚本时执行其中
     // 的 `login()` 函数。页面模式经宿主回取（`__sourceLogin` → 规则引擎重放）；
     // 调用前本页写下的变量/登录信息随负载交给宿主（基准同实例可见），调用后
     // 宿主回传的最新源变量/登录信息并入本页写缓冲，同页后续读取立即可见。
     login: function () {
       if (typeof syHostCall !== 'function') return;
-      var res = syHostCall('__sourceLogin', [JSON.stringify({
+      var payload = {
         vars: W.vars, login: W.login, loginDel: W.loginDel,
-        cache: W.cache, cacheDel: W.cacheDel, cacheTtl: W.cacheTtl
-      })]);
+        cache: W.cache, cacheDel: W.cacheDel, cacheTtl: W.cacheTtl,
+        cacheMem: W.cacheMem, cacheMemDel: W.cacheMemDel
+      };
+      if (W.loginHeader !== undefined) payload.loginHeader = W.loginHeader;
+      var res = syHostCall('__sourceLogin', [JSON.stringify(payload)]);
       if (!res || typeof res !== 'object') return;
-      if (res.vars && typeof res.vars === 'object') {
-        for (var k in res.vars) if (has(res.vars, k)) W.vars[k] = str(res.vars[k]);
-      }
-      if (res.login && typeof res.login === 'object') {
-        var next = {};
-        for (var lk in res.login) if (has(res.login, lk)) next[lk] = str(res.login[lk]);
-        W.login = next;
-        W.loginDel = [];
-      }
-      if (typeof res.loginHeader === 'string') W.loginHeader = res.loginHeader;
+      mergeHostState(res);
     }
   };
   // 立刻发布到页面全局：下面是 cache / java 与写缓冲接线，任一环节抛错
@@ -1385,6 +1570,7 @@ class ShuyuanSourceContext {
         if (!envelope || envelope.ok !== true) {
           throw new Error((envelope && envelope.e) || 'java.' + name + ' 宿主回取失败');
         }
+        window.__syLastHostState = (envelope.st && typeof envelope.st === 'object') ? envelope.st : null;
         return envelope.v;
       }
       syHostCall = hostCall;
@@ -1396,7 +1582,20 @@ class ShuyuanSourceContext {
             for (var ai = 0; ai < arguments.length; ai++) {
               args.push(arguments[ai] === undefined ? null : arguments[ai]);
             }
-            return hostCall(name, args);
+            var isRule = name === 'getString' || name === 'getStringList';
+            if (isRule) {
+              window.__syLastHostState = null;
+              // 宿主 `evalPageHostCall` 固定从 args[3] 读页内写覆盖层
+              // （R59J-01）：先把 (rule, content, isUrl) 补齐到 3 位，再追加。
+              while (args.length < 3) args.push(null);
+              args.push(JSON.stringify(overlayPayload()));
+            }
+            var r = hostCall(name, args);
+            if (isRule) {
+              try { mergeHostState(window.__syLastHostState); } catch (eMerge) {}
+              window.__syLastHostState = null;
+            }
+            return r;
           };
         })(HOST[hi]);
       }
@@ -1412,16 +1611,45 @@ class ShuyuanSourceContext {
     if (writes == null || writes.isEmpty) return;
     final vars = writes['vars'];
     if (vars is Map) {
+      String? wholeValue;
       vars.forEach((k, v) {
         final key = k.toString();
         final value = v?.toString() ?? '';
         if (key == '__variable') {
-          sourceVars['__variable'] = value;
-        } else {
-          sourceVars[key] = value;
+          // 整段写入放在普通键之后处理：整段是 JSON 对象时以它为准重建
+          // 按键镜像（与 normalizeSourceVariables 同口径）。
+          wholeValue = value;
+          return;
         }
+        sourceVars[key] = value;
         markSourceVarsDirty();
       });
+      final whole = wholeValue;
+      if (whole != null) {
+        sourceVars['__variable'] = whole;
+        markSourceVarsDirty();
+        Object? decoded;
+        try {
+          decoded = jsonDecode(whole);
+        } catch (_) {}
+        if (decoded is Map) {
+          final keep = <String>{};
+          decoded.forEach((k, v) {
+            final key = k.toString();
+            if (key.isEmpty || key.startsWith('__')) return;
+            keep.add(key);
+            sourceVars[key] = v == null ? '' : '$v';
+          });
+          final stale = <String>[];
+          sourceVars.forEach((k, _) {
+            if (k == '__variable' || k.startsWith('__')) return;
+            if (!keep.contains(k)) stale.add(k);
+          });
+          for (final k in stale) {
+            sourceVars.remove(k);
+          }
+        }
+      }
     }
     final login = writes['login'];
     if (login is Map) {
@@ -1626,14 +1854,100 @@ class ShuyuanSourceContext {
     return loginUrl;
   }
 
+  /// 登录脚本 / 页面规则宿主求值后回传给页面的状态快照（页面侧经
+  /// `mergeHostState` 并入 `W` 写缓冲；审计 §177 R59J-01/R59J-02）。
+  ///
+  /// `vars`/`login` 是全量（页面按它重建镜像，宿主侧删除也能生效）；
+  /// `cache`/`cacheMem` 只带相对调用前快照的新增与改值，`cacheDel`/
+  /// `cacheMemDel` 带被删键；`loginHeader` 总是带上当前值。
+  static Map<String, Object?> _pageSourceState(
+    ShuyuanSourceContext inner, {
+    Map<String, String>? baseCache,
+    Map<String, String>? baseCacheMem,
+  }) {
+    final state = <String, Object?>{
+      'vars': Map<String, String>.from(inner.sourceVars),
+      'login': Map<String, String>.from(inner.loginInfo),
+      'loginHeader': inner.loginHeaderRaw,
+    };
+    final base = baseCache ?? const <String, String>{};
+    final baseMem = baseCacheMem ?? const <String, String>{};
+    final cachePut = <String, String>{};
+    for (final e in inner.cache.entries) {
+      if (base[e.key] != e.value) cachePut[e.key] = e.value;
+    }
+    final cacheDel = <String>[];
+    for (final k in base.keys) {
+      if (!inner.cache.containsKey(k)) cacheDel.add(k);
+    }
+    if (cachePut.isNotEmpty) state['cache'] = cachePut;
+    if (cacheDel.isNotEmpty) state['cacheDel'] = cacheDel;
+    final memPut = <String, String>{};
+    for (final e in inner.cacheMemory.entries) {
+      if (baseMem[e.key] != e.value) memPut[e.key] = e.value;
+    }
+    final memDel = <String>[];
+    for (final k in baseMem.keys) {
+      if (!inner.cacheMemory.containsKey(k)) memDel.add(k);
+    }
+    if (memPut.isNotEmpty) state['cacheMem'] = memPut;
+    if (memDel.isNotEmpty) state['cacheMemDel'] = memDel;
+    return state;
+  }
+
   /// 登录脚本执行后回传给页面的状态快照（页面侧并入 `W` 写缓冲）。
-  static Map<String, Object?> _pageSourceLoginState(
-          ShuyuanSourceContext inner) =>
-      <String, Object?>{
-        'vars': Map<String, String>.from(inner.sourceVars),
-        'login': Map<String, String>.from(inner.loginInfo),
-        'loginHeader': inner.loginHeaderRaw,
-      };
+  static Map<String, Object?> _pageSourceLoginState(ShuyuanSourceContext inner,
+          {Map<String, String>? baseCache,
+          Map<String, String>? baseCacheMem}) =>
+      _pageSourceState(inner, baseCache: baseCache, baseCacheMem: baseCacheMem);
+
+  /// 页面 `java.getString/getStringList` 宿主求值后的净变化（相对调用前
+  /// 快照）：`vars` 全量，`login`/`loginHeader`/`cache`/`cacheMem` 仅变化项。
+  static Map<String, Object?> _pageRuleHostDelta(
+    ShuyuanSourceContext inner, {
+    required Map<String, String> baseVars,
+    required Map<String, String> baseLogin,
+    required String baseLoginHeader,
+    required Map<String, String> baseCache,
+    required Map<String, String> baseCacheMem,
+  }) {
+    final st = <String, Object?>{};
+    st['vars'] = Map<String, String>.from(inner.sourceVars);
+    var loginChanged = baseLogin.length != inner.loginInfo.length;
+    if (!loginChanged) {
+      for (final e in inner.loginInfo.entries) {
+        if (baseLogin[e.key] != e.value) {
+          loginChanged = true;
+          break;
+        }
+      }
+    }
+    if (loginChanged) st['login'] = Map<String, String>.from(inner.loginInfo);
+    if (baseLoginHeader != inner.loginHeaderRaw) {
+      st['loginHeader'] = inner.loginHeaderRaw;
+    }
+    final cachePut = <String, String>{};
+    for (final e in inner.cache.entries) {
+      if (baseCache[e.key] != e.value) cachePut[e.key] = e.value;
+    }
+    final cacheDel = <String>[];
+    for (final k in baseCache.keys) {
+      if (!inner.cache.containsKey(k)) cacheDel.add(k);
+    }
+    if (cachePut.isNotEmpty) st['cache'] = cachePut;
+    if (cacheDel.isNotEmpty) st['cacheDel'] = cacheDel;
+    final memPut = <String, String>{};
+    for (final e in inner.cacheMemory.entries) {
+      if (baseCacheMem[e.key] != e.value) memPut[e.key] = e.value;
+    }
+    final memDel = <String>[];
+    for (final k in baseCacheMem.keys) {
+      if (!inner.cacheMemory.containsKey(k)) memDel.add(k);
+    }
+    if (memPut.isNotEmpty) st['cacheMem'] = memPut;
+    if (memDel.isNotEmpty) st['cacheMemDel'] = memDel;
+    return st;
+  }
 
   /// 规则模式页面的宿主回取（UN28）：执行 `java.<method>(…)`，返回给页面的
   /// JSON 封装串（`{"ok":true,"v":…}` / `{"ok":false,"e":…}`）。
@@ -1660,6 +1974,8 @@ class ShuyuanSourceContext {
     }
     final inner = await ShuyuanSourceContext.forSource(sourceId);
     inner.bindSource(source);
+    Map<String, String>? baseCache;
+    Map<String, String>? baseCacheMem;
     if (isLogin) {
       // 页面在调用 login() 之前于本页写下的变量 / 登录信息 / 缓存（W 覆盖层）：
       // 基准页面与登录脚本共用同一个 BaseSource 实例，登录脚本必须能看到它们。
@@ -1671,14 +1987,39 @@ class ShuyuanSourceContext {
           }
         } catch (_) {}
       }
+      baseCache = Map<String, String>.from(inner.cache);
+      baseCacheMem = Map<String, String>.from(inner.cacheMemory);
       final loginJs = _sourceLoginJs(source);
       if (loginJs == null || loginJs.trim().isEmpty) {
         // legado `BaseSource.login()`：loginJs 为空直接返回（不报错）。
         return jsonEncode(<String, Object?>{
           'ok': true,
-          'v': _pageSourceLoginState(inner),
+          'v': _pageSourceLoginState(inner,
+              baseCache: baseCache, baseCacheMem: baseCacheMem),
         });
       }
+    }
+    Map<String, String>? baseVars;
+    Map<String, String>? baseLogin;
+    var baseLoginHeader = '';
+    if (isRule) {
+      // 页面在调用 java.getString/getStringList 之前写下的变量 / 登录信息 /
+      // 缓存（W 覆盖层，页面侧追加在 args[3]）：基准页面与 WebJsExtensions
+      // 共用同一个 BaseSource / CacheManager，规则求值必须能看到它们
+      // （审计 §177 R59J-01）。
+      if (args.length > 3 && args[3] is String) {
+        try {
+          final overlay = jsonDecode(args[3] as String);
+          if (overlay is Map) {
+            inner.applyRuleWebJsWrites(Map<String, dynamic>.from(overlay));
+          }
+        } catch (_) {}
+      }
+      baseVars = Map<String, String>.from(inner.sourceVars);
+      baseLogin = Map<String, String>.from(inner.loginInfo);
+      baseLoginHeader = inner.loginHeaderRaw;
+      baseCache = Map<String, String>.from(inner.cache);
+      baseCacheMem = Map<String, String>.from(inner.cacheMemory);
     }
     final engine = isRule ? null : JsEngine();
     final script = isLogin
@@ -1702,8 +2043,7 @@ class ShuyuanSourceContext {
         if (isLogin) inner.inLoginScript = true;
         if (engine != null) {
           // 虚拟文件表按源跨调用存活（见 `_pageVfsText` 注释，§142）。
-          engine.evalChecked(
-              '(function () {'
+          engine.evalChecked('(function () {'
               ' var t = ${jsonEncode(vfsText)};'
               ' var b = ${jsonEncode(vfsBytes)};'
               ' globalThis.__cacheFiles = Object.assign(Object.create(null), t);'
@@ -1714,7 +2054,16 @@ class ShuyuanSourceContext {
           if (isRule) {
             final value = await _evalPageRule(method, args);
             if (_pageHostSettled(inner)) {
-              return jsonEncode(<String, Object?>{'ok': true, 'v': value});
+              return jsonEncode(<String, Object?>{
+                'ok': true,
+                'v': value,
+                'st': _pageRuleHostDelta(inner,
+                    baseVars: baseVars!,
+                    baseLogin: baseLogin!,
+                    baseLoginHeader: baseLoginHeader,
+                    baseCache: baseCache ?? const <String, String>{},
+                    baseCacheMem: baseCacheMem ?? const <String, String>{}),
+              });
             }
           } else {
             final result = engine!.evalChecked(script);
@@ -1725,7 +2074,8 @@ class ShuyuanSourceContext {
                 return error.isEmpty
                     ? jsonEncode(<String, Object?>{
                         'ok': true,
-                        'v': _pageSourceLoginState(inner),
+                        'v': _pageSourceLoginState(inner,
+                            baseCache: baseCache, baseCacheMem: baseCacheMem),
                       })
                     : fail(error);
               }
@@ -1745,11 +2095,11 @@ class ShuyuanSourceContext {
     } finally {
       if (engine != null) {
         try {
-          final harvested = engine.evalChecked(
-              '(function () { return JSON.stringify({'
-              ' t: globalThis.__cacheFiles || {},'
-              ' b: globalThis.__fsBytes || {}'
-              '}); })()');
+          final harvested =
+              engine.evalChecked('(function () { return JSON.stringify({'
+                  ' t: globalThis.__cacheFiles || {},'
+                  ' b: globalThis.__fsBytes || {}'
+                  '}); })()');
           if ((harvested.error ?? '').isEmpty && harvested.value.isNotEmpty) {
             final o = jsonDecode(harvested.value);
             if (o is Map) {
@@ -1820,6 +2170,22 @@ class ShuyuanSourceContext {
     _temporaryVarsBackup = null;
   }
 
+  /// 暂时隐藏临时源变量后执行：发现分类脚本（legado `exploreKinds()`）的
+  /// 源对象不带发现请求的临时变量，`source.getVariable()` 应读持久源变量
+  /// （审计 §177 R59-01）。执行结束恢复，不写持久存储。
+  Future<T> runWithoutTemporaryVars<T>(Future<T> Function() body) async {
+    if (temporaryVars.isEmpty) return body();
+    final saved = Map<String, String>.from(temporaryVars);
+    temporaryVars.clear();
+    try {
+      return await body();
+    } finally {
+      temporaryVars
+        ..clear()
+        ..addAll(saved);
+    }
+  }
+
   Map<String, dynamic> toSeed() => <String, dynamic>{
         'sourceId': sourceId,
         'sourceKey': bookSourceUrl.isNotEmpty ? bookSourceUrl : sourceId,
@@ -1882,8 +2248,8 @@ class ShuyuanSourceContext {
           cookiesDirty = true;
         case 'removeCookie':
           final host = _hostOf(a);
-          cookies.removeWhere((_, meta) => _hostMatch(
-              (meta['host'] ?? '').toLowerCase().trim(), host));
+          cookies.removeWhere((_, meta) =>
+              _hostMatch((meta['host'] ?? '').toLowerCase().trim(), host));
           cookiesDirty = true;
         case 'sourceVar':
           if (sourceVars[a] != b) {
@@ -1933,8 +2299,7 @@ class ShuyuanSourceContext {
               openRequests.add(<String, String>{
                 'name': decoded[0]?.toString() ?? '',
                 'url': decoded.length > 1 ? decoded[1]?.toString() ?? '' : '',
-                'title':
-                    decoded.length > 2 ? decoded[2]?.toString() ?? '' : '',
+                'title': decoded.length > 2 ? decoded[2]?.toString() ?? '' : '',
                 'origin':
                     decoded.length > 3 ? decoded[3]?.toString() ?? '' : '',
               });
@@ -2098,6 +2463,15 @@ class ShuyuanSourceContext {
             loginViewReloadRequested = true;
           } else {
             kindRefreshRequested = true;
+            // legado `BaseSource.refreshExplore()` 当场清 ACache + 内存快照；
+            // `clear` 先同步把内存条目置空、再异步删持久层，后续 load 立即
+            // 未命中；本轮脚本照常产出，结果由调用方在 settle 后写回
+            // （审计 §177 R59-02：旧实现只在下次入口消费，导致首次结果
+            // 写回缓存后又被入口清掉、下次仍重跑）。
+            final key = bookSourceUrl.trim().isNotEmpty
+                ? bookSourceUrl.trim()
+                : sourceId;
+            unawaited(ShuyuanExploreKindsStore.clear(key));
           }
         case 'loginData':
           // `java.upLoginData(data)`：`null` = 重置为当前行默认值；对象 /
@@ -2282,20 +2656,126 @@ class ShuyuanSourceContext {
   /// 公共后缀 / 单标签域黑名单（只覆盖常见注册后缀，够拦住「响应下发
   /// `Domain=.com` 就把 cookie 撒到整个顶级域」这类构造）。
   static const Set<String> _publicSuffixes = <String>{
-    'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz', 'name',
-    'io', 'co', 'me', 'tv', 'cc', 'xyz', 'top', 'site', 'online', 'club',
-    'vip', 'shop', 'app', 'dev', 'pro', 'mobi', 'asia', 'link', 'live',
-    'cn', 'hk', 'tw', 'mo', 'jp', 'kr', 'sg', 'my', 'th', 'vn', 'ph', 'id',
-    'in', 'pk', 'bd', 'ru', 'ua', 'de', 'fr', 'uk', 'eu', 'nl', 'se', 'no',
-    'fi', 'dk', 'pl', 'it', 'es', 'pt', 'ch', 'at', 'be', 'cz', 'gr', 'tr',
-    'us', 'ca', 'mx', 'br', 'ar', 'cl', 'au', 'nz', 'za', 'eg', 'ir', 'il',
-    'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
-    'com.hk', 'org.hk', 'net.hk', 'edu.hk', 'gov.hk', 'com.tw', 'org.tw',
-    'net.tw', 'edu.tw', 'gov.tw', 'com.mo', 'co.jp', 'ne.jp', 'or.jp',
-    'ac.jp', 'go.jp', 'co.kr', 'or.kr', 'co.uk', 'org.uk', 'ac.uk',
-    'gov.uk', 'co.nz', 'org.nz', 'com.au', 'net.au', 'org.au', 'com.br',
-    'com.mx', 'com.ar', 'co.in', 'com.sg', 'com.my', 'co.id', 'com.tr',
-    'com.ru', 'co.za',
+    'com',
+    'net',
+    'org',
+    'edu',
+    'gov',
+    'mil',
+    'int',
+    'info',
+    'biz',
+    'name',
+    'io',
+    'co',
+    'me',
+    'tv',
+    'cc',
+    'xyz',
+    'top',
+    'site',
+    'online',
+    'club',
+    'vip',
+    'shop',
+    'app',
+    'dev',
+    'pro',
+    'mobi',
+    'asia',
+    'link',
+    'live',
+    'cn',
+    'hk',
+    'tw',
+    'mo',
+    'jp',
+    'kr',
+    'sg',
+    'my',
+    'th',
+    'vn',
+    'ph',
+    'id',
+    'in',
+    'pk',
+    'bd',
+    'ru',
+    'ua',
+    'de',
+    'fr',
+    'uk',
+    'eu',
+    'nl',
+    'se',
+    'no',
+    'fi',
+    'dk',
+    'pl',
+    'it',
+    'es',
+    'pt',
+    'ch',
+    'at',
+    'be',
+    'cz',
+    'gr',
+    'tr',
+    'us',
+    'ca',
+    'mx',
+    'br',
+    'ar',
+    'cl',
+    'au',
+    'nz',
+    'za',
+    'eg',
+    'ir',
+    'il',
+    'com.cn',
+    'net.cn',
+    'org.cn',
+    'gov.cn',
+    'edu.cn',
+    'ac.cn',
+    'com.hk',
+    'org.hk',
+    'net.hk',
+    'edu.hk',
+    'gov.hk',
+    'com.tw',
+    'org.tw',
+    'net.tw',
+    'edu.tw',
+    'gov.tw',
+    'com.mo',
+    'co.jp',
+    'ne.jp',
+    'or.jp',
+    'ac.jp',
+    'go.jp',
+    'co.kr',
+    'or.kr',
+    'co.uk',
+    'org.uk',
+    'ac.uk',
+    'gov.uk',
+    'co.nz',
+    'org.nz',
+    'com.au',
+    'net.au',
+    'org.au',
+    'com.br',
+    'com.mx',
+    'com.ar',
+    'co.in',
+    'com.sg',
+    'com.my',
+    'co.id',
+    'com.tr',
+    'com.ru',
+    'co.za',
   };
 
   static bool _isPublicSuffixDomain(String domain) {
@@ -2654,7 +3134,8 @@ class ShuyuanSourceContext {
       total += sizeOf(k);
     }
     var count = cache.length + cacheBytes.length;
-    if (count <= _maxCacheEntriesPerSource && total <= _maxCacheBytesPerSource) {
+    if (count <= _maxCacheEntriesPerSource &&
+        total <= _maxCacheBytesPerSource) {
       return;
     }
     // 插入顺序即写入先后（Dart Map 保序，覆盖写不改变位置）。
@@ -2662,7 +3143,8 @@ class ShuyuanSourceContext {
       // 单条就超预算时保留它：删掉唯一一条会让刚写入的值立刻消失，
       // 与「容量上界」的本意（防膨胀）冲突。
       if (count <= 1) break;
-      if (count <= _maxCacheEntriesPerSource && total <= _maxCacheBytesPerSource) {
+      if (count <= _maxCacheEntriesPerSource &&
+          total <= _maxCacheBytesPerSource) {
         break;
       }
       final size = sizeOf(k);
@@ -2724,8 +3206,8 @@ class ShuyuanSourceContext {
       // 以 store 为权威做全量对齐：旧实现只增改，登录窗删除
       // 的 Cookie 仍留在本实例内存里继续发送。会话条目（`s=1`）不落盘，
       // 本地可能存在盘上永远没有的会话，故不参与删除判定。
-      cookies.removeWhere(
-          (name, meta) => meta['s'] != '1' && !(mine?.containsKey(name) ?? false));
+      cookies.removeWhere((name, meta) =>
+          meta['s'] != '1' && !(mine?.containsKey(name) ?? false));
       if (mine == null) return;
       for (final e in mine.entries) {
         final prev = cookies[e.key];
@@ -2744,10 +3226,22 @@ class ShuyuanSourceContext {
     if (loginDirty) return;
     try {
       final raw = await _readLoginStoreRaw();
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) {
+        // 盘上没有该源的登录态（登录窗退出/清空）：不能把本实例的旧
+        // 登录信息与登录头继续留着，与 refreshCacheFromStore 先清后读一致。
+        loginInfo.clear();
+        loginHeader.clear();
+        loginHeaderRaw = '';
+        return;
+      }
       _loginCache = _decodeLoginStore(raw);
       final entry = _loginCache![sourceId];
-      if (entry == null) return;
+      if (entry == null) {
+        loginInfo.clear();
+        loginHeader.clear();
+        loginHeaderRaw = '';
+        return;
+      }
       loginInfo.clear();
       loginHeader.clear();
       seedLogin(this, entry);
@@ -2836,14 +3330,14 @@ class ShuyuanSourceContext {
         final raw = prefs.getString(job.$1);
         if (raw == null || raw.isEmpty) continue;
         try {
-          final decoded = job.$3
-              ? _decodeCacheStore(raw)
-              : _decodeCookieStore(raw);
+          final decoded =
+              job.$3 ? _decodeCacheStore(raw) : _decodeCookieStore(raw);
           for (final e in decoded.entries) {
             if (e.key.isEmpty) continue;
             // 分键已存在时以新数据为准（上次迁移写到一半中断的场景）。
             if (await job.$2.readRaw(e.key) != null) continue;
-            await job.$2.writeRaw(e.key, jsonEncode(<String, dynamic>{e.key: e.value}));
+            await job.$2
+                .writeRaw(e.key, jsonEncode(<String, dynamic>{e.key: e.value}));
           }
         } catch (_) {}
         await prefs.remove(job.$1);
@@ -2922,8 +3416,8 @@ class ShuyuanSourceContext {
   /// 安全存储不可用的告警只记一次，避免每次读写都刷日志。
   static bool _loginSecureWarned = false;
 
-  static const FlutterSecureStorage _loginSecure =
-      FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
+  static const FlutterSecureStorage _loginSecure = FlutterSecureStorage(
+      aOptions: AndroidOptions(encryptedSharedPreferences: true));
 
   /// 读取登录信息载荷（安全存储优先，旧明文键作迁移来源）。
   static Future<String?> _readLoginStoreRaw() async {
@@ -3042,8 +3536,7 @@ class ShuyuanSourceContext {
   }
 
   /// 已装载的 cookie 覆盖层（同步，供图片头钩子判断是否需要走慢路径）。
-  static Map<String, Map<String, String>> persistedCookiesFor(
-      String sourceId) {
+  static Map<String, Map<String, String>> persistedCookiesFor(String sourceId) {
     final mine = _cookieCache?[sourceId];
     if (mine == null || mine.isEmpty) return const {};
     return mine;
@@ -3136,7 +3629,9 @@ class ShuyuanSourceContext {
       loginDirty = false;
       try {
         _loginCache ??= {};
-        if (loginInfo.isEmpty && loginHeader.isEmpty && loginHeaderRaw.isEmpty) {
+        if (loginInfo.isEmpty &&
+            loginHeader.isEmpty &&
+            loginHeaderRaw.isEmpty) {
           // 全部清空（deleteLoginInfo/deleteLoginHeader）：移除记录，
           // 避免残留空壳条目。
           _loginCache!.remove(sourceId);
@@ -3205,8 +3700,8 @@ class ShuyuanSourceContext {
             },
       };
       await _migrateLegacyStoresIfNeeded();
-      await _cacheShard
-          .writeRaw(sourceId, jsonEncode({sourceId: _cacheStore![sourceId]}));
+      await _cacheShard.writeRaw(
+          sourceId, jsonEncode({sourceId: _cacheStore![sourceId]}));
     } catch (e) {
       cacheDirty = true;
       AppLog.instance.w('[书源状态] 脚本缓存持久化失败（下轮重试）：$e');
@@ -3338,8 +3833,8 @@ class ShuyuanSourceContext {
     ctx.loginHeaderRaw = entry['header']?.toString() ?? '';
     final headerMap = entry['headerMap'];
     if (headerMap is Map) {
-      headerMap.forEach((k, v) =>
-          ctx.loginHeader[k.toString()] = v?.toString() ?? '');
+      headerMap.forEach(
+          (k, v) => ctx.loginHeader[k.toString()] = v?.toString() ?? '');
     }
     if (ctx.loginHeaderRaw.isEmpty && ctx.loginHeader.isNotEmpty) {
       ctx.loginHeaderRaw = jsonEncode(ctx.loginHeader);
@@ -3498,7 +3993,8 @@ class ShuyuanSourceContext {
                   jsonDecode(url.substring(optIdx + 1)) as Map<String, dynamic>;
               existing['method'] = 'POST';
               existing['body'] = postBody;
-              requestUrl = '${url.substring(0, optIdx)},${jsonEncode(existing)}';
+              requestUrl =
+                  '${url.substring(0, optIdx)},${jsonEncode(existing)}';
             } catch (_) {
               requestUrl = '${url.substring(0, optIdx)},$bodyOption';
             }
@@ -3532,7 +4028,8 @@ class ShuyuanSourceContext {
         ctx.ajaxMetaCache[key] = jsonEncode(<String, dynamic>{
           'code': analyzeUrl.lastStatusCode ?? 200,
           'url': analyzeUrl.lastFinalUrl ?? analyzeUrl.url,
-          'headers': analyzeUrl.lastResponseHeaders ?? const <String, List<String>>{},
+          'headers':
+              analyzeUrl.lastResponseHeaders ?? const <String, List<String>>{},
           // HTTP reason phrase（`StrResponse.message()` 的真实来源，审计
           // U29-13：旧实现只有 2xx 才硬编码 "OK"，非 2xx 回退成状态码文本）。
           'msg': analyzeUrl.lastStatusMessage ?? '',
@@ -3562,8 +4059,8 @@ class ShuyuanSourceContext {
         continue;
       }
       final group = <String>[];
-      while (cursor < keys.length &&
-          (batchIds[keys[cursor]] ?? '') == batchId) {
+      while (
+          cursor < keys.length && (batchIds[keys[cursor]] ?? '') == batchId) {
         group.add(keys[cursor]);
         cursor++;
       }
@@ -3652,7 +4149,8 @@ class ShuyuanSourceContext {
       cls = 'org.jsoup.HttpStatusException';
       final code = statusMatch.group(1)!;
       final u = (url ?? '').trim();
-      detail = 'HTTP error fetching URL. Status=$code${u.isEmpty ? '' : ', URL=$u'}';
+      detail =
+          'HTTP error fetching URL. Status=$code${u.isEmpty ? '' : ', URL=$u'}';
     } else if (lower.contains('failed host lookup') ||
         lower.contains('unknownhost') ||
         lower.contains('name or service not known') ||
@@ -3774,8 +4272,18 @@ class ShuyuanSourceContext {
   }
 
   static const Set<String> _textExtensions = <String>{
-    'txt', 'text', 'html', 'htm', 'xml', 'json', 'js', 'css', 'csv', 'md',
-    'log', 'nfo',
+    'txt',
+    'text',
+    'html',
+    'htm',
+    'xml',
+    'json',
+    'js',
+    'css',
+    'csv',
+    'md',
+    'log',
+    'nfo',
   };
 
   static bool _looksLikeText(String name) {
@@ -3823,8 +4331,7 @@ class ShuyuanSourceContext {
       final decoded = jsonDecode(raw);
       if (decoded is List) payload = decoded;
     } catch (_) {}
-    String arg(int i) =>
-        i < payload.length ? '${payload[i] ?? ''}' : '';
+    String arg(int i) => i < payload.length ? '${payload[i] ?? ''}' : '';
     try {
       if (key.startsWith('uz:') || key.startsWith('zc:')) {
         final bytes = base64Decode(arg(0));
@@ -3849,8 +4356,7 @@ class ShuyuanSourceContext {
             // 显式空/纯空白标签与 Java `Charset.forName("")` 同口径：非法字符集名
             // 直接抛错；未传标签（explicit 缺省）才走自动探测。
             if (arg(3) == '1' && charset.trim().isEmpty) {
-              throw ShuyuanUnsupportedCharsetException(
-                  charset, '空标签不是合法字符集名');
+              throw ShuyuanUnsupportedCharsetException(charset, '空标签不是合法字符集名');
             }
             return jsonEncode(<String, String>{
               'b': base64Encode(data),
@@ -3866,8 +4372,7 @@ class ShuyuanSourceContext {
         final bytes = base64Decode(arg(0));
         final charset = arg(1);
         if (arg(2) == '1' && charset.trim().isEmpty) {
-          throw ShuyuanUnsupportedCharsetException(
-              charset, '空标签不是合法字符集名');
+          throw ShuyuanUnsupportedCharsetException(charset, '空标签不是合法字符集名');
         }
         return jsonEncode(<String, String>{
           't': _decodeTextFile(bytes, charset),

@@ -1034,7 +1034,10 @@ const String sourceContextJsPrelude = r'''
     var c = syCtx();
     var raw = String((c.sourceMeta && c.sourceMeta.header) || '');
     var out = {};
-    var key = 'h|0|r0|' + raw;
+    // 缓存键含 UA 与 hasLoginHeader 参数（审计 §177 R59J-03）：不同参数
+    // 合并出的头不同（UA 补入 / 登录头合并），不能互相命中。
+    var uaArg = (arguments.length > 0 && userAgent != null) ? String(userAgent) : '';
+    var key = 'h|0|r0|' + uaArg + '|' + (hasLoginHeader === true ? 1 : 0) + '|' + raw;
     var cache = global.__javaRuleCache;
     var resolved = null;
     if (raw && cache && cache[key] !== undefined) {
@@ -2744,8 +2747,15 @@ const String sourceContextJsPrelude = r'''
       });
       Object.defineProperty(hm, 'put', {
         value: function (n, v) {
-          hm[String(n)] = v == null ? '' : String(v);
-          return v;
+          // 基准 headerMap 是 LinkedHashMap<String,String>：put 返回
+          // **旧值**（不存在时 null），不是新值。Legado 官方示例
+          // `{"js":"java.headerMap.put('xxx','yyy')"}` 把最后一条语句的
+          // 完成值当成新 url；返回 null 才不会被 `url = it` 覆盖。
+          var key = String(n);
+          var prev = Object.prototype.hasOwnProperty.call(hm, key)
+              ? hm[key] : null;
+          hm[key] = v == null ? '' : String(v);
+          return prev;
         },
         enumerable: false,
       });
@@ -2803,8 +2813,15 @@ const String sourceContextJsPrelude = r'''
       });
       Object.defineProperty(hm, 'put', {
         value: function (n, v) {
-          hm[String(n)] = v == null ? '' : String(v);
-          return v;
+          // 基准 headerMap 是 LinkedHashMap<String,String>：put 返回
+          // **旧值**（不存在时 null），不是新值。Legado 官方示例
+          // `{"js":"java.headerMap.put('xxx','yyy')"}` 把最后一条语句的
+          // 完成值当成新 url；返回 null 才不会被 `url = it` 覆盖。
+          var key = String(n);
+          var prev = Object.prototype.hasOwnProperty.call(hm, key)
+              ? hm[key] : null;
+          hm[key] = v == null ? '' : String(v);
+          return prev;
         },
         enumerable: false,
       });
@@ -3564,7 +3581,9 @@ const String javaExtensionsJsPrelude = r'''
     if (g1 != null) {
       // 组1：模板 URL 原样保留，仅拆出尾部 `,{...}` 选项（基准 AnalyzeUrl.paramPattern）。
       src = g1;
-      var pm = /\s*,\s*(?=\{)/.exec(src);
+      // 基准 AnalyzeUrl.paramPattern 用 Java 正则：`\s` 只含 ASCII 空白
+      // （空格 \t \n \x0B \f \r），不含全角空格/NBSP（§174 R56-01）。
+      var pm = /[ \t\n\x0B\f\r]*,[ \t\n\x0B\f\r]*(?=\{)/.exec(src);
       if (pm) {
         param = ',' + src.substring(pm.index + pm[0].length);
         src = src.substring(0, pm.index);
@@ -3596,9 +3615,11 @@ const String javaExtensionsJsPrelude = r'''
       return formatImageHtml(g1, g2, g3);
     });
     // 段首缩进：行间空白折叠成单个换行 + 两个全角空格。
-    s = s.replace(/\s*\n+\s*/g, '\n\u3000\u3000')
-      .replace(/^[\n\s]+/, '\u3000\u3000')
-      .replace(/[\n\s]+$/, '');
+    // 基准 HtmlFormatter 的 `\s` 是 Java ASCII 空白（不含 U+3000/NBSP）；
+    // 用 JS `\s` 会把第一步插入的全角缩进也吞进第二/三步（§174 R56-01）。
+    s = s.replace(/[ \t\n\x0B\f\r]*\n+[ \t\n\x0B\f\r]*/g, '\n\u3000\u3000')
+      .replace(/^[\n \t\x0B\f\r]+/, '\u3000\u3000')
+      .replace(/[\n \t\x0B\f\r]+$/, '');
     return s;
   }
 
@@ -3842,8 +3863,11 @@ const String javaExtensionsJsPrelude = r'''
         }
         var cur = nav();
         if (cur) {
-          var got = cur.attr(abs ? ('abs:' + name) : name);
-          return got == null ? '' : String(got);
+          var got = cur.attr(name);
+          if (got == null) return '';
+          // 轮次脚本构造的节点来自空 baseUri 的二次解析（__cxNode/__elDoc），
+          // 不能依赖 DOM 自带 abs: 解析；按字面量携带的 base（o.u）绝对化。
+          return abs ? syAbsUrl(String(got), o.u) : String(got);
         }
         var raw = (o.a && o.a[name] != null) ? String(o.a[name]) : '';
         return abs ? syAbsUrl(raw, o.u) : raw;
@@ -3888,14 +3912,22 @@ const String javaExtensionsJsPrelude = r'''
       classNames: function () {
         var cls = el.attr('class');
         if (!cls) return [];
-        return String(cls).split(/\s+/).filter(function (s) { return !!s; });
+        // jsoup：只按 ASCII 空白切分（NBSP/全角空格不是分隔符，§174 R56-02/04）。
+        return String(cls).split(/[ \t\n\x0B\f\r]+/).filter(function (s) { return !!s; });
       },
       hasClass: function (name) {
-        return el.classNames().indexOf(String(name)) >= 0;
+        // jsoup Element.hasClass 忽略大小写。
+        var want = String(name).toLowerCase();
+        var parts = el.classNames();
+        for (var i = 0; i < parts.length; i++) {
+          if (parts[i].toLowerCase() === want) return true;
+        }
+        return false;
       },
       addClass: function (name) {
         var n = String(name);
-        if (n && !el.hasClass(n)) {
+        // jsoup addClass：按 classNames 原样大小写敏感判重，空白名忽略。
+        if (n && /[^ \t\n\x0B\f\r]/.test(n) && el.classNames().indexOf(n) < 0) {
           var cur = el.className();
           el.attr('class', cur ? cur + ' ' + n : n);
         }
@@ -3903,12 +3935,15 @@ const String javaExtensionsJsPrelude = r'''
       },
       removeClass: function (name) {
         var n = String(name);
+        // jsoup removeClass：原样大小写敏感移除；空白名不改写。
+        if (!n || !/[^ \t\n\x0B\f\r]/.test(n)) return el;
         var kept = el.classNames().filter(function (s) { return s !== n; });
         el.attr('class', kept.join(' '));
         return el;
       },
       toggleClass: function (name) {
-        return el.hasClass(name) ? el.removeClass(name) : el.addClass(name);
+        // jsoup toggleClass：与 classNames 原样（大小写敏感）比对。
+        return el.classNames().indexOf(String(name)) >= 0 ? el.removeClass(name) : el.addClass(name);
       },
       tagName: function (v) {
         var cur = nav();
@@ -4033,7 +4068,14 @@ const String javaExtensionsJsPrelude = r'''
         if (arguments.length >= 1) return el.attr('value', value);
         return el.attr('value');
       },
-      hasText: function () { return /\S/.test(String(o.t || '')); },
+        // jsoup Element.hasText：只看文本节点本身是否为空白（StringUtil.isWhitespace：
+        // ` \t\n\f\r`），NBSP/全角空格算正文。`o.t` 是 text() 的折叠结果（NBSP
+        // 会被 text() 规整成空白并裁掉），必须优先问真实节点（§174 R56-03）。
+        hasText: function () {
+          var cur = nav();
+          if (cur && typeof cur.hasText === 'function') return !!cur.hasText();
+          return /[^ \t\n\f\r]/.test(String(o.t || ''));
+        },
       data: function () {
         var n = nav();
         return n ? n.data() : '';
@@ -4133,39 +4175,60 @@ const String javaExtensionsJsPrelude = r'''
     return el;
   }
 
-  // 绝对化（jsoup `abs:` 属性语义）：已是绝对地址原样返回；协议相对
-  // `//host/x` 继承 base 的 scheme；根相对 `/x` 取 base 的 origin；其余按
-  // base 目录拼接并归一 `.`/`..`。base 缺失时原样返回。
+  // 绝对化（jsoup `abs:` 属性语义，与 jsoup_dom.dart resolveUrl 同一口径）：
+  // 已是绝对地址原样返回；协议相对 `//host/x` 继承 base 的 scheme；根相对
+  // `/x` 取 base 的 origin；`?query` 保留 base 路径、替换 query 并丢弃旧
+  // fragment（base 仅 scheme://host 时补 `/`）；`#frag` 保留 base 路径与旧
+  // query、只换 fragment；其余按 base 目录拼接并归一 `.`/`..`（不越界吃掉
+  // scheme/host）。base 缺失或无 scheme 时原样返回。
   function syAbsUrl(raw, base) {
-    var s = String(raw == null ? '' : raw);
-    if (!s) return '';
-    if (/^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(s)) return s;
-    var b = String(base == null ? '' : base).replace(/[?#].*$/, '');
-    if (!b) return s;
-    if (s.indexOf('//') === 0) {
-      var sm = /^([a-zA-Z][a-zA-Z0-9+.\-]*:)/.exec(b);
-      return (sm ? sm[1] : 'http:') + s;
+    var u = String(raw == null ? '' : raw);
+    if (!u) return '';
+    if (/^[a-zA-Z][a-zA-Z0-9+.\-]*:/.test(u)) return u;
+    var b = String(base == null ? '' : base);
+    if (!b) return u;
+    var sm = /^([a-zA-Z][a-zA-Z0-9+.\-]*:)/.exec(b);
+    if (!sm) return u;
+    var scheme = sm[1];
+    if (u.indexOf('//') === 0) return scheme + u;
+    var hostStart = b.indexOf('://');
+    if (hostStart < 0) return u;
+    if (u.charAt(0) === '/') {
+      var hostEnd = b.indexOf('/', hostStart + 3);
+      return (hostEnd < 0 ? b : b.substring(0, hostEnd)) + u;
     }
-    var om = /^([a-zA-Z][a-zA-Z0-9+.\-]*:\/\/[^\/]*)/.exec(b);
-    if (s.charAt(0) === '/') return (om ? om[1] : b) + s;
-    var joined = b.replace(/[^\/]*$/, '') + s;
-    var origin = '';
-    var rest = joined;
-    var jm = /^([a-zA-Z][a-zA-Z0-9+.\-]*:\/\/[^\/]*)(.*)$/.exec(joined);
-    if (jm) { origin = jm[1]; rest = jm[2]; }
-    var parts = rest.split('/');
-    var segs = [];
+    if (u.charAt(0) === '?') {
+      var cutQ = b.length;
+      var qb = b.indexOf('?');
+      var hb = b.indexOf('#');
+      if (qb >= 0 && qb < cutQ) cutQ = qb;
+      if (hb >= 0 && hb < cutQ) cutQ = hb;
+      var bp = b.substring(0, cutQ);
+      if (bp.indexOf('/', hostStart + 3) < 0) bp += '/';
+      return bp + u;
+    }
+    if (u.charAt(0) === '#') {
+      var hh = b.indexOf('#');
+      return (hh >= 0 ? b.substring(0, hh) : b) + u;
+    }
+    var cut = b.length;
+    var q = b.indexOf('?');
+    var h = b.indexOf('#');
+    if (q >= 0 && q < cut) cut = q;
+    if (h >= 0 && h < cut) cut = h;
+    var dir = b.substring(0, cut);
+    if (dir.indexOf('/', hostStart + 3) < 0) dir += '/';
+    dir = dir.substring(0, dir.lastIndexOf('/') + 1);
+    if (!dir) return u;
+    var parts = (dir + u).split('/');
+    var out = [];
     for (var i = 0; i < parts.length; i++) {
-      var seg = parts[i];
-      if (seg === '..') {
-        if (segs.length > 1) segs.pop();
-      } else if (seg !== '.') {
-        segs.push(seg);
-      }
+      var p = parts[i];
+      if (p === '.') continue;
+      if (p === '..') { if (out.length > 3) out.pop(); continue; }
+      out.push(p);
     }
-    var path = segs.join('/');
-    if (path.charAt(0) !== '/') path = '/' + path;
-    return origin + path;
+    return out.join('/');
   }
 
   // 用外层 HTML 重新解析出文档（select/children 的 jsoup 语义载体：
@@ -6298,6 +6361,24 @@ const String javaExtensionsJsPrelude = r'''
     }
     var bk = global.book;
     if (bk != null && bk.bookUrl != null) parts.push('b=' + String(bk.bookUrl));
+    // 源变量 / 登录态 / 缓存也是规则 JS 可读的可变状态（审计 §177 R59J-03）：
+    // source.putVariable / putLoginInfo / cache.put 之后，同一次求值多轮重放
+    // 里的 java.getString('@js:...') 必须重新求值而不是命中旧缓存。
+    // 注意：`syCtx` 是 sourceContextJsPrelude 的 IIFE 局部函数，本段脚本
+    // 与它不在同一作用域，只能读注入到全局的 `__shuyuanCtx`。
+    var sc = (global && global.__shuyuanCtx) || {};
+    function sigMap(prefix, o) {
+      if (!o || typeof o !== 'object') return;
+      var ks = [];
+      for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ks.push(k);
+      ks.sort();
+      for (var i = 0; i < ks.length; i++) parts.push(prefix + ks[i] + '=' + String(o[ks[i]]));
+    }
+    sigMap('sv', sc.sourceVars);
+    sigMap('li', sc.loginInfo);
+    sigMap('lh', sc.loginHeader);
+    sigMap('ca', sc.cache);
+    sigMap('cm', sc.cacheMemory);
     return parts.length ? ruleHash(parts.join('\u0003')) : '0';
   }
 

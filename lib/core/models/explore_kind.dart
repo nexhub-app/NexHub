@@ -115,17 +115,19 @@ class ExploreKind {
           if (c != null) '$c',
     ];
     final rawStyle = json['style'];
+    // legado `ExploreKind.default` 是原始字符串（不 trim、空白串也是有效
+    // 默认值，审计 §178 R60-06）；只有键缺失/null 才回落 chars.first()。
+    final rawDefault = json['default'];
     return ExploreKind(
       title: title,
       url: (url == null || url.isEmpty) ? null : url,
       type: '${json['type'] ?? 'url'}'.trim().toLowerCase(),
       action: _optString(json['action']),
       chars: chars,
-      defaultValue: _optString(json['default']),
+      defaultValue: rawDefault == null ? null : '$rawDefault',
       viewName: _optString(json['viewName']),
       style: rawStyle is Map
-          ? ExploreKindStyle.fromJson(
-              Map<String, dynamic>.from(rawStyle))
+          ? ExploreKindStyle.fromJson(Map<String, dynamic>.from(rawStyle))
           : const ExploreKindStyle(),
     );
   }

@@ -24,8 +24,8 @@ void main() {
       final r = rule();
       expect(r.getString("@js:java.getElements('.i a').size()"), '2');
       expect(r.getString("@js:java.getElements('.i a').get(1).text()"), '乙');
-      expect(
-          r.getString("@js:java.getElements('.i a').get(0).attr('href')"), '/a');
+      expect(r.getString("@js:java.getElements('.i a').get(0).attr('href')"),
+          '/a');
       expect(r.getString("@js:java.getElements('.i a').text()"), '甲\n乙');
     });
 
@@ -52,7 +52,8 @@ void main() {
       final r = rule();
       expect(r.getString("@js:java.getElements('.nope').size()"), '0');
       // eval 会把字符串 "null" 归一化成空串，故用布尔判断而非 String(null)。
-      expect(r.getString("@js:java.getElement('.nope') === null ? 'YES' : 'NO'"),
+      expect(
+          r.getString("@js:java.getElement('.nope') === null ? 'YES' : 'NO'"),
           'YES');
     });
   });
@@ -67,20 +68,19 @@ void main() {
     test('select 含根自身，结果元素保留 abs: 绝对化', () {
       final r = rule();
       expect(r.getString("@js:java.getElement('.i').select('.i').size()"), '1');
-      expect(
-          r.getString("@js:java.getElement('.i').select('a').get(1).text()"),
+      expect(r.getString("@js:java.getElement('.i').select('a').get(1).text()"),
           '乙');
       expect(r.getString("@js:java.getElement('.i a').attr('abs:href')"),
           'https://x.test/a');
       // 单元素 select 自身（jsoup Element.select 包含根匹配）。
-      expect(r.getString("@js:java.getElement('.i a').select('a').size()"), '1');
+      expect(
+          r.getString("@js:java.getElement('.i a').select('a').size()"), '1');
     });
 
     test('children 返回直接子元素并可用 abs: 属性', () {
       final r = rule();
       expect(r.getString("@js:java.getElement('.i').children().size()"), '2');
-      expect(
-          r.getString("@js:java.getElement('.i').children().first().text()"),
+      expect(r.getString("@js:java.getElement('.i').children().first().text()"),
           '甲');
       expect(
           r.getString(
@@ -94,8 +94,7 @@ void main() {
         ..setBaseUrl('https://x.test/dir/page.html');
       expect(r.getString("@js:java.getElement('.i img').attr('abs:src')"),
           'https://x.test/dir/imgs/x.png');
-      expect(
-          r.getString("@js:java.getElement('.i img').attr('src')"),
+      expect(r.getString("@js:java.getElement('.i img').attr('src')"),
           'imgs/x.png');
     });
   });
@@ -152,7 +151,9 @@ void main() {
   group('java 规则桥重放', () {
     test('动态规则（变量拼串）可求值', () {
       final r = rule();
-      expect(r.getString("@js:var rule = '.i a@text'; java.getStringList(rule).length"),
+      expect(
+          r.getString(
+              "@js:var rule = '.i a@text'; java.getStringList(rule).length"),
           '2');
       expect(r.getString("@js:var sel = '.i a'; java.getString(sel + '@href')"),
           '/a\n/b');
@@ -161,17 +162,16 @@ void main() {
     test('带内容参数求值（getString/getStringList 第 2 参）', () {
       final r = rule();
       const html = '<div class="z"><a href="/z">丙</a></div>';
-      expect(
-          r.getString("@js:java.getString('.z a@text', '$html')"), '丙');
-      expect(
-          r.getString("@js:java.getStringList('.z a@href', '$html').length"),
+      expect(r.getString("@js:java.getString('.z a@text', '$html')"), '丙');
+      expect(r.getString("@js:java.getStringList('.z a@href', '$html').length"),
           '1');
     });
 
     test('setContent 切换根内容，脚本内与脚本后都生效', () {
       final r = rule();
       expect(
-          r.getString("@js:java.setContent('<div class=\"j\"><a href=\"/c\">丙</a></div>'); "
+          r.getString(
+              "@js:java.setContent('<div class=\"j\"><a href=\"/c\">丙</a></div>'); "
               "java.getString('.j a@text')"),
           '丙');
       // setContent 与 legado 一致：脚本结束后规则实例内容已切换。
@@ -224,8 +224,8 @@ void main() {
 
     test('getString 结果做 HTML 实体还原（数字 + 命名全表）', () {
       final r = rule();
-      expect(r.getString("@js:'&nbsp;&hellip;&#65;&#x42;&mdash;'"),
-          '\u00A0…AB—');
+      expect(
+          r.getString("@js:'&nbsp;&hellip;&#65;&#x42;&mdash;'"), '\u00A0…AB—');
       expect(r.getString("@js:'&amp;lt;&unknown;'"), '&lt;&unknown;');
     });
   });
@@ -236,9 +236,13 @@ void main() {
       ShuyuanSourceContext.run(ctx, () {
         final r = AnalyzeRule()..setContent('<p>x</p>');
         r.getString("@js:cookie.setWebCookie('https://a.test/x', 'sid=42')");
-        expect(ctx.cookies['sid']?['value'], '42');
-        expect(ctx.cookies['sid']?['host'], 'a.test');
-        expect(r.getString("@js:cookie.getKey('https://a.test/', 'sid')"), '42');
+        // 罐键自 §85 起为 host␁path␁name 复合键（避免跨 host 同名覆盖）。
+        final key = ShuyuanSourceContext.cookieKeyOf('a.test', '', 'sid');
+        expect(ctx.cookies[key]?['value'], '42');
+        expect(ctx.cookies[key]?['host'], 'a.test');
+        expect(ctx.cookiesForHost('a.test')['sid'], '42');
+        expect(
+            r.getString("@js:cookie.getKey('https://a.test/', 'sid')"), '42');
       });
     });
   });

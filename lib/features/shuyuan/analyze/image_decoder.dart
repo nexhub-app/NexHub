@@ -93,6 +93,15 @@ class ShuyuanImageDecoder {
   static Map<String, dynamic>? bookBindingFor(PluginConfig config) =>
       _bookBinding(config);
 
+  /// 当前登记的「书目实体」与章节地址（页面桥/内嵌脚本动作取当前书、章
+  /// 的完整对象用；审计 §178 R60-01/R60-03）。
+  static XiaoshuoBook? activeBookFor(PluginConfig config) =>
+      _activeBooks[config.id];
+
+  /// 当前登记的书目对应章节地址（无登记返回 null）。
+  static String? activeChapterUrlFor(PluginConfig config) =>
+      _activeChapterUrls[config.id];
+
   /// `book` 绑定值：字段镜像对齐 legado Book 实体常用面；无记录返回 null。
   static Map<String, dynamic>? _bookBinding(PluginConfig config) {
     final book = _activeBooks[config.id];

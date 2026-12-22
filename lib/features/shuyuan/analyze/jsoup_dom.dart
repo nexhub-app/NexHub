@@ -354,7 +354,9 @@ final String _jsoupDomBody = r'''
     while (stack.length) {
       var n = stack.pop();
       if (n.__kind === "text") {
-        if (!n.__data && /\S/.test(n.__text)) return true;
+        // jsoup Element.hasText → TextNode.isBlank → StringUtil.isWhitespace：
+        // 仅 ` \t\n\f\r`（不含 VT，更不含 NBSP/U+3000）（§174 R56-03）。
+        if (!n.__data && /[^ \t\n\f\r]/.test(n.__text)) return true;
         continue;
       }
       for (var i = 0; i < n.__children.length; i++) stack.push(n.__children[i]);
@@ -1252,6 +1254,19 @@ final String _jsoupDomBody = r'''
     return false;
   }
 
+  // jsoup Element.classNames：只按 ASCII 空白切分，保留原大小写与顺序。
+  function classNamesOf(el) {
+    var cls = el.__attrs["class"];
+    if (cls == null) return [];
+    return String(cls).split(/[ \t\n\x0B\f\r]+/).filter(function (s) {
+      return !!s;
+    });
+  }
+
+  function isBlankClass(name) {
+    return !name || !/[^ \t\n\x0B\f\r]/.test(name);
+  }
+
   function hasAttrPrefix(el, prefix) {
     if (!prefix) return false;
     var want = String(prefix).toLowerCase();
@@ -1750,10 +1765,7 @@ final String _jsoupDomBody = r'''
     id: function () { return String(this.__attrs["id"] || ""); },
     hasClass: function (name) { return hasClass(this, String(name)); },
     classNames: function () {
-      var cls = this.__attrs["class"];
-      return cls == null ? [] : String(cls).split(/\s+/).filter(function (s) {
-        return !!s;
-      });
+      return classNamesOf(this);
     },
     getElementsByClass: function (name) {
       return select(this, "." + String(name));
@@ -1905,7 +1917,8 @@ final String _jsoupDomBody = r'''
     className: function () { return String(this.__attrs["class"] || ""); },
     addClass: function (name) {
       var n = String(name);
-      if (n && !hasClass(this, n)) {
+      // jsoup addClass：按 classNames 原样大小写敏感判重，空白名忽略（§174 R56-04）。
+      if (!isBlankClass(n) && classNamesOf(this).indexOf(n) < 0) {
         var cur = this.__attrs["class"];
         this.__attrs["class"] = cur == null || cur === "" ? n : cur + " " + n;
       }
@@ -1913,17 +1926,19 @@ final String _jsoupDomBody = r'''
     },
     removeClass: function (name) {
       var n = String(name);
+      if (isBlankClass(n)) return this;
       var cur = this.__attrs["class"];
-      if (cur != null && n) {
-        var kept = String(cur).split(/\s+/).filter(function (s) {
-          return !!s && s !== n;
+      if (cur != null) {
+        var kept = classNamesOf(this).filter(function (s) {
+          return s !== n;
         });
         this.__attrs["class"] = kept.join(" ");
       }
       return this;
     },
     toggleClass: function (name) {
-      return hasClass(this, String(name))
+      // jsoup toggleClass：与 classNames 原样（大小写敏感）比对。
+      return classNamesOf(this).indexOf(String(name)) >= 0
         ? this.removeClass(name) : this.addClass(name);
     },
     remove: function () { detach(this); return this; },

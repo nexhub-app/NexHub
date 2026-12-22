@@ -215,6 +215,19 @@ class JsEngine {
   ///（审计 R29-13）。这里按差集把上一轮多出来的键置回 undefined。
   Set<String> _lastBindingKeys = const <String>{};
 
+  /// formatJs 整轮共享顶层声明的作用域（R57-01）。
+  ///
+  /// legado 整份目录在同一个 ScriptBindings 作用域里执行 formatJs：章与章
+  /// 之间 `var`/`function` 声明互相可见，整轮结束后作用域销毁。NexHub 引擎
+  /// 按源池化，必须显式划界：开启后第一次求值（jsLib 应用、绑定注入完毕）
+  /// 记录全局基线，结束时撤掉此间新增的声明。
+  bool _sharedTopLevelScope = false;
+  Set<String>? _sharedScopeBaseline;
+
+  /// 最近一次顶层求值的完成值是否为 undefined/null（R57-01 evalNullable
+  /// 用它区分「空值」与脚本返回的空串）。
+  bool _lastEvalNullish = false;
+
   /// 预置脚本/引擎自管的全局名：不参与跨轮绑定清理。
   static const Set<String> _reservedGlobals = <String>{
     'java',
@@ -655,6 +668,8 @@ class JsEngine {
     _jsLibApplied = null;
     _jsLibDirty = false;
     _lastBindingKeys = const <String>{};
+    // 新运行时没有旧全局：作用域基线作废，下一轮求值时重新取。
+    if (_sharedTopLevelScope) _sharedScopeBaseline = null;
     _clearSyncedCaches();
     final deadline = _activeEvalDeadline;
     if (deadline != null) {
@@ -1014,31 +1029,72 @@ class JsEngine {
     Map<String, dynamic>? bindings,
   }) {
     try {
-      // String(v) 在 JS 内完成：数字/布尔/数组按 JS 的 toString 口径
-      // 转文本（与 md3 对返回值调 toString 一致），Dart 侧只解析外壳。
-      final wrapped = 'JSON.stringify({v:(function(){'
-          'var __r=eval("${_escapeJs(jsStr)}");'
-          'return (typeof __r==="undefined"||__r===null)?null:String(__r);'
-          '})()})';
-      final result = _evaluateHealing(wrapped, bindings);
+      // 顶层求值（R57-01）：不能再包在函数闭包里——`var`/`function` 声明
+      // 必须落在全局，formatJs 下一章才看得到（legado 整轮同一个作用域）。
+      // 完成值的 nullish 判定由 [_evalTopLevel] 记录，空串仍是有效返回值。
+      final result = _evaluateHealing(jsStr, bindings);
       if (result.isError) {
         final msg = Utf16Sanitizer.sanitize(result.stringResult);
         AppLog.instance.w('[书源JS] 执行失败: ${_brief(jsStr)} → $msg');
         return JsNullableOutcome.failure(msg.isEmpty ? '脚本执行失败' : msg);
       }
-      final s = result.stringResult;
-      if (s.isEmpty || s == 'null' || s == 'undefined') {
-        return JsNullableOutcome.absent;
-      }
-      final decoded = jsonDecode(s);
-      if (decoded is! Map) return JsNullableOutcome.absent;
-      final v = decoded['v'];
-      if (v == null) return JsNullableOutcome.absent;
-      return JsNullableOutcome(value: Utf16Sanitizer.sanitize(v.toString()));
+      if (_lastEvalNullish) return JsNullableOutcome.absent;
+      return JsNullableOutcome(
+          value: Utf16Sanitizer.sanitize(result.stringResult));
     } catch (e) {
       AppLog.instance.w('[书源JS] 执行异常: ${_brief(jsStr)} → $e');
       return JsNullableOutcome.failure(Utf16Sanitizer.sanitize('$e'));
     }
+  }
+
+  /// 开启 formatJs 整轮共享顶层声明的作用域（R57-01），配对
+  /// [endSharedTopLevelScope]。作用域内各次求值的 `var`/`function` 落全局
+  /// 并跨章可见；结束时只撤掉本轮新增的声明，jsLib/预置全局不受影响。
+  void beginSharedTopLevelScope() {
+    _sharedTopLevelScope = true;
+    _sharedScopeBaseline = null;
+  }
+
+  /// 结束 [beginSharedTopLevelScope] 开启的作用域：删除本轮新增的全局
+  /// 声明（`__` 前缀的引擎内部键与保留全局不在此列）。
+  void endSharedTopLevelScope() {
+    if (!_sharedTopLevelScope) return;
+    _sharedTopLevelScope = false;
+    final baseline = _sharedScopeBaseline;
+    _sharedScopeBaseline = null;
+    if (baseline == null) return;
+    try {
+      final r = runtime.evaluate(
+          'JSON.stringify(Object.getOwnPropertyNames(globalThis))');
+      final cur = jsonDecode(r.stringResult);
+      if (cur is! List) return;
+      final sb = StringBuffer();
+      for (final raw in cur) {
+        final k = '$raw';
+        if (baseline.contains(k)) continue;
+        if (k.startsWith('__') || _reservedGlobals.contains(k)) continue;
+        final lit = jsonEncode(k);
+        // 脚本里的 `let/const` 不在 globalThis 自有属性里；`var`/function
+        // 声明一般可删，删不掉的置回 undefined。
+        sb.write('try{ delete globalThis[$lit]; }catch(e){} '
+            'try{ if (globalThis[$lit] !== undefined) globalThis[$lit] = undefined; }catch(e){} ');
+      }
+      if (sb.isNotEmpty) runtime.evaluate(sb.toString());
+    } catch (_) {}
+  }
+
+  /// 作用域内第一次求值时记录全局基线（此时 jsLib 已应用、绑定已注入，
+  /// 库函数不会被误当成本轮声明清掉）。
+  void _captureSharedScopeBaselineIfNeeded() {
+    if (!_sharedTopLevelScope || _sharedScopeBaseline != null) return;
+    try {
+      final r = runtime.evaluate(
+          'JSON.stringify(Object.getOwnPropertyNames(globalThis))');
+      final list = jsonDecode(r.stringResult);
+      if (list is List) {
+        _sharedScopeBaseline = {for (final k in list) '$k'};
+      }
+    } catch (_) {}
   }
 
   /// 单次脚本求值的硬上限（无阶段截止时的兜底）。
@@ -1254,6 +1310,20 @@ class JsEngine {
       _resetStaleBindings(const <String>{});
       _publishBook();
     }
+    // R57-02：重放轮（asym / charset）重新执行同一脚本前，绑定恢复成本轮
+    // 初始值。legado 是单次求值：脚本对 chapter/title/gInt 的修改不能在
+    // 重放轮里被当成新的输入（旧实现第二轮读到上一轮改过的快照）。
+    final replayBindings = StringBuffer();
+    if (bindings != null) {
+      for (final entry in bindings.entries) {
+        if (entry.key == 'java') continue;
+        replayBindings.write('var ${entry.key} = ${_toJsValue(entry.value)};');
+      }
+      if (bindings['chapter'] != null) {
+        replayBindings.write('globalThis.__syInstallChapterHelpers && '
+            'globalThis.__syInstallChapterHelpers();');
+      }
+    }
     // 经直接 eval 求值：每次调用获得独立词法环境，顶层 `let/const/class`
     // 不再残留在全局。引擎按源池化，目录类规则（每章一条，企鹅浏览的
     // `let data = …; let option = …`）第二次求值原本整段报
@@ -1270,6 +1340,7 @@ class JsEngine {
           '片段=${_brief(jsStr)}');
     }
     _seedDeterministicRandom(jsStr);
+    _captureSharedScopeBaselineIfNeeded();
     var result = _evalTopLevel(jsStr);
     if (watch != null) {
       AppLog.instance.i('[书源JS] 大脚本求值完成 长度=${jsStr.length} '
@@ -1304,6 +1375,7 @@ class JsEngine {
       }
       _fillAsymCache(fills);
       _seedDeterministicRandom(jsStr);
+      _reinjectReplayBindings(replayBindings.toString());
       result = _evalTopLevel(jsStr);
       if (needDrain) {
         _drainJavaBridge(
@@ -1325,6 +1397,7 @@ class JsEngine {
       }
       _fillCharsetCache(fills);
       _seedDeterministicRandom(jsStr);
+      _reinjectReplayBindings(replayBindings.toString());
       result = _evalTopLevel(jsStr);
       if (needDrain) {
         _drainJavaBridge(
@@ -1332,6 +1405,14 @@ class JsEngine {
       }
     }
     return result;
+  }
+
+  /// 重放轮前把绑定恢复成本轮初始值（R57-02）。
+  void _reinjectReplayBindings(String js) {
+    if (js.isEmpty) return;
+    try {
+      runtime.evaluate(js);
+    } catch (_) {}
   }
 
   /// 是否还有未结算的密码学 op（只窥探不排空：真正的排空由
@@ -1362,6 +1443,7 @@ class JsEngine {
       AppLog.instance.i('[书源JS] evalTopLevel 进入 长度=${jsStr.length}');
     }
     final slot = '__syEvalResult${++_evalResultSeq}';
+    _lastEvalNullish = false;
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
           'globalThis.__asymGenSeq = 0;'
@@ -1380,7 +1462,8 @@ class JsEngine {
             .stringResult
             .trim();
       } catch (_) {}
-      if (nullish == '1') {
+      _lastEvalNullish = nullish == '1';
+      if (_lastEvalNullish) {
         // 真正的 undefined/null 值 → 空串（书源脚本口径，见 evalChecked 注释）。
         return NexJsEvalResult('',
             isPromise: r.isPromise, raw: r.raw);

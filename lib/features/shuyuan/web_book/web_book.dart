@@ -223,9 +223,8 @@ class WebBook {
     if (url.contains('{{') ||
         url.contains('}}') ||
         url.contains('<') ||
-        url.contains('@js:') ||
-        url.toLowerCase().contains('<js>') ||
-        RegExp(r',\s*\{').hasMatch(url)) {
+        _jsPattern.hasMatch(url) ||
+        RegExp(r'\s*,\s*(?=\{)').hasMatch(url)) {
       return url;
     }
     final param = (source.getExploreRule().pageParam ?? '').trim();
@@ -239,6 +238,13 @@ class WebBook {
         : '$base${base.contains('?') ? '&' : '?'}$name=$page';
     return '$withPage$fragment';
   }
+
+  /// legado `AppPattern.JS_PATTERN`：`<js>…</js>` 与 `@js:…` 均忽略大小写
+  /// （与 `analyze_url.dart` 的 URL 求值正则同形）。判定与消费必须一致：
+  /// 旧实现对 `@js:` 区分大小写，大写 `@JS:` 被求值当 JS 消费却被判为无
+  /// JS 而追加 `&page=N`，追加内容落进脚本源码。
+  static final RegExp _jsPattern =
+      RegExp(r'<js>([\w\W]*?)</js>|@js:([\w\W]*)', caseSensitive: false);
 
   /// 抓取发现页（按分类 URL 列表逐个请求并合并结果）。
   Future<List<XiaoshuoBook>> exploreBook({

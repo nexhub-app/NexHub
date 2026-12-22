@@ -26,6 +26,10 @@ class XiaoshuoBookChapter {
   String? variable;
   Map<String, String> variableMap = {};
 
+  /// 变量表是否已从 `variable` JSON 回填过一次。回填只允许发生一次：
+  /// 脚本删空变量表后，不能再从可能滞旧的 `variable` 把键「复活」。
+  bool _variableHydrated = false;
+
   /// 章节大变量（legado `RuleBigDataHelp` 的章节级存储）：达到 10000 字符的
   /// 值不进 [variableMap]（该表会被序列化进 `variable` 入库），只在这里保留，
   /// 供同一进程内跨规则、跨分页与 formatJs 阶段读取。
@@ -179,6 +183,8 @@ class XiaoshuoBookChapter {
   static const int bigVariableThreshold = 10000;
 
   void _ensureVariableMap() {
+    if (_variableHydrated) return;
+    _variableHydrated = true;
     if (variableMap.isNotEmpty) return;
     final raw = variable;
     if (raw == null || raw.isEmpty) return;

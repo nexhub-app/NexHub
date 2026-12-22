@@ -77,8 +77,190 @@ void main() {
 
   tearDown(() => _server.close(force: true));
 
+  group('R60-01 内嵌脚本动作', () {
+    test('java.ajax 结算后重跑脚本，book/chapter/result 绑定可用', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'ruleBookInfo': <String, dynamic>{'name': '#info h1@text'},
+        'ruleToc': <String, dynamic>{
+          'chapterList': '#list a',
+          'chapterName': 'text',
+          'chapterUrl': '@href',
+        },
+      });
+      final bookUrl = '$_base/book/1';
+      final chapterUrl = '$_base/toc/1.html';
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'detail',
+        '<div id="info"><h1>书名甲</h1></div>',
+        vars: <String, String>{'id': bookUrl},
+      );
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'chapters',
+        '<div id="list"><a href="/toc/1.html">第一章</a></div>',
+        vars: <String, String>{'id': bookUrl},
+      );
+
+      final script = "var r = java.ajax('$_base/api/name');"
+          "source.putVariable('r60a', book.name + '#' + chapter.title + '#'"
+          " + chapter.index + '#' + result + '#' + r);";
+      final ok = await resolver.resolve(cfg, 'scriptAction', vars: {
+        'script': script,
+        'result': 'R',
+        'bookUrl': bookUrl,
+        'chapterUrl': chapterUrl,
+      });
+      expect(ok, true);
+      final value =
+          await resolver.evalSourceScript(cfg, "source.getVariable('r60a')");
+      expect(value, '书名甲#第一章#0#R#甲');
+    });
+
+    test('脚本抛错返回 false（不再吞错）', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{});
+      final ok = await resolver.resolve(cfg, 'scriptAction', vars: {
+        'script': 'noSuchFunctionR60();',
+        'result': '',
+      });
+      expect(ok, false);
+    });
+  });
+
+  group('R60-02 渲染回灌重放', () {
+    test('搜索回灌列表规则里的 java.ajax 重跑后取到真值', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'searchUrl': '/s?q={{key}}',
+        'ruleSearch': <String, dynamic>{
+          'bookList': '#list a',
+          'name': "@js:java.ajax('$_base/api/name')",
+          'bookUrl': '@href',
+        },
+      });
+      final raw = await resolver.resolveRenderedHtml(
+        cfg,
+        'search',
+        '<div id="list"><a href="/book/1">x</a></div>',
+        vars: <String, String>{'keyword': 'k'},
+      );
+      final list = (raw as List).cast<dynamic>();
+      expect(list, hasLength(1));
+      expect(list.single.title, '甲');
+      // 真值只抓一次：占位符收敛后第二轮命中缓存。
+      expect(_hits.where((p) => p == '/api/name').length, 1);
+    });
+
+    test('详情回灌 init/ajax 结算后重跑，标题字段取真值', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'ruleBookInfo': <String, dynamic>{
+          'name': "@js:java.ajax('$_base/api/name.json')",
+        },
+      });
+      final raw = await resolver.resolveRenderedHtml(
+        cfg,
+        'detail',
+        '<html><body><div id="info"><h1>x</h1></div></body></html>',
+        vars: <String, String>{'id': '$_base/book/9'},
+      );
+      final out = raw as dynamic;
+      expect(out.title, '{"name":"甲"}');
+      expect(_hits.where((p) => p == '/api/name.json').length, 1);
+    });
+  });
+
+  group('R60-03 页面桥绑定当前书与章', () {
+    test('evalSourceScript 可读 book（含 durChapterIndex）与 chapter', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'ruleBookInfo': <String, dynamic>{'name': '#info h1@text'},
+        'ruleToc': <String, dynamic>{
+          'chapterList': '#list a',
+          'chapterName': 'text',
+          'chapterUrl': '@href',
+        },
+        'ruleContent': <String, dynamic>{'content': '#c p@text'},
+      });
+      final bookUrl = '$_base/book/1';
+      final chapterUrl = '$_base/toc/1.html';
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'detail',
+        '<div id="info"><h1>书名甲</h1></div>',
+        vars: <String, String>{'id': bookUrl},
+      );
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'chapters',
+        '<div id="list"><a href="/toc/1.html">第一章</a></div>',
+        vars: <String, String>{'id': bookUrl},
+      );
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'content',
+        '<div id="c"><p>正文</p></div>',
+        vars: <String, String>{
+          'id': bookUrl,
+          'url': chapterUrl,
+          'durChapterIndex': '2',
+        },
+      );
+      final value = await resolver.evalSourceScript(
+        cfg,
+        "book.name + '|' + String(book.durChapterIndex) + '|' + chapter.title"
+        " + '|' + chapter.url + '|' + (typeof chapter.getVariable);",
+      );
+      expect(value, '书名甲|2|第一章|$chapterUrl|function');
+    });
+  });
 
   group('R60-04 图片身份登记', () {
+    test('漫画取图 bookId 为空时清空该书源最近书身份', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'ruleContent': <String, dynamic>{'content': 'body@text'},
+      });
+      ShuyuanImageDecoder.rememberActiveBook(
+        cfg.id,
+        XiaoshuoBook(bookUrl: 'https://stale.r60.test/a', name: '旧书'),
+      );
+      expect(ShuyuanImageDecoder.bookBindingFor(cfg), isNotNull);
+      await resolver.resolve(cfg, 'images', vars: <String, String>{
+        'id': '',
+        'chapterId': '$_base/c/1.html',
+      });
+      expect(ShuyuanImageDecoder.activeBookFor(cfg), isNull);
+      expect(ShuyuanImageDecoder.bookBindingFor(cfg), isNull);
+    });
+
+    test('渲染回灌 images 登记真实书身份', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'ruleBookInfo': <String, dynamic>{'name': '#info h1@text'},
+        'ruleContent': <String, dynamic>{'content': 'body@html'},
+      });
+      final bookUrl = '$_base/book/2';
+      await resolver.resolveRenderedHtml(
+        cfg,
+        'detail',
+        '<div id="info"><h1>漫画书</h1></div>',
+        vars: <String, String>{'id': bookUrl},
+      );
+      final urls = await resolver.resolveRenderedHtml(
+        cfg,
+        'images',
+        '<div><img src="p1.jpg"></div>',
+        vars: <String, String>{'id': bookUrl, 'url': '$_base/c/2.html'},
+      );
+      expect(urls, <String>['$_base/c/p1.jpg']);
+      final active = ShuyuanImageDecoder.activeBookFor(cfg);
+      expect(active, isNotNull);
+      expect(active!.name, '漫画书');
+      expect(ShuyuanImageDecoder.bookBindingFor(cfg), isNotNull);
+    });
 
     test('渲染回灌 content 书缓存未命中时清空最近书身份（不登记空壳）', () async {
       final resolver = ShuyuanNovelResolver();
@@ -128,7 +310,51 @@ void main() {
     });
   });
 
+  group('R60-05 回灌列表 searchKey 兜底', () {
+    test('vars 仅带 title 键时搜索解析仍按关键字求值', () async {
+      final resolver = ShuyuanNovelResolver();
+      final cfg = _cfg(<String, dynamic>{
+        'searchUrl': '/s?q={{key}}',
+        'ruleSearch': <String, dynamic>{
+          'bookList': '#list a',
+          'name': '@text',
+          'bookUrl': '@href',
+        },
+      });
+      final raw = await resolver.resolveRenderedHtml(
+        cfg,
+        'search',
+        '<div id="list"><a href="/book/1">书名</a></div>',
+        vars: <String, String>{'title': '某关键字'},
+      );
+      final list = (raw as List).cast<dynamic>();
+      expect(list.single.title, '书名');
+    });
+  });
+
   group('R60-06 ExploreKind 默认值原样保留', () {
+    test('default 为空串/空白串不被 trim 成 null', () {
+      final blank = ExploreKind.fromJson(<String, dynamic>{
+        'title': '空白',
+        'type': 'toggle',
+        'chars': <String>['开', '关'],
+        'default': ' ',
+      });
+      expect(blank.defaultValue, ' ');
+      final empty = ExploreKind.fromJson(<String, dynamic>{
+        'title': '空',
+        'type': 'toggle',
+        'chars': <String>['开', '关'],
+        'default': '',
+      });
+      expect(empty.defaultValue, '');
+      final none = ExploreKind.fromJson(<String, dynamic>{
+        'title': '缺省',
+        'type': 'toggle',
+        'chars': <String>['开', '关'],
+      });
+      expect(none.defaultValue, isNull);
+    });
 
     test('title 原样保留；url/viewName 的宽容 trim 不变', () {
       final kind = ExploreKind.fromJson(<String, dynamic>{

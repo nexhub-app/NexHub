@@ -32,8 +32,9 @@ void main() {
       expect(header, 'k1=v1; k2=v2');
       expect(e.eval("cookie.getKey('https://a.com/','k1')"), 'v1');
       // 覆盖层已写入宿主上下文（cookiesDirty 为瞬态标志，eval 末尾
-      // persistIfNeeded 调度持久化后即清零，不断言）。
-      expect(ctx.cookies['k1']?['value'], 'v1');
+      // persistIfNeeded 调度持久化后即清零，不断言）。罐键自 §85 起为
+      // host␁path␁name 复合键，按域读取走 cookiesForHost。
+      expect(ctx.cookiesForHost('a.com')['k1'], 'v1');
       e.eval("cookie.removeCookie('https://a.com/')");
       expect(e.eval("cookie.getCookie('https://a.com/')"), '');
       expect(ctx.cookies, isEmpty);
@@ -71,7 +72,12 @@ void main() {
     final ctx = ShuyuanSourceContext('src_1');
     ShuyuanSourceContext.run(ctx, () {
       final e = engine();
-      expect(e.eval("book.putVariable('bk','BV'); book.getVariable('bk')"),
+      // 无书上下文时 legado 的 book 绑定为 null（N29-07）：要测书代理方法
+      // 需声明本轮有书（引擎按 __syBookPresent 发布 __syBookProxy）。
+      const bookBindings = <String, dynamic>{'__syBookPresent': true};
+      expect(
+          e.eval("book.putVariable('bk','BV'); book.getVariable('bk')",
+              bindings: bookBindings),
           'BV');
       expect(ctx.bookVars['bk'], 'BV');
     });
@@ -465,7 +471,8 @@ void main() {
       ctx.webviewArgs['wv:p'] = <String>['', url, '', '0'];
       ctx.webviewPending.add('wv:p');
       expect(await ShuyuanSourceContext.settleWebview(ctx), 1);
-      expect(ctx.cookies['sid']?['value'], 'abc');
+      // 罐键为 host␁path␁name 复合键，按域读取走 cookiesForHost。
+      expect(ctx.cookiesForHost('example.com')['sid'], 'abc');
 
       // 修复前 settle 只 syncCookies 不落盘 → 新 ctx 读不到（且 dirty 期间
       // refreshCookiesFromStore 是 no-op，陈旧快照会覆盖别处写入的登录态）。

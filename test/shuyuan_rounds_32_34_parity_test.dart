@@ -180,9 +180,12 @@ void main() {
       final ctx = ShuyuanSourceContext('r41-put');
       ShuyuanSourceContext.run(ctx, () {
         final r = AnalyzeRule(book: book)..setContent('<p>x</p>');
+        // 规则串在 JS 运行时拼出：字面量 `@get:{k}` 与基准 makeUpRule 一样
+        // 在求值前被展开（基准同一行为）；这里验证运行期交给 java.getString
+        // 的规则串能读到同轮 java.put 的新值（规则桥前置同步）。
         expect(
             r.getString("@js:java.put('r41k','r41v'); "
-                "java.getString('@get:{r41k}')"),
+                "java.getString('@get:' + '{r41k}')"),
             'r41v');
         // 宿主书对象同步可见
         expect(book.getVariable('r41k'), 'r41v');
@@ -230,9 +233,13 @@ void main() {
         final body = await ShuyuanSourceContext.run(ctx, () {
           final au = AnalyzeUrl(
             url: '$origin/init?t=1,'
+                // 基准选项 js 是 Rhino 顶层脚本，不支持顶层 return（报
+                // invalid return，与本次修复前一致）；官方示例写法是
+                // `java.headerMap.put(...)` 与 `java.url = java.url+...`，
+                // 最后一条语句的完成值就是新 url。
                 '{"headers":{"A":"1"},"js":'
                 '"java.headerMap.put(\'X-Token\',\'tk\');'
-                " return java.url.replace('/init', '/init2');\"}",
+                " java.url = java.url.replace('/init', '/init2');\"}",
             baseUrl: origin,
             source: src,
           );
@@ -261,7 +268,7 @@ void main() {
           final au = AnalyzeUrl(
             url: '$origin/init3,'
                 '{"js":"if(!globalThis.__r41Init){globalThis.__r41Init=1;'
-                'java.initUrl();} return java.url;"}',
+                'java.initUrl();} java.url;"}',
             baseUrl: origin,
             source: src,
           );

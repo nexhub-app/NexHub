@@ -214,9 +214,10 @@ void main() {
         e.eval(
             r'''java.htmlFormat('<p>你好<br>世界</p><img src="a.jpg"><span>x</span>')'''),
         // legado HtmlFormatter.formatKeepImg：每段前补 PARAGRAPH_INDENT（两个
-        // 全角空格），见 HtmlFormatter.kt:49/75-89 与 JsExtensions.kt:701-702
-        // （第四十五轮 R55-03 修正过时期望）。
-        '　　你好\n　　世界\n　　<img src="a.jpg">x',
+        // 全角空格），见 HtmlFormatter.kt:49/75-89 与 JsExtensions.kt:701-702。
+        // 基准 `\s` 是 Java ASCII 空白：第一步插入的全角缩进不再被第二步
+        // `^[\n\s]+` 吞掉，首行叠成 4 个全角空格（§174 R56-01 修正期望）。
+        '　　　　你好\n　　世界\n　　<img src="a.jpg">x',
       );
     });
 

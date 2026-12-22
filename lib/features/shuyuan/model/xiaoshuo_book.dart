@@ -19,6 +19,10 @@ class XiaoshuoBook {
   String? bookInfoHtml;
   String? tocHtml;
   Map<String, String> variableMap = {};
+
+  /// 变量表是否已从 `variable` JSON 回填过一次。回填只允许发生一次：
+  /// 脚本删空变量表后，不能再从可能滞旧的 `variable` 把键「复活」。
+  bool _variableHydrated = false;
   bool isFavorite;
   String? bookStatus;
   String? updateTime;
@@ -262,8 +266,6 @@ class XiaoshuoBook {
 
   String? getBigVariable(String key) => bigVariableMap[key];
 
-
-
   /// `variable` 与 `variableMap` 对齐（空表时清空 `variable`）。
   void _syncVariableJson() {
     variable = variableMap.isEmpty ? null : jsonEncode(variableMap);
@@ -274,6 +276,8 @@ class XiaoshuoBook {
   /// [fallbackMap] 供同时/仅带 `variableMap` 的载荷使用：`variable` 是
   /// legado 的权威序列化字段，只在它缺失时采用 map 形态。
   void _ensureVariableMap([Object? fallbackMap]) {
+    if (_variableHydrated) return;
+    _variableHydrated = true;
     if (variableMap.isNotEmpty) return;
     final raw = variable;
     if (raw == null || raw.isEmpty) {
@@ -345,8 +349,7 @@ class XiaoshuoBook {
   /// type==0 的历史库存在本地书里同样常见，只看 URL scheme 会把
   /// `loc_book`/`webDav::` 来源的书误判成在线文本走正文抓取。
   bool get isOnLineTxtBook =>
-      !isLocalBook &&
-      (type == 0 ? bookUrl.startsWith('http') : _hasBit(8));
+      !isLocalBook && (type == 0 ? bookUrl.startsWith('http') : _hasBit(8));
 
   /// 有声书（legado `Book.isAudio`）。
   bool get isAudioBook => type == 1 || _hasBit(32);

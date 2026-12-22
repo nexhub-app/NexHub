@@ -74,10 +74,10 @@ void main() {
       final engine = JsEngine();
       try {
         if (!quickJsAvailable(engine)) return;
-        engine.eval('java.put("a", "1");');
+        engine.eval('source.put("a", "1");');
         engine.eval('source = null;');
         // 下一次 eval 开头自愈注入兜底 source shim。
-        engine.eval('source.putVariable("k", "v"); java.put("b", "2");');
+        engine.eval('source.putVariable("k", "v"); source.put("b", "2");');
         final ns = engine.eval(
             'JSON.stringify(Object.keys(__javaVars || {})'
             '.filter(function(k){return k.indexOf("__syop_")===0;})'

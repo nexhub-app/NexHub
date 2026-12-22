@@ -100,8 +100,7 @@ void main() {
     test('文本块里的行内 <img> 按出现顺序并入', () {
       final blocks = <NovelBlock>[
         const NovelImageBlock('https://img.example.com/1.jpg'),
-        const NovelTextBlock(
-            '前言<img src="https://img.example.com/2.jpg">后记'),
+        const NovelTextBlock('前言<img src="https://img.example.com/2.jpg">后记'),
         const NovelImageBlock('https://img.example.com/3.jpg'),
       ];
       expect(ShuyuanNovelResolver.imageUrlsFromBlocks(blocks), [
@@ -152,17 +151,19 @@ void main() {
       );
     });
 
-    test('data:image 直取，保序去重', () {
+    test('data:image 直取，保序不去重', () {
       const d = 'data:image/png;base64,AAAA';
+      // legado `BookHelp.flowImages` 每次 `<img>` 都产出一页：重复的 URL
+      // （含 data:image）是真实的重复页，不得去重（审计 PE107）。
       expect(
         fromText('$d,https://img.example.com/1.jpg\n$d'),
-        [d, 'https://img.example.com/1.jpg'],
+        [d, 'https://img.example.com/1.jpg', d],
       );
     });
 
     test('无基准地址时相对路径不产出，javascript 忽略', () {
-      expect(fromText('/images/1.jpg\njavascript:alert(1)\nimg/2.png'),
-          isEmpty);
+      expect(
+          fromText('/images/1.jpg\njavascript:alert(1)\nimg/2.png'), isEmpty);
     });
 
     test('相对文本无图片扩展名时不误收', () {

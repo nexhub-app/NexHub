@@ -775,14 +775,18 @@ class AnalyzeUrl {
     _prepareRequestParams();
   }
 
-  /// 请求的 `Content-Type` 判定：URL 选项头优先，其次源 header（基准构造期
-  /// 就把源 header 合入 headerMap，POST 表单编码判定看得到源声明的类型；
-  /// 审计 §120.3.2）。
-  String? _declaredContentType() =>
-      _headerValue(headerMap, 'Content-Type') ??
-      (_headerMapReplaced
-          ? null
-          : _headerValue(_sourceHeaders(), 'Content-Type'));
+  /// 请求的 `Content-Type` 判定：合并次序对齐基准 `BaseSource.getHeaderMap`
+  /// + `AnalyzeUrl.init`（源 header → 登录头 → URL 选项头，后者覆盖），
+  /// POST 表单编码判定看得到登录头声明的类型（审计 §120.3.2、§177 R59U-01）。
+  String? _declaredContentType() {
+    final optionType = _headerValue(headerMap, 'Content-Type');
+    if (optionType != null) return optionType;
+    if (_headerMapReplaced) return null;
+    final loginType =
+        _headerValue(ShuyuanSourceContext.current?.loginHeader ?? const {}, 'Content-Type');
+    if (loginType != null) return loginType;
+    return _headerValue(_sourceHeaders(), 'Content-Type');
+  }
 
   /// 生成 `urlNoQuery` / `encodedQuery` / `encodedForm`，对齐 legado
   /// `AnalyzeUrl.analyzeUrl` 尾部按 method 分派：
@@ -1061,8 +1065,10 @@ class AnalyzeUrl {
   /// windows-125x / KOI8 / UTF-16 与 GBK 系）按各自编码取字节；**未知标签
   /// 显式报错**，不再静默回落 UTF-8（旧实现只有 GBK 系，其余一律 UTF-8，
   /// 非 GBK 站点收到的搜索词/表单就是乱码且无任何提示）。
-  /// 已声明字符集但个别字符编不出来时（Java `getBytes` 会替换成 `?`）按
-  /// UTF-8 回落并留日志，避免一个生僻字打断整条链路。
+  /// 已声明字符集但个别字符编不出来时按 Java `getBytes`/`URLEncoder` 口径
+  /// 逐码点写 `?`(0x3F)——不能整串回落 UTF-8（那会把声明为单字节编码的
+  /// 参数发成多字节乱码，审计 §177 R59U-02）；仅未知字符集仍走
+  /// [ShuyuanUnsupportedCharsetException] 由调用方处理。
   List<int> _charsetBytes(String value, String? charsetLower) {
     try {
       return ShuyuanCharset.encode(value, charsetLower);
@@ -1070,8 +1076,19 @@ class AnalyzeUrl {
       rethrow;
     } catch (e) {
       AppLog.instance
-          .w('[书源URL] 字符集编码失败(charset=$charsetLower)，按 UTF-8 回落：$e');
-      return utf8.encode(value);
+          .w('[书源URL] 字符集编码失败(charset=$charsetLower)，不可映射字符按 ? 替换：$e');
+      final out = <int>[];
+      for (final rune in value.runes) {
+        final ch = String.fromCharCode(rune);
+        try {
+          out.addAll(ShuyuanCharset.encode(ch, charsetLower));
+        } on ShuyuanUnsupportedCharsetException {
+          rethrow;
+        } catch (_) {
+          out.add(0x3F);
+        }
+      }
+      return out;
     }
   }
 

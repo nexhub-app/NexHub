@@ -123,8 +123,7 @@ class ShuyuanNovelResolver
   String _cacheKey(String origin, String url) => '${origin.trim()}\u0000$url';
 
   /// 书籍对象的来源身份：优先 `origin`（legado Book.origin），空则退回书源地址。
-  static String _originOfBook(XiaoshuoBook book) =>
-      (book.origin ?? '').trim();
+  static String _originOfBook(XiaoshuoBook book) => (book.origin ?? '').trim();
 
   void _rememberBookInfo(XiaoshuoBook book, [String? origin]) {
     if (book.bookUrl.isEmpty) return;
@@ -168,18 +167,18 @@ class ShuyuanNovelResolver
     late final Future<XiaoshuoBook> future;
     future = _webBook
         .getBookInfo(
-          source: bookSource,
-          bookUrl: bookUrl,
-          seedBook: seedBook ?? _seedFor(bookUrl, origin),
-        )
+      source: bookSource,
+      bookUrl: bookUrl,
+      seedBook: seedBook ?? _seedFor(bookUrl, origin),
+    )
         .then((book) {
-          _rememberBookInfo(book, origin);
-          return book;
-        }).whenComplete(() {
-          if (identical(_bookInfoInFlight[key], future)) {
-            _bookInfoInFlight.remove(key);
-          }
-        });
+      _rememberBookInfo(book, origin);
+      return book;
+    }).whenComplete(() {
+      if (identical(_bookInfoInFlight[key], future)) {
+        _bookInfoInFlight.remove(key);
+      }
+    });
     _bookInfoInFlight[key] = future;
     return future;
   }
@@ -575,7 +574,8 @@ class ShuyuanNovelResolver
       // 形成死锁。
       _evalSourceScriptNow(source, jsCode);
 
-  Future<String> _evalSourceScriptNow(PluginConfig source, String jsCode) async {
+  Future<String> _evalSourceScriptNow(
+      PluginConfig source, String jsCode) async {
     if (jsCode.trim().isEmpty) return '';
     final shuyuanSource = ShuyuanAdapter.fromPluginConfig(source);
     if (shuyuanSource == null) return '';
@@ -603,14 +603,17 @@ class ShuyuanNovelResolver
           ctx.deferFeedback = true;
           ctx.deferredToasts.clear();
           try {
-            // 与 legado `AnalyzeRule.evalJS` 对齐：`book` 绑定当前书快照
-            //（页面里的 `qmOpenBookReview` 等入口会读 `book.coverUrl/name`）。
-            final Map<String, dynamic>? bookBinding =
-                ShuyuanImageDecoder.bookBindingFor(source);
+            // 与 legado `WebJsExtensions.bookAndChapter` 对齐：页面脚本的
+            // `book` 是当前书实体（完整字段 + 变量方法），`chapter` 是当前
+            // 章节实体（含 getVariable 等辅助方法）。旧实现只绑上一轮解析
+            // 的浅快照、不绑 chapter（审计 §178 R60-03）。
+            final seeded = _seedBridgeBookChapter(ctx, source, bookSource);
             out = JsEngine.forSource(source.id).eval(
               jsCode,
               bindings: <String, dynamic>{
-                if (bookBinding != null) 'book': bookBinding,
+                // 书由引擎按该标记发布 `__syBookProxy`（读 ctx.bookInfo）。
+                '__syBookPresent': seeded.hasBook,
+                'chapter': seeded.chapter,
               },
             );
           } on Object {
@@ -624,8 +627,8 @@ class ShuyuanNovelResolver
           }
           if (!_hasPendingReplay(ctx)) return out;
           if (!_replayAllowed(pass, deadline)) break;
-          final settled = await _settleReplay(ctx, bookSource, source,
-              deadline: deadline);
+          final settled =
+              await _settleReplay(ctx, bookSource, source, deadline: deadline);
           deadline = deadline.add(settled.waited);
           if (settled.fetched == 0) break;
         }
@@ -637,6 +640,147 @@ class ShuyuanNovelResolver
     });
     await _runOpenRequests(source, takeSourceOpenRequests(ctx));
     return evaluated;
+  }
+
+  /// 页面桥 / 内嵌脚本动作共用的书、章绑定种子（审计 §178 R60-01/R60-03）。
+  ///
+  /// 把「当前书」实体写入 [ShuyuanSourceContext.bookInfo] / bookVars（`book`
+  /// 由引擎发布为读取这些字段的 `__syBookProxy`，含 getVariable/putVariable
+  /// 等完整方法面），并返回 chapter 快照 Map（引擎据此安装章节辅助方法）。
+  /// 书/章来源优先级：显式 hint → 图片解码登记的当前书 → ctx.bookInfo 里的
+  /// 书；都没有时 [hasBook] 为 false（脚本里 `book`/`chapter` 为 null，
+  /// 与 legado 无阅读态时一致）。
+  ({bool hasBook, Map<String, dynamic>? chapter}) _seedBridgeBookChapter(
+    ShuyuanSourceContext ctx,
+    PluginConfig source,
+    XiaoshuoBookSource bookSource, {
+    String? bookUrlHint,
+    String? chapterUrlHint,
+    String? chapterTitleHint,
+    int? chapterIndexHint,
+  }) {
+    final active = ShuyuanImageDecoder.activeBookFor(source);
+    final ctxBookUrl = ctx.bookInfo['bookUrl'] ?? '';
+    final String bookUrl;
+    if (bookUrlHint != null && bookUrlHint.isNotEmpty) {
+      bookUrl = bookUrlHint;
+    } else if (active != null && active.bookUrl.isNotEmpty) {
+      bookUrl = active.bookUrl;
+    } else if (ctxBookUrl.isNotEmpty) {
+      bookUrl = ctxBookUrl;
+    } else {
+      return (hasBook: false, chapter: null);
+    }
+    final book = _bookInfoFor(bookUrl, bookSource.bookSourceUrl) ??
+        _seedFor(bookUrl, bookSource.bookSourceUrl) ??
+        ((active != null && active.bookUrl == bookUrl) ? active : null) ??
+        ((ctxBookUrl == bookUrl && (ctx.bookInfo['name'] ?? '').isNotEmpty)
+            ? _bookFromInfo(ctx.bookInfo, bookUrl)
+            : null);
+    if (book == null) {
+      // 没有可用的书实体：清掉上一轮残留，按无书处理。
+      ctx.bookVars.clear();
+      ctx.bookBigVars.clear();
+      ctx.bookBigVarsDeleted.clear();
+      return (hasBook: false, chapter: null);
+    }
+    // 书变量层与实体同步（与 AnalyzeRule._evalJs 同口径）。
+    ctx.bookVars
+      ..clear()
+      ..addAll(book.variableMap);
+    ctx.bookBigVars
+      ..clear()
+      ..addAll(book.bigVariableMap);
+    ctx.bookBigVarsDeleted.clear();
+    ctx.seedBookInfo(book);
+    // 进度提示优先于实体存储值（与阅读器 vars 同口径）。
+    if (chapterTitleHint != null) {
+      ctx.bookInfo['durChapterTitle'] = chapterTitleHint;
+    }
+    if (chapterIndexHint != null) {
+      ctx.bookInfo['durChapterIndex'] = '$chapterIndexHint';
+    }
+    final String chapterUrl;
+    if (chapterUrlHint != null && chapterUrlHint.isNotEmpty) {
+      chapterUrl = chapterUrlHint;
+    } else {
+      chapterUrl = ShuyuanImageDecoder.activeChapterUrlFor(source) ?? '';
+    }
+    XiaoshuoBookChapter? chapter;
+    if (chapterUrl.isNotEmpty) {
+      chapter =
+          _chapterFor(book.bookUrl, chapterUrl, bookSource.bookSourceUrl) ??
+              XiaoshuoBookChapter(
+                bookUrl: book.bookUrl,
+                url: chapterUrl,
+                title:
+                    chapterTitleHint ?? ctx.bookInfo['durChapterTitle'] ?? '',
+                index: chapterIndexHint ??
+                    int.tryParse(ctx.bookInfo['durChapterIndex'] ?? '') ??
+                    0,
+              );
+    }
+    return (
+      hasBook: true,
+      chapter: chapter == null ? null : _chapterBindingMap(chapter),
+    );
+  }
+
+  /// 从 ctx.bookInfo 快照还原一个最小书实体（实体缓存未命中时的兜底）。
+  XiaoshuoBook _bookFromInfo(Map<String, String> m, String bookUrl) {
+    return XiaoshuoBook(
+      bookUrl: bookUrl,
+      name: m['name'] ?? '',
+      author: m['author'] ?? '',
+      coverUrl: m['coverUrl'],
+      intro: m['intro'],
+      kind: m['kind'],
+      type: int.tryParse(m['type'] ?? '') ?? 0,
+      tocUrl: m['tocUrl'],
+      wordCount: m['wordCount'],
+      lastChapter: m['lastChapter'],
+      origin: m['origin'],
+      originName: m['originName'],
+      originOrder: int.tryParse(m['originOrder'] ?? '') ?? 0,
+      fixedType: int.tryParse(m['fixedType'] ?? '') ?? 0,
+      totalChapterNum: int.tryParse(m['totalChapterNum'] ?? '') ?? 0,
+      latestChapterTitle: m['latestChapterTitle'],
+      latestChapterTime: int.tryParse(m['latestChapterTime'] ?? '') ?? 0,
+      durChapterIndex: int.tryParse(m['durChapterIndex'] ?? '') ?? 0,
+      durChapterTitle: m['durChapterTitle'] ?? '',
+      durChapterPos: int.tryParse(m['durChapterPos'] ?? '') ?? 0,
+      reverseToc: m['reverseToc'] == 'true',
+      canUpdate: (m['canUpdate'] ?? 'true') == 'true',
+    );
+  }
+
+  /// chapter 绑定快照：字段面与 AnalyzeRule._chapterSeed 一致。
+  Map<String, dynamic> _chapterBindingMap(XiaoshuoBookChapter ch) {
+    final chBaseUrl = ch.baseUrl;
+    return <String, dynamic>{
+      'title': ch.title,
+      'url': ch.url,
+      'bookUrl': ch.bookUrl,
+      'baseUrl':
+          (chBaseUrl != null && chBaseUrl.isNotEmpty) ? chBaseUrl : ch.url,
+      'index': ch.index,
+      'tag': ch.tag ?? '',
+      'isVolume': ch.isVolume,
+      'isVip': ch.isVip,
+      'isPay': ch.isPay,
+      'wordCount': ch.wordCount ?? '',
+      'reviewImg': ch.reviewImg ?? '',
+      'resourceUrl': ch.resourceUrl ?? '',
+      'tocLevel': ch.tocLevel,
+      'start': ch.start,
+      'end': ch.end,
+      'startFragmentId': ch.startFragmentId ?? '',
+      'endFragmentId': ch.endFragmentId ?? '',
+      'titleMD5': ch.titleMD5 ?? ch.effectiveTitleMD5(),
+      'variable': ch.variable ?? '',
+      'variableMap': Map<String, String>.from(ch.variableMap),
+      '__syBigVariables': Map<String, String>.from(ch.bigVariableMap),
+    };
   }
 
   /// 分发到各阶段处理（settle 循环体）。
@@ -847,306 +991,419 @@ class ShuyuanNovelResolver
     ctx.clearStageCaches();
     JsEngine.resetReplayCachesFor(source.id);
     return ShuyuanSourceContext.run(ctx, () async {
-      switch (apiName) {
-        case 'search':
-        case 'explore':
-        case 'category':
-        case 'latest':
-          final isSearch = apiName == 'search';
-          // 列表基址用「渲染页的实际地址」（legado `res.url`）：分类/发现页
-          // 常在子路径（`/book/`、`/list/2.html`）下，按源根拼接会把相对
-          // 详情链接拼错。宿主回灌时经 `__renderedUrl` 透传，未提供才退回源根。
-          final renderPageUrl = _renderedPageUrl(vars, bookSource);
-          final renderBaseUrl = renderPageUrl.isNotEmpty
-              ? renderPageUrl
-              : bookSource.bookSourceUrl;
-          final books = BookList.analyzeBookList(
-            bookSource: bookSource,
-            baseUrl: renderBaseUrl,
-            body: html,
-            isSearch: isSearch,
-            searchKey: isSearch ? (vars['keyword'] ?? vars['key'] ?? '') : null,
-            // legado `BookList.getInfoItem`：整页回退的 bookUrl 按响应地址
-            //（重定向即最终地址，否则就是规则地址；回灌拿到的地址两者都成立）。
-            detailBookUrl: renderPageUrl.isNotEmpty ? renderPageUrl : null,
-            // URL 阶段 `@put` 快照：列表规则 `@get` 能读到。
-            ruleData: _ruleDataFromVars(vars),
-          );
-          return _mapAndSeedSearchBooks(books, source);
-        case 'detail':
-          // 详情页：用 [BookInfo] 解析渲染后 HTML（与 [WebBook.getBookInfo] 同口径）。
-          // 与直连同口径：详情缓存优先，缺失才退回搜索/发现阶段的种子书
-          //（详情规则为空时保留已有字段）。
-          final id = vars['id'] ?? vars['detailUrl'] ?? '';
-          final pageUrl = _renderedPageUrl(vars, bookSource);
-          final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
-              _seedFor(id, bookSource.bookSourceUrl) ??
-              XiaoshuoBook(bookUrl: id, name: '');
-          BookInfo.analyzeBookInfo(
-            bookSource: bookSource,
-            book: book,
-            // 与直连同口径：baseUrl 是请求前的书籍地址，redirectUrl 是响应
-            // 最终地址（封面 / tocUrl 等相对链接按它解析）。
-            baseUrl: id,
-            redirectUrl: pageUrl.isNotEmpty ? pageUrl : id,
-            body: html,
-          );
-          // 回灌解析出的 tocUrl / 书籍字段要进入跨阶段详情缓存（直连
-          // `_handleDetail` 由 `_fetchBookInfoSingleFlight` 写入）。否则后续
-          // 目录/正文阶段 `_bookInfoFor` 取不到这本书，目录会退回搜索种子
-          // 或把详情地址当目录地址（审计 R53-01）。
-          _rememberBookInfo(book, bookSource.bookSourceUrl);
-          return _xiaoshuoBookToMediaItem(book, source);
-        case 'toc':
-        case 'chapters':
-        case 'episodes':
-          // 目录：用 [BookChapterList] 解析渲染后 HTML，随后走与直连
-          // [WebBook.getChapterList] **同一合并层**（审计 M13：去重 →
-          // reverseToc 终序 → 全局重编号 → formatJs 单次执行；此前回灌只做
-          // 单页 formatJs，卷章占位与「最新章节预览」重复项会混进目录）。
-          // 分页跟随/preUpdateJs 属网络获取阶段，回灌（已取得渲染体）不适用。
-          final id = vars['id'] ?? vars['detailUrl'] ?? '';
-          // 与直连目录同口径：详情缓存优先（详情阶段写入的 variableMap/tocUrl
-          // 不能被搜索种子压过），缺失才退回搜索种子。
-          final seed = _seedFor(id, bookSource.bookSourceUrl);
-          final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
-              seed ??
-              XiaoshuoBook(bookUrl: id, name: '');
-          final pageUrl = _renderedPageUrl(vars, bookSource);
-          // 目录请求地址：书对象已持有 tocUrl 时按它解析（legado
-          // `AnalyzeUrl(mUrl = book.tocUrl, baseUrl = book.bookUrl)`），否则退回书籍地址；
-          // 详情书缺 tocUrl 而搜索种子有时用种子的（legado 同一 Book 实体两种来源
-          // 会自然合并，NexHub 两个缓存需显式取并集）。
-          final bookTocUrl = (book.tocUrl ?? '').trim();
-          final tocUrl = bookTocUrl.isNotEmpty
-              ? bookTocUrl
-              : (seed?.tocUrl ?? '').trim();
-          final tocBaseUrl = tocUrl.isNotEmpty ? tocUrl : id;
-          final pageChapters = await BookChapterList.analyzeChapterList(
-            bookSource: bookSource,
-            book: book,
-            baseUrl: tocBaseUrl,
-            // 章节相对链接按渲染页最终地址解析（legado `res.url`）。
-            redirectUrl: pageUrl.isNotEmpty ? pageUrl : tocBaseUrl,
-            body: html,
-            // `-` 前缀只作用于合并后的整列（legado BookChapterList 在
-            // `!reverse` 时才反转，`-` 前缀由合并层统一翻转）。解析层若先
-            // 反转一次，合并层再按前缀翻一次会抵销，整页目录倒序。
-            applyReverse: false,
-          );
-          if (pageChapters.isEmpty) throw TocEmptyException();
-          final listReversed =
-              (bookSource.getTocRule().chapterList ?? '').startsWith('-');
-          final chapters = _webBook.mergeChapterList(
-              bookSource, book, pageChapters,
-              listReversed: listReversed);
-          _rememberChapters(id, chapters, bookSource.bookSourceUrl);
-          // 卷章占位过滤与直连同一层（volume 条目不进 Episodes，全卷目录
-          // 返回空列表，与直连语义一致）。
-          final visible = chapters.where((c) => !c.isVolume).toList();
-          // 漫画阅读器以 chapterId=Episode.id 回传图片请求，id 须为章节 URL。
-          return episodesFromChapters(
-            visible,
-            isComic: source.type == SourceType.mangaSource,
-          );
-        case 'images':
-          // 漫画图片：渲染后 HTML 直接按正文规则取图（含 WebView 过验证后
-          // 的回灌），不再回落 resolve 触发重抓/重复验证。
-          final imageChapterUrl = vars['chapterId'] ??
-              vars['url'] ??
-              vars['chapter'] ??
-              vars['cid'] ??
-              '';
-          if (imageChapterUrl.isEmpty) return <String>[];
-          // legado 的 Book/BookChapter 跨阶段存在：渲染回灌同样要带真实实体，
-          // 否则 `book.*`、`chapter.variableMap/baseUrl/title` 在图片规则里
-          // 退化成空壳（同一源直连漫画正常、过验证后取图失败）。
-          final imageBookId = vars['id'] ?? '';
-          final imageBook = (imageBookId.isEmpty
-                  ? null
-                  : (_bookInfoFor(imageBookId, bookSource.bookSourceUrl) ?? _seedFor(imageBookId, bookSource.bookSourceUrl))) ??
-              XiaoshuoBook(bookUrl: '', name: '');
-          final imageChapter = _chapterFor(imageBookId, imageChapterUrl, bookSource.bookSourceUrl) ??
-              XiaoshuoBookChapter(
-                bookUrl: imageBook.bookUrl,
-                url: imageChapterUrl,
-                title: vars['chapterTitle'] ?? '',
-              );
-          // 渲染页最终地址：图片相对地址按它解析（legado `res.url`）。
-          final imagePageUrl = _renderedPageUrl(vars, bookSource);
-          final imageBase = imagePageUrl.isNotEmpty ? imagePageUrl : imageChapterUrl;
-          final imageBlocks = BookContent.analyzeContent(
-            bookSource: bookSource,
-            book: imageBook,
-            bookChapter: imageChapter,
-            baseUrl: imageChapterUrl,
-            redirectUrl: imageBase,
-            body: html,
-            processTitle: false,
-          );
-          return imageUrlsFromBlocks(imageBlocks, baseUrl: imageBase);
-        case 'content':
-          // 正文：用 [BookContent] 解析渲染后 HTML（与 [WebBook.getContent] 同口径，
-          // 声明式 ruleContent 而非脚本 override——书源渲染路径一致）。正文分页跟随
-          // 在渲染路径下不做（WebView 取回的已是单页渲染结果），绝大多数章节单页。
-          final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
-          final contentBookId = vars['id'] ?? '';
-          final cachedBook = contentBookId.isEmpty
-              ? null
-              : (_bookInfoFor(contentBookId, bookSource.bookSourceUrl) ?? _seedFor(contentBookId, bookSource.bookSourceUrl));
-          final book = cachedBook ?? XiaoshuoBook(bookUrl: '', name: '');
-          ShuyuanImageDecoder.rememberActiveBook(source.id, book,
-              chapterUrl: chapterUrl);
-          final chapter = _chapterFor(contentBookId, chapterUrl, bookSource.bookSourceUrl) ??
-              XiaoshuoBookChapter(
-                bookUrl: book.bookUrl,
-                url: chapterUrl,
-                title: vars['chapterTitle'] ?? '',
-              );
-          // 渲染回灌与直连链路同口径：正文规则里的 `chapter.nextChapterUrl`
-          // / 停止点判定都要拿到下一章地址（旧实现只传 baseUrl，脚本读空）。
-          final renderedNextChapterUrl = _resolveNextChapterUrl(
-            vars['nextChapterUrl'] ?? '',
-            contentBookId,
-            chapter,
-            bookSource.bookSourceUrl,
-          );
-          final isMediaSource = bookSource.bookSourceType == 1 ||
-              bookSource.bookSourceType == 4;
-          // 渲染页最终地址（legado `res.url`）：正文里的相对链接/插图按它解析。
-          final contentPageUrl = _renderedPageUrl(vars, bookSource);
-          final contentBase =
-              contentPageUrl.isNotEmpty ? contentPageUrl : chapterUrl;
-          final blocks = BookContent.analyzeContent(
-            bookSource: bookSource,
-            book: book,
-            bookChapter: chapter,
-            baseUrl: chapterUrl,
-            redirectUrl: contentBase,
-            body: html,
-            mediaSource: isMediaSource,
-            nextChapterUrl:
-                renderedNextChapterUrl.isEmpty ? null : renderedNextChapterUrl,
-            // 整章后处理（subContent / title / replaceRegex / 缩进）统一交给
-            // assembleChapter：与直连链路同一实现，渲染回灌不再丢附加正文。
-            processTitle: false,
-            deferChapterPostProcess: true,
-          );
-          final assembly = await BookContent.assembleChapter(
-            bookSource: bookSource,
-            book: book,
-            bookChapter: chapter,
-            firstBody: html,
-            baseUrl: chapterUrl,
-            redirectUrl: contentBase,
-            blocks: blocks,
-            mediaSource: isMediaSource,
-            nextChapterUrl:
-                renderedNextChapterUrl.isEmpty ? null : renderedNextChapterUrl,
-          );
-          if (assembly.blocks.isEmpty) {
-            throw SourceResolveException(
-              sourceId: source.id,
-              apiName: 'content',
-              message: '正文渲染后解析为空',
+      // 确定性重放（审计 §178 R60-02）：与 `_resolveNow` 同形。渲染回灌后
+      // 规则里的 `java.ajax` / `java.webView` / 交互等待首轮只登记占位符，
+      // 必须等 settle 回填缓存后重跑整段解析，否则返回的就是 `__AJAX_n__`。
+      final replayWatch = Stopwatch()..start();
+      // 只有收敛轮才写详情/目录/搜索种子缓存：中间轮的结果可能还带占位符，
+      // 写进去会污染后续阶段。解析体里用 runCommit 登记提交动作。
+      var commit = false;
+      final pendingCommits = <void Function()>[];
+      void runCommit(void Function() fn) {
+        if (commit) {
+          fn();
+        } else {
+          pendingCommits.add(fn);
+        }
+      }
+
+      Future<dynamic> parseOnce() async {
+        switch (apiName) {
+          case 'search':
+          case 'explore':
+          case 'category':
+          case 'latest':
+            final isSearch = apiName == 'search';
+            // 列表基址用「渲染页的实际地址」（legado `res.url`）：分类/发现页
+            // 常在子路径（`/book/`、`/list/2.html`）下，按源根拼接会把相对
+            // 详情链接拼错。宿主回灌时经 `__renderedUrl` 透传，未提供才退回源根。
+            final renderPageUrl = _renderedPageUrl(vars, bookSource);
+            final renderBaseUrl = renderPageUrl.isNotEmpty
+                ? renderPageUrl
+                : bookSource.bookSourceUrl;
+            final books = BookList.analyzeBookList(
+              bookSource: bookSource,
+              baseUrl: renderBaseUrl,
+              body: html,
+              isSearch: isSearch,
+              // 与直连 `_handleSearch` 同口径：keyword → key → title（审计 §178 R60-05）。
+              searchKey: isSearch
+                  ? (vars['keyword'] ?? vars['key'] ?? vars['title'] ?? '')
+                  : null,
+              // legado `BookList.getInfoItem`：整页回退的 bookUrl 按响应地址
+              //（重定向即最终地址，否则就是规则地址；回灌拿到的地址两者都成立）。
+              detailBookUrl: renderPageUrl.isNotEmpty ? renderPageUrl : null,
+              // URL 阶段 `@put` 快照：列表规则 `@get` 能读到。
+              ruleData: _ruleDataFromVars(vars),
             );
-          }
-          return NovelContentResult(
-            assembly.blocks,
-            title: chapter.title.isEmpty ? null : chapter.title,
-          );
-        case 'video':
-          // 视频/音频源播放直链：渲染后 HTML 取正文规则里的媒体 URL。
-          final videoChapterUrl = vars['url'] ?? vars['chapter'] ?? '';
-          final videoBookId = vars['id'] ?? '';
-          final videoBook = (videoBookId.isEmpty
-                  ? null
-                  : (_bookInfoFor(videoBookId, bookSource.bookSourceUrl) ?? _seedFor(videoBookId, bookSource.bookSourceUrl))) ??
-              XiaoshuoBook(bookUrl: '', name: '');
-          final videoChapter =
-              _chapterFor(videoBookId, videoChapterUrl, bookSource.bookSourceUrl) ??
-                  XiaoshuoBookChapter(
-                    bookUrl: videoBook.bookUrl,
-                    url: videoChapterUrl,
-                    title: vars['chapterTitle'] ?? '',
-                  );
-          final videoNextChapterUrl = _resolveNextChapterUrl(
-            vars['nextChapterUrl'] ?? '',
-            videoBookId,
-            videoChapter,
-            bookSource.bookSourceUrl,
-          );
-          final videoPageUrl = _renderedPageUrl(vars, bookSource);
-          final videoBlocks = BookContent.analyzeContent(
-            bookSource: bookSource,
-            book: videoBook,
-            bookChapter: videoChapter,
-            baseUrl: videoChapterUrl,
-            // 渲染页最终地址：媒体相对地址按它解析（legado `res.url`）。
-            redirectUrl:
-                videoPageUrl.isNotEmpty ? videoPageUrl : videoChapterUrl,
-            body: html,
-            mediaSource: true,
-            nextChapterUrl:
-                videoNextChapterUrl.isEmpty ? null : videoNextChapterUrl,
-          );
-          final renderedUrl = _normalizeMediaUrl(
-            _firstMediaLine(videoBlocks
-                    .whereType<NovelTextBlock>()
-                    .map((b) => b.text)
-                    .join('\n')) ??
-                _extractMediaUrl(videoBlocks),
-            videoChapterUrl,
-          );
-          if (renderedUrl == null || renderedUrl.isEmpty) {
-            throw SourceResolveException(
-              sourceId: source.id,
-              apiName: 'video',
-              message: '渲染后正文未解析到媒体直链',
+            // 种子暂存延后到收敛轮（见 runCommit 注释）。
+            final mapped =
+                books.map((sb) => _searchBookToMediaItem(sb, source)).toList();
+            runCommit(() {
+              for (final sb in books) {
+                _rememberSearchSeed(_seedFromSearchBook(sb));
+              }
+            });
+            return mapped;
+          case 'detail':
+            // 详情页：用 [BookInfo] 解析渲染后 HTML（与 [WebBook.getBookInfo] 同口径）。
+            // 与直连同口径：详情缓存优先，缺失才退回搜索/发现阶段的种子书
+            //（详情规则为空时保留已有字段）。
+            final id = vars['id'] ?? vars['detailUrl'] ?? '';
+            final pageUrl = _renderedPageUrl(vars, bookSource);
+            final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
+                _seedFor(id, bookSource.bookSourceUrl) ??
+                XiaoshuoBook(bookUrl: id, name: '');
+            BookInfo.analyzeBookInfo(
+              bookSource: bookSource,
+              book: book,
+              // 与直连同口径：baseUrl 是请求前的书籍地址，redirectUrl 是响应
+              // 最终地址（封面 / tocUrl 等相对链接按它解析）。
+              baseUrl: id,
+              redirectUrl: pageUrl.isNotEmpty ? pageUrl : id,
+              body: html,
             );
+            // 回灌解析出的 tocUrl / 书籍字段要进入跨阶段详情缓存（直连
+            // `_handleDetail` 由 `_fetchBookInfoSingleFlight` 写入）。否则后续
+            // 目录/正文阶段 `_bookInfoFor` 取不到这本书，目录会退回搜索种子
+            // 或把详情地址当目录地址（审计 R53-01）。仅收敛轮写入。
+            runCommit(() => _rememberBookInfo(book, bookSource.bookSourceUrl));
+            return _xiaoshuoBookToMediaItem(book, source);
+          case 'toc':
+          case 'chapters':
+          case 'episodes':
+            // 目录：用 [BookChapterList] 解析渲染后 HTML，随后走与直连
+            // [WebBook.getChapterList] **同一合并层**（审计 M13：去重 →
+            // reverseToc 终序 → 全局重编号 → formatJs 单次执行；此前回灌只做
+            // 单页 formatJs，卷章占位与「最新章节预览」重复项会混进目录）。
+            // 分页跟随/preUpdateJs 属网络获取阶段，回灌（已取得渲染体）不适用。
+            final id = vars['id'] ?? vars['detailUrl'] ?? '';
+            // 与直连目录同口径：详情缓存优先（详情阶段写入的 variableMap/tocUrl
+            // 不能被搜索种子压过），缺失才退回搜索种子。
+            final seed = _seedFor(id, bookSource.bookSourceUrl);
+            final book = _bookInfoFor(id, bookSource.bookSourceUrl) ??
+                seed ??
+                XiaoshuoBook(bookUrl: id, name: '');
+            final pageUrl = _renderedPageUrl(vars, bookSource);
+            // 目录请求地址：书对象已持有 tocUrl 时按它解析（legado
+            // `AnalyzeUrl(mUrl = book.tocUrl, baseUrl = book.bookUrl)`），否则退回书籍地址；
+            // 详情书缺 tocUrl 而搜索种子有时用种子的（legado 同一 Book 实体两种来源
+            // 会自然合并，NexHub 两个缓存需显式取并集）。
+            final bookTocUrl = (book.tocUrl ?? '').trim();
+            final tocUrl = bookTocUrl.isNotEmpty
+                ? bookTocUrl
+                : (seed?.tocUrl ?? '').trim();
+            final tocBaseUrl = tocUrl.isNotEmpty ? tocUrl : id;
+            final pageChapters = await BookChapterList.analyzeChapterList(
+              bookSource: bookSource,
+              book: book,
+              baseUrl: tocBaseUrl,
+              // 章节相对链接按渲染页最终地址解析（legado `res.url`）。
+              redirectUrl: pageUrl.isNotEmpty ? pageUrl : tocBaseUrl,
+              body: html,
+              // `-` 前缀只作用于合并后的整列（legado BookChapterList 在
+              // `!reverse` 时才反转，`-` 前缀由合并层统一翻转）。解析层若先
+              // 反转一次，合并层再按前缀翻一次会抵销，整页目录倒序。
+              applyReverse: false,
+            );
+            if (pageChapters.isEmpty) throw TocEmptyException();
+            final listReversed =
+                (bookSource.getTocRule().chapterList ?? '').startsWith('-');
+            final chapters = _webBook.mergeChapterList(
+                bookSource, book, pageChapters,
+                listReversed: listReversed);
+            runCommit(() =>
+                _rememberChapters(id, chapters, bookSource.bookSourceUrl));
+            // 卷章占位过滤与直连同一层（volume 条目不进 Episodes，全卷目录
+            // 返回空列表，与直连语义一致）。
+            final visible = chapters.where((c) => !c.isVolume).toList();
+            // 漫画阅读器以 chapterId=Episode.id 回传图片请求，id 须为章节 URL。
+            return episodesFromChapters(
+              visible,
+              isComic: source.type == SourceType.mangaSource,
+            );
+          case 'images':
+            // 漫画图片：渲染后 HTML 直接按正文规则取图（含 WebView 过验证后
+            // 的回灌），不再回落 resolve 触发重抓/重复验证。
+            final imageChapterUrl = vars['chapterId'] ??
+                vars['url'] ??
+                vars['chapter'] ??
+                vars['cid'] ??
+                '';
+            if (imageChapterUrl.isEmpty) return <String>[];
+            // legado 的 Book/BookChapter 跨阶段存在：渲染回灌同样要带真实实体，
+            // 否则 `book.*`、`chapter.variableMap/baseUrl/title` 在图片规则里
+            // 退化成空壳（同一源直连漫画正常、过验证后取图失败）。
+            final imageBookId = vars['id'] ?? '';
+            final imageBookReal = imageBookId.isEmpty
+                ? null
+                : (_bookInfoFor(imageBookId, bookSource.bookSourceUrl) ??
+                    _seedFor(imageBookId, bookSource.bookSourceUrl));
+            // 与 `_handleContent` 同口径：找不到书也登记（null 清空），避免
+            // 回灌 `images` 分支残留上一本书的身份（审计 §178 R60-04）。
+            ShuyuanImageDecoder.rememberActiveBook(source.id, imageBookReal,
+                chapterUrl: imageChapterUrl);
+            final imageBook =
+                imageBookReal ?? XiaoshuoBook(bookUrl: '', name: '');
+            final imageChapter = _chapterFor(
+                    imageBookId, imageChapterUrl, bookSource.bookSourceUrl) ??
+                XiaoshuoBookChapter(
+                  bookUrl: imageBook.bookUrl,
+                  url: imageChapterUrl,
+                  title: vars['chapterTitle'] ?? '',
+                  // 目录缓存未命中时按阅读进度位带 index（审计 §177 R59-03）。
+                  index: int.tryParse(vars['durChapterIndex'] ?? '') ?? 0,
+                );
+            // 渲染页最终地址：图片相对地址按它解析（legado `res.url`）。
+            final imagePageUrl = _renderedPageUrl(vars, bookSource);
+            final imageBase =
+                imagePageUrl.isNotEmpty ? imagePageUrl : imageChapterUrl;
+            final imageBlocks = BookContent.analyzeContent(
+              bookSource: bookSource,
+              book: imageBook,
+              bookChapter: imageChapter,
+              baseUrl: imageChapterUrl,
+              redirectUrl: imageBase,
+              body: html,
+              processTitle: false,
+            );
+            return imageUrlsFromBlocks(imageBlocks, baseUrl: imageBase);
+          case 'content':
+            // 正文：用 [BookContent] 解析渲染后 HTML（与 [WebBook.getContent] 同口径，
+            // 声明式 ruleContent 而非脚本 override——书源渲染路径一致）。正文分页跟随
+            // 在渲染路径下不做（WebView 取回的已是单页渲染结果），绝大多数章节单页。
+            final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
+            final contentBookId = vars['id'] ?? '';
+            final cachedBook = contentBookId.isEmpty
+                ? null
+                : (_bookInfoFor(contentBookId, bookSource.bookSourceUrl) ??
+                    _seedFor(contentBookId, bookSource.bookSourceUrl));
+            final book = cachedBook ?? XiaoshuoBook(bookUrl: '', name: '');
+            // 缓存未命中时传 null 清空（空壳不得登记，审计 §178 R60-04）。
+            ShuyuanImageDecoder.rememberActiveBook(source.id, cachedBook,
+                chapterUrl: chapterUrl);
+            final chapter = _chapterFor(
+                    contentBookId, chapterUrl, bookSource.bookSourceUrl) ??
+                XiaoshuoBookChapter(
+                  bookUrl: book.bookUrl,
+                  url: chapterUrl,
+                  title: vars['chapterTitle'] ?? '',
+                  index: int.tryParse(vars['durChapterIndex'] ?? '') ?? 0,
+                );
+            // 渲染回灌与直连链路同口径：正文规则里的 `chapter.nextChapterUrl`
+            // / 停止点判定都要拿到下一章地址（旧实现只传 baseUrl，脚本读空）。
+            final renderedNextChapterUrl = _resolveNextChapterUrl(
+              vars['nextChapterUrl'] ?? '',
+              contentBookId,
+              chapter,
+              bookSource.bookSourceUrl,
+            );
+            final isMediaSource = bookSource.bookSourceType == 1 ||
+                bookSource.bookSourceType == 4;
+            // 渲染页最终地址（legado `res.url`）：正文里的相对链接/插图按它解析。
+            final contentPageUrl = _renderedPageUrl(vars, bookSource);
+            final contentBase =
+                contentPageUrl.isNotEmpty ? contentPageUrl : chapterUrl;
+            final blocks = BookContent.analyzeContent(
+              bookSource: bookSource,
+              book: book,
+              bookChapter: chapter,
+              baseUrl: chapterUrl,
+              redirectUrl: contentBase,
+              body: html,
+              mediaSource: isMediaSource,
+              nextChapterUrl: renderedNextChapterUrl.isEmpty
+                  ? null
+                  : renderedNextChapterUrl,
+              // 整章后处理（subContent / title / replaceRegex / 缩进）统一交给
+              // assembleChapter：与直连链路同一实现，渲染回灌不再丢附加正文。
+              processTitle: false,
+              deferChapterPostProcess: true,
+            );
+            final assembly = await BookContent.assembleChapter(
+              bookSource: bookSource,
+              book: book,
+              bookChapter: chapter,
+              firstBody: html,
+              baseUrl: chapterUrl,
+              redirectUrl: contentBase,
+              blocks: blocks,
+              mediaSource: isMediaSource,
+              nextChapterUrl: renderedNextChapterUrl.isEmpty
+                  ? null
+                  : renderedNextChapterUrl,
+            );
+            if (assembly.blocks.isEmpty) {
+              throw SourceResolveException(
+                sourceId: source.id,
+                apiName: 'content',
+                message: '正文渲染后解析为空',
+              );
+            }
+            return NovelContentResult(
+              assembly.blocks,
+              title: chapter.title.isEmpty ? null : chapter.title,
+            );
+          case 'video':
+            // 视频/音频源播放直链：渲染后 HTML 取正文规则里的媒体 URL。
+            final videoChapterUrl = vars['url'] ?? vars['chapter'] ?? '';
+            final videoBookId = vars['id'] ?? '';
+            final videoBook = (videoBookId.isEmpty
+                    ? null
+                    : (_bookInfoFor(videoBookId, bookSource.bookSourceUrl) ??
+                        _seedFor(videoBookId, bookSource.bookSourceUrl))) ??
+                XiaoshuoBook(bookUrl: '', name: '');
+            final videoChapter = _chapterFor(
+                    videoBookId, videoChapterUrl, bookSource.bookSourceUrl) ??
+                XiaoshuoBookChapter(
+                  bookUrl: videoBook.bookUrl,
+                  url: videoChapterUrl,
+                  title: vars['chapterTitle'] ?? '',
+                  index: int.tryParse(vars['durChapterIndex'] ?? '') ?? 0,
+                );
+            final videoNextChapterUrl = _resolveNextChapterUrl(
+              vars['nextChapterUrl'] ?? '',
+              videoBookId,
+              videoChapter,
+              bookSource.bookSourceUrl,
+            );
+            final videoPageUrl = _renderedPageUrl(vars, bookSource);
+            final videoBase =
+                videoPageUrl.isNotEmpty ? videoPageUrl : videoChapterUrl;
+            // 整章后处理与直连/回灌正文同口径（legado `BookContent` 外层）：
+            // subContent 先于 title、同一 AnalyzeRule 实例求值、异常向上传播
+            // （审计 §177 R59-05：旧实现先 analyzeContent 默认跑 title，再另起
+            // 实例求 subContent 且吞异常，导致音频歌词/附加正文次序与基准相反）。
+            final videoBlocks = BookContent.analyzeContent(
+              bookSource: bookSource,
+              book: videoBook,
+              bookChapter: videoChapter,
+              baseUrl: videoChapterUrl,
+              // 渲染页最终地址：媒体相对地址按它解析（legado `res.url`）。
+              redirectUrl: videoBase,
+              body: html,
+              mediaSource: true,
+              nextChapterUrl:
+                  videoNextChapterUrl.isEmpty ? null : videoNextChapterUrl,
+              processTitle: false,
+              deferChapterPostProcess: true,
+            );
+            final videoAssembly = await BookContent.assembleChapter(
+              bookSource: bookSource,
+              book: videoBook,
+              bookChapter: videoChapter,
+              firstBody: html,
+              baseUrl: videoChapterUrl,
+              redirectUrl: videoBase,
+              blocks: videoBlocks,
+              mediaSource: true,
+              nextChapterUrl:
+                  videoNextChapterUrl.isEmpty ? null : videoNextChapterUrl,
+            );
+            final renderedUrl = _normalizeMediaUrl(
+              _firstMediaLine(videoAssembly.blocks
+                      .whereType<NovelTextBlock>()
+                      .map((b) => b.text)
+                      .join('\n')) ??
+                  _extractMediaUrl(videoAssembly.blocks),
+              videoChapterUrl,
+            );
+            if (renderedUrl == null || renderedUrl.isEmpty) {
+              throw SourceResolveException(
+                sourceId: source.id,
+                apiName: 'video',
+                message: '渲染后正文未解析到媒体直链',
+              );
+            }
+            final renderedAnalyze = AnalyzeUrl(
+              url: renderedUrl,
+              baseUrl: bookSource.bookSourceUrl,
+              source: bookSource,
+            );
+            // 音频源（bookSourceType=1）歌词由 assembleChapter 的 subContent
+            // 写入章节变量 `lyric`；视频源保持不产出歌词。
+            final String? lyric =
+                bookSource.bookSourceType == 1 ? videoAssembly.lyric : null;
+            return VideoResult(
+              url: renderedAnalyze.url,
+              headers: renderedAnalyze.resolveRequestHeaders(),
+              lyric: lyric,
+            );
+          case 'webFiles':
+            // 文件类书源：用渲染后 HTML 解析详情与下载地址列表（WebView 验证后
+            // 回灌，不再回落 resolve 重抓）。
+            final webFileId = vars['id'] ?? vars['detailUrl'] ?? '';
+            if (webFileId.isEmpty) return const <WebFileItem>[];
+            final webFileBook = _seedFor(webFileId, bookSource.bookSourceUrl) ??
+                XiaoshuoBook(bookUrl: webFileId, name: '');
+            final webFilePageUrl = _renderedPageUrl(vars, bookSource);
+            BookInfo.analyzeBookInfo(
+              bookSource: bookSource,
+              book: webFileBook,
+              baseUrl: webFileId,
+              redirectUrl:
+                  webFilePageUrl.isNotEmpty ? webFilePageUrl : webFileId,
+              body: html,
+            );
+            runCommit(
+                () => _rememberBookInfo(webFileBook, bookSource.bookSourceUrl));
+            return _webFilesFromBook(source, bookSource, webFileBook);
+          default:
+            return resolve(source, apiName, vars: vars);
+        }
+      }
+
+      var deadline = DateTime.now().add(_replayBudget);
+      ctx.phaseDeadline = deadline;
+      AppLog.instance.i('[书源重放] 回灌开始 api=$apiName '
+          '源=${bookSource.bookSourceName}');
+      dynamic out;
+      try {
+        for (var pass = 0; pass < _maxReplayPasses; pass++) {
+          ctx.ajaxPending.clear();
+          ctx.webviewPending.clear();
+          ctx.replayOrder.clear();
+          ctx.deferFeedback = true;
+          ctx.deferredToasts.clear();
+          pendingCommits.clear();
+          commit = false;
+          try {
+            out = await parseOnce();
+          } on Object {
+            // 中间轮规则求值抛错（例如把 `__AJAX_n__` 当 URL 解析失败）时，
+            // 先看是否有待办可回填；没有进展则按原错误向上抛。
+            if (_hasPendingReplay(ctx) && _replayAllowed(pass, deadline)) {
+              final settled = await _settleReplay(ctx, bookSource, source,
+                  deadline: deadline);
+              deadline = deadline.add(settled.waited);
+              ctx.phaseDeadline = deadline;
+              if (settled.fetched > 0) continue;
+            }
+            rethrow;
           }
-          final renderedAnalyze = AnalyzeUrl(
-            url: renderedUrl,
-            baseUrl: bookSource.bookSourceUrl,
-            source: bookSource,
-          );
-          // 音频源（bookSourceType=1）`subContent` 在正文规则里产出 LRC
-          // （md3 AudioPlay 同源）；渲染回灌路径没有经过 WebBook.getContent，
-          // 需在此补求值一次。视频源（type=4）不产出歌词，保持原行为。
-          final String? lyric = bookSource.bookSourceType == 1
-              ? await _resolveRenderedLyric(
-                  bookSource: bookSource,
-                  chapter: videoChapter,
-                  book: videoBook,
-                  body: html,
-                  baseUrl: videoChapterUrl,
-                )
-              : null;
-          return VideoResult(
-            url: renderedAnalyze.url,
-            headers: renderedAnalyze.resolveRequestHeaders(),
-            lyric: lyric,
-          );
-        case 'webFiles':
-          // 文件类书源：用渲染后 HTML 解析详情与下载地址列表（WebView 验证后
-          // 回灌，不再回落 resolve 重抓）。
-          final webFileId = vars['id'] ?? vars['detailUrl'] ?? '';
-          if (webFileId.isEmpty) return const <WebFileItem>[];
-          final webFileBook =
-              _seedFor(webFileId, bookSource.bookSourceUrl) ?? XiaoshuoBook(bookUrl: webFileId, name: '');
-          final webFilePageUrl = _renderedPageUrl(vars, bookSource);
-          BookInfo.analyzeBookInfo(
-            bookSource: bookSource,
-            book: webFileBook,
-            baseUrl: webFileId,
-            redirectUrl:
-                webFilePageUrl.isNotEmpty ? webFilePageUrl : webFileId,
-            body: html,
-          );
-          _rememberBookInfo(webFileBook, bookSource.bookSourceUrl);
-          return _webFilesFromBook(source, bookSource, webFileBook);
-        default:
-          return resolve(source, apiName, vars: vars);
+          if (!_hasPendingReplay(ctx)) {
+            // 收敛轮：把本轮登记的缓存提交动作落下去，C1/C2 见 runCommit。
+            commit = true;
+            for (final fn in pendingCommits) {
+              fn();
+            }
+            return out;
+          }
+          if (!_replayAllowed(pass, deadline)) break;
+          final settled =
+              await _settleReplay(ctx, bookSource, source, deadline: deadline);
+          deadline = deadline.add(settled.waited);
+          ctx.phaseDeadline = deadline;
+          if (settled.fetched == 0) break;
+        }
+        // 与 `_resolveNow` 同口径：耗尽仍不收敛时只记可定位告警，结果里的
+        // 占位符不升级成显式失败（语义变更需单独拍板）。
+        _reportUnresolvedReplay(out, apiName, bookSource.bookSourceName);
+        return out;
+      } finally {
+        AppLog.instance.i('[书源重放] 回灌退出 api=$apiName '
+            '耗时=${replayWatch.elapsedMilliseconds}ms');
+        ctx.flushDeferredToasts();
       }
     });
   }
@@ -1195,11 +1452,9 @@ class ShuyuanNovelResolver
     // 与完整选项栏共用同一份 kinds 缓存（legado `exploreKinds()` 的
     // exploreKindsMap/ACache：两条读取路径同一个 key）。动态 exploreUrl
     // 只在首次/刷新时跑脚本与网络，之后分类 Tab 直接回放；脚本里调用
-    // `source.refreshExplore()` 的清缓存意图与 resolveExploreKinds 同口径
-    // 消费（审计 R53-02：此前分类列表每次展开都重跑脚本）。
-    final scriptRefresh = ctx.kindRefreshRequested;
-    if (scriptRefresh) ctx.kindRefreshRequested = false;
-    if (scriptRefresh) await ShuyuanExploreKindsStore.clear(infoKey);
+    // `source.refreshExplore()` 在 applyOps 当场清缓存（审计 R59-02），
+    // 本轮产出仍照常写回，入口不再二次清理。
+    ctx.kindRefreshRequested = false;
     final cached = await ShuyuanExploreKindsStore.load(
       infoKey,
       exploreUrl: exploreUrl,
@@ -1276,8 +1531,7 @@ class ShuyuanNovelResolver
       infoMap: infoMap,
       onScriptError: (error) {
         scriptError = error;
-        AppLog.instance.w(
-            '[书源发现] 分类脚本异常：$error @${bookSource.bookSourceUrl}');
+        AppLog.instance.w('[书源发现] 分类脚本异常：$error @${bookSource.bookSourceUrl}');
       },
     );
     return (kinds: kinds, error: scriptError);
@@ -1402,15 +1656,14 @@ class ShuyuanNovelResolver
     // 才写；失败/部分写入不落盘（旧实现在 finally 无条件 save，失败请求
     // 也会污染持久状态）。
     var infoCommitted = false;
-    // 脚本调用过 `source.refreshExplore()`：立即清 kinds 缓存（legado
-    // `BaseSource.refreshExplore` 清 ACache + 内存），否则刷新意图会留到
-    // 下一次 action 被无条件重置而失效（审计 UN32）。
+    // 脚本调用 `source.refreshExplore()` 时已在 applyOps 当场清 kinds 缓存
+    // （legado `BaseSource.refreshExplore` 清 ACache + 内存；审计 R59-02）；
+    // 入口只处理显式 refresh 参数，不再消费上一轮的标记。
     final ctx = await _contextFor(source);
     ctx.bindSource(bookSource);
     await ctx.ensureLoginInfoBootstrapped();
-    final scriptRefresh = ctx.kindRefreshRequested;
-    if (scriptRefresh) ctx.kindRefreshRequested = false;
-    if (refresh || scriptRefresh) await ShuyuanExploreKindsStore.clear(infoKey);
+    ctx.kindRefreshRequested = false;
+    if (refresh) await ShuyuanExploreKindsStore.clear(infoKey);
     final cached = await ShuyuanExploreKindsStore.load(
       infoKey,
       exploreUrl: exploreUrl,
@@ -1433,7 +1686,7 @@ class ShuyuanNovelResolver
         }
         JsEngine.resetReplayCachesFor(source.id);
         var deadline = DateTime.now().add(_exploreCategoryBudget);
-      ctx.phaseDeadline = deadline;
+        ctx.phaseDeadline = deadline;
         ({ExploreKindsResult result, List<ExploreKind> kinds})? built;
         try {
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
@@ -1511,8 +1764,8 @@ class ShuyuanNovelResolver
     // 真正的错误被埋在条目标题里、诊断后缀进不了日志。提升为真实错误态。
     if (scriptError != null &&
         kinds.isNotEmpty &&
-        kinds.every((ExploreKind k) =>
-            k.title.toLowerCase().startsWith('error:'))) {
+        kinds.every(
+            (ExploreKind k) => k.title.toLowerCase().startsWith('error:'))) {
       AppLog.instance.e('[书源发现] 分类脚本异常（唯一错误项） '
           '源=${source.name}(${source.id}): $scriptError');
       return (
@@ -1585,8 +1838,9 @@ class ShuyuanNovelResolver
         final existing = infoMap[kind.title];
         if (existing != null && existing.isNotEmpty) return existing;
         final options = _kindOptions(kind);
-        final fallback = kind.defaultValue?.trim() ?? '';
-        final value = fallback.isNotEmpty ? fallback : options.first;
+        // legado `kind.default ?: chars.first()`：显式默认值（含空串/空白）原样
+        // 采用，不再 trim 后回落（审计 §178 R60-06）。
+        final value = kind.defaultValue ?? options.first;
         infoMap[kind.title] = value;
         return value;
       default:
@@ -1726,7 +1980,7 @@ class ShuyuanNovelResolver
         ctx.clearStageCaches();
         engine.resetReplayCaches();
         var deadline = DateTime.now().add(_exploreCategoryBudget);
-      ctx.phaseDeadline = deadline;
+        ctx.phaseDeadline = deadline;
         try {
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
             ctx.ajaxPending.clear();
@@ -1847,9 +2101,9 @@ class ShuyuanNovelResolver
     Map<String, String> infoMap,
   ) {
     try {
-      final raw = engine.eval(
-          'typeof globalThis.__syKindActionInfo === "string" ? '
-          'globalThis.__syKindActionInfo : ""');
+      final raw =
+          engine.eval('typeof globalThis.__syKindActionInfo === "string" ? '
+              'globalThis.__syKindActionInfo : ""');
       try {
         engine.eval('globalThis.__syKindActionInfo = undefined');
       } catch (_) {}
@@ -1975,8 +2229,7 @@ class ShuyuanNovelResolver
       final hasSelection =
           filterKeys.any((k) => (filterVars[k] ?? '').isNotEmpty);
       if (hasSelection) {
-        final filterUrl =
-            applyFilterTemplate(filterTemplate, filterVars);
+        final filterUrl = applyFilterTemplate(filterTemplate, filterVars);
         if (filterUrl.isNotEmpty) {
           final books = await _webBook.exploreCategory(
             source: bookSource,
@@ -2017,7 +2270,14 @@ class ShuyuanNovelResolver
     // 分类列表走 [resolveExploreCategories]（而不是直接调引擎）：动态
     // exploreUrl 需要持久化 infoMap，并在脚本改动后回写——旧实现在这里传
     // 空 Map 且不保存，分类脚本写入的 text/toggle 状态直接丢失。
-    final categories = await resolveExploreCategories(source);
+    // 分类脚本（exploreUrl）不在发现请求的临时变量作用域里执行：基准
+    // `exploreKinds()` 的源对象不带模块 args，`source.getVariable()` 读持久
+    // 源变量（审计 §177 R59-01）。临时层只包住真正的发现请求 URL 展开。
+    final exploreCtx = ShuyuanSourceContext.current;
+    final categories = exploreCtx == null
+        ? await resolveExploreCategories(source)
+        : await exploreCtx
+            .runWithoutTemporaryVars(() => resolveExploreCategories(source));
     if (categories.isEmpty) return <MediaItem>[];
     Object? firstError;
     for (final category in categories.take(_exploreHomeFallbackLimit)) {
@@ -2216,15 +2476,16 @@ class ShuyuanNovelResolver
           seedBook: book ?? _seedForSource(id, bookSource),
         );
         book = refetched;
-        AppLog.instance.i(
-            '[书源目录] 补抓详情解析 tocUrl 完成：'
+        AppLog.instance.i('[书源目录] 补抓详情解析 tocUrl 完成：'
             '${refetched.tocUrl ?? '（空）'}');
       } on Object catch (e) {
-        book = null;
-        AppLog.instance.w('[书源目录] 补抓详情解析 tocUrl 失败，回退 seed：$e');
+        // 补抓失败保留已缓存的 book（详情期字段/变量不能因网络失败丢失，
+        // 审计 §177 R59-04）；只有原本为 null 时才由下一行回退 seed。
+        AppLog.instance.w('[书源目录] 补抓详情解析 tocUrl 失败，保留已有书对象/回退 seed：$e');
       }
     }
-    book ??= _seedForSource(id, bookSource) ?? XiaoshuoBook(bookUrl: id, name: '');
+    book ??=
+        _seedForSource(id, bookSource) ?? XiaoshuoBook(bookUrl: id, name: '');
     final chapters = await _webBook.getChapterList(
       source: bookSource,
       book: book,
@@ -2250,8 +2511,7 @@ class ShuyuanNovelResolver
     if (_webBook.lastTocTruncated) {
       // 截断不是「读完了」：既留日志，也通知上层出提示条，避免用户以为
       // 后面本来就没有章节。
-      AppLog.instance
-          .w('[书源目录] 结果被安全上限截断（部分目录）：${source.name} / $id');
+      AppLog.instance.w('[书源目录] 结果被安全上限截断（部分目录）：${source.name} / $id');
     }
     onTruncated?.call(_webBook.lastTocTruncated);
     return episodesFromChapters(
@@ -2294,7 +2554,8 @@ class ShuyuanNovelResolver
         '';
     if (chapterUrl.isEmpty) return <String>[];
     final bookId = vars['id'] ?? '';
-    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
+    final cachedChapter =
+        _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     final nextChapterUrl = _resolveNextChapterUrl(
       vars['nextChapterUrl'] ?? '',
       bookId,
@@ -2312,17 +2573,17 @@ class ShuyuanNovelResolver
               _seedFor(bookId, bookSource.bookSourceUrl));
       // 图片解码脚本的 `book` 绑定取「该源最近一次解析的书」：漫画取图入口
       // 也要登记，否则展示期 `imageDecode` 读到的是上一次读小说的书
-      //（审计 F29-04）。
-      if (comicBook != null) {
-        ShuyuanImageDecoder.rememberActiveBook(source.id, comicBook,
-            chapterUrl: chapterUrl);
-      }
+      //（审计 F29-04）。书未命中时传 null 清空——宁可没有身份，也不能让
+      // 上一本书的身份继续生效（审计 §178 R60-04）。
+      ShuyuanImageDecoder.rememberActiveBook(source.id, comicBook,
+          chapterUrl: chapterUrl);
       final result = await _webBook.getContent(
         source: bookSource,
         chapterUrl: chapterUrl,
         originalBook: comicBook,
         bookChapter: cachedChapter,
         nextChapterUrl: nextChapterUrl.isEmpty ? null : nextChapterUrl,
+        chapterIndex: int.tryParse(vars['durChapterIndex'] ?? ''),
       );
       final urls = imageUrlsFromBlocks(result.blocks, baseUrl: chapterUrl);
       AppLog.instance.i('[漫画取图] 完成 源=${bookSource.bookSourceName} '
@@ -2448,8 +2709,10 @@ class ShuyuanNovelResolver
     final bookId = vars['id'] ?? '';
     final cachedBook = bookId.isEmpty
         ? null
-        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl));
-    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
+        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+            _seedFor(bookId, bookSource.bookSourceUrl));
+    final cachedChapter =
+        _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     // 记下本章书目与章节：展示期图片解码（ruleContent.imageDecode）的
     // `book` 绑定取这份快照，图片缓存键也按它隔离（审计 F29-04）。没有书目
     // 时传 null 清空身份，避免上一本书继续生效。
@@ -2517,31 +2780,82 @@ class ShuyuanNovelResolver
   ) async {
     final script = (vars['script'] ?? '').trim();
     if (script.isEmpty) return false;
+    final ctx = ShuyuanSourceContext.current;
+    final engine = JsEngine.forSource(source.id);
+    engine.ensureGlobals();
+    // 阅读器透传的当前书/章（缺省时按「最近解析/阅读态」回退）。
+    final bookUrlHint = vars['bookUrl'] ?? vars['id'];
+    final chapterUrlHint = vars['chapterUrl'] ?? vars['chapter'] ?? vars['url'];
+    final chapterTitleHint = vars['chapterTitle'] ?? vars['durChapterTitle'];
+    final chapterIndexHint =
+        int.tryParse((vars['chapterIndex'] ?? vars['durChapterIndex']) ?? '');
     try {
-      final engine = JsEngine.forSource(source.id);
-      engine.ensureGlobals();
-      engine.eval(script, bindings: <String, dynamic>{
-        'result': vars['result'] ?? '',
-      });
+      var deadline = DateTime.now().add(_replayBudget);
+      if (ctx != null) ctx.phaseDeadline = deadline;
+      for (var pass = 0; pass < _maxReplayPasses; pass++) {
+        if (ctx != null) {
+          ctx.ajaxPending.clear();
+          ctx.webviewPending.clear();
+          ctx.replayOrder.clear();
+          ctx.openRequests.clear();
+          ctx.searchRequests.clear();
+          ctx.deferFeedback = true;
+          ctx.deferredToasts.clear();
+        }
+        // legado `ReadBookController` 点击内嵌图标：绑定 book/chapter/result。
+        // 基准里 java.ajax 在调用点同步拿真结果；NexHub 是占位符 + 重放，
+        // 所以必须「结算后重跑脚本」，只结算一次会让依赖结果的后续分支
+        // 拿到占位串（审计 §178 R60-01）。
+        final seeded = ctx == null
+            ? (hasBook: false, chapter: null)
+            : _seedBridgeBookChapter(
+                ctx,
+                source,
+                bookSource,
+                bookUrlHint: bookUrlHint,
+                chapterUrlHint: chapterUrlHint,
+                chapterTitleHint: chapterTitleHint,
+                chapterIndexHint: chapterIndexHint,
+              );
+        final res = engine.evalChecked(
+          script,
+          bindings: <String, dynamic>{
+            'result': vars['result'] ?? '',
+            '__syBookPresent': seeded.hasBook,
+            'chapter': seeded.chapter,
+          },
+        );
+        if (res.error != null) {
+          // 基准异常只记日志、默认动作不执行；旧实现 eval 吞错恒返回 true。
+          AppLog.instance.w('[书源动作] 内嵌脚本执行失败: ${res.error}');
+          return false;
+        }
+        if (ctx == null) return true;
+        if (!_hasPendingReplay(ctx, openBrowsers: true)) {
+          ctx.flushDeferredToasts();
+          return true;
+        }
+        if (!_replayAllowed(pass, deadline)) break;
+        final settled = await _settleReplay(
+          ctx,
+          bookSource,
+          source,
+          deadline: deadline,
+          openBrowsers: true,
+        );
+        deadline = deadline.add(settled.waited);
+        ctx.phaseDeadline = deadline;
+        if (settled.fetched == 0) break;
+      }
+      // 轮次/预算耗尽仍有待办：按失败收口（结果里可能残留占位符）。
+      ctx?.flushDeferredToasts();
+      AppLog.instance.w('[书源动作] 脚本重放未收敛，按失败处理');
+      return false;
     } catch (e) {
       AppLog.instance.w('[书源动作] 内嵌脚本执行失败: $e');
+      ctx?.flushDeferredToasts();
       return false;
     }
-    final ctx = ShuyuanSourceContext.current;
-    if (ctx != null) {
-      // 结算脚本留下的全部待办：基准里 `java.ajax/Jsoup.connect`、`java.webView`、
-      // 文件桥都是同步桥，点击动作返回前已经跑完；只排空浏览器/验证码会让
-      // 这三类留下空占位，动作却返回 true（审计 §65.3.2）。预算与普通解析
-      // 阶段一致（[_replayBudget]），超时按失败收口，不会无限等。
-      await _settleReplay(
-        ctx,
-        bookSource,
-        source,
-        deadline: DateTime.now().add(_replayBudget),
-        openBrowsers: true,
-      );
-    }
-    return true;
   }
 
   // ── 段评 ──
@@ -2557,9 +2871,11 @@ class ShuyuanNovelResolver
   ) async {
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
-    final book =
-        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
-            XiaoshuoBook(bookUrl: bookId, name: '');
+    final book = (bookId.isEmpty
+            ? null
+            : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+                _seedFor(bookId, bookSource.bookSourceUrl))) ??
+        XiaoshuoBook(bookUrl: bookId, name: '');
     final chapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl) ??
         (chapterUrl.isEmpty
             ? null
@@ -2588,9 +2904,11 @@ class ShuyuanNovelResolver
   ) async {
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
-    final book =
-        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
-            XiaoshuoBook(bookUrl: bookId, name: '');
+    final book = (bookId.isEmpty
+            ? null
+            : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+                _seedFor(bookId, bookSource.bookSourceUrl))) ??
+        XiaoshuoBook(bookUrl: bookId, name: '');
     return BookReview.fetchQuotes(
       bookSource: bookSource,
       target: _reviewFromVars(vars),
@@ -2608,11 +2926,14 @@ class ShuyuanNovelResolver
   ) async {
     final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
     final bookId = vars['id'] ?? '';
-    final book =
-        (bookId.isEmpty ? null : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl))) ??
-            XiaoshuoBook(bookUrl: bookId, name: '');
+    final book = (bookId.isEmpty
+            ? null
+            : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+                _seedFor(bookId, bookSource.bookSourceUrl))) ??
+        XiaoshuoBook(bookUrl: bookId, name: '');
     final chapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
-    final baseUrl = chapterUrl.isEmpty ? book.tocUrl ?? book.bookUrl : chapterUrl;
+    final baseUrl =
+        chapterUrl.isEmpty ? book.tocUrl ?? book.bookUrl : chapterUrl;
     final text = vars['text'] ?? '';
     final paragraph = int.tryParse(vars['paragraph'] ?? '');
     switch (vars['action'] ?? '') {
@@ -2724,14 +3045,15 @@ class ShuyuanNovelResolver
     // 目录阶段缓存的章节实体（带 index 与 `@put` 变量）。legado 付费路径
     // 取 `currentChapter()` 原对象，脚本里的 `chapter.index`、目录期签名
     // 变量、大变量都能读到；新建裸章会让 API 型源的支付地址算错。
-    final chapter = _chapterFor(bookUrl, chapterUrl, bookSource.bookSourceUrl) ??
-        XiaoshuoBookChapter(
-          bookUrl: bookUrl,
-          url: chapterUrl,
-          title: vars['chapterTitle'] ?? '',
-          index: int.tryParse(vars['chapterIndex'] ?? '') ?? 0,
-          isVip: true,
-        );
+    final chapter =
+        _chapterFor(bookUrl, chapterUrl, bookSource.bookSourceUrl) ??
+            XiaoshuoBookChapter(
+              bookUrl: bookUrl,
+              url: chapterUrl,
+              title: vars['chapterTitle'] ?? '',
+              index: int.tryParse(vars['chapterIndex'] ?? '') ?? 0,
+              isVip: true,
+            );
     final rule = AnalyzeRule(book: book, chapter: chapter)
       ..setBaseUrl(chapterUrl);
     final result = rule.evalJs(payAction, null).trim();
@@ -2821,8 +3143,8 @@ class ShuyuanNovelResolver
     // md3 CopyTocUrl 的 result 变量就是 book.tocUrl（详情阶段解析并回填）；
     // 界面调用方拿不到书对象，这里按事件补齐。
     final String event = vars['event'] ?? '';
-    final String? resultText = vars['result'] ??
-        (event == 'clickCopyTocUrl' ? book?.tocUrl : null);
+    final String? resultText =
+        vars['result'] ?? (event == 'clickCopyTocUrl' ? book?.tocUrl : null);
     // 事件时限分档（基准 SourceCallBack 的三个入口各有时限）：书籍/进度
     // 事件整次回调 60 秒、源级事件 30 秒，按钮事件沿用引擎按次预算。
     // 求值同步执行，设置与恢复之间不会有别的求值插入。
@@ -2950,8 +3272,10 @@ class ShuyuanNovelResolver
     // 详情/目录阶段的值（直连正文与渲染回灌同口径）。
     final cachedBook = bookId.isEmpty
         ? null
-        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ?? _seedFor(bookId, bookSource.bookSourceUrl));
-    final cachedChapter = _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
+        : (_bookInfoFor(bookId, bookSource.bookSourceUrl) ??
+            _seedFor(bookId, bookSource.bookSourceUrl));
+    final cachedChapter =
+        _chapterFor(bookId, chapterUrl, bookSource.bookSourceUrl);
     final chapterTitle = vars['chapterTitle'] ?? '';
     // 正文分页停止保护对所有内容类型一致：调用方未传时按缓存目录取下一章。
     final nextChapterUrl = _resolveNextChapterUrl(
@@ -2967,6 +3291,7 @@ class ShuyuanNovelResolver
       bookChapter: cachedChapter,
       nextChapterUrl: nextChapterUrl.isEmpty ? null : nextChapterUrl,
       chapterTitle: chapterTitle.isEmpty ? null : chapterTitle,
+      chapterIndex: int.tryParse(vars['durChapterIndex'] ?? ''),
     );
     final rawText = result.content.trim();
     if (rawText.startsWith('<')) {
@@ -2998,45 +3323,6 @@ class ShuyuanNovelResolver
       // 歌词只属于音频源（bookSourceType=1）：视频源结果保持原样。
       lyric: bookSource.bookSourceType == 1 ? result.lyric : null,
     );
-  }
-
-  /// 渲染回灌路径的音频歌词：在正文解析后求值 `ruleContent.subContent`
-  /// （md3 BookContent 外层同款：http 开头先抓取），写入章节变量后回传。
-  Future<String?> _resolveRenderedLyric({
-    required XiaoshuoBookSource bookSource,
-    required XiaoshuoBookChapter chapter,
-    required String body,
-    required String baseUrl,
-    XiaoshuoBook? book,
-  }) async {
-    final rule = bookSource.getContentRule().subContent;
-    if (rule == null || rule.isEmpty) {
-      final existing = chapter.getVariable('lyric').trim();
-      return existing.isEmpty ? null : existing;
-    }
-    try {
-      final analyzeRule = AnalyzeRule(
-          book: book ?? XiaoshuoBook(bookUrl: '', name: ''),
-          chapter: chapter)
-        ..setContent(body, baseUrl)
-        ..setBaseUrl(baseUrl)
-        ..setRedirectUrl(baseUrl);
-      var text = analyzeRule.getString(rule, unescape: false).trim();
-      if (text.toLowerCase().startsWith('http')) {
-        text = (await AnalyzeUrl(
-          url: text,
-          baseUrl: baseUrl,
-          source: bookSource,
-          chapter: chapter,
-        ).getStrResponse())
-            .trim();
-      }
-      if (text.isEmpty) return null;
-      chapter.putVariable('lyric', text);
-      return text;
-    } catch (_) {
-      return null;
-    }
   }
 
   // ── 文件类书源（legado bookSourceType=3）──

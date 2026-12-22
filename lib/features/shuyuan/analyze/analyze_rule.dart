@@ -802,50 +802,9 @@ class AnalyzeRule {
         if (extraBindings != null) ...extraBindings,
       };
       // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。
+      // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。
       if (activeCtx != null && target != null) {
-        // 阅读进度以调用方 vars 为准：书实体只保存目录/详情阶段的值，
-        // 无条件回写会把当前章节覆盖成 0/空串（`book.durChapterIndex`
-        // 永远读不到阅读器所处章节）。
-        final durIndex = activeCtx.readerProgressKeys.contains('durChapterIndex')
-            ? activeCtx.bookInfo['durChapterIndex'] ?? '0'
-            : '${target.durChapterIndex}';
-        final durTitle = activeCtx.readerProgressKeys.contains('durChapterTitle')
-            ? activeCtx.bookInfo['durChapterTitle'] ?? ''
-            : target.durChapterTitle;
-        activeCtx.bookInfo
-          ..['name'] = target.name
-          ..['author'] = target.author
-          ..['bookUrl'] = target.bookUrl
-          ..['intro'] = target.intro ?? ''
-          ..['kind'] = target.kind ?? ''
-          ..['coverUrl'] = target.coverUrl ?? ''
-          ..['lastChapter'] = target.lastChapter ?? ''
-          ..['tocUrl'] = target.tocUrl ?? ''
-          ..['wordCount'] = target.wordCount ?? ''
-          ..['type'] = '${target.type}'
-          ..['origin'] = activeCtx.bookSourceUrl
-          // F2/E8：legado Book 实体其余可读写字段（脚本按章修正进度、
-          // 读 originName 分支、写 latestChapterTitle 等都依赖它们）。
-          ..['originName'] =
-              '${activeCtx.sourceMeta['bookSourceName'] ?? target.originName ?? ''}'
-          ..['originOrder'] = '${target.originOrder}'
-          ..['fixedType'] = '${target.fixedType}'
-          ..['totalChapterNum'] = '${target.totalChapterNum}'
-          ..['latestChapterTitle'] = target.latestChapterTitle ??
-              target.lastChapter ??
-              ''
-          ..['latestChapterTime'] = '${target.latestChapterTime}'
-          ..['durChapterIndex'] = durIndex
-          ..['durChapterTitle'] = durTitle
-          ..['durChapterPos'] = '${target.durChapterPos}'
-          ..['infoHtml'] = target.bookInfoHtml ?? ''
-          ..['tocHtml'] = target.tocHtml ?? ''
-          ..['group'] = target.group ?? ''
-          ..['customTag'] = target.customTag ?? ''
-          ..['customIntro'] = target.customIntro ?? ''
-          ..['customCoverUrl'] = target.customCoverUrl ?? ''
-          ..['reverseToc'] = '${target.reverseToc}'
-          ..['canUpdate'] = '${target.canUpdate}';
+        activeCtx.seedBookInfo(target);
       }
       final out = _evalJsWithRuleBridge(
         jsStr,
