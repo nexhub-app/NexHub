@@ -1026,6 +1026,17 @@ const String sourceContextJsPrelude = r'''
   };
 
   // legado `source.key` 属性 = 书源 URL（脚本大量使用，只读）。
+  // §186 R65-05：本 IIFE 内没有 java.* 预置的 ruleNextSeq（定义在另一个
+  // IIFE），此前直接调用抛 ReferenceError，导致动态 header 源取头失败。
+  // 经 global 桥接；java.* 预置尚未注入时退化为本地单调序号（同源
+  // __syopSeq）。
+  function ruleNextSeq() {
+    var f = global.__ruleNextSeq;
+    if (typeof f === 'function') return f();
+    var n = (globalThis.__syopSeq || 0) + 1;
+    globalThis.__syopSeq = n;
+    return n;
+  }
   // legado `BaseSource.getHeaderMap(userAgent, hasLoginHeader)`：源 header
   // + 登录头合并后的请求头表。脚本常用它基于源头做二次加工（签名头、
   // 覆盖 UA 再 post）。源 header 为 `@js:`/`<js>` 时交给宿主求值（走规则桥
@@ -6330,6 +6341,10 @@ const String javaExtensionsJsPrelude = r'''
     globalThis.__syopSeq = n;
     return n;
   }
+  // §186 R65-05：sourceContext 预置（另一个 IIFE）里的 source.getHeaderMap
+  // 也要登记规则 get op，必须共享同一序号源；函数声明不跨 IIFE 可见，经
+  // global 桥接。
+  global.__ruleNextSeq = ruleNextSeq;
 
   // §185 R64-01：登记一次 `java.put`（含 put(k, null) 删除，value=null），
   // 带脚本调用序号，按发生顺序追加（不是每键最后值）。宿主排空后按 get op

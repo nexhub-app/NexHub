@@ -19,6 +19,15 @@ import 'source_context.dart';
 import '../model/xiaoshuo_book.dart';
 import '../model/xiaoshuo_book_chapter.dart';
 
+/// §186 R65-05：ctx 变量层的一次单键写入（表名 / 键 / 新值 / 写后是否存在）。
+/// 用于在推测轮回滚到入口快照后重放 get op 解析产生的已提交 ctx 写入。
+typedef _CtxWrite = ({
+  String table,
+  String key,
+  String? value,
+  bool existed,
+});
+
 class AnalyzeRule {
   XiaoshuoBook? book;
   XiaoshuoBookChapter? chapter;
@@ -788,7 +797,7 @@ class AnalyzeRule {
         'title': chapter?.title ?? '',
         // 对照 legado AnalyzeRule JS bindings：脚本可直接读 chapter.* /
         // nextChapterUrl（目录规则按章求值、正文规则拼下一章地址均依赖）。
-        'chapter': _chapterSeed(chapter),
+        'chapter': _chapterSeedForEval(chapter, nested),
         'nextChapterUrl': nextChapterUrl ?? '',
         // 对照 legado AnalyzeRule bindings：小说源无 RSS 文章对象（md3 为
         // rssArticle=null）；fromBookInfo 由第四构造参数决定（默认 false；
@@ -1097,6 +1106,11 @@ class AnalyzeRule {
     // 否则外层待办键每轮都变，永远不收敛。
     final topLevel = _jsReplayDepth == 0;
     _jsReplayDepth++;
+    // §186 R65-02：规则桥求值期间，变量值层 syOp 延迟到按 op 序号回放时
+    // 应用（嵌套求值只能看到调用点之前的 ctx 状态）；直接 eval 的调用方
+    // 不受影响（js_engine 侧默认立即应用）。
+    final prevDefer = engine.deferSyValueOps;
+    engine.deferSyValueOps = javaSeed != null;
     try {
       if (topLevel) engine.resetRuleReplay();
       // 诊断：每次顶层 JS 规则求值都记录长度与片段。短 JS（<800 字符）
@@ -1108,10 +1122,25 @@ class AnalyzeRule {
         AppLog.instance.i('[书源JS] 规则求值 长度=${jsStr.length} '
             '结构化=$structured 片段=$preview');
       }
-      dynamic out;
+    dynamic out;
       var pendingRounds = 0;
+      // §186 R65-01：推测轮（非收敛）里 `put` 回写的宿主变量表与 ctx 变量层
+      // 必须在本轮重跑前回滚，否则被回滚分支的写入会残留在书/章节/源变量，
+      // 被后续规则读到。记录只在首次写入某键前拍快照。
+      final hostUndo = <String, ({bool existed, String value})>{};
+      final ctx = ShuyuanSourceContext.current;
+      final ctxSnap = ctx == null ? null : _snapshotCtxVars(ctx);
+      // §186 R65-05：get op 的宿主侧解析（`_resolveJavaRuleOp`，可能嵌套
+      // `_evalJs`，如 `source.getHeaderMap()` 的 header 脚本经
+      // `drainBaseSourceVars` 写 `__v:` 源变量）是已提交副作用，不是重放
+      // 脚本的推测写入。回滚只撤推测写入，随后把这份「解析覆盖层」按发生
+      // 顺序重放，否则解析结果会被下一轮开头的入口快照抹掉。
+      final committedCtx = <_CtxWrite>[];
       for (var round = 0; round <= _jsRuleReplayRounds; round++) {
         if (round > 0) {
+          _rollbackHostVars(hostUndo);
+          _restoreCtxVars(ctx, ctxSnap);
+          _applyCtxVarsOverlay(ctx, committedCtx);
           content = entryContent;
           baseUrl = entryBaseUrl;
           redirectUrl = entryRedirect;
@@ -1130,16 +1159,26 @@ class AnalyzeRule {
           AppLog.instance.i('[书源JS] 规则求值完成 轮次=$round '
               '长度=${jsStr.length} ops=${ops.length}');
         }
-        if (ops.isEmpty) break;
+        if (ops.isEmpty) {
+          // 收敛轮：本轮延迟的变量值层 syOp 是最终结果，应用到 ctx。
+          if (javaSeed != null) _flushPendingValueOps(engine);
+          break;
+        }
         pendingRounds = round + 1;
-        _applyJavaRuleOps(ops, engine, javaSeed);
+        _applyJavaRuleOps(ops, engine, javaSeed, hostUndo, committedCtx);
       }
       if (pendingRounds > _jsRuleReplayRounds) {
+        // 未收敛：最后一轮解析出的写入同样是推测结果，不能落盘。
+        _rollbackHostVars(hostUndo);
+        _restoreCtxVars(ctx, ctxSnap);
+        _applyCtxVarsOverlay(ctx, committedCtx);
+        engine.takePendingValueOps();
         AppLog.instance.w('[书源JS] java 规则桥重放未收敛'
             '（>$_jsRuleReplayRounds 轮），结果可能不完整');
       }
       return out;
     } finally {
+      engine.deferSyValueOps = prevDefer;
       _jsReplayDepth--;
     }
   }
@@ -1148,6 +1187,12 @@ class AnalyzeRule {
   int _jsReplayDepth = 0;
 
   static const int _jsRuleReplayRounds = 4;
+
+  /// §186 R65-02：嵌套 `_evalJs` 重建 `__javaVars` 种子时，只叠加序号早于
+  /// 当前 get op 的 `java.put` 日志（legado 单次顺序执行：嵌套求值只能看到
+  /// 外层脚本在它之前完成的写入）。外层解析某条 get op 期间设置、解析完
+  /// 恢复；null 表示当前不处于某条 op 的解析中（不设上限）。
+  int? _nestedJavaSeqLimit;
 
   /// §185 R64-02：嵌套求值时的 `__javaVars` 种子。
   /// 外层 JS 侧 `java.put` / `book.putVariable` 已按序落到规则层与 ctx
@@ -1163,7 +1208,12 @@ class AnalyzeRule {
     final engine = _jsEngine;
     if (engine != null) {
       // 外层挂起的 java.put 完整日志按序叠加（含同键中间/最终值）。
+      // §186 R65-02：只叠加 seq < 当前 op 序号的写入，避免读到外层脚本
+      // 在嵌套调用之后才产生的「未来值」。
+      final limit = _nestedJavaSeqLimit;
       for (final item in engine.peekJavaPutLog()) {
+        final seq = item[0];
+        if (limit != null && seq is num && seq >= limit) continue;
         final k = item[1] as String;
         final v = item[2] as String?;
         if (v != null) {
@@ -1179,7 +1229,9 @@ class AnalyzeRule {
   /// 顺序回放待办：set 切换当前内容；get 在宿主侧求值并写入 JS 缓存。
   /// get 的待办键（kind|isUrl|内容签名|规则）由预置脚本生成，原样回填。
   void _applyJavaRuleOps(List<Map<String, dynamic>> ops, JsEngine engine,
-      [Map<String, String>? javaSeed]) {
+      Map<String, String>? javaSeed,
+      Map<String, ({bool existed, String value})>? hostUndo,
+      List<_CtxWrite>? committedCtx) {
     // §185 R64-01：`java.put` / 删除与 `java.getString('@get:{k}')` 的相对
     // 顺序。旧实现（§157 R41-02）先把整轮 `__javaVars` 终态同步进宿主再
     // 解析所有 op，导致脚本里「先 get 后 put」的读取也看见未来的新值。
@@ -1187,19 +1239,49 @@ class AnalyzeRule {
     // 全部 op 之后落盘（基准 java 即 AnalyzeRule 本身，put 即时生效）。
     if (javaSeed != null) {
       final putLog = engine.peekJavaPutLog();
-      if (putLog.isNotEmpty) {
-        final events = <({int seq, String key, String? value})>[];
+      // §186 R65-02：drain 延迟的变量值层 syOp（bookVar/bookField/
+      // sourceVar…）与 java.put 共用 `__syopSeq`，一起按序号回放：
+      // get op 之前只应用序号早于它的写入，之后的在全部 op 后落盘。
+      final valueOps = engine.peekPendingValueOps();
+      if (putLog.isNotEmpty || valueOps.isNotEmpty) {
+        final events = <({
+          int seq,
+          String key,
+          String? value,
+          Map<String, dynamic>? op
+        })>[];
         for (final item in putLog) {
           final n = item[0] as int;
           final key = item[1] as String;
           final value = item[2] as String?;
-          events.add((seq: n, key: key, value: value));
+          events.add((seq: n, key: key, value: value, op: null));
+        }
+        for (final vop in valueOps) {
+          final n = vop['n'];
+          events.add((
+            seq: n is num ? n.toInt() : 0,
+            key: '',
+            value: null,
+            op: vop,
+          ));
         }
         events.sort((a, b) => a.seq.compareTo(b.seq));
+        final ctx = ShuyuanSourceContext.current;
+        var ctxTouched = false;
         var ei = 0;
         void applyUntil(int limit) {
           while (ei < events.length && events[ei].seq < limit) {
             final ev = events[ei++];
+            if (ev.op != null) {
+              if (ctx != null) {
+                ctx.applyOps([ev.op]);
+                ctxTouched = true;
+              }
+              continue;
+            }
+            if (hostUndo != null && !hostUndo.containsKey(ev.key)) {
+              hostUndo[ev.key] = _snapshotHostVar(ev.key);
+            }
             put(ev.key, ev.value);
           }
         }
@@ -1224,17 +1306,19 @@ class AnalyzeRule {
           // 两参 getString(rule, unescape) 与三参 isUrl 是不同重载（审计 R29-19）。
           final unescape = op['un'] != 0;
           final mContent = _jsRuleContentToDart(op['c']);
-          fills[key] = _resolveJavaRuleOp(kind, rule, mContent, isUrl,
-              unescape: unescape);
+          fills[key] = _resolveJavaRuleOpTracked(engine,
+              q is num ? q.toInt() : null, kind, rule, mContent, isUrl,
+              unescape: unescape, committed: committedCtx);
         }
         applyUntil(1 << 62);
+        if (ctxTouched) ctx!.persistIfNeeded();
         if (fills.isNotEmpty) engine.fillRuleCache(fills);
         return;
       }
     }
     // 无序号数据（baseSourceJava，或本轮脚本没有走 java.put）：保持整轮
     // 差量同步（兼容脚本直接改 `__javaVars` 的场景）。
-    _syncPendingJavaVars(engine, javaSeed);
+    _syncPendingJavaVars(engine, javaSeed, hostUndo: hostUndo);
     final fills = <String, String>{};
     for (final op in ops) {
       if (op['op'] == 'set') {
@@ -1252,24 +1336,301 @@ class AnalyzeRule {
       // 两参 getString(rule, unescape) 与三参 isUrl 是不同重载（审计 R29-19）。
       final unescape = op['un'] != 0;
       final mContent = _jsRuleContentToDart(op['c']);
-      fills[key] = _resolveJavaRuleOp(kind, rule, mContent, isUrl,
-          unescape: unescape);
+      fills[key] = _resolveJavaRuleOpTracked(
+          engine, null, kind, rule, mContent, isUrl,
+          unescape: unescape, committed: committedCtx);
     }
     if (fills.isNotEmpty) engine.fillRuleCache(fills);
+  }
+
+  /// §186 R65-02/R65-04：解析规则 op 前后保护外层引擎排空快照与嵌套序号
+  /// 上限——解析过程可能重入 `_evalJs`（嵌套求值），其 drain 会覆盖
+  /// `_lastJava*` 快照并把嵌套自己的 put 当外层 put 在尾部写回宿主。
+  String _resolveJavaRuleOpGuarded(JsEngine engine, int? seq, String kind,
+      String rule, dynamic mContent, bool isUrl,
+      {bool unescape = true}) {
+    final prevLimit = _nestedJavaSeqLimit;
+    _nestedJavaSeqLimit = seq;
+    final snap = engine.saveJavaDrainSnapshot();
+    try {
+      return _resolveJavaRuleOp(kind, rule, mContent, isUrl,
+          unescape: unescape);
+    } finally {
+      engine.restoreJavaDrainSnapshot(snap);
+      _nestedJavaSeqLimit = prevLimit;
+    }
+  }
+
+  /// §186 R65-05：在 [_resolveJavaRuleOpGuarded] 外再拍一次 ctx 变量层，
+  /// 把这次宿主侧解析对 ctx 的提交写入记进 [committed]，供推测轮回滚后
+  /// 重放（见 [_evalJsWithRuleBridge] 的 `committedCtx`）。
+  String _resolveJavaRuleOpTracked(JsEngine engine, int? seq, String kind,
+      String rule, dynamic mContent, bool isUrl,
+      {bool unescape = true, List<_CtxWrite>? committed}) {
+    final ctx = ShuyuanSourceContext.current;
+    if (committed == null || ctx == null) {
+      return _resolveJavaRuleOpGuarded(engine, seq, kind, rule, mContent, isUrl,
+          unescape: unescape);
+    }
+    final before = _snapshotCtxVars(ctx);
+    final value = _resolveJavaRuleOpGuarded(engine, seq, kind, rule, mContent,
+        isUrl,
+        unescape: unescape);
+    final after = _snapshotCtxVars(ctx);
+    committed.addAll(_diffCtxVars(before, after));
+    return value;
+  }
+
+  /// §186 R65-02：应用引擎延迟的变量值层 syOp（收敛轮 / 尾部兜底）。
+  void _flushPendingValueOps(JsEngine engine) {
+    final pending = engine.takePendingValueOps();
+    if (pending.isEmpty) return;
+    final ctx = ShuyuanSourceContext.current;
+    if (ctx == null) return;
+    ctx.applyOps(pending);
+    ctx.persistIfNeeded();
   }
 
   /// 把本轮 JS 侧 `__javaVars` 相对种子的差量写回宿主变量表
   /// （`java.put` / `java.put(k,null)`）：宿主解析同轮 `@get:{k}` 前调用。
   void _syncPendingJavaVars(
-      JsEngine engine, Map<String, String>? javaSeed) {
+      JsEngine engine, Map<String, String>? javaSeed,
+      {Map<String, ({bool existed, String value})>? hostUndo}) {
     if (javaSeed == null) return;
     final vars = engine.peekJavaVars();
     vars.forEach((k, v) {
-      if (javaSeed[k] != v) put(k, v);
+      if (javaSeed[k] != v) {
+        if (hostUndo != null && !hostUndo.containsKey(k)) {
+          hostUndo[k] = _snapshotHostVar(k);
+        }
+        put(k, v);
+      }
     });
     for (final k in engine.peekJavaDeletedVars()) {
-      if (javaSeed.containsKey(k)) put(k, null);
+      if (javaSeed.containsKey(k)) {
+        if (hostUndo != null && !hostUndo.containsKey(k)) {
+          hostUndo[k] = _snapshotHostVar(k);
+        }
+        put(k, null);
+      }
     }
+  }
+
+  // ── §186 R65-01 推测轮回滚 ──────────────────────────────────────────────
+  // `put` 会按 AnalyzeRule 的优先级落到章节 / 书 / 规则层变量表，ctx 的
+  // syOp 还会改 bookVars/bookInfo/sourceVars。规则桥重放是非收敛就重跑的
+  // 推测执行，写入必须能撤回到「本轮开始前」的状态。
+
+  /// 拍下 `put(key, …)` 目标的当前值（首写前调用）。返回结构：
+  /// `existed`=键是否存在于目标表，`value`=原值（不存在时为空串）。
+  ({bool existed, String value}) _snapshotHostVar(String key) {
+    final ch = chapter;
+    if (ch != null) {
+      final existed =
+          ch.variableMap.containsKey(key) || ch.bigVariableMap.containsKey(key);
+      return (existed: existed, value: existed ? ch.getVariable(key) : '');
+    }
+    final b = book;
+    if (b != null) {
+      final existed =
+          b.variableMap.containsKey(key) || b.bigVariableMap.containsKey(key);
+      return (existed: existed, value: existed ? b.getVariable(key) : '');
+    }
+    final existed = _variables.containsKey(key);
+    return (existed: existed, value: _variables[key] ?? '');
+  }
+
+  /// 把 `put` 目标还原到 [_snapshotHostVar] 拍下的状态。
+  void _restoreHostVar(String key, ({bool existed, String value}) snap) {
+    final ch = chapter;
+    if (ch != null) {
+      ch.putVariable(key, snap.existed ? snap.value : null);
+      return;
+    }
+    final b = book;
+    if (b != null) {
+      b.putVariable(key, snap.existed ? snap.value : null);
+      return;
+    }
+    if (snap.existed) {
+      _variables[key] = snap.value;
+    } else {
+      _variables.remove(key);
+    }
+  }
+
+  /// 撤销本轮规则桥对宿主变量表的全部推测写入（按快照还原后清空）。
+  void _rollbackHostVars(
+      Map<String, ({bool existed, String value})> undo) {
+    if (undo.isEmpty) return;
+    undo.forEach((k, snap) => _restoreHostVar(k, snap));
+    undo.clear();
+  }
+
+  /// 拍下 ctx 的变量层（`_applyJavaRuleOps`/`_drainJavaBridge` 的 syOp 会
+  /// 直接改这些表，回滚宿主 `put` 覆盖不到）。
+  Map<String, dynamic> _snapshotCtxVars(ShuyuanSourceContext ctx) =>
+      <String, dynamic>{
+        'sourceVars': Map<String, String>.from(ctx.sourceVars),
+        'temporaryVars': Map<String, String>.from(ctx.temporaryVars),
+        'bookVars': Map<String, String>.from(ctx.bookVars),
+        'bookBigVars': Map<String, String>.from(ctx.bookBigVars),
+        'bookVarsDeleted': Set<String>.from(ctx.bookVarsDeleted),
+        'bookBigVarsDeleted': Set<String>.from(ctx.bookBigVarsDeleted),
+        'bookInfo': Map<String, String>.from(ctx.bookInfo),
+        'bookInfoTouched': Set<String>.from(ctx.bookInfoTouched),
+      };
+
+  /// 还原 ctx 变量层；`sourceVars` 有变化时重新标脏并触发保存。
+  void _restoreCtxVars(
+      ShuyuanSourceContext? ctx, Map<String, dynamic>? snap) {
+    if (ctx == null || snap == null) return;
+    final src = snap['sourceVars'] as Map<String, String>;
+    var changed = ctx.sourceVars.length != src.length;
+    if (!changed) {
+      for (final e in src.entries) {
+        if (ctx.sourceVars[e.key] != e.value) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    ctx.sourceVars
+      ..clear()
+      ..addAll(src);
+    if (changed) ctx.markSourceVarsDirty();
+    ctx.temporaryVars
+      ..clear()
+      ..addAll(snap['temporaryVars'] as Map<String, String>);
+    ctx.bookVars
+      ..clear()
+      ..addAll(snap['bookVars'] as Map<String, String>);
+    ctx.bookBigVars
+      ..clear()
+      ..addAll(snap['bookBigVars'] as Map<String, String>);
+    ctx.bookVarsDeleted
+      ..clear()
+      ..addAll(snap['bookVarsDeleted'] as Set<String>);
+    ctx.bookBigVarsDeleted
+      ..clear()
+      ..addAll(snap['bookBigVarsDeleted'] as Set<String>);
+    ctx.bookInfo
+      ..clear()
+      ..addAll(snap['bookInfo'] as Map<String, String>);
+    ctx.bookInfoTouched
+      ..clear()
+      ..addAll(snap['bookInfoTouched'] as Set<String>);
+  }
+
+  /// §186 R65-05：ctx 变量层单键写入/删除（`value` 为 null 或
+  /// `existed=false` 表示该键应不存在；集合表用 `existed` 表示包含与否）。
+  static const List<String> _ctxMapTables = <String>[
+    'sourceVars',
+    'temporaryVars',
+    'bookVars',
+    'bookBigVars',
+    'bookInfo',
+  ];
+  static const List<String> _ctxSetTables = <String>[
+    'bookVarsDeleted',
+    'bookBigVarsDeleted',
+    'bookInfoTouched',
+  ];
+
+  /// 对比两份 [_snapshotCtxVars]，列出发生变化的 (表, 键, 新值)。
+  List<_CtxWrite> _diffCtxVars(
+      Map<String, dynamic> before, Map<String, dynamic> after) {
+    final out = <_CtxWrite>[];
+    for (final t in _ctxMapTables) {
+      final b = before[t] as Map<String, String>;
+      final a = after[t] as Map<String, String>;
+      for (final k in <String>{...b.keys, ...a.keys}) {
+        if (b[k] != a[k]) {
+          out.add((
+            table: t,
+            key: k,
+            value: a[k],
+            existed: a.containsKey(k),
+          ));
+        }
+      }
+    }
+    for (final t in _ctxSetTables) {
+      final b = before[t] as Set<String>;
+      final a = after[t] as Set<String>;
+      for (final k in <String>{...b, ...a}) {
+        final now = a.contains(k);
+        if (now != b.contains(k)) {
+          out.add((table: t, key: k, value: null, existed: now));
+        }
+      }
+    }
+    return out;
+  }
+
+  /// §186 R65-05：把 get op 解析产生的 ctx 写入按发生顺序重放到已回滚到
+  /// 入口快照的 ctx 上（只覆盖列出的键，不触碰其他键）。
+  void _applyCtxVarsOverlay(
+      ShuyuanSourceContext? ctx, List<_CtxWrite> overlay) {
+    if (ctx == null || overlay.isEmpty) return;
+    var sourceChanged = false;
+    for (final w in overlay) {
+      final t = w.table;
+      switch (t) {
+        case 'sourceVars':
+          if (w.existed && w.value != null) {
+            if (ctx.sourceVars[w.key] != w.value) {
+              ctx.sourceVars[w.key] = w.value!;
+              sourceChanged = true;
+            }
+          } else if (ctx.sourceVars.remove(w.key) != null) {
+            sourceChanged = true;
+          }
+        case 'temporaryVars':
+          if (w.existed && w.value != null) {
+            ctx.temporaryVars[w.key] = w.value!;
+          } else {
+            ctx.temporaryVars.remove(w.key);
+          }
+        case 'bookVars':
+          if (w.existed && w.value != null) {
+            ctx.bookVars[w.key] = w.value!;
+          } else {
+            ctx.bookVars.remove(w.key);
+          }
+        case 'bookBigVars':
+          if (w.existed && w.value != null) {
+            ctx.bookBigVars[w.key] = w.value!;
+          } else {
+            ctx.bookBigVars.remove(w.key);
+          }
+        case 'bookInfo':
+          if (w.existed && w.value != null) {
+            ctx.bookInfo[w.key] = w.value!;
+          } else {
+            ctx.bookInfo.remove(w.key);
+          }
+        case 'bookVarsDeleted':
+          if (w.existed) {
+            ctx.bookVarsDeleted.add(w.key);
+          } else {
+            ctx.bookVarsDeleted.remove(w.key);
+          }
+        case 'bookBigVarsDeleted':
+          if (w.existed) {
+            ctx.bookBigVarsDeleted.add(w.key);
+          } else {
+            ctx.bookBigVarsDeleted.remove(w.key);
+          }
+        case 'bookInfoTouched':
+          if (w.existed) {
+            ctx.bookInfoTouched.add(w.key);
+          } else {
+            ctx.bookInfoTouched.remove(w.key);
+          }
+      }
+    }
+    if (sourceChanged) ctx.markSourceVarsDirty();
   }
 
   /// JS 侧内容参数 → 宿主内容：字符串原样；元素包装取其内部 HTML
@@ -1465,6 +1826,33 @@ class AnalyzeRule {
       // 但跨规则/跨阶段求值必须可见。
       '__syBigVariables': Map<String, String>.from(ch.bigVariableMap),
     };
+  }
+
+  /// §186 R65-03：嵌套求值时的 chapter 绑定。外层 JS 里
+  /// `chapter.variableMap[...] = …` / `chapter.putVariable` 的直改尚未回写
+  /// 宿主实体（要等外层收敛），但引擎的章节快照已是最新——先覆盖实体旧值，
+  /// 再用「删除集先移除、写入集后覆盖」还原嵌套调用点可见的章节变量状态。
+  Map<String, dynamic>? _chapterSeedForEval(
+      XiaoshuoBookChapter? ch, bool nested) {
+    final seed = _chapterSeed(ch);
+    if (!nested || seed == null) return seed;
+    final engine = _jsEngine;
+    if (engine == null) return seed;
+    final vars = Map<String, dynamic>.from(
+        (seed['variableMap'] as Map?) ?? const <String, dynamic>{});
+    for (final k in engine.peekJavaChapterDeleted()) {
+      vars.remove(k);
+    }
+    engine.peekJavaChapterVars().forEach((k, v) => vars[k] = v);
+    seed['variableMap'] = vars;
+    final big = Map<String, dynamic>.from(
+        (seed['__syBigVariables'] as Map?) ?? const <String, dynamic>{});
+    for (final k in engine.peekJavaChapterBigDeleted()) {
+      big.remove(k);
+    }
+    engine.peekJavaChapterBigVars().forEach((k, v) => big[k] = v);
+    seed['__syBigVariables'] = big;
+    return seed;
   }
 
   // ── 规则参数化求值（$N 分组 / {{...}} / @get:{...}）──

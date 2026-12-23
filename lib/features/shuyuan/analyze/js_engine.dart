@@ -187,6 +187,36 @@ class JsEngine {
   /// 「get 前/后 put」及「put A → get → put B → get」的真实状态。
   List<List<dynamic>> _lastJavaPutLog = const [];
 
+  /// §186 R65-02：是否把「变量值层」syOp（bookVar/bookBigVar/bookField/
+  /// sourceVar 及其删除）延迟到规则桥按序号回放时再应用到 ctx。
+  /// 仅 AnalyzeRule 规则桥（`_evalJsWithRuleBridge`，javaSeed!=null）置 true；
+  /// 直接 `eval` 的调用方保持默认 false（drain 时立即应用，行为不变）。
+  bool deferSyValueOps = false;
+
+  /// 本轮排空出来、尚未应用到 ctx 的变量值层 syOp（按 `n` 升序）。
+  List<Map<String, dynamic>> _pendingValueOps = const [];
+
+  /// 变量值层 syOp 类型：只改 ctx 的值表（bookVars/bookBigVars/bookInfo/
+  /// sourceVars），不触发网络/UI/缓存等副作用。
+  static bool isDeferredValueOp(String op) =>
+      op == 'bookVar' ||
+      op == 'bookVarDel' ||
+      op == 'bookBigVar' ||
+      op == 'bookBigVarDel' ||
+      op == 'bookField' ||
+      op == 'sourceVar' ||
+      op == 'sourceVarDel';
+
+  /// 只读查看本轮待应用的变量值层 syOp（`n` 升序，不消费）。
+  List<Map<String, dynamic>> peekPendingValueOps() => _pendingValueOps;
+
+  /// 取走并清空待应用的变量值层 syOp。
+  List<Map<String, dynamic>> takePendingValueOps() {
+    final taken = _pendingValueOps;
+    _pendingValueOps = const [];
+    return taken;
+  }
+
   /// 上一轮 eval 结束时 JS `chapter.variableMap` 的快照（脚本直改变量或
   /// java.put 都会体现；takeJavaChapterVars 取走并清空）。
   Map<String, String> _lastJavaChapterVars = const {};
@@ -523,6 +553,65 @@ class JsEngine {
   /// §185 R64-01：只读查看上一轮 `java.put` 完整写入日志（`[seq, key, value]`）。
   List<List<dynamic>> peekJavaPutLog() =>
       _lastJavaPutLog.map(List<dynamic>.of).toList(growable: false);
+
+  /// §186 R65-03：只读查看上一轮 eval 结束时 JS `chapter.variableMap`
+  /// 快照（不清空）。嵌套 `_evalJs` 重建 chapter 绑定时用它覆盖宿主实体
+  /// 旧值，避免外层脚本刚写入的章节变量在嵌套求值里读不到。
+  Map<String, String> peekJavaChapterVars() =>
+      Map<String, String>.from(_lastJavaChapterVars);
+
+  /// §186 R65-03：只读查看上一轮 `chapter.putVariable(k, null)` 删除集。
+  Set<String> peekJavaChapterDeleted() =>
+      Set<String>.from(_lastJavaChapterDeleted);
+
+  /// §186 R65-03：只读查看上一轮末尾 JS `chapter.__syBigVariables` 快照。
+  Map<String, String> peekJavaChapterBigVars() =>
+      Map<String, String>.from(_lastJavaChapterBigVars);
+
+  /// §186 R65-03：只读查看上一轮章节大变量删除集。
+  Set<String> peekJavaChapterBigDeleted() =>
+      Set<String>.from(_lastJavaChapterBigDeleted);
+
+  /// §186 R65-04：把当前「上一轮排空快照」整体打包保存（深拷贝）。
+  ///
+  /// 外层解析规则 op 时可能重入 `_evalJs`（嵌套求值），嵌套的 drain 会
+  /// 覆盖这些引擎级字段；外层在 `_resolveJavaRuleOpGuarded` 前后保存/恢复
+  /// 自己的快照，避免嵌套结果在外层尾部被当作外层结果回写。
+  Map<String, dynamic> saveJavaDrainSnapshot() => <String, dynamic>{
+        'vars': Map<String, String>.from(_lastJavaVars),
+        'deleted': Set<String>.from(_lastJavaDeletedVars),
+        'putLog':
+            _lastJavaPutLog.map(List<dynamic>.of).toList(growable: false),
+        'chapterVars': Map<String, String>.from(_lastJavaChapterVars),
+        'chapterDeleted': Set<String>.from(_lastJavaChapterDeleted),
+        'chapterBigVars': Map<String, String>.from(_lastJavaChapterBigVars),
+        'chapterBigDeleted':
+            Set<String>.from(_lastJavaChapterBigDeleted),
+        'pendingValueOps':
+            List<Map<String, dynamic>>.from(_pendingValueOps),
+      };
+
+  /// §186 R65-04：还原 [saveJavaDrainSnapshot] 保存的快照。
+  void restoreJavaDrainSnapshot(Map<String, dynamic> snapshot) {
+    _lastJavaVars =
+        Map<String, String>.from(snapshot['vars'] as Map);
+    _lastJavaDeletedVars =
+        Set<String>.from(snapshot['deleted'] as Set);
+    _lastJavaPutLog = (snapshot['putLog'] as List)
+        .map((e) => List<dynamic>.of(e as List))
+        .toList(growable: false);
+    _lastJavaChapterVars =
+        Map<String, String>.from(snapshot['chapterVars'] as Map);
+    _lastJavaChapterDeleted =
+        Set<String>.from(snapshot['chapterDeleted'] as Set);
+    _lastJavaChapterBigVars =
+        Map<String, String>.from(snapshot['chapterBigVars'] as Map);
+    _lastJavaChapterBigDeleted =
+        Set<String>.from(snapshot['chapterBigDeleted'] as Set);
+    _pendingValueOps =
+        List<Map<String, dynamic>>.from(
+            (snapshot['pendingValueOps'] as List?) ?? const []);
+  }
 
   /// 取走上一轮 eval 中 `java.put(k, null)` 请求删除的键（取后清空）。
   Set<String> takeJavaDeletedVars() {
@@ -1808,10 +1897,29 @@ try {
       // （apply 见 analyze_rule._applyJavaRuleOps，按 op.q 分批同步）。
       _lastJavaPutLog = _parseJavaPutLog(payload['vs']);
       final ctx = ShuyuanSourceContext.current;
-      if (ctx != null && syops.isNotEmpty) {
-        ctx.applyOps(syops);
-        // 持久化（fire-and-forget：下一轮种子取内存镜像）。
-        ctx.persistIfNeeded();
+      // §186 R65-02：规则桥（deferSyValueOps）把变量值层 syOp 留到宿主按
+      // op 序号回放时再应用，保证嵌套求值读到的是「调用点之前」的 ctx
+      // 状态；其余调用方保持 drain 时立即应用（行为不变）。
+      if (deferSyValueOps && ctx != null) {
+        final deferred = <Map<String, dynamic>>[];
+        final immediate = <Map<String, dynamic>>[];
+        for (final op in syops) {
+          if (isDeferredValueOp(op['op']?.toString() ?? '')) {
+            deferred.add(op);
+          } else {
+            immediate.add(op);
+          }
+        }
+        _pendingValueOps = deferred;
+        if (immediate.isNotEmpty) ctx.applyOps(immediate);
+        if (syops.isNotEmpty) ctx.persistIfNeeded();
+      } else {
+        _pendingValueOps = const [];
+        if (ctx != null && syops.isNotEmpty) {
+          ctx.applyOps(syops);
+          // 持久化（fire-and-forget：下一轮种子取内存镜像）。
+          ctx.persistIfNeeded();
+        }
       }
     }
     // 本轮 JS chapter 绑定快照（未绑定章节时 drain 表达式给 null）。
