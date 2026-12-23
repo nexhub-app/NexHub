@@ -730,6 +730,10 @@ class AnalyzeRule {
       AppLog.instance.i('[书源JS] _evalJs 开始 长度=${jsStr.length} 结构化=$structured '
           '片段=${preview.length > 60 ? '${preview.substring(0, 60)}…' : preview}');
     }
+    // §185 R64-02：外层 `_evalJsWithRuleBridge` 解析 java 规则 op 时可能
+    // 再次进入 `_evalJs`（`java.getString('@js:…')`、`getHeaderMap` 等）。
+    // 嵌套求值读外层实时状态，且不得把外层的待回写种子清掉。
+    final nested = _jsReplayDepth > 0;
     try {
       // 按源复用引擎：同一书源的列表/详情/目录/正文共用一套运行时与
       // jsLib 全局，避免逐章重建 QuickJS。无活动上下文（如离线单测）
@@ -740,7 +744,8 @@ class AnalyzeRule {
       final target = book;
       // 书变量层同步：JS `book.getVariable` 读的是 ctx.bookVars 种子；
       // 与 Dart 书对象 variableMap 保持一致（覆盖换书残留）。
-      if (activeCtx != null && target != null) {
+      // §185 R64-02：嵌套求值时 ctx 里已有外层尚未回写的写入，不能清空重播。
+      if (!nested && activeCtx != null && target != null) {
         activeCtx.bookVars
           ..clear()
           ..addAll(target.variableMap);
@@ -761,12 +766,14 @@ class AnalyzeRule {
       // 不能把规则层/书/章节变量灌进种子或回写（审计 §129.5①）。
       final seedJavaVars = baseSourceJava && activeCtx != null
           ? JsEngine.baseSourceVarSeed(activeCtx)
-          : <String, String>{
-              ...?activeCtx?.sourceVars,
-              ..._variables,
-              ...?book?.variableMap,
-              ...?chapter?.variableMap,
-            };
+          : nested
+              ? _nestedJavaVarSeed(activeCtx)
+              : <String, String>{
+                  ...?activeCtx?.sourceVars,
+                  ..._variables,
+                  ...?book?.variableMap,
+                  ...?chapter?.variableMap,
+                };
       final bindings = <String, dynamic>{
         // `java` 对象由 java_extensions 预置脚本提供（引擎侧跳过同名绑定）；
         // 变量表经 __javaVars 种子注入（动态 java.get 可读），脚本内 java.put
@@ -802,8 +809,9 @@ class AnalyzeRule {
         if (extraBindings != null) ...extraBindings,
       };
       // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。
-      // book 字段 → JS 种子：脚本里 `book.name/author/…` 读到的是当前书。
-      if (activeCtx != null && target != null) {
+      // §185 R64-02：嵌套求值时 ctx.bookInfo 已含外层 JS 写入（外层排空的
+      // applyOps 已落到 ctx），不能再用实体旧值 seedBookInfo 覆盖。
+      if (!nested && activeCtx != null && target != null) {
         activeCtx.seedBookInfo(target);
       }
       final out = _evalJsWithRuleBridge(
@@ -821,9 +829,11 @@ class AnalyzeRule {
         _jsEngine!.takeJavaChapterVars();
         _jsEngine!.takeJavaChapterDeleted();
         _jsEngine!.takeJavaChapterBigVars();
-        activeCtx.takeBookVarsDeleted();
-        activeCtx.bookInfoTouched.clear();
-        activeCtx.bookBigVarsDeleted.clear();
+        if (!nested) {
+          activeCtx.takeBookVarsDeleted();
+          activeCtx.bookInfoTouched.clear();
+          activeCtx.bookBigVarsDeleted.clear();
+        }
         return out;
       }
       final javaVars = _jsEngine!.takeJavaVars();
@@ -1139,12 +1149,91 @@ class AnalyzeRule {
 
   static const int _jsRuleReplayRounds = 4;
 
+  /// §185 R64-02：嵌套求值时的 `__javaVars` 种子。
+  /// 外层 JS 侧 `java.put` / `book.putVariable` 已按序落到规则层与 ctx
+  /// （或仍在引擎挂起快照里），种子取「源变量 + 规则层 + ctx 实时书变量 +
+  /// 章节实体 + 挂起写入」，不再回退到外层未回写的实体旧 `variableMap`。
+  Map<String, String> _nestedJavaVarSeed(ShuyuanSourceContext? activeCtx) {
+    final seed = <String, String>{
+      ...?activeCtx?.sourceVars,
+      ..._variables,
+      ...?activeCtx?.bookVars,
+      ...?chapter?.variableMap,
+    };
+    final engine = _jsEngine;
+    if (engine != null) {
+      // 外层挂起的 java.put 完整日志按序叠加（含同键中间/最终值）。
+      for (final item in engine.peekJavaPutLog()) {
+        final k = item[1] as String;
+        final v = item[2] as String?;
+        if (v != null) {
+          seed[k] = v;
+        } else {
+          seed.remove(k);
+        }
+      }
+    }
+    return seed;
+  }
+
   /// 顺序回放待办：set 切换当前内容；get 在宿主侧求值并写入 JS 缓存。
   /// get 的待办键（kind|isUrl|内容签名|规则）由预置脚本生成，原样回填。
   void _applyJavaRuleOps(List<Map<String, dynamic>> ops, JsEngine engine,
       [Map<String, String>? javaSeed]) {
-    // 同步本轮 `java.put` / 删除写入到宿主状态，再解析 `@get:{k}` 等规则：
-    // 基准 java 即 AnalyzeRule 本身，put 后同轮读取立即看到新值（§157 R41-02）。
+    // §185 R64-01：`java.put` / 删除与 `java.getString('@get:{k}')` 的相对
+    // 顺序。旧实现（§157 R41-02）先把整轮 `__javaVars` 终态同步进宿主再
+    // 解析所有 op，导致脚本里「先 get 后 put」的读取也看见未来的新值。
+    // 现在按脚本调用序号：每个 get op 之前只同步序号早于它的写入，其余在
+    // 全部 op 之后落盘（基准 java 即 AnalyzeRule 本身，put 即时生效）。
+    if (javaSeed != null) {
+      final putLog = engine.peekJavaPutLog();
+      if (putLog.isNotEmpty) {
+        final events = <({int seq, String key, String? value})>[];
+        for (final item in putLog) {
+          final n = item[0] as int;
+          final key = item[1] as String;
+          final value = item[2] as String?;
+          events.add((seq: n, key: key, value: value));
+        }
+        events.sort((a, b) => a.seq.compareTo(b.seq));
+        var ei = 0;
+        void applyUntil(int limit) {
+          while (ei < events.length && events[ei].seq < limit) {
+            final ev = events[ei++];
+            put(ev.key, ev.value);
+          }
+        }
+
+        final fills = <String, String>{};
+        for (final op in ops) {
+          final key = op['key']?.toString() ?? '';
+          if (op['op'] == 'set') {
+            // set 不读宿主变量；序号留给后续 get op 的 applyUntil 切分。
+            final c = _jsRuleContentToDart(op['c']);
+            if (c == null) continue;
+            final b = op['b']?.toString() ?? '';
+            setContent(c, b.isEmpty ? null : b);
+            continue;
+          }
+          final q = op['q'];
+          applyUntil(q is num ? q.toInt() : 1 << 62);
+          if (key.isEmpty) continue;
+          final kind = op['k']?.toString() ?? 's';
+          final rule = op['r']?.toString() ?? '';
+          final isUrl = op['u'] == 1;
+          // 两参 getString(rule, unescape) 与三参 isUrl 是不同重载（审计 R29-19）。
+          final unescape = op['un'] != 0;
+          final mContent = _jsRuleContentToDart(op['c']);
+          fills[key] = _resolveJavaRuleOp(kind, rule, mContent, isUrl,
+              unescape: unescape);
+        }
+        applyUntil(1 << 62);
+        if (fills.isNotEmpty) engine.fillRuleCache(fills);
+        return;
+      }
+    }
+    // 无序号数据（baseSourceJava，或本轮脚本没有走 java.put）：保持整轮
+    // 差量同步（兼容脚本直接改 `__javaVars` 的场景）。
     _syncPendingJavaVars(engine, javaSeed);
     final fills = <String, String>{};
     for (final op in ops) {

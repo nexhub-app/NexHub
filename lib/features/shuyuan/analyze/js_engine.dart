@@ -181,6 +181,12 @@ class JsEngine {
   /// `putVariable(key, null)` 语义；takeJavaDeletedVars 取走并清空）。
   Set<String> _lastJavaDeletedVars = const {};
 
+  /// §185 R64-01：上一轮 eval 的 `java.put` 完整写入日志，元素为
+  /// `[seq, key, value]`（value=null 表示删除；与 ruleCall / syOp 共用
+  /// `__syopSeq` 单调序号）。保留同键中间值，供规则桥按 get op 序号还原
+  /// 「get 前/后 put」及「put A → get → put B → get」的真实状态。
+  List<List<dynamic>> _lastJavaPutLog = const [];
+
   /// 上一轮 eval 结束时 JS `chapter.variableMap` 的快照（脚本直改变量或
   /// java.put 都会体现；takeJavaChapterVars 取走并清空）。
   Map<String, String> _lastJavaChapterVars = const {};
@@ -514,6 +520,10 @@ class JsEngine {
   Set<String> peekJavaDeletedVars() =>
       Set<String>.from(_lastJavaDeletedVars);
 
+  /// §185 R64-01：只读查看上一轮 `java.put` 完整写入日志（`[seq, key, value]`）。
+  List<List<dynamic>> peekJavaPutLog() =>
+      _lastJavaPutLog.map(List<dynamic>.of).toList(growable: false);
+
   /// 取走上一轮 eval 中 `java.put(k, null)` 请求删除的键（取后清空）。
   Set<String> takeJavaDeletedVars() {
     final taken = _lastJavaDeletedVars;
@@ -758,6 +768,9 @@ class JsEngine {
 
   /// 一轮重放开始：根内容版本归零，使脚本内 setContent 的缓存键跨轮稳定。
   void beginRuleRound() {
+    // §185 R64-01：写入日志只反映本轮排空结果（嵌套求值会覆盖引擎字段，
+    // 外层必须在进入 op 解析前就取走自己的快照）。
+    _lastJavaPutLog = const [];
     if (_runtime == null) return;
     try {
       _runtime!
@@ -1686,6 +1699,7 @@ try {
     // 每轮排空只反映本轮 eval：删除表先清空，避免上一轮未被取走的键
     // 落到后面的求值里误删变量。
     _lastJavaDeletedVars = const {};
+      _lastJavaPutLog = const [];
     Map<String, dynamic>? payload;
     try {
       final r = runtime.evaluate(javaDrainExpr);
@@ -1790,6 +1804,9 @@ try {
             '{ if (String(k).indexOf("__syop_") === 0) '
             'delete globalThis.__javaVars[k]; } }');
       }
+      // §185 R64-01：java.put 完整写入日志 `[seq, key, value]`
+      // （apply 见 analyze_rule._applyJavaRuleOps，按 op.q 分批同步）。
+      _lastJavaPutLog = _parseJavaPutLog(payload['vs']);
       final ctx = ShuyuanSourceContext.current;
       if (ctx != null && syops.isNotEmpty) {
         ctx.applyOps(syops);
@@ -1836,6 +1853,21 @@ try {
 
   String evalWithResult(String jsStr, {Map<String, dynamic>? bindings}) {
     return eval(jsStr, bindings: bindings);
+  }
+
+  /// §185 R64-01：解析 `java.put` 写入日志（`[[seq, key, value], ...]`），
+  /// 丢弃非法项；value 为 null 表示删除。
+  static List<List<dynamic>> _parseJavaPutLog(dynamic raw) {
+    if (raw is! List) return const [];
+    final out = <List<dynamic>>[];
+    for (final item in raw) {
+      if (item is! List || item.length < 3) continue;
+      final n = item[0] is num ? (item[0] as num).toInt() : int.tryParse('${item[0]}');
+      final key = '${item[1]}';
+      if (n == null || key.isEmpty) continue;
+      out.add([n, key, item[2] == null ? null : '${item[2]}']);
+    }
+    return out;
   }
 
   /// 截断脚本为单行摘要（日志用，避免长脚本刷屏）。

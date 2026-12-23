@@ -33,7 +33,7 @@ abstract final class JavaFeedback {
 /// source/book/cache 的写回）。须用 globalThis——本表达式在顶层求值，
 /// IIFE 内的 `global` 参数不可见。
 const String javaDrainExpr = r'''
-JSON.stringify({t:(globalThis.__javaToasts||[]).splice(0),l:(globalThis.__javaLogs||[]).splice(0),v:globalThis.__javaVars||{},d:(globalThis.__javaDeleted||[]).splice(0),c:(globalThis.chapter&&globalThis.chapter.variableMap)||null,cd:(globalThis.chapter&&globalThis.chapter.__syDeleted||[]).splice(0),bc:(globalThis.chapter&&globalThis.chapter.__syBigVariables)||null,bd:(globalThis.chapter&&globalThis.chapter.__syBigDeleted||[]).splice(0)})
+JSON.stringify({t:(globalThis.__javaToasts||[]).splice(0),l:(globalThis.__javaLogs||[]).splice(0),v:globalThis.__javaVars||{},d:(globalThis.__javaDeleted||[]).splice(0),vs:(globalThis.__javaPutLog||[]).splice(0),c:(globalThis.chapter&&globalThis.chapter.variableMap)||null,cd:(globalThis.chapter&&globalThis.chapter.__syDeleted||[]).splice(0),bc:(globalThis.chapter&&globalThis.chapter.__syBigVariables)||null,bd:(globalThis.chapter&&globalThis.chapter.__syBigDeleted||[]).splice(0)})
 ''';
 
 /// 注入对象预置脚本（P1-2）：cookie / source / book / cache 四对象，
@@ -1054,7 +1054,15 @@ const String sourceContextJsPrelude = r'''
         seen[key] = true;
         var pend = global.__javaRulePending;
         if (!pend) pend = global.__javaRulePending = [];
-        pend.push({ op: 'get', k: 'h', r: raw, c: null, u: 0, key: key });
+        pend.push({ op: 'get', k: 'h', r: raw, c: null, u: 0, key: key,
+          q: ruleNextSeq() });
+      } else {
+        var pendH = global.__javaRulePending;
+        if (pendH) {
+          for (var ph = pendH.length - 1; ph >= 0; ph--) {
+            if (pendH[ph].key === key) { pendH[ph].q = ruleNextSeq(); break; }
+          }
+        }
       }
       // 首轮占位：仍是字面 header（动态 header 由下一轮填充）。
       resolved = {};
@@ -6315,6 +6323,25 @@ const String javaExtensionsJsPrelude = r'''
     return h.toString(16) + ':' + s.length;
   }
 
+  // §185 R64-01：与 sourceContext 预置的 syOp 共用同一 `__syopSeq` 单调序号，
+  // 让「规则 get 调用」与「java.put 写入」之间可以比较先后。
+  function ruleNextSeq() {
+    var n = (globalThis.__syopSeq || 0) + 1;
+    globalThis.__syopSeq = n;
+    return n;
+  }
+
+  // §185 R64-01：登记一次 `java.put`（含 put(k, null) 删除，value=null），
+  // 带脚本调用序号，按发生顺序追加（不是每键最后值）。宿主排空后按 get op
+  // 的序号依次应用，保证「先 put 后 get」看到中间值、「先 get 后 put」看到旧值。
+  function rulePushPut(key, value) {
+    var log = globalThis.__javaPutLog;
+    if (!log || typeof log.splice !== 'function') {
+      log = globalThis.__javaPutLog = [];
+    }
+    log.push([ruleNextSeq(), key, value]);
+  }
+
   // 求值内容参数：null=用当前根内容；字符串=HTML/文本；元素包装=其内部 HTML
   // （legado 直接持有 Element，这里按 HTML 近似，选择器语义一致；对根元素
   // 自身属性的规则会丢失，见局限记录）；对象=JSON 内容。
@@ -6420,8 +6447,17 @@ const String javaExtensionsJsPrelude = r'''
       if (!pend) pend = global.__javaRulePending = [];
       pend.push({
         op: 'get', k: kind, r: rule, c: cArg, u: isUrl ? 1 : 0,
-        un: un, key: key,
+        un: un, key: key, q: ruleNextSeq(),
       });
+    } else {
+      // 内部重放轮（asym/charset）会整段重跑脚本：同一调用再次出现时
+      // 刷新序号，保持它相对「最后一次执行」中 java.put 的前后位置。
+      var pendR = global.__javaRulePending;
+      if (pendR) {
+        for (var pi = pendR.length - 1; pi >= 0; pi--) {
+          if (pendR[pi].key === key) { pendR[pi].q = ruleNextSeq(); break; }
+        }
+      }
     }
     if (kind === 'l') return __javaStringList([]);
     if (kind === 'e') return __javaElements([]);
@@ -10824,6 +10860,8 @@ const String javaExtensionsJsPrelude = r'''
           global.__javaDeleted = [];
         }
         global.__javaDeleted.push(key);
+        // §185 R64-01：登记本次删除的脚本序号，宿主按 get op 的序号分批应用。
+        rulePushPut(key, null);
         if (global.__javaVars && typeof global.__javaVars === 'object') {
           delete global.__javaVars[key];
         }
@@ -10864,6 +10902,9 @@ const String javaExtensionsJsPrelude = r'''
         global.__javaVars = {};
       }
       global.__javaVars[key] = s;
+      // §185 R64-01：登记本次写入的脚本序号与写入值（完整日志，保留
+      // 同键中间值，供宿主按 get op 序号还原「先 put 后 get」的中间状态）。
+      rulePushPut(key, s);
       // legado AnalyzeRule.put 的返回类型是 String（实参的字符串形式），
       // 不是原始值：脚本用严格比较或拼接时与基准一致（审计 R29-26）。
       return s;
