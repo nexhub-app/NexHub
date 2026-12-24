@@ -44,6 +44,36 @@ class StringUtils {
     return s.substring(start, end);
   }
 
+  /// Java `Character.isWhitespace`：Unicode 空白分隔符（不含非断行空格
+  /// U+00A0 / U+2007 / U+202F）加 `\t \n \x0B \f \r` 与 U+001C–U+001F。
+  static bool _isJavaWhitespace(int c) {
+    return (c >= 0x09 && c <= 0x0D) ||
+        (c >= 0x1C && c <= 0x20) ||
+        c == 0x1680 ||
+        (c >= 0x2000 && c <= 0x2006) ||
+        (c >= 0x2008 && c <= 0x200A) ||
+        c == 0x2028 ||
+        c == 0x2029 ||
+        c == 0x205F ||
+        c == 0x3000;
+  }
+
+  /// Kotlin `String.trimStart()`（无谓词重载）等价物，按 Java
+  /// `Character.isWhitespace` 裁首部空白。
+  ///
+  /// 与 Dart `trimLeft()`（Unicode White_Space + U+FEFF）的差别：不剥非断行
+  /// 空格 U+00A0 / U+2007 / U+202F、不剥 BOM U+FEFF 与 U+0085，却会剥
+  /// U+001C–U+001F 控制符。legado `BookInfo` 用 `intro.trimStart()` 的
+  /// 结果判断简介是否命中 `<usehtml>/<md>/<useweb>` 渲染指令，用 Dart
+  /// `trimLeft()` 会把「NBSP/BOM + 指令」误判为指令前缀。
+  static String trimStartJava(String s) {
+    var start = 0;
+    while (start < s.length && _isJavaWhitespace(s.codeUnitAt(start))) {
+      start++;
+    }
+    return start == 0 ? s : s.substring(start);
+  }
+
   /// legado `StringUtils.wordCountFormat(String?)`：纯数字时按
   /// `>10000 → DecimalFormat("#.#") + 万字 / 其余 → N字` 归一；非数字原样
   /// 返回。基准用 `words * 1.0f / 10000f.toDouble()`（Float→Double）再交给

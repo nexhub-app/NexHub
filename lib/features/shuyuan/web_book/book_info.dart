@@ -153,7 +153,10 @@ class BookInfo {
         // 原样保留（源作者用其承载交互标记），其余经 HtmlFormatter 转纯文本
         // 并截断 5000；旧实现直接把 HTML 塞给 UI。
         final intro = analyzeRule.getString(bookInfoRule.intro!);
-        final introTrim = intro.trimLeft();
+        // legado `BookInfo.kt` 用 Kotlin `intro.trimStart()`（Character.
+        // isWhitespace）：不剥 NBSP/BOM，因此「NBSP + <md>」不会命中指令分支，
+        // 不能换成 Dart `trimLeft()`（会剥 U+00A0/U+202F/U+FEFF）。
+        final introTrim = StringUtils.trimStartJava(intro);
         if (introTrim.startsWith('<usehtml>') ||
             introTrim.startsWith('<md>') ||
             introTrim.startsWith('<useweb>')) {
