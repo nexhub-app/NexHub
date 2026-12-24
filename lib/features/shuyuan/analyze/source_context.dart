@@ -137,6 +137,22 @@ class ShuyuanSourceContext {
   /// 最近一次 [bindSource] 装填的源配置。
   XiaoshuoBookSource? boundSource;
 
+  /// 解析当下生效的缺省 UA（§190 R69-01）。
+  ///
+  /// 对齐 legado 在调用期传 `cacheSettingsGateway.currentSettings.userAgent`，
+  /// 而非 bindSource 时按源主页固化的种子：每次 JS 求值 / WebView 重放都
+  /// 按目标 URL 实时取 `userAgentForUrl`（全局默认 UA → 宿主级覆盖 → 该
+  /// host 的指纹档案 UA）。[url] 为空时回退源主页；再为空返回空串。
+  String resolveDefaultUserAgent({String? url}) {
+    final target = (url != null && url.isNotEmpty) ? url : bookSourceUrl;
+    if (target.isEmpty) return '';
+    try {
+      return HttpFetcher.instance.userAgentForUrl(target);
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// 登录信息默认值自举是否已尝试（避免每次读取重复求值 loginUi）。
   bool _loginBootstrapTried = false;
 
@@ -942,7 +958,8 @@ class ShuyuanSourceContext {
       final cacheFirst = args.length > 8 && args[8] == '1';
       final headers = <String, String>{};
       final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-      // 第 10 位：调用时的源请求头快照（源 header + 缺省 UA + 登录头，
+      // 第 10 位：调用时的源请求头快照（源 header + 显式 UA + 登录头；
+      // 缺省 UA 由下方按目标 URL 实时补齐，§190 R69-01，
       // legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(
       // userAgent, true))` 等效）。旧实现只有宿主 UA + Cookie 覆盖层，
       // 源声明的 UA/Referer 与登录头在 WebView 加载页面时全部缺失。
@@ -957,14 +974,18 @@ class ShuyuanSourceContext {
           }
         } catch (_) {}
       }
+      // §190 R69-01：快照不再固化缺省 UA（源显式 UA 已随 headers 传入）。
+      // 缺 UA 时按目标 URL 实时取宿主解析结果；url 无 host 时
+      // userAgentForUrl 返回默认档案 UA，仍可用，故不绑在 host 非空分支。
+      final hasUa =
+          headers.keys.any((k) => k.toLowerCase() == 'user-agent');
+      if (!hasUa) {
+        try {
+          final ua = HttpFetcher.instance.userAgentForUrl(url);
+          if (ua.isNotEmpty) headers['User-Agent'] = ua;
+        } catch (_) {}
+      }
       if (host.isNotEmpty) {
-        final hasUa =
-            headers.keys.any((k) => k.toLowerCase() == 'user-agent');
-        if (!hasUa) {
-          try {
-            headers['User-Agent'] = HttpFetcher.instance.userAgentForUrl(url);
-          } catch (_) {}
-        }
         final overlay = ctx.cookieJarEnabled ? ctx.cookiesForHost(host) : null;
         if (overlay != null && overlay.isNotEmpty) {
           final overlayStr =
@@ -2212,12 +2233,18 @@ class ShuyuanSourceContext {
     }
   }
 
-  Map<String, dynamic> toSeed() => <String, dynamic>{
+  Map<String, dynamic> toSeed() {
+    // §190 R69-01：缺省 UA 在每次求值当下按实时 UA 解析（全局默认 UA /
+    // 宿主级覆盖可能在两次 eval 间变化），不能沿用 bindSource 时的静态种子。
+    final metaSeed = Map<String, dynamic>.from(sourceMeta);
+    final liveUa = resolveDefaultUserAgent();
+    if (liveUa.isNotEmpty) metaSeed['defaultUserAgent'] = liveUa;
+    return <String, dynamic>{
         'sourceId': sourceId,
         'sourceKey': bookSourceUrl.isNotEmpty ? bookSourceUrl : sourceId,
         'sourceVars': Map<String, String>.from(sourceVars),
         'temporaryVars': Map<String, String>.from(temporaryVars),
-        'sourceMeta': Map<String, dynamic>.from(sourceMeta),
+        'sourceMeta': metaSeed,
         'bookVars': Map<String, String>.from(bookVars),
         'bookBigVars': Map<String, String>.from(bookBigVars),
         'bookInfo': Map<String, String>.from(bookInfo),
@@ -2244,6 +2271,7 @@ class ShuyuanSourceContext {
         // 缓存进 JS 源码，长目录会退化成 O(n²)（几十页正文 = 每次 eval
         // 重建数 MB 字符串）。改由 JsEngine 增量推送进 JS 全局 __ajaxCache。
       };
+  }
 
   // ── 排空：JS 写操作日志回放（ops 与 toasts 同款 splice 模式——显式操作
   // 序列，删除/覆盖不依赖状态 diff，规避共享引用与墓碑不可见问题） ──

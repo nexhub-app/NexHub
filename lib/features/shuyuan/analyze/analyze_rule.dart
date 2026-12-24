@@ -1019,7 +1019,7 @@ class AnalyzeRule {
       '',
       '1',
       '1',
-      jsonEncode(_webviewHeadersSnapshot(ctx)),
+      jsonEncode(_webviewHeadersSnapshot(ctx, url)),
     ];
     if (!ctx.webviewPending.contains(key)) {
       ctx.webviewPending.add(key);
@@ -1029,9 +1029,12 @@ class AnalyzeRule {
 
   /// legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(
   /// userAgent, true))`：规则 WebView（`@webjs:`）重放同样带源 header
-  /// （含缺省 UA 与登录头）。旧实现不传任何头快照，settleWebview 只补宿主
+  /// （含显式 UA 与登录头）。旧实现不传任何头快照，settleWebview 只补宿主
   /// UA，源声明的 Referer/UA/Cookie 在 WebView 内加载页面时全部缺失。
-  Map<String, String> _webviewHeadersSnapshot(ShuyuanSourceContext ctx) {
+  /// §190 R69-01：缺省 UA 按 [targetUrl] 实时解析（legado 调用期传
+  /// currentSettings.userAgent），不再沿用绑定源主页时的静态种子。
+  Map<String, String> _webviewHeadersSnapshot(
+      ShuyuanSourceContext ctx, String targetUrl) {
     final out = <String, String>{};
     void put(String k, String v) {
       final key = k.trim();
@@ -1055,7 +1058,10 @@ class AnalyzeRule {
       }
     }
     if (!hasUa) {
-      final dflt = (ctx.sourceMeta['defaultUserAgent'] ?? '').toString();
+      var dflt = ctx.resolveDefaultUserAgent(url: targetUrl);
+      if (dflt.isEmpty) {
+        dflt = (ctx.sourceMeta['defaultUserAgent'] ?? '').toString();
+      }
       if (dflt.isNotEmpty) put('User-Agent', dflt);
     }
     ctx.loginHeader.forEach((k, v) {

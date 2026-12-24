@@ -1050,14 +1050,20 @@ const String sourceContextJsPrelude = r'''
   // + 登录头合并后的请求头表。脚本常用它基于源头做二次加工（签名头、
   // 覆盖 UA 再 post）。源 header 为 `@js:`/`<js>` 时交给宿主求值（走规则桥
   // 重放：首轮登记、下一轮拿到真值），不能再把脚本串当字面 JSON 解析。
-  source.getHeaderMap = function (userAgent, hasLoginHeader) {
+  function syHeaderMap(userAgent, hasLoginHeader, skipDefaultUa) {
     var c = syCtx();
     var raw = String((c.sourceMeta && c.sourceMeta.header) || '');
     var out = {};
     // 缓存键含 UA 与 hasLoginHeader 参数（审计 §177 R59J-03）：不同参数
     // 合并出的头不同（UA 补入 / 登录头合并），不能互相命中。
-    var uaArg = (arguments.length > 0 && userAgent != null) ? String(userAgent) : '';
-    var key = 'h|0|r0|' + uaArg + '|' + (hasLoginHeader === true ? 1 : 0) + '|' + raw;
+    var uaArg = (userAgent !== undefined && userAgent != null) ? String(userAgent) : '';
+    // 缺省 UA 由宿主每次求值前按实时 UA 刷新 sourceMeta.defaultUserAgent
+    // （§190 R69-01），并纳入缓存键：UA 变化后不得命中上一轮动态 header 结果。
+    var dfltUa = skipDefaultUa ? '' :
+        String((c.sourceMeta && c.sourceMeta.defaultUserAgent) || '');
+    var effUa = uaArg || dfltUa;
+    var key = 'h|0|r0|' + uaArg + '|' + effUa + '|' +
+        (hasLoginHeader === true ? 1 : 0) + '|' + raw;
     var cache = global.__javaRuleCache;
     var resolved = null;
     if (raw && cache && cache[key] !== undefined) {
@@ -1097,15 +1103,10 @@ const String sourceContextJsPrelude = r'''
     for (var k in resolved) out[k] = String(resolved[k]);
     // legado BaseSource.getHeaderMap(userAgent, hasLoginHeader = false)：
     // - 传入的 userAgent 仅在源 header 表没有 UA 时补入（大小写不敏感）；未传
-    //   则用当前默认 UA（宿主种子，缺省内置 UA）；
+    //   则用当前默认 UA（§190 R69-01：每次求值前由宿主按实时 UA 刷新
+    //   sourceMeta.defaultUserAgent，不再是 bindSource 时的静态种子）；
     // - 只有 hasLoginHeader === true 才合并登录头（旧实现恒合并，匿名请求也
     //   被塞登录 Cookie/Authorization；审计 §127.3.5）。
-    var ua = (arguments.length > 0 && userAgent != null) ? String(userAgent) : '';
-    if (!ua) ua = String((c.sourceMeta && c.sourceMeta.defaultUserAgent) || '');
-    if (!ua) {
-      ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          + '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-    }
     var hasUa = false;
     for (var uk in out) {
       if (String(uk).toLowerCase() === 'user-agent') {
@@ -1113,12 +1114,23 @@ const String sourceContextJsPrelude = r'''
         break;
       }
     }
-    if (!hasUa) out['User-Agent'] = ua;
+    // 缺省 UA 为空时不补（对齐 legado 空串不写 User-Agent，交请求层兜底），
+    // 不再硬编码 Chrome/131。
+    if (!hasUa && effUa) out['User-Agent'] = effUa;
     if (hasLoginHeader === true) {
       for (var lk in c.loginHeader) out[lk] = c.loginHeader[lk];
     }
     return out;
+  }
+  source.getHeaderMap = function (userAgent, hasLoginHeader) {
+    return syHeaderMap(userAgent, hasLoginHeader, false);
   };
+  // 内部：WebView 重放快照不固化缺省 UA，由宿主 settleWebview 按目标
+  // URL 实时取 userAgentForUrl(url)（§190 R69-01）；显式源 UA / 登录头
+  // UA 仍保留在快照里。non-enumerable，避免污染脚本对 source 的遍历。
+  Object.defineProperty(source, '__syHeaderMapForReplay', {
+    value: function () { return syHeaderMap('', true, true); },
+  });
   Object.defineProperty(source, 'key', {
     get: function () { return syCtx().sourceKey || syCtx().sourceId; },
   });
@@ -2133,13 +2145,18 @@ const String sourceContextJsPrelude = r'''
       var c = global.__webviewCache;
       if (c && c[key] != null) return c[key];
       // legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(ua, true))`：
-      // 重放必须带源 header 快照（源 header + 缺省 UA + 登录头）。旧载荷
+      // 重放必须带源 header 快照（源 header + 显式 UA + 登录头）。旧载荷
       // 没有 header，settleWebview 只补宿主 UA，源定制的 UA/Referer/登录
       // Cookie 在 java.webView* 打开的页面里全部丢失。
+      // §190 R69-01：快照不固化缺省 UA（绑定时的源主页 UA 种子），由宿主
+      // settleWebview 按目标 URL 实时解析 userAgentForUrl(url) 补入；源
+      // header 里显式声明的 UA / 登录头 UA 仍随快照传递。
       var hdrJson = '';
       try {
         var srcObj = (typeof source !== 'undefined' && source) ? source : global.source;
-        if (srcObj && typeof srcObj.getHeaderMap === 'function') {
+        if (srcObj && typeof srcObj.__syHeaderMapForReplay === 'function') {
+          hdrJson = JSON.stringify(srcObj.__syHeaderMapForReplay() || {});
+        } else if (srcObj && typeof srcObj.getHeaderMap === 'function') {
           hdrJson = JSON.stringify(srcObj.getHeaderMap('', true) || {});
         }
       } catch (eHdr) { hdrJson = ''; }

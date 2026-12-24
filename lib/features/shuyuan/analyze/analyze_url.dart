@@ -2780,10 +2780,33 @@ class AnalyzeUrl {
     return v;
   }
 
-  /// `Map<String,Any>` 头值经 Gson `toString()` 的文本形态（数字带 `.0`）。
+  /// Java `AbstractMap.toString()` / `AbstractCollection.toString()` 的文本
+  /// 形态：Gson `toString()` 对嵌套 Map/List 输出 `{k=v, k2=v2}` /
+  /// `[a, b]`（§190 R69-02），而非 Dart 的 `{k: v}` / `[a, b]`。
+  static String _javaToString(dynamic v) {
+    if (v == null) return 'null';
+    if (v is Map) {
+      final parts = <String>[
+        for (final e in v.entries)
+          '${e.key == v ? '(this Map)' : _javaToString(e.key)}='
+              '${e.value == v ? '(this Map)' : _javaToString(e.value)}',
+      ];
+      return '{${parts.join(', ')}}';
+    }
+    if (v is List) {
+      final parts = <String>[
+        for (final e in v) e == v ? '(this Collection)' : _javaToString(e),
+      ];
+      return '[${parts.join(', ')}]';
+    }
+    return v.toString();
+  }
+
+  /// `Map<String,Any>` 头值经 Gson `toString()` 的文本形态（数字带 `.0`，
+  /// 嵌套 Map/List 按 Java `toString()` 输出 `{k=v}` / `[a, b]`）。
   static String _gsonHeaderValue(dynamic v) {
     final g = _gsonNumbers(v);
-    return g == null ? 'null' : g.toString();
+    return _javaToString(g);
   }
 
   static bool _hasReplayPlaceholder(String v) =>

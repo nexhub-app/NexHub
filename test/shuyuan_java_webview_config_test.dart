@@ -122,9 +122,10 @@ void main() {
         expect(args[7], '0');
         expect(args[8], '1');
         // 第 10 位：调用时的源请求头快照（legado BackstageWebView 的
-        // headerMap = getSource()?.getHeaderMap(ua, true)）。
+        // headerMap = getSource()?.getHeaderMap(ua, true)）；§190 R69-01：
+        // 缺省 UA 不固化进快照，由宿主按目标 URL 实时补齐，故此处为空映射。
         final hdr = jsonDecode(args[9]) as Map<String, dynamic>;
-        expect(hdr.keys.any((k) => k.toLowerCase() == 'user-agent'), isTrue);
+        expect(hdr.isEmpty, isTrue);
       });
     });
 

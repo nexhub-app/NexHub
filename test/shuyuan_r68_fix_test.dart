@@ -170,7 +170,7 @@ void main() {
   });
 
   group('R68-06 webView 载荷带源 header 快照', () {
-    test('args[9] 含源 header 与缺省 UA', () {
+    test('args[9] 含源 header，缺省 UA 不固化进快照（§190 R69-01）', () {
       final ctx = ShuyuanSourceContext('r68_wv');
       ctx.bindSource(
           _source(header: '{"X-From":"src","Referer":"https://r.test/"}'));
@@ -185,7 +185,9 @@ void main() {
       final hdr = jsonDecode(args[9]) as Map<String, dynamic>;
       expect(hdr['X-From'], 'src');
       expect(hdr['Referer'], 'https://r.test/');
-      expect(hdr.keys.any((k) => k.toLowerCase() == 'user-agent'), isTrue);
+      // §190 R69-01：缺省 UA 由宿主 settleWebview 按目标 URL 实时解析，
+      // 不在 JS 侧固化进快照（源显式声明的 UA 仍会保留，见 r69 测试）。
+      expect(hdr.keys.any((k) => k.toLowerCase() == 'user-agent'), isFalse);
     });
   });
 
