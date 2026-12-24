@@ -191,27 +191,32 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
         entries = const <Map<String, dynamic>>[];
       }
 
-      final List<PluginConfig> out = <PluginConfig>[];
-      await Future.wait(entries.map((e) async {
+      // §193 R72-05：并发下载但按清单声明顺序合并。旧实现在每个 future 完成时
+      // 直接 out.addAll，预览/入库顺序随网络完成时序漂移。
+      final List<List<PluginConfig>> batches =
+          await Future.wait(entries.map((e) async {
         final rawUrl = e['rawUrl'] as String?;
         if (rawUrl != null && rawUrl.isNotEmpty) {
           try {
             final t = await HttpFetcher.instance.getHtml(rawUrl);
-            out.addAll(await SourceRepository.parseMixedSourcesAsync(t));
+            return await SourceRepository.parseMixedSourcesAsync(t);
           } on Object {
             // 单源下载失败不影响其余源
+            return const <PluginConfig>[];
           }
-          return;
         }
         // 无 rawUrl：条目本身即一份源配置
         try {
-          out.addAll(await SourceRepository.parseMixedSourcesAsync(
-            jsonEncode(e),
-          ));
+          return await SourceRepository.parseMixedSourcesAsync(jsonEncode(e));
         } on Object {
           // 跳过无法解析的条目
+          return const <PluginConfig>[];
         }
       }));
+      final List<PluginConfig> out = <PluginConfig>[];
+      for (final batch in batches) {
+        out.addAll(batch);
+      }
 
       if (!mounted) return;
       final repo = context.read<SourceRepository>();

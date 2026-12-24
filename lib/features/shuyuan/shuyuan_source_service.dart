@@ -446,7 +446,7 @@ class ShuyuanSourceService {
 
   /// 顶层 JSON 对象含 `sourceUrls` 数组时返回其字符串项，否则返回 null。
   /// （只认对象顶层，与基准 `parseImportSources` 一致。）
-  static List<String>? _extractSourceUrls(String content) {
+  static List<String>? extractSourceUrls(String content) {
     final text = _cleanImportText(content);
     if (!text.startsWith('{')) return null;
     try {
@@ -471,7 +471,7 @@ class ShuyuanSourceService {
     String content, {
     int depth = 0,
   }) async {
-    final urls = _extractSourceUrls(content);
+    final urls = extractSourceUrls(content);
     if (urls == null) {
       return parseSourcesInBackground(content);
     }
@@ -587,16 +587,21 @@ class ShuyuanSourceService {
 
     if (text.startsWith('[') || text.startsWith('{')) {
       // 顶层 `{...}` 可能是包装对象（`{"bookSources":[...]}` / `data` 等）
-      // 或单个书源；统一交给 _parseJsonArray，它会先展开包装键再回退单源
+      // 或单个书源；统一交给 _tryParseJsonArray，它会先展开包装键再回退单源
       //（旧的 `{` 分支直接走 _parseSingleSource，包装内的书源全部丢失，
       // 审计 §128.3.5）。
-      return _parseJsonArray(text);
-    }
-
-    // 兜底：从内容中提取首个 JSON 数组（部分页面把书源包在 <pre>/script 里）
-    final jsonMatch = RegExp(r'\[[\s\S]*\]').firstMatch(text);
-    if (jsonMatch != null) {
-      return _parseJsonArray(jsonMatch.group(0)!);
+      // §193 R72-04：整串不是合法 JSON（如多行 NDJSON `{...}\n{...}`）时
+      // 必须落到下方逐行兜底——旧实现把 decode 失败吞成 [] 直接 return，
+      // 逐行分支永远不可达。
+      final parsed = _tryParseJsonArray(text);
+      if (parsed != null) return parsed;
+    } else {
+      // 兜底：从内容中提取首个 JSON 数组（部分页面把书源包在 <pre>/script 里）
+      final jsonMatch = RegExp(r'\[[\s\S]*\]').firstMatch(text);
+      if (jsonMatch != null) {
+        final parsed = _tryParseJsonArray(jsonMatch.group(0)!);
+        if (parsed != null) return parsed;
+      }
     }
 
     // 兜底：按行解析 NDJSON（用清理 BOM/代码围栏后的 text，避免原始内容的
@@ -613,7 +618,9 @@ class ShuyuanSourceService {
     return sources;
   }
 
-  List<ShuyuanSource> _parseJsonArray(String jsonStr) {
+  /// 整串 JSON 解析；返回 null 表示整串不是合法 JSON（调用方应继续走
+  /// NDJSON 兜底），返回 [] 表示 JSON 合法但没有可用书源。
+  List<ShuyuanSource>? _tryParseJsonArray(String jsonStr) {
     try {
       final decoded = json.decode(jsonStr);
       if (decoded is List) {
@@ -634,7 +641,7 @@ class ShuyuanSourceService {
         return _mapSources([decoded]);
       }
     } catch (_) {}
-    return <ShuyuanSource>[];
+    return null;
   }
 
   /// 逐条解析，单条类型漂移只跳过该条（legado Gson 宽松适配等价）。
@@ -673,8 +680,12 @@ class ShuyuanSourceService {
     final sources = <ShuyuanSource>[];
     try {
       final document = XmlDocument.parse(xmlStr);
-      final elements = document.findAllElements('source').toList()
-        ..addAll(document.findAllElements('bookSource'));
+      // 按文档顺序取 `<source>` / `<bookSource>`（旧实现先收全部 source 再
+      // 追加全部 bookSource，混合两种标签时打乱书源顺序，§193 R72-03）。
+      final elements = document.descendants
+          .whereType<XmlElement>()
+          .where((e) => e.name.local == 'source' || e.name.local == 'bookSource')
+          .toList();
       for (final el in elements) {
         final map = <String, dynamic>{};
         for (final child in el.childElements) {

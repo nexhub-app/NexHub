@@ -398,8 +398,60 @@ class SourceRepository extends ChangeNotifier {
   }
 
   /// [parseMixedSourcesDetailed] 的后台 isolate 版（大文件不冻结 UI）。
-  static Future<SourceParseResult> parseMixedSourcesDetailedAsync(String raw) =>
-      compute(_parseMixedDetailedIsolate, raw);
+  ///
+  /// §193 R72-02：顶层 `{"sourceUrls":[...]}` 订阅包装需要先逐个 URL 抓取再
+  /// 递归解析，网络 IO 不能进 compute 纯函数，也不能在同步入口完成——这里
+  /// 在主 isolate 异步展开后再映射为 [PluginConfig]，与 Legado
+  /// `parseImportSources` 的包装分支对齐。普通文本仍走 compute。
+  static Future<SourceParseResult> parseMixedSourcesDetailedAsync(
+    String raw,
+  ) async {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      return const SourceParseResult(<PluginConfig>[], <String>[]);
+    }
+    if (ShuyuanSourceService.extractSourceUrls(text) != null) {
+      return _parseSourceUrlsWrapperAsync(text);
+    }
+    return compute(_parseMixedDetailedIsolate, raw);
+  }
+
+  /// 展开 `sourceUrls` 订阅包装并映射为 [PluginConfig]（整批可见失败口径同
+  /// [_parseMixedWithServiceDetail]：任一必填项问题即取消整批）。
+  static Future<SourceParseResult> _parseSourceUrlsWrapperAsync(
+    String text,
+  ) async {
+    final urls = ShuyuanSourceService.extractSourceUrls(text) ?? const <String>[];
+    final service = ShuyuanSourceService();
+    try {
+      final sources = await service.parseSourcesResolvingUrlLists(text);
+      final out = <PluginConfig>[];
+      final issues = <String>[];
+      for (var i = 0; i < sources.length; i++) {
+        final src = sources[i];
+        try {
+          final c = ShuyuanAdapter.toPluginConfig(src);
+          final required = _requiredIssues(c, '第 ${i + 1} 项');
+          if (required.isNotEmpty) {
+            issues.addAll(required);
+            continue;
+          }
+          out.add(c);
+        } on Object catch (e) {
+          issues.add('${src.bookSourceName}：转换失败（$e）');
+        }
+      }
+      if (urls.isNotEmpty && sources.isEmpty && issues.isEmpty) {
+        issues.add('sourceUrls 订阅解析为空');
+      }
+      return SourceParseResult(
+        issues.isEmpty ? out : <PluginConfig>[],
+        issues,
+      );
+    } finally {
+      service.close();
+    }
+  }
 
   static SourceParseResult _parseMixedDetailedIsolate(String raw) =>
       parseMixedSourcesDetailed(raw);
@@ -409,11 +461,8 @@ class SourceRepository extends ChangeNotifier {
 
   /// [parseMixedSources] 的后台 isolate 版：大文件/网络书源列表（可达数 MB、
   /// 上千源）的 jsonDecode + 逐源转换在主线程是秒级冻结，挪到后台执行。
-  static Future<List<PluginConfig>> parseMixedSourcesAsync(String raw) =>
-      compute(_parseMixedSourcesIsolate, raw);
-
-  static List<PluginConfig> _parseMixedSourcesIsolate(String raw) =>
-      parseMixedSources(raw);
+  static Future<List<PluginConfig>> parseMixedSourcesAsync(String raw) async =>
+      (await parseMixedSourcesDetailedAsync(raw)).configs;
 
   static SourceParseResult _parseMixedWithServiceDetail(
     String text,
@@ -490,8 +539,10 @@ class SourceRepository extends ChangeNotifier {
         } else {
           issues.add('顶层不是对象');
         }
-      } on Object catch (e) {
-        issues.add('JSON 解析失败：$e');
+      } on Object {
+        // 整串不是合法 JSON：可能是多行 NDJSON（`{...}\n{...}`），不在这里
+        // 直接记成解析失败，留给下方逐行分支处理（§193 R72-04）；若逐行也
+        // 解不出，逐行分支会对每行补「行「…」无法解析」的可视问题。
       }
     }
 
@@ -562,8 +613,11 @@ class SourceRepository extends ChangeNotifier {
     final t = text.trim();
     if (t.isEmpty) return null;
     if (t.startsWith('<')) {
+      // §193 R72-03：单源优先分支只认「恰好一条」的 XML；多源 XML 返回
+      // null 交回批量 XML 分支逐条入库（旧实现取 list.first，静默丢 N-1 条，
+      // 且让批量分支成为死代码）。
       final list = service.parseSources(t);
-      if (list.isEmpty) return null;
+      if (list.length != 1) return null;
       try {
         return ShuyuanAdapter.toPluginConfig(list.first);
       } on Object {

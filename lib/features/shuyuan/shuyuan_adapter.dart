@@ -76,12 +76,21 @@ class ShuyuanAdapter {
       // 目录地址：`ruleBookInfo.tocUrl` 是运行期唯一正典。原始 JSON 只有历史
       // 顶层 `tocUrl` 时，把它注入规则字段供运行期读取；不往顶层回写合成值
       // （否则导出带上 legado 没有的字段，编辑往返还会用旧值覆盖规则字段）。
+      // §193 R72-01：legado 允许规则字段整体是 JSON 字符串（BookInfoRule.kt
+      // json.isJsonPrimitive → Gson 解码）。判定「是否已有 tocUrl」与写入合并
+      // 都必须基于解码后的 Map：旧实现按未解码字符串判定恒为 null，再把
+      // ruleBookInfo 整块替换成 {tocUrl}，详情规则全丢。这里先解码再合并；
+      // 非法字符串不动原值（运行期同样解不出，不能借注入把它清空）。
       final rawBookInfo = xiaoshuoSelectors['ruleBookInfo'];
-      final rawRuleToc = rawBookInfo is Map ? rawBookInfo['tocUrl'] : null;
+      final bookInfoMap = _decodeRuleMap(rawBookInfo);
+      final rawRuleToc = bookInfoMap?['tocUrl'];
       final hasRuleToc = rawRuleToc is String && rawRuleToc.isNotEmpty;
-      if (!hasRuleToc && source.tocUrl != null && source.tocUrl!.isNotEmpty) {
+      if (!hasRuleToc &&
+          bookInfoMap != null &&
+          source.tocUrl != null &&
+          source.tocUrl!.isNotEmpty) {
         xiaoshuoSelectors['ruleBookInfo'] = <String, dynamic>{
-          if (rawBookInfo is Map) ...Map<String, dynamic>.from(rawBookInfo),
+          ...bookInfoMap,
           'tocUrl': source.tocUrl,
         };
       }
@@ -211,6 +220,28 @@ class ShuyuanAdapter {
       // 不从 enabled 回退（字段缺失 ≠ 关闭）。
       enabledExplore: source.enabledExplore ?? true,
     );
+  }
+
+  /// 把规则字段动态解成 Map：Map 直取、JSON 字符串解码、List 取首个 Map；
+  /// 与运行期 `_parseRuleDynamic` 同口径。解不出返回 null。
+  static Map<String, dynamic>? _decodeRuleMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    if (value is String && value.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map<String, dynamic>) return decoded;
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+      return null;
+    }
+    if (value is List) {
+      for (final item in value) {
+        if (item is Map<String, dynamic>) return item;
+        if (item is Map) return Map<String, dynamic>.from(item);
+      }
+    }
+    return null;
   }
 
   /// 从 PluginConfig 反向恢复 XiaoshuoBookSource（供 ShuyuanNovelResolver 使用）。
