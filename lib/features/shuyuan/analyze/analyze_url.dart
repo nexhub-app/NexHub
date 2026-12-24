@@ -44,6 +44,10 @@ class ShuyuanDeadlineExceededException implements Exception {
 }
 
 class AnalyzeUrl {
+  /// legado `AnalyzeUrl.paramPattern`：`, {json}` 选项串（逗号两侧允许空白）。
+  /// 图片请求头快路径判「URL 无选项串」时必须用同一口径（R79-01）。
+  static final RegExp paramPattern = RegExp(r'\s*,\s*(?=\{)');
+
   String url;
   String? baseUrl;
   XiaoshuoBookSource? source;
@@ -648,7 +652,6 @@ class AnalyzeUrl {
 
   void analyzeUrl() {
     final originalUrl = url;
-    final paramPattern = RegExp(r'\s*,\s*(?=\{)');
     final paramMatch = paramPattern.firstMatch(originalUrl);
     final urlNoOption = paramMatch != null ? originalUrl.substring(0, paramMatch.start) : originalUrl;
 

@@ -54,7 +54,7 @@ class ShuyuanImageHeaders {
     // 无需重建 AnalyzeUrl（封面列表每帧都会走到这里）。
     if (!_isScriptHeader(header) &&
         !hasOverlay &&
-        !url.contains(',{')) {
+        !AnalyzeUrl.paramPattern.hasMatch(url)) {
       return null;
     }
     try {

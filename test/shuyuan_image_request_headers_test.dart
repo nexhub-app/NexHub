@@ -162,5 +162,25 @@ void main() {
       );
       expect(plain?.containsKey('x-dyn') ?? false, isFalse);
     });
+
+    test('URL 选项串逗号带空白形态不被快路径短路（R79-01）', () {
+      final cfg = ShuyuanAdapter.toPluginConfig(_source({
+        'header': '{"User-Agent":"okhttp/4.9.2"}',
+      }));
+      // `, {` 与 ` ,{` 都不含字面量 `,{`，但 legado paramPattern
+      // `\s*,\s*(?=\{)` 接受；选项 headers 必须生效。
+      final h = ShuyuanImageHeaders.resolve(
+        cfg,
+        'http://img.example/1.jpg , {"headers":{"Referer":"http://r.example/"}}',
+      );
+      expect(h, isNotNull);
+      expect(h!['Referer'], 'http://r.example/');
+      final h2 = ShuyuanImageHeaders.resolve(
+        cfg,
+        'http://img.example/1.jpg, {"headers":{"Referer":"http://r2.example/"}}',
+      );
+      expect(h2, isNotNull);
+      expect(h2!['Referer'], 'http://r2.example/');
+    });
   });
 }
