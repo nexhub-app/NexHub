@@ -3910,7 +3910,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (prev.orientation != next.orientation) _applyOrientation();
     if (prev.fullscreen != next.fullscreen) _applyFullscreen();
     if (prev.keepScreenOn != next.keepScreenOn) _applyWakelock();
-    if (prev.readerBrightness != next.readerBrightness) _applyBrightness();
+    if (prev.readerBrightness != next.readerBrightness ||
+        prev.readerBrightnessFollowSystem != next.readerBrightnessFollowSystem) {
+      _applyBrightness();
+    }
     if (prev.showClockBattery != next.showClockBattery) {
       if (next.showClockBattery) {
         _initTimeAndBattery();
@@ -4533,9 +4536,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   // ── 系统亮度双轨──
 
   /// 应用阅读亮度：
+  /// - 跟随系统（[ReaderPreferences.readerBrightnessFollowSystem]）：清除应用级
+  ///   亮度覆盖，不叠加遮罩，直接使用系统屏幕亮度。
   /// - [readerBrightness] > 0：正值写入系统亮度（0.0–1.0）。
   /// - [readerBrightness] < 0：系统亮度压到最低，并叠加黑色遮罩（透明度随 |值|）。
-  /// - 0：不干预系统亮度（退出/关闭时由 [_resetBrightness] 恢复）。
+  /// - 0：不干预系统亮度（清除可能存在的应用级覆盖，回到系统亮度）。
   ///
   /// 写入系统亮度是异步 MethodChannel 调用：部分平台/显示器不支持改系统亮度
   /// （如 Windows 报 "Problem setting monitor brightness"），异常在异步阶段抛出，
@@ -4543,9 +4548,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   /// （UI 遮罩仍生效，仅系统亮度不干预），否则成为 Uncaught zone error。
   void _applyBrightness() {
     // 亮度按三层覆盖后的实际生效值应用（设备层可临时覆盖）。
-    final double v = _effectivePrefs.readerBrightness;
+    final ReaderPreferences effective = _effectivePrefs;
+    if (effective.readerBrightnessFollowSystem) {
+      // 跟随系统：清除应用级亮度覆盖，不叠加黑遮罩。
+      _dimBrightnessActive = false;
+      unawaited(_brightnessPlugin
+          .resetApplicationScreenBrightness()
+          .catchError((Object _) {}));
+      if (mounted) setState(() {});
+      return;
+    }
+    final double v = effective.readerBrightness;
     if (v == 0.0) {
       _dimBrightnessActive = false;
+      // 0 = 不干预：清除此前可能写入的应用级覆盖，回到系统亮度。
+      unawaited(_brightnessPlugin
+          .resetApplicationScreenBrightness()
+          .catchError((Object _) {}));
       if (mounted) setState(() {});
       return;
     }

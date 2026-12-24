@@ -23,6 +23,9 @@ void main() {
   test('current 可用时取到值', () async {
     final compat = BrightnessCompat(plugin: _DesktopLikePlugin());
     expect(await compat.current, 0.42);
+    // 无 system 接口时回落 current（跟随系统亮度的读数兜底）。
+    expect(await compat.system, 0.42);
+    expect(await compat.onSystemScreenBrightnessChanged.isEmpty, isTrue);
   });
 
   test('完全没有亮度能力时 current 回落 0.5，set/reset 静默', () async {

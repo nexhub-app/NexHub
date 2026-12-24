@@ -10802,6 +10802,18 @@ abstract class AppLocalizations {
   /// **'Positive writes to system brightness; negative dims system brightness and overlays a black mask'**
   String get readerBrightnessDesc;
 
+  /// No description provided for @readerBrightnessFollowSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow system brightness'**
+  String get readerBrightnessFollowSystem;
+
+  /// No description provided for @readerBrightnessFollowSystemDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the system screen brightness directly instead of a separate setting'**
+  String get readerBrightnessFollowSystemDesc;
+
   /// No description provided for @readerNightLight.
   ///
   /// In en, this message translates to:

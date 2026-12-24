@@ -588,6 +588,10 @@ class ReaderPreferences {
   /// 系统亮度：-1.0~1.0，0=不干预；正值写系统亮度、负值叠加黑色遮罩。
   final double readerBrightness;
 
+  /// 跟随系统亮度：开启后忽略 [readerBrightness]，不覆盖系统屏幕亮度，
+  /// 交由系统亮度（含自动亮度）直接生效。
+  final bool readerBrightnessFollowSystem;
+
   /// 夜览暖色盖层（亮度双轨扩展）：独立于 [readerBrightness] 的开关，
   /// 开启后在阅读区叠加暖色（0xFF2A1800）半透明盖层减少蓝光，不干预系统亮度。
   final bool nightLightEnabled;
@@ -700,6 +704,7 @@ class ReaderPreferences {
     this.clockBatteryOpacity = 0.8,
     this.clockBatteryFontSize = 12.0,
     this.readerBrightness = 0.0,
+    this.readerBrightnessFollowSystem = false,
     this.nightLightEnabled = false,
     this.nightLightOpacity = 0.4,
     this.colorProfile = ReaderColorProfile.none,
@@ -843,6 +848,8 @@ class ReaderPreferences {
       readerBrightness:
           ((json['readerBrightness'] as num?)?.toDouble() ?? 0.0)
               .clamp(-1.0, 1.0),
+      readerBrightnessFollowSystem:
+          json['readerBrightnessFollowSystem'] as bool? ?? false,
       nightLightEnabled: json['nightLightEnabled'] as bool? ?? false,
       nightLightOpacity:
           ((json['nightLightOpacity'] as num?)?.toDouble() ?? 0.4)
@@ -934,6 +941,7 @@ class ReaderPreferences {
         'clockBatteryOpacity': clockBatteryOpacity,
         'clockBatteryFontSize': clockBatteryFontSize,
         'readerBrightness': readerBrightness,
+        'readerBrightnessFollowSystem': readerBrightnessFollowSystem,
         'nightLightEnabled': nightLightEnabled,
         'nightLightOpacity': nightLightOpacity,
         'colorProfile': colorProfile.name,
@@ -1014,6 +1022,7 @@ class ReaderPreferences {
     double? clockBatteryOpacity,
     double? clockBatteryFontSize,
     double? readerBrightness,
+    bool? readerBrightnessFollowSystem,
     bool? nightLightEnabled,
     double? nightLightOpacity,
     ReaderColorProfile? colorProfile,
@@ -1106,6 +1115,8 @@ class ReaderPreferences {
         clockBatteryFontSize:
             clockBatteryFontSize ?? this.clockBatteryFontSize,
         readerBrightness: readerBrightness ?? this.readerBrightness,
+        readerBrightnessFollowSystem:
+            readerBrightnessFollowSystem ?? this.readerBrightnessFollowSystem,
         nightLightEnabled: nightLightEnabled ?? this.nightLightEnabled,
         nightLightOpacity: nightLightOpacity ?? this.nightLightOpacity,
         colorProfile: colorProfile ?? this.colorProfile,

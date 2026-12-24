@@ -291,6 +291,9 @@ class SettingsSliderTile extends StatefulWidget {
   final String display;
   final ValueChanged<double> onChanged;
 
+  /// 是否可调；false 时仅展示当前值（如开启「跟随系统」后的亮度滑块）。
+  final bool enabled;
+
   const SettingsSliderTile({
     super.key,
     required this.label,
@@ -300,6 +303,7 @@ class SettingsSliderTile extends StatefulWidget {
     required this.divisions,
     required this.display,
     required this.onChanged,
+    this.enabled = true,
   });
 
   @override
@@ -335,15 +339,23 @@ class _SettingsSliderTileState extends State<SettingsSliderTile> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
               Expanded(
-                  child: Text(widget.label, style: theme.textTheme.bodyMedium)),
+                  child: Text(
+                widget.label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: widget.enabled ? null : theme.disabledColor,
+                ),
+              )),
               // 数值变化时轻弹一下，给「正在调」的即时反馈。
               AppValuePulse(
                 trigger: widget.display,
                 from: 0.7,
                 child: Text(
                   widget.display,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.primary),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: widget.enabled
+                        ? theme.colorScheme.primary
+                        : theme.disabledColor,
+                  ),
                 ),
               ),
             ],
@@ -353,13 +365,15 @@ class _SettingsSliderTileState extends State<SettingsSliderTile> {
             min: widget.min,
             max: widget.max,
             divisions: widget.divisions,
-            onChanged: _onDrag,
+            onChanged: widget.enabled ? _onDrag : null,
             // MD3「Tick」：拖动跨过每一档刻度轻震一次（单档一次，不高频打扰），
             // 松手再轻震确认。官方规范：滑块按分档逐档 tick。
-            onChangeEnd: (_) {
-              _lastStep = null;
-              AppHaptics.tick();
-            },
+            onChangeEnd: widget.enabled
+                ? (_) {
+                    _lastStep = null;
+                    AppHaptics.tick();
+                  }
+                : null,
           ),
         ],
       ),

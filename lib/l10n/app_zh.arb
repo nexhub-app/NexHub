@@ -3207,6 +3207,8 @@
   "readerClockFontSize": "字号",
   "readerBrightness": "阅读亮度",
   "readerBrightnessDesc": "正值写入系统亮度；负值压暗系统亮度并叠加黑色遮罩",
+  "readerBrightnessFollowSystem": "跟随系统亮度",
+  "readerBrightnessFollowSystemDesc": "使用系统屏幕亮度，不单独调节（含自动亮度）",
   "readerNightLight": "夜览",
   "readerNightLightDesc": "叠加暖色盖层减少蓝光，独立于阅读亮度",
   "readerNightLightOpacity": "夜览强度",

@@ -5755,6 +5755,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Positive writes to system brightness; negative dims system brightness and overlays a black mask';
 
   @override
+  String get readerBrightnessFollowSystem => 'Follow system brightness';
+
+  @override
+  String get readerBrightnessFollowSystemDesc =>
+      'Use the system screen brightness directly instead of a separate setting';
+
+  @override
   String get readerNightLight => 'Night light';
 
   @override

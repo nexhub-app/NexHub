@@ -5617,6 +5617,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerBrightnessDesc => '正值写入系统亮度；负值压暗系统亮度并叠加黑色遮罩';
 
   @override
+  String get readerBrightnessFollowSystem => '跟随系统亮度';
+
+  @override
+  String get readerBrightnessFollowSystemDesc => '使用系统屏幕亮度，不单独调节（含自动亮度）';
+
+  @override
   String get readerNightLight => '夜览';
 
   @override

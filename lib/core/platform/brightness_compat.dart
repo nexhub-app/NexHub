@@ -66,6 +66,17 @@ class BrightnessCompat {
     return 0.5;
   }
 
+  /// 系统屏幕亮度（不含应用级临时覆盖）；平台无 `system` 接口时回落 [current]。
+  Future<double> get system async {
+    try {
+      final Object? v = await (_impl as dynamic).system;
+      if (v is num) return v.toDouble();
+    } on Object {
+      // 旧版插件 / 桌面端：回落应用级当前值（其内部也会回落到系统亮度）。
+    }
+    return current;
+  }
+
   /// 亮度变化事件流。
   ///
   /// 桌面端（Windows / Linux / macOS）的官方包既没有应用级也没有系统级的
@@ -81,16 +92,28 @@ class BrightnessCompat {
     return const Stream<double>.empty();
   }
 
+  /// 系统亮度变化事件流；没有专属系统流时回落到应用亮度流（旧版插件该流即
+  /// 系统级亮度流），两者都没有时返回空流。
+  Stream<double> get onSystemScreenBrightnessChanged {
+    final Object? systemLevel = _tryGet('onSystemScreenBrightnessChanged');
+    if (systemLevel is Stream) return systemLevel.cast<double>();
+    return onApplicationScreenBrightnessChanged;
+  }
+
   /// 探测动态属性；不存在（NoSuchMethodError）或异常时返回 null。
   Object? _tryGet(String name) {
     try {
       switch (name) {
         case 'onApplicationScreenBrightnessChanged':
           return (_impl as dynamic).onApplicationScreenBrightnessChanged;
+        case 'onSystemScreenBrightnessChanged':
+          return (_impl as dynamic).onSystemScreenBrightnessChanged;
         case 'onScreenBrightnessChanged':
           return (_impl as dynamic).onScreenBrightnessChanged;
         case 'current':
           return (_impl as dynamic).current;
+        case 'system':
+          return (_impl as dynamic).system;
         default:
           return null;
       }

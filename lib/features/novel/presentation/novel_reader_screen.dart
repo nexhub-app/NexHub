@@ -759,10 +759,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   // ─────────────────────── 亮度手势 ───────────────────────
   double _brightness = 0.5;
+  bool _brightnessFollowSystem = false;
   double? _brightnessDragStart;
   double _brightnessDragDelta = 0;
   bool _showBrightnessIndicator = false;
   StreamSubscription<double>? _brightnessSub;
+  StreamSubscription<double>? _systemBrightnessSub;
   bool _brightnessChangedByUs = false;
 
   // ─────────────────────── 下滑切书签手势 ───────────────────────
@@ -992,17 +994,38 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _initBrightness() async {
     try {
       final defaults = await ReaderDefaultSettingsStore().load();
-      _brightness = defaults.novelBrightness.clamp(0.0, 1.0);
-      await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      _brightnessFollowSystem = defaults.novelBrightnessFollowSystem;
+      if (_brightnessFollowSystem) {
+        // 跟随系统：不写应用级亮度，清除覆盖后直接使用系统亮度。
+        await _brightnessPlugin.resetApplicationScreenBrightness();
+        _brightness = (await _brightnessPlugin.system).clamp(0.0, 1.0);
+      } else {
+        _brightness = defaults.novelBrightness.clamp(0.0, 1.0);
+        await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      }
     } on Object {
       _brightness = 0.5;
     }
+    if (!mounted) return;
     _brightnessSub = _brightnessPlugin.onApplicationScreenBrightnessChanged.listen(
       (double value) {
-        if (!_brightnessChangedByUs && mounted) {
+        if (!_brightnessFollowSystem &&
+            !_brightnessChangedByUs &&
+            mounted) {
           setState(() => _brightness = value);
         }
         _brightnessChangedByUs = false;
+      },
+      onError: (Object _) {},
+    );
+    // 跟随系统期间由系统亮度流驱动展示值（应用亮度流在重置后也会回落到系统，
+    // 但旧版插件/部分平台只有系统流能实时反映系统控制中心调节）。
+    _systemBrightnessSub =
+        _brightnessPlugin.onSystemScreenBrightnessChanged.listen(
+      (double value) {
+        if (_brightnessFollowSystem && mounted) {
+          setState(() => _brightness = value.clamp(0.0, 1.0));
+        }
       },
       onError: (Object _) {},
     );
@@ -2663,6 +2686,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _autoPageTimer?.cancel();
     _scrollController?.dispose();
     _brightnessSub?.cancel();
+    _systemBrightnessSub?.cancel();
     // 异步方法，异常在后续微任务抛出，同步 try/catch 抓不到；用 .catchError 兜底，
     // 避免「Uncaught zone error」在 release 下升级为进程崩溃。
     _brightnessPlugin.resetApplicationScreenBrightness().catchError((Object _) {});
@@ -5917,13 +5941,59 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   }
 
   Future<void> _setBrightness(double value) async {
+    final bool leavingFollow = _brightnessFollowSystem;
     _brightness = value;
     _brightnessChangedByUs = true;
+    if (leavingFollow) _brightnessFollowSystem = false;
     if (mounted) setState(() {});
     try {
       await _brightnessPlugin.setApplicationScreenBrightness(value);
     } on Object {
       // 部分平台可能不支持亮度调节，静默忽略。
+    }
+    // 手动调亮度即退出「跟随系统」，并记住这次手动值。
+    if (leavingFollow) {
+      unawaited(_persistBrightnessFollowSystem(false, brightness: value));
+    }
+  }
+
+  /// 切换「跟随系统亮度」：开启时清除应用级覆盖并读取系统亮度，
+  /// 关闭时按当前亮度写回应用级亮度；结果写入全局默认设置。
+  Future<void> _setBrightnessFollowSystem(bool follow) async {
+    if (_brightnessFollowSystem == follow) return;
+    _brightnessFollowSystem = follow;
+    try {
+      if (follow) {
+        await _brightnessPlugin.resetApplicationScreenBrightness();
+        _brightness = (await _brightnessPlugin.system).clamp(0.0, 1.0);
+      } else {
+        _brightnessChangedByUs = true;
+        await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      }
+    } on Object {
+      // 平台不支持亮度调节：仅保留开关状态。
+    }
+    if (mounted) setState(() {});
+    unawaited(_persistBrightnessFollowSystem(
+      follow,
+      brightness: follow ? null : _brightness,
+    ));
+  }
+
+  /// 持久化「跟随系统亮度」开关；[brightness] 非空时同时保存手动亮度。
+  Future<void> _persistBrightnessFollowSystem(
+    bool follow, {
+    double? brightness,
+  }) async {
+    try {
+      final store = ReaderDefaultSettingsStore();
+      final defaults = await store.load();
+      await store.save(defaults.copyWith(
+        novelBrightnessFollowSystem: follow,
+        novelBrightness: brightness,
+      ));
+    } on Object {
+      // 持久化失败不影响当前会话。
     }
   }
 
@@ -8715,9 +8785,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       child: _NovelInlineSettings(
         prefs: _prefs,
         brightness: _brightness,
+        brightnessFollowSystem: _brightnessFollowSystem,
         onChanged: _onPrefsChanged,
         onPreview: _onPrefsPreview,
         onBrightnessChanged: _setBrightness,
+        onBrightnessFollowSystemChanged: _setBrightnessFollowSystem,
         onClose: _toggleInlineSettings,
         onCache: _isLocalMode ? null : _showCacheChaptersDialog,
         onResetBook: _resetBookPrefs,
@@ -10275,6 +10347,9 @@ const List<String> _kNovelSecColorTerms = <String>[
   '自定义背景色',
   '跟随背景',
   '自动配色',
+  '跟随系统',
+  '系统亮度',
+  '自动亮度',
   '标题色',
 ];
 const List<String> _kNovelSecTextTerms = <String>[
@@ -10467,9 +10542,11 @@ const List<String> _kNovelSecAiTerms = <String>[
 class _NovelInlineSettings extends StatelessWidget {
   final NovelReaderPreferences prefs;
   final double brightness;
+  final bool brightnessFollowSystem;
   final ValueChanged<NovelReaderPreferences> onChanged;
   final ValueChanged<NovelReaderPreferences>? onPreview;
   final ValueChanged<double> onBrightnessChanged;
+  final ValueChanged<bool> onBrightnessFollowSystemChanged;
   final VoidCallback onClose;
   final VoidCallback? onCache;
   final VoidCallback? onResetBook;
@@ -10499,9 +10576,11 @@ class _NovelInlineSettings extends StatelessWidget {
   const _NovelInlineSettings({
     required this.prefs,
     required this.brightness,
+    required this.brightnessFollowSystem,
     required this.onChanged,
     this.onPreview,
     required this.onBrightnessChanged,
+    required this.onBrightnessFollowSystemChanged,
     required this.onClose,
     this.onCache,
     this.onResetBook,
@@ -10614,8 +10693,10 @@ class _NovelInlineSettings extends StatelessWidget {
                         min: 0.0,
                         max: 1.0,
                         divisions: 20,
+                        enabled: !brightnessFollowSystem,
                         onChanged: onBrightnessChanged,
                       ),
+                      _buildBrightnessFollowSwitch(context, l10n),
                       const SizedBox(height: AppTokens.spaceMd),
                       // 夜间模式跟随策略（项 6）：三选一
                       _buildThemeFollowSelector(
@@ -12194,8 +12275,10 @@ class _NovelInlineSettings extends StatelessWidget {
                 min: 0.0,
                 max: 1.0,
                 divisions: 20,
+                enabled: !brightnessFollowSystem,
                 onChanged: onBrightnessChanged,
               ),
+              _buildBrightnessFollowSwitch(context, l10n),
               const SizedBox(height: AppTokens.spaceSm),
               Text(l10n.readerBackground, style: theme.textTheme.bodyMedium),
               const SizedBox(height: AppTokens.spaceXs),
@@ -12264,6 +12347,21 @@ class _NovelInlineSettings extends StatelessWidget {
   Color _swatchColor(Color c) {
     if (prefs.themeFollow != NovelThemeFollow.alwaysDark) return c;
     return Color.lerp(c, Colors.black, ReaderTokens.nightDarkenFactor) ?? c;
+  }
+
+  /// 跟随系统亮度开关：开启后亮度滑块仅展示系统亮度、不可手动调节。
+  Widget _buildBrightnessFollowSwitch(
+      BuildContext context, AppLocalizations l10n) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(l10n.readerBrightnessFollowSystem),
+      subtitle: Text(l10n.readerBrightnessFollowSystemDesc),
+      value: brightnessFollowSystem,
+      onChanged: (v) {
+        v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+        onBrightnessFollowSystemChanged(v);
+      },
+    );
   }
 
   /// 夜间模式跟随策略三选一（项 6）：跟随应用 / 始终夜间 / 始终日间。
@@ -12654,6 +12752,9 @@ class _SliderRow extends StatefulWidget {
   final ValueChanged<double> onChanged;
   final ValueChanged<double>? onChangeEnd;
 
+  /// 是否可调；false 时仅展示当前值（如开启「跟随系统亮度」后的亮度滑块）。
+  final bool enabled;
+
   const _SliderRow({
     required this.label,
     required this.value,
@@ -12663,6 +12764,7 @@ class _SliderRow extends StatefulWidget {
     this.unit,
     required this.onChanged,
     this.onChangeEnd,
+    this.enabled = true,
   });
 
   @override
@@ -12676,6 +12778,8 @@ class _SliderRowState extends State<_SliderRow> {
   @override
   Widget build(BuildContext context) {
     final double v = _dragValue ?? widget.value;
+    final theme = Theme.of(context);
+    final bool enabled = widget.enabled;
     // 视觉与设置设计系统的 SettingsSliderTile 对齐：标签在上一行、
     // 当前值 primary 加粗右对齐、滑块全宽；拖动本地值/松手提交逻辑保留。
     return Padding(
@@ -12691,7 +12795,9 @@ class _SliderRowState extends State<_SliderRow> {
               Expanded(
                 child: Text(
                   widget.label,
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: enabled ? null : theme.disabledColor,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -12701,9 +12807,11 @@ class _SliderRowState extends State<_SliderRow> {
                 widget.unit != null
                     ? '${v.toStringAsFixed(v < 10 ? 1 : 0)}${widget.unit}'
                     : v.toStringAsFixed(1),
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: enabled
+                      ? theme.colorScheme.primary
+                      : theme.disabledColor,
+                ),
               ),
             ],
           ),
@@ -12712,15 +12820,19 @@ class _SliderRowState extends State<_SliderRow> {
             min: widget.min,
             max: widget.max,
             divisions: widget.divisions,
-            onChangeStart: (_) => AppHaptics.light(),
-            onChanged: (nv) {
-              setState(() => _dragValue = nv);
-              widget.onChanged(nv);
-            },
-            onChangeEnd: (nv) {
-              setState(() => _dragValue = null);
-              widget.onChangeEnd?.call(nv);
-            },
+            onChangeStart: enabled ? (_) => AppHaptics.light() : null,
+            onChanged: enabled
+                ? (nv) {
+                    setState(() => _dragValue = nv);
+                    widget.onChanged(nv);
+                  }
+                : null,
+            onChangeEnd: enabled
+                ? (nv) {
+                    setState(() => _dragValue = null);
+                    widget.onChangeEnd?.call(nv);
+                  }
+                : null,
           ),
         ],
       ),
