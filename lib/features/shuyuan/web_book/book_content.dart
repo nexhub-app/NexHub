@@ -367,6 +367,9 @@ class BookContent {
               // （inline）就被抹掉，退化成普通插图。
               clickScript: b.clickScript,
               inline: b.inline,
+              // §195 R74-04：原样选项串同样要带回，否则整章序列化与
+              // 兼容文本投影会按 click/inline 重建，丢掉 headers 等原始选项。
+              rawParam: b.rawParam,
             )
           : b).toList();
     }
@@ -475,7 +478,7 @@ class BookContent {
         lines.add(block.text);
       } else if (block is NovelImageBlock) {
         imageOrder.add(block);
-        lines.add('<img src="${block.url}${_imageParamOf(block)}">');
+        lines.add('<img src="${block.url}${imageParamOf(block)}">');
       }
     }
     var text = lines.join('\n');
@@ -492,7 +495,7 @@ class BookContent {
       final rawSrc = AnalyzeRule.unescapeHtml(src);
       for (var i = imageCursor; i < imageOrder.length; i++) {
         final b = imageOrder[i];
-        if (rawSrc == '${b.url}${_imageParamOf(b)}') {
+        if (rawSrc == '${b.url}${imageParamOf(b)}') {
           imageCursor = i + 1;
           return b;
         }
@@ -556,7 +559,10 @@ class BookContent {
 
   /// 图片块序列化时的选项尾巴：优先原始 HTML 的原样 `,{...}`，其次按
   /// clickScript/inline 重建等价的 JSON 选项（§159 R43-01）。
-  static String _imageParamOf(NovelImageBlock block) {
+  ///
+  /// 公开给整章门面（`web_book.dart` 的 `_blocksToCompatText`）复用，避免
+  /// 文本投影另起一套重建口径丢掉 `rawParam`（§195 R74-04）。
+  static String imageParamOf(NovelImageBlock block) {
     final raw = block.rawParam;
     if (raw != null && raw.isNotEmpty) return raw;
     final click = block.clickScript?.trim();
@@ -589,7 +595,9 @@ class BookContent {
         inline = style == 'text' || style == 'inline';
       }
     }
-    return (url: s, click: click, inline: inline, rawParam: rawParam);
+    // legado `AnalyzeUrl.absoluteUrl` 会对 URL 做 trim；回退分支直接产块，
+    // 这里补齐同样的空白归一（§195 R74-03）。
+    return (url: s.trim(), click: click, inline: inline, rawParam: rawParam);
   }
 
   /// 扫描一行内所有 `<img ...>` 标签（src 属性可能含 JSON 选项的引号/花括号，
@@ -845,25 +853,31 @@ class BookContent {
     // 块级标签边界规整成换行（legado HtmlFormatter 的段落切分口径）。
     content = content.replaceAll(_wrapHtmlRegex, '\n');
 
-    final rawLines = content.split('\n');
+    // legado `HtmlFormatter.formatKeepImg` 用 `formatImagePattern.findAll`
+    // 在**整串**上匹配：`<img ...>` 的属性可以跨行（`[^>]*` 含换行）。
+    // 先按行切再匹配会漏掉跨行标签，标签残片（`<img` / `src="..."` / `>`）
+    // 落进正文变成字面文本（§195 R74-01）。这里先在整串上按**出现位置
+    // 顺序**抽出全部插图，再把插图之间的文本按行做文本化（每行一段），
+    // 图文顺序仍与 legado 的字符串原位保留语义一致。
     final blocks = <NovelBlock>[];
-    for (final rawLine in rawLines) {
-      // 按 `<img>` 在行内的出现位置**顺序**产出文本段与插图块：
-      // legado 以字符串保留 `<img>` 的原位置，这里若先追加整行文本再统一
-      // 追加图片，`<img>文字` 会变成「文字→图片」，图文顺序被改。
-      var cursor = 0;
-      for (final match in _formatImagePattern.allMatches(rawLine)) {
-        if (match.start > cursor) {
-          _appendTextBlock(blocks, rawLine.substring(cursor, match.start));
-        }
-        final img = _imageBlockFromMatch(match, baseUrl, redirectUrl,
-            rawOptions: rawOptions);
-        if (img != null) blocks.add(img);
-        cursor = match.end;
+    void appendTextLines(String raw) {
+      for (final line in raw.split('\n')) {
+        _appendTextBlock(blocks, line);
       }
-      if (cursor < rawLine.length) {
-        _appendTextBlock(blocks, rawLine.substring(cursor));
+    }
+
+    var cursor = 0;
+    for (final match in _formatImagePattern.allMatches(content)) {
+      if (match.start > cursor) {
+        appendTextLines(content.substring(cursor, match.start));
       }
+      final img = _imageBlockFromMatch(match, baseUrl, redirectUrl,
+          rawOptions: rawOptions);
+      if (img != null) blocks.add(img);
+      cursor = match.end;
+    }
+    if (cursor < content.length) {
+      appendTextLines(content.substring(cursor));
     }
     return blocks;
   }
@@ -974,7 +988,7 @@ class BookContent {
     String baseUrl,
     String redirectUrl,
   ) {
-    if (html.isEmpty || !html.contains(',{')) {
+    if (html.isEmpty || !_urlOptionPattern.hasMatch(html)) {
       return _RawOptionsTable.empty;
     }
     final list = <_ImageUrlOptions>[];
@@ -1012,8 +1026,11 @@ class BookContent {
     return _RawOptionsTable(list);
   }
 
-  /// 插图地址尾部选项串起点（legado `AnalyzeUrl.paramPattern` 同款）。
-  static final RegExp _urlOptionPattern = RegExp(r',\s*\{');
+  /// 插图地址尾部选项串起点（legado `AnalyzeUrl.paramPattern`
+  /// `\s*,\s*(?=\{)` 同款语义）：逗号前的空白也属选项串，必须一并剥离，
+  /// 否则回退解析分支会产出带尾空格的 URL（§195 R74-03）。
+  /// 正则自身消费 `{`，调用方统一用 `match.end - 1` 取 `{` 的下标。
+  static final RegExp _urlOptionPattern = RegExp(r'\s*,\s*\{');
 
   /// 相对路径转绝对 URL：优先用最终页地址（redirectUrl），回退 baseUrl。
   /// 复用 [AnalyzeRule.absoluteUrl] 的 legado 语义（data:/javascript: 特判、

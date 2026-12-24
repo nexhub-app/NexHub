@@ -6,8 +6,6 @@
 /// 直接基于 XiaoshuoHttp/AnalyzeUrl + 静态分析方法实现，便于在新项目架构下复用。
 library;
 
-import 'dart:convert';
-
 import 'package:meta/meta.dart';
 
 import '../../../core/download/download_settings.dart';
@@ -1204,7 +1202,10 @@ class WebBook {
       nextChapterUrl: nextChapterUrl,
     );
     final finalized = assembly.blocks;
-    if (finalized.isEmpty) {
+    // legado BookContent：`if (!bookChapter.isVolume && contentStr.isBlank())`
+    // 才抛 ContentEmptyException——卷章（isVolume）允许正文为空，不返回错误
+    //（§195 R74-02）。卷章 tag 为空的短路分支在 getContent 开头已处理。
+    if (!chapter.isVolume && finalized.isEmpty) {
       return BookContentResult(
         content: '',
         title: assembly.title,
@@ -1237,14 +1238,10 @@ class WebBook {
       } else if (block is NovelImageBlock) {
         // 图片块按 legado 的 `<img src="url[,{...}]">` 形态还原：纯文本投影
         // 直接丢掉插图，会让只读 content 的消费方（导出/脚本回读）拿不到图。
-        final opt = <String, String>{};
-        final click = block.clickScript?.trim();
-        if (click != null && click.isNotEmpty) opt['click'] = click;
-        if (block.inline) opt['style'] = 'text';
+        // 选项串与整章序列化同源（BookContent.imageParamOf）：优先 rawParam，
+        // 其次按 clickScript/inline 重建，不丢失原样选项（§195 R74-04）。
         final src = block.url.replaceAll('"', '%22');
-        add(opt.isEmpty
-            ? '<img src="$src">'
-            : '<img src="$src,${jsonEncode(opt)}">');
+        add('<img src="$src${BookContent.imageParamOf(block)}">');
       } else if (block is NovelMediaBlock) {
         add(block.url);
       }
