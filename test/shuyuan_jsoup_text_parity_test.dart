@@ -142,4 +142,25 @@ void main() {
     // 协议相对地址按基址的 scheme 补全
     expect(a.getStringList('img@abs:data-src'), ['https://cdn/x.png']);
   });
+
+  // R84-01：legado `AnalyzeByJSoup.parse` 把字符串解成 jsoup `Document`，
+  // 裸 `text`（以及命中根 `<html>` 的 `tag.html@text` / `html@text`）走
+  // `Document.text()`/`Element.text()`，实测包含 `<head><title>` 文本；
+  // 旧实现把根 `<html>` 换成了 `<body>`（N7 误修），丢了 title。
+  test('根级裸 text / tag.html@text / html@text 与 jsoup Document.text() 一致（含 title）', () {
+    const html = '<html><head><title>T</title></head><body>'
+        '<div id="c">Hello world second</div></body></html>';
+    final a = AnalyzeByJsoup(html);
+    expect(a.getStringList('text'), ['T Hello world second']);
+    expect(a.getStringList('tag.html@text'), ['T Hello world second']);
+    expect(a.getStringList('html@text'), ['T Hello world second']);
+
+    // 普通元素选择器的取值不受影响
+    expect(a.getStringList('div@text'), ['Hello world second']);
+    expect(a.getStringList('#c@text'), ['Hello world second']);
+
+    // 直接传 Document 与传字符串同一语义
+    final doc = html_parser.parse(html);
+    expect(AnalyzeByJsoup(doc).getStringList('text'), ['T Hello world second']);
+  });
 }

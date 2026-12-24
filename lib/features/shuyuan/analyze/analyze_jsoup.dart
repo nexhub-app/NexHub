@@ -19,22 +19,15 @@ class AnalyzeByJsoup {
   /// `@abs:` 退回原始属性值，不伪造绝对地址。
   String? baseUrl;
 
-  /// `Document` / HTML 字符串解析后的 `<body>`。
-  ///
-  /// jsoup 的 `Document.text()` 只取 `<body>`；旧实现把 `Document` 解成
-  /// `documentElement`（`<html>`）后遍历，无选择器规则（`content: "text"`、
-  /// `intro: "text"`）会把 `<head><title>` 的文本一起带出。
-  final Element? _body;
-
-  AnalyzeByJsoup._(this.content, this._element, this._body);
+  AnalyzeByJsoup._(this.content, this._element);
 
   factory AnalyzeByJsoup(dynamic content) {
     if (content is Element) {
-      return AnalyzeByJsoup._(content, content, content);
+      return AnalyzeByJsoup._(content, content);
     }
     if (content is Document) {
       final root = content.documentElement!;
-      return AnalyzeByJsoup._(content, root, content.body ?? root);
+      return AnalyzeByJsoup._(content, root);
     }
     if (content is String) {
       // legado AnalyzeByJSoup.parse（审计 R26）：`<?xml` 开头（原文判定，
@@ -43,24 +36,15 @@ class AnalyzeByJsoup {
       final xmlDoc = tryParseXmlDocument(content);
       if (xmlDoc != null) {
         final root = xmlDocumentRootElement(xmlDoc)!;
-        return AnalyzeByJsoup._(content, root, xmlDoc.body ?? root);
+        return AnalyzeByJsoup._(content, root);
       }
       final document = html_parser.parse(content);
       final root = document.documentElement!;
-      return AnalyzeByJsoup._(content, root, document.body ?? root);
+      return AnalyzeByJsoup._(content, root);
     }
     final document = html_parser.parse('');
     final root = document.documentElement!;
-    return AnalyzeByJsoup._(content, root, document.body ?? root);
-  }
-
-  /// 文本取值的目标元素：根 `<html>` 换成 `<body>`（其余元素原样）。
-  Element _textTarget(Element el) {
-    final body = _body;
-    if (body != null && identical(el, _element) && !identical(body, _element)) {
-      return body;
-    }
-    return el;
+    return AnalyzeByJsoup._(content, root);
   }
 
   // ---- jsoup 取值语义（legado AnalyzeByJSoup 依赖） ----
@@ -2000,7 +1984,7 @@ class AnalyzeByJsoup {
     switch (lowerMethod) {
       case 'text':
         for (final el in elements) {
-          final text = _jsoupText(_textTarget(el));
+          final text = _jsoupText(el);
           if (text.isNotEmpty) result.add(text);
         }
         break;
@@ -2184,7 +2168,7 @@ class AnalyzeByJsoup {
       final el = elements.first;
       if (el is Element) {
         return {
-          'text': _jsoupText(_textTarget(el)),
+          'text': _jsoupText(el),
           'html': el.innerHtml,
           ...el.attributes,
         };
