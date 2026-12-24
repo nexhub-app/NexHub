@@ -20,8 +20,6 @@ class ConcurrentRateLimiter {
   /// 共享记录表）：脚本可在运行期调整本源并发率，覆盖源声明值直到进程结束。
   static final Map<String, String> _overrides = <String, String>{};
 
-  /// 写入运行期并发率。`次数/毫秒` 或 `毫秒` 形态且数值有效才生效；
-  /// 非法值忽略（对齐 legado `compute` 解析失败保留原记录的语义）。
   /// 丢弃某个源地址的全部限流状态（源被编辑改地址/并发率时调用）。
   static void forget(String key) {
     if (key.isEmpty) return;
@@ -29,19 +27,26 @@ class ConcurrentRateLimiter {
     _overrides.remove(key);
   }
 
+  /// 写入运行期并发率（对齐 legado `ConcurrentRateLimiter.updateConcurrentRate`
+  /// 的 `compute`）：`次数/毫秒` 需两段都按 Kotlin `toInt()` 严格可解析且 `> 0`，
+  /// 纯数字需 `> 0`；带空白、无法解析或 `<= 0` 的值解析失败，保留旧记录。
+  /// （R76-01：不再先 `trim()`，Kotlin `toInt()` 不接受首尾空白。）
   static void updateConcurrentRate(String key, String rate) {
-    final r = rate.trim();
-    if (r.isEmpty) return;
-    final slash = r.indexOf('/');
-    bool valid;
+    if (rate.isEmpty) return;
+    final slash = rate.indexOf('/');
+    final int? limit;
+    final int? interval;
     if (slash > 0) {
-      final limit = int.tryParse(r.substring(0, slash)) ?? 0;
-      final interval = int.tryParse(r.substring(slash + 1)) ?? 0;
-      valid = limit > 0 && interval > 0;
+      limit = _toIntOrNull(rate.substring(0, slash));
+      interval = _toIntOrNull(rate.substring(slash + 1));
     } else {
-      valid = (int.tryParse(r) ?? 0) > 0;
+      limit = 1;
+      interval = _toIntOrNull(rate);
     }
-    if (valid) _overrides[key] = r;
+    if (limit == null || interval == null || limit <= 0 || interval <= 0) {
+      return;
+    }
+    _overrides[key] = rate;
   }
 
   /// 生效并发率：运行期覆盖优先，其次源声明值。
@@ -49,23 +54,29 @@ class ConcurrentRateLimiter {
       _overrides[key] ?? declared;
 
   /// 请求前调用：按 [rate] 规则对 [key]（书源标识）限速，必要时等待。
+  ///
+  /// 解析口径对齐 legado `fetchStart()`（R76-01）：
+  /// - 仅 `null` / 空串 / 字面量 `"0"` 直接放行（不 `trim()`）；
+  /// - `次数/毫秒`：`limit = 次数.toIntOrNull() ?: 1`，`interval = 毫秒.toIntOrNull() ?: 0`；
+  /// - 纯数字：`limit = 1`，`interval = N.toIntOrNull() ?: 0`；
+  /// - `interval <= 0` → 不限速（基准 `now >= time + 0` 永远成立，每次重置放行）；
+  /// - `limit <= 0` → 等价于每窗口 1 次：基准新记录直接放行，窗口内
+  ///   `frequency(1) < accessLimit(<=0)` 不成立，后续等待到窗口重置。
   static Future<void> gate(String? rate, String key) async {
-    if (rate == null || rate.trim().isEmpty) return;
-    final r = rate.trim();
+    if (rate == null || rate.isEmpty || rate == '0') return;
     int limit;
-    Duration interval;
-    final slash = r.indexOf('/');
+    final int intervalMs;
+    final slash = rate.indexOf('/');
     if (slash > 0) {
-      limit = int.tryParse(r.substring(0, slash)) ?? 0;
-      interval =
-          Duration(milliseconds: int.tryParse(r.substring(slash + 1)) ?? 0);
+      limit = _toIntOrNull(rate.substring(0, slash)) ?? 1;
+      intervalMs = _toIntOrNull(rate.substring(slash + 1)) ?? 0;
     } else {
-      final n = int.tryParse(r) ?? 0;
-      if (n <= 0) return;
       limit = 1;
-      interval = Duration(milliseconds: n);
+      intervalMs = _toIntOrNull(rate) ?? 0;
     }
-    if (limit <= 0 || interval.inMilliseconds <= 0) return;
+    if (intervalMs <= 0) return;
+    if (limit <= 0) limit = 1;
+    final interval = Duration(milliseconds: intervalMs);
 
     // legado `getConcurrentRecord`：判定在 `synchronized(record)` 内完成，
     // 超限只拿到 waitTime，睡醒后**重新判定**。旧实现在 await 之后无条件
@@ -77,6 +88,24 @@ class ConcurrentRateLimiter {
       if (wait <= Duration.zero) return;
       await Future<void>.delayed(wait);
     }
+  }
+
+  /// Kotlin `String.toIntOrNull()` 等价：可选 `+`/`-` 前缀 + 十进制数字，
+  /// 不接受首尾空白，同样按 32 位有符号整数上/下溢返回 `null`。
+  /// 复刻基准 `fetchStart()` / `updateConcurrentRate()` 的解析口径（R76-01）。
+  static int? _toIntOrNull(String s) {
+    if (s.isEmpty) return null;
+    var start = 0;
+    final first = s.codeUnitAt(0);
+    if (first == 0x2B || first == 0x2D) start = 1;
+    if (start == s.length) return null;
+    for (var i = start; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c < 0x30 || c > 0x39) return null;
+    }
+    final v = int.tryParse(s);
+    if (v == null || v > 0x7FFFFFFF || v < -0x80000000) return null;
+    return v;
   }
 
   /// 同步判定一次：拿到名额返回 [Duration.zero]，否则返回需要等待的时长。
