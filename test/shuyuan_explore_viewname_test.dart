@@ -29,6 +29,16 @@ PluginConfig _config(String viewName) {
   }));
 }
 
+PluginConfig _configWithExploreUrl(String exploreUrl) {
+  return ShuyuanAdapter.toPluginConfig(ShuyuanSource.fromJson(<String, dynamic>{
+    'bookSourceName': '本地 viewName 测试源',
+    'bookSourceUrl': _baseUrl,
+    'bookSourceType': 0,
+    'enabled': true,
+    'exploreUrl': exploreUrl,
+  }));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -66,5 +76,64 @@ void main() {
     final saved = await ShuyuanExploreInfoStore.load(_baseUrl);
     expect(saved['touched'], '1',
         reason: 'legado 的 viewName 与 action 共用同一个 live InfoMap');
+  });
+
+  test('R75-01 viewName 求值为空显示 "null"，不再回落 title', () async {
+    final result = await ShuyuanNovelResolver().resolveExploreKinds(
+      _config("infoMap.put('beforeEmpty', '1'); ''"),
+    );
+    expect(result.error, isNull);
+    expect(result.items.single.displayName, 'null');
+    final saved = await ShuyuanExploreInfoStore.load(_baseUrl);
+    expect(saved['beforeEmpty'], '1');
+  });
+
+  test('R75-01 viewName 求值为 null/undefined 显示 "null"', () async {
+    for (final viewName in <String>['null', 'undefined', '0']) {
+      ShuyuanExploreKindsStore.resetCacheForTest();
+      final result = await ShuyuanNovelResolver().resolveExploreKinds(
+        _config(viewName),
+      );
+      expect(result.error, isNull, reason: viewName);
+      // legado：`takeUnless { it.isNullOrEmpty() } ?: "null"`；
+      // "0" 与 "false" 是非空结果，原样显示。
+      expect(result.items.single.displayName,
+          viewName == '0' ? '0' : 'null', reason: viewName);
+    }
+  });
+
+  test('R75-01 viewName 抛错显示 "err"，抛错前的 infoMap 副作用仍落盘', () async {
+    final result = await ShuyuanNovelResolver().resolveExploreKinds(
+      _config("infoMap.put('beforeThrow', '1'); noSuchVar.foo"),
+    );
+    expect(result.error, isNull);
+    expect(result.items.single.displayName, 'err');
+    final saved = await ShuyuanExploreInfoStore.load(_baseUrl);
+    expect(saved['beforeThrow'], '1');
+  });
+
+  test('R75-01 viewName 语法错误显示 "err"', () async {
+    final result = await ShuyuanNovelResolver().resolveExploreKinds(
+      _config("if ("),
+    );
+    expect(result.error, isNull);
+    expect(result.items.single.displayName, 'err');
+  });
+
+  test('R75-02 空标题且不可跳转的 kind 保留并写默认值', () async {
+    final result = await ShuyuanNovelResolver().resolveExploreKinds(
+      _configWithExploreUrl(
+        '[{"title":"分类","url":"/a"},'
+        '{"title":"","type":"toggle","chars":"a,b","default":"b"}]',
+      ),
+    );
+    expect(result.error, isNull);
+    expect(result.items.length, 2,
+        reason: 'legado loadExploreKinds 不丢弃空标题/不可浏览 kind');
+    final toggle = result.items[1];
+    expect(toggle.kind.title, '');
+    expect(toggle.value, 'b');
+    final saved = await ShuyuanExploreInfoStore.load(_baseUrl);
+    expect(saved[''], 'b');
   });
 }

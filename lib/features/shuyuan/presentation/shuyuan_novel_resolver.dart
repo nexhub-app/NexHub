@@ -1809,14 +1809,15 @@ class ShuyuanNovelResolver
       _migrateLegacyTrimmedTitleInfo(kind, infoMap);
     }
     for (final kind in kinds) {
-      if (kind.title.isEmpty && !kind.isBrowsable) continue;
       final value = _buildKindValue(kind, infoMap);
       var displayName = kind.title;
       final viewName = kind.viewName?.trim() ?? '';
       if (viewName.isNotEmpty) {
-        final resolved = await _resolveKindViewName(source, viewName, infoMap,
+        // legado：viewName 非空即覆盖显示名（逻辑求值空结果 → "null"、脚本
+        // 抛错 → "err"；不再回落到 kind.title），空标题/不可浏览 kind 也不
+        // 丢弃（基准保留并渲染，审计 §196 R75-02）。
+        displayName = await _resolveKindViewName(source, viewName, infoMap,
             baseUrl: bookSource.bookSourceUrl);
-        if (resolved.isNotEmpty) displayName = resolved;
       }
       if (displayName.isEmpty) displayName = kind.url ?? '';
       items.add(ExploreKindItem(
@@ -1877,7 +1878,8 @@ class ShuyuanNovelResolver
 
   /// viewName：`'字面量'`（长度 3–19）直接取内容，其余按 JS 求值
   /// （legado ExploreKindUiUseCase.ResolveDisplayName → BaseSource.evalJS，
-  /// 脚本可读 `infoMap` 与 `baseUrl`=书源 URL）。
+  /// 脚本可读 `infoMap` 与 `baseUrl`=书源 URL；求值为空 → `"null"`，抛错 →
+  /// `"err"`，审计 §196 R75-01）。
   Future<String> _resolveKindViewName(
     PluginConfig source,
     String viewName,
@@ -1900,28 +1902,36 @@ class ShuyuanNovelResolver
     // 副本传进脚本，脚本里的 `infoMap.put(...)` 副作用直接丢失。快照放
     // `finally` 内（与 action 同口径）：脚本中途抛错前写入/删除的键同样
     // 保留，且宿主整体替换 map——`remove`/`clear` 的删除不只是增改。
+    // legado：`takeUnless { it.isNullOrEmpty() } ?: "null"` 外层 `getOrElse
+    // { "err" }`——表达式抛错（含语法错、ReferenceError）记 __e，finally
+    // 仍写回已发生的 infoMap 副作用（审计 §196 R75-01）。
     final wrapped = '(function () {\n$_infoMapCompatJs'
+        '  var __e = false;\n'
         '  var __r;\n'
         '  try {\n'
         '    __r = eval(${jsonEncode(viewName)});\n'
-        '    return JSON.stringify({\n'
-        '      r: __r == null ? "" : String(__r),\n'
-        '      m: infoMap\n'
-        '    });\n'
+        '  } catch (__err) {\n'
+        '    __e = true;\n'
         '  } finally {\n'
         '    globalThis.__syKindViewInfo = JSON.stringify({\n'
         '      r: __r == null ? "" : String(__r),\n'
+        '      e: __e,\n'
         '      m: infoMap\n'
         '    });\n'
         '  }\n'
         '})()';
-    final out = engine.eval(
-      wrapped,
-      bindings: <String, dynamic>{
-        'infoMap': Map<String, String>.from(infoMap),
-        'baseUrl': baseUrl,
-      },
-    );
+    var engineFailed = false;
+    try {
+      engine.eval(
+        wrapped,
+        bindings: <String, dynamic>{
+          'infoMap': Map<String, String>.from(infoMap),
+          'baseUrl': baseUrl,
+        },
+      );
+    } catch (_) {
+      engineFailed = true;
+    }
     // `java.put/delete` 的源变量回写：viewName 是 BaseSource.evalJS 直求值，
     // 脚本里的 java.put 与 action 一样属于已提交副作用，不能 take 后丢弃。
     if (ctx != null) {
@@ -1930,6 +1940,10 @@ class ShuyuanNovelResolver
       engine.takeJavaVars();
       engine.takeJavaDeletedVars();
     }
+    if (engineFailed) return 'err';
+    var failed = false;
+    var hasSnapshot = false;
+    String? outcome;
     try {
       // 快照在 finally 内写好，用只读取值（不重置绑定、不覆盖 java 变量）。
       final snap = engine.evalGlobalExpr(
@@ -1938,26 +1952,28 @@ class ShuyuanNovelResolver
       );
       if (snap != null && snap.isNotEmpty) {
         final snapshot = jsonDecode(snap);
-        if (snapshot is Map && snapshot['m'] is Map) {
-          final m = snapshot['m'] as Map;
-          // 整体替换而非合并：脚本 `remove`/`clear` 掉的键必须从宿主消失。
-          final next = <String, String>{
-            for (final e in m.entries)
-              if (e.value != null) e.key.toString(): e.value.toString(),
-          };
-          infoMap
-            ..clear()
-            ..addAll(next);
+        if (snapshot is Map) {
+          hasSnapshot = true;
+          failed = snapshot['e'] == true;
+          final raw = snapshot['r'];
+          if (!failed && raw != null) outcome = '$raw';
+          if (snapshot['m'] is Map) {
+            final m = snapshot['m'] as Map;
+            // 整体替换而非合并：脚本 `remove`/`clear` 掉的键必须从宿主消失。
+            final next = <String, String>{
+              for (final e in m.entries)
+                if (e.value != null) e.key.toString(): e.value.toString(),
+            };
+            infoMap
+              ..clear()
+              ..addAll(next);
+          }
         }
       }
     } catch (_) {}
-    try {
-      final decoded = jsonDecode(out);
-      if (decoded is Map) {
-        return '${decoded['r'] ?? ''}';
-      }
-    } catch (_) {}
-    return out;
+    if (!hasSnapshot || failed) return 'err';
+    final text = outcome ?? '';
+    return text.isEmpty ? 'null' : text;
   }
 
   static String? _literalViewName(String viewName) {
