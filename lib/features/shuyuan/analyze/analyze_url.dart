@@ -1319,6 +1319,13 @@ class AnalyzeUrl {
   /// 同一套 Referer/UA/Cookie，否则 CDN 403 全程黑屏。
   Map<String, String> resolveRequestHeaders() {
     final out = <String, String>{};
+    // 默认请求头：legado BaseSource.getHeaderMap 对源未声明的 UA 补全局默认
+    // UA，与 _buildRequestHeaders 的默认头保持同一口径；源 header / 登录头 /
+    // URL 选项头随后按原优先级覆盖（大小写不敏感）。
+    out['User-Agent'] = HttpFetcher.instance.userAgentForUrl(url);
+    out['Accept'] =
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+    out['Accept-Language'] = 'zh-CN,zh;q=0.9,en;q=0.8';
     if (!_headerMapReplaced && source?.header != null && source!.header!.isNotEmpty) {
       _sourceHeaders().forEach((k, v) => _putHeader(out, k, v));
     }

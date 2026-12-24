@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nexhub/core/scraper/http_fetcher.dart';
 import 'package:nexhub/features/shuyuan/analyze/analyze_url.dart';
 import 'package:nexhub/features/shuyuan/analyze/js_engine.dart';
 import 'package:nexhub/features/shuyuan/analyze/source_context.dart';
@@ -45,6 +46,68 @@ void main() {
     final headers = au.resolveRequestHeaders();
     expect(headers.containsKey('proxy'), isFalse);
     expect(headers['X-Trace'], '1');
+  });
+
+  test('resolveRequestHeaders 补默认 UA/Accept/Accept-Language，且源显式 UA 优先', () {
+    final empty = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://ua-default.test',
+      'bookSourceName': 'ua-default-source',
+      'bookSourceType': 0,
+    });
+    final defaults = AnalyzeUrl(
+      url: 'https://ua-default.test/book/1',
+      baseUrl: 'https://ua-default.test',
+      source: empty,
+    ).resolveRequestHeaders();
+    expect(
+      defaults['User-Agent'],
+      HttpFetcher.instance
+          .userAgentForUrl('https://ua-default.test/book/1'),
+    );
+    expect(defaults['Accept'], isNotEmpty);
+    expect(defaults['Accept-Language'], isNotEmpty);
+
+    final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://ua-source.test',
+      'bookSourceName': 'ua-source',
+      'bookSourceType': 0,
+      'header': jsonEncode(<String, String>{
+        'user-agent': 'MobileUA',
+        'X-From': 'src',
+      }),
+    });
+    final headers = AnalyzeUrl(
+      url: 'https://ua-source.test/book/1',
+      baseUrl: 'https://ua-source.test',
+      source: source,
+    ).resolveRequestHeaders();
+    final uaKeys = headers.keys
+        .where((k) => k.toLowerCase() == 'user-agent')
+        .toList();
+    expect(uaKeys, hasLength(1));
+    expect(headers[uaKeys.single], 'MobileUA');
+    expect(headers['X-From'], 'src');
+  });
+
+  test('resolveRequestHeaders 的 URL 选项头覆盖源 UA', () {
+    final source = XiaoshuoBookSource.fromJson(<String, dynamic>{
+      'bookSourceUrl': 'https://ua-opt.test',
+      'bookSourceName': 'ua-opt-source',
+      'bookSourceType': 0,
+      'header': jsonEncode(<String, String>{'User-Agent': 'SourceUA'}),
+    });
+    final headers = AnalyzeUrl(
+      url:
+          'https://ua-opt.test/v ,{"headers":{"user-agent":"OptUA","X-Opt":"1"}}',
+      baseUrl: 'https://ua-opt.test',
+      source: source,
+    ).resolveRequestHeaders();
+    final uaKeys = headers.keys
+        .where((k) => k.toLowerCase() == 'user-agent')
+        .toList();
+    expect(uaKeys, hasLength(1));
+    expect(headers[uaKeys.single], 'OptUA');
+    expect(headers['X-Opt'], '1');
   });
 
   test('baseUrl 与 URL 选项串截断吞掉逗号前空白', () {
