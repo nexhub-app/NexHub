@@ -70,7 +70,11 @@ class SourcePrefsShard {
         for (final entry in decoded.entries) {
           final key = entry.key.toString();
           if (key.isEmpty) continue;
-          await prefs.setString(keyFor(key), jsonEncode(entry.value));
+          final target = keyFor(key);
+          // 迁移只补缺：分键里已有新值（上次迁移中断后已写入、或清除后
+          // 重新保存过）时不得被旧单 JSON 的旧值覆盖。
+          if (prefs.containsKey(target)) continue;
+          await prefs.setString(target, jsonEncode(entry.value));
           moved++;
         }
       }

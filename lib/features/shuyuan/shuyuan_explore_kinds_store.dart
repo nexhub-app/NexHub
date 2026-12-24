@@ -13,6 +13,7 @@
 /// 存储按源分键（`<ns>:<key>`，审计 X29）：一个源的缓存写坏只影响那一条。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import '../../core/models/explore_kind.dart';
@@ -38,16 +39,59 @@ class ShuyuanExploreKindsStore {
   static final Map<String, Object?> _cache = <String, Object?>{};
 
   static bool _migrated = false;
+  static Future<void>? _migrating;
 
-  static Future<void> _ensureMigrated() async {
-    if (_migrated) return;
-    _migrated = true;
-    await _shard.migrateLegacy(_legacyKey);
+  /// 每个 key 一条串行队列：同一 key 的 load / save / clear 按调用顺序执行，
+  /// 避免「clear（不 await）→ load 读旧缓存 → save 写回 → 迟到的 remove
+  /// 删掉新值」这类竞态。
+  static final Map<String, Future<void>> _pending = <String, Future<void>>{};
+
+  /// 迁移只执行一次；并发调用等待同一次迁移完成；失败时清掉在途标记，
+  /// 允许后续调用重试（旧实现先置 `_migrated=true`，失败即永久跳过）。
+  static Future<void> _ensureMigrated() {
+    if (_migrated) return Future<void>.value();
+    return _migrating ??= _migrateOnce();
+  }
+
+  static Future<void> _migrateOnce() async {
+    try {
+      await _shard.migrateLegacy(_legacyKey);
+      _migrated = true;
+    } finally {
+      _migrating = null;
+    }
+  }
+
+  static Future<void> _ensureMigratedSafe() async {
+    try {
+      await _ensureMigrated();
+    } catch (e) {
+      AppLog.instance.w('[发现页缓存] 旧缓存迁移失败，本次按未迁移继续: $e');
+    }
+  }
+
+  static Future<T> _serialized<T>(String key, Future<T> Function() action) {
+    final previous = _pending[key] ?? Future<void>.value();
+    final gate = Completer<void>();
+    final gateFuture = gate.future;
+    _pending[key] = gateFuture;
+    Future<T> run() async {
+      try {
+        await previous;
+        return await action();
+      } finally {
+        gate.complete();
+        if (identical(_pending[key], gateFuture)) {
+          _pending.remove(key);
+        }
+      }
+    }
+    return run();
   }
 
   static Future<Object?> _readOne(String key) async {
     if (_cache.containsKey(key)) return _cache[key];
-    await _ensureMigrated();
+    await _ensureMigratedSafe();
     final raw = await _shard.readRaw(key);
     if (raw == null || raw.isEmpty) return _cache[key] = null;
     try {
@@ -62,6 +106,13 @@ class ShuyuanExploreKindsStore {
 
   /// 读取 [key] 的缓存；exploreUrl 与写入时不一致视为失效（返回 null）。
   static Future<List<ExploreKind>?> load(
+    String key, {
+    required String exploreUrl,
+  }) {
+    return _serialized(key, () => _loadNow(key, exploreUrl: exploreUrl));
+  }
+
+  static Future<List<ExploreKind>?> _loadNow(
     String key, {
     required String exploreUrl,
   }) async {
@@ -100,11 +151,10 @@ class ShuyuanExploreKindsStore {
     String key,
     String exploreUrl,
     List<ExploreKind> kinds,
-  ) async {
+  ) {
     if (kinds.isEmpty) {
       // 空结果不落盘（下次展开重跑脚本），并清掉可能的旧条目。
-      await clear(key);
-      return;
+      return clear(key);
     }
     final entry = <String, dynamic>{
       'v': _schemaVersion,
@@ -113,12 +163,16 @@ class ShuyuanExploreKindsStore {
         for (final k in kinds) _normalizeStyleKeys(k.toJson())
       ],
     };
-    _cache[key] = entry;
-    try {
-      await _shard.writeRaw(key, jsonEncode(entry));
-    } catch (e) {
-      AppLog.instance.w('[发现页缓存] 写入失败: $e');
-    }
+    return _serialized(key, () async {
+      // 先等迁移结束再写分片：否则迟到的旧键迁移会覆盖本轮新值。
+      await _ensureMigratedSafe();
+      _cache[key] = entry;
+      try {
+        await _shard.writeRaw(key, jsonEncode(entry));
+      } catch (e) {
+        AppLog.instance.w('[发现页缓存] 写入失败: $e');
+      }
+    });
   }
 
   /// legado `FlexChildStyle` 的字段名是 `layout_flexBasisPercent`，而宿主
@@ -135,13 +189,23 @@ class ShuyuanExploreKindsStore {
     return <String, dynamic>{...json, 'style': normalized};
   }
 
-  static Future<void> clear(String key) async {
-    _cache[key] = null;
-    await _shard.remove(key);
+  static Future<void> clear(String key) {
+    return _serialized(key, () async {
+      // 先等迁移结束再删：迁移若晚于删除完成，会把旧键重新写回来。
+      await _ensureMigratedSafe();
+      _cache[key] = null;
+      try {
+        await _shard.remove(key);
+      } catch (e) {
+        AppLog.instance.w('[发现页缓存] 清除失败: $e');
+      }
+    });
   }
 
   static void resetCacheForTest() {
     _cache.clear();
     _migrated = false;
+    _migrating = null;
+    _pending.clear();
   }
 }

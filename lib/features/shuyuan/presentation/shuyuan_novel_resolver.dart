@@ -1893,15 +1893,27 @@ class ShuyuanNovelResolver
     // 选项栏脚本同样直接 eval（不经规则求值管线）：求值前先确保
     // `source` / `java` 已就绪，避免整块选项栏因一行 ReferenceError 全灭。
     engine.ensureGlobals();
+    final ctx = ShuyuanSourceContext.current;
+    final javaSeed =
+        ctx == null ? const <String, String>{} : JsEngine.baseSourceVarSeed(ctx);
     // legado 的 viewName 与 action 共用同一个 live InfoMap；NexHub 旧实现把
-    // 副本传进脚本，脚本里的 `infoMap.put(...)` 副作用直接丢失。这里同时
-    // 回传求值结果与脚本改过的 map，由宿主合并回 [infoMap]。
+    // 副本传进脚本，脚本里的 `infoMap.put(...)` 副作用直接丢失。快照放
+    // `finally` 内（与 action 同口径）：脚本中途抛错前写入/删除的键同样
+    // 保留，且宿主整体替换 map——`remove`/`clear` 的删除不只是增改。
     final wrapped = '(function () {\n$_infoMapCompatJs'
-        '  var __r = eval(${jsonEncode(viewName)});\n'
-        '  return JSON.stringify({\n'
-        '    r: __r == null ? "" : String(__r),\n'
-        '    m: infoMap\n'
-        '  });\n'
+        '  var __r;\n'
+        '  try {\n'
+        '    __r = eval(${jsonEncode(viewName)});\n'
+        '    return JSON.stringify({\n'
+        '      r: __r == null ? "" : String(__r),\n'
+        '      m: infoMap\n'
+        '    });\n'
+        '  } finally {\n'
+        '    globalThis.__syKindViewInfo = JSON.stringify({\n'
+        '      r: __r == null ? "" : String(__r),\n'
+        '      m: infoMap\n'
+        '    });\n'
+        '  }\n'
         '})()';
     final out = engine.eval(
       wrapped,
@@ -1910,16 +1922,38 @@ class ShuyuanNovelResolver
         'baseUrl': baseUrl,
       },
     );
-    engine.takeJavaVars();
+    // `java.put/delete` 的源变量回写：viewName 是 BaseSource.evalJS 直求值，
+    // 脚本里的 java.put 与 action 一样属于已提交副作用，不能 take 后丢弃。
+    if (ctx != null) {
+      engine.drainBaseSourceVars(ctx, javaSeed);
+    } else {
+      engine.takeJavaVars();
+      engine.takeJavaDeletedVars();
+    }
+    try {
+      // 快照在 finally 内写好，用只读取值（不重置绑定、不覆盖 java 变量）。
+      final snap = engine.evalGlobalExpr(
+        'typeof globalThis.__syKindViewInfo === "string" ? '
+        'globalThis.__syKindViewInfo : ""',
+      );
+      if (snap != null && snap.isNotEmpty) {
+        final snapshot = jsonDecode(snap);
+        if (snapshot is Map && snapshot['m'] is Map) {
+          final m = snapshot['m'] as Map;
+          // 整体替换而非合并：脚本 `remove`/`clear` 掉的键必须从宿主消失。
+          final next = <String, String>{
+            for (final e in m.entries)
+              if (e.value != null) e.key.toString(): e.value.toString(),
+          };
+          infoMap
+            ..clear()
+            ..addAll(next);
+        }
+      }
+    } catch (_) {}
     try {
       final decoded = jsonDecode(out);
       if (decoded is Map) {
-        final m = decoded['m'];
-        if (m is Map) {
-          m.forEach((k, v) {
-            if (v != null) infoMap[k.toString()] = v.toString();
-          });
-        }
         return '${decoded['r'] ?? ''}';
       }
     } catch (_) {}
