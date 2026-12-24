@@ -482,6 +482,8 @@ class ShuyuanNovelResolver
           // 顺序表与本轮待办同生命周期：上一轮的键在 settle 后已清空，
           // 这里再清一次防异常路径残留（RJ02）。
           ctx.replayOrder.clear();
+          // 审计 R78-02：上一轮未消费的 sleep 等待登记不跨轮残留。
+          ctx.clearScriptDelays();
           ctx.deferFeedback = true;
           ctx.deferredToasts.clear();
           AppLog.instance.i('[书源重放] 轮次=$pass 派发前 '
@@ -597,6 +599,7 @@ class ShuyuanNovelResolver
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
           ctx.replayOrder.clear();
+          ctx.clearScriptDelays();
           // 界面跳转请求只保留最终轮的（中间轮重放会重新登记）。
           ctx.openRequests.clear();
           ctx.searchRequests.clear();
@@ -1363,6 +1366,7 @@ class ShuyuanNovelResolver
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
           ctx.replayOrder.clear();
+          ctx.clearScriptDelays();
           ctx.deferFeedback = true;
           ctx.deferredToasts.clear();
           pendingCommits.clear();
@@ -1692,6 +1696,7 @@ class ShuyuanNovelResolver
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
             ctx.ajaxPending.clear();
             ctx.webviewPending.clear();
+            ctx.clearScriptDelays();
             ctx.deferFeedback = true;
             ctx.deferredToasts.clear();
             built = await _buildExploreKinds(source, bookSource, infoMap);
@@ -2035,6 +2040,7 @@ class ShuyuanNovelResolver
           for (var pass = 0; pass < _maxReplayPasses; pass++) {
             ctx.ajaxPending.clear();
             ctx.webviewPending.clear();
+            ctx.clearScriptDelays();
             ctx.kindBrowserOpens.clear();
             // 界面跳转请求与选项栏待办同生命周期：中间轮重放会重新登记，
             // 只保留最终轮的，避免同一动作重复打开页面。
@@ -2847,6 +2853,7 @@ class ShuyuanNovelResolver
           ctx.ajaxPending.clear();
           ctx.webviewPending.clear();
           ctx.replayOrder.clear();
+          ctx.clearScriptDelays();
           ctx.openRequests.clear();
           ctx.searchRequests.clear();
           ctx.deferFeedback = true;

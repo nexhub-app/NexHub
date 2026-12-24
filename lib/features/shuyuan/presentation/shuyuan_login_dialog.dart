@@ -577,6 +577,7 @@ Future<ShuyuanLoginScriptOutcome> evalShuyuanLoginScript(
       ctx.webviewPending.clear();
       // 顺序表与本轮待办同生命周期（RJ02）。
       ctx.replayOrder.clear();
+      ctx.clearScriptDelays();
       final outcome = engine.evalChecked(loginScript, bindings: bindings);
       final out = outcome.value;
       lastError = outcome.error;

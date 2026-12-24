@@ -258,6 +258,10 @@ Future<int> _settleBrowserAwait(
   final title = args.length > 1 ? args[1] : '';
   final refetch = args.length > 2 ? args[2] != '0' : true;
   final html = args.length > 3 ? args[3] : '';
+  // 审计 R78-02：脚本 `Thread.sleep` 在这个 browserAwait 调用点之前，阻塞到
+  // 浏览器真正打开前才等（legado 同步桥：先睡再弹浏览器）。
+  final sleepMs = ShuyuanSourceContext.takeDelay(ctx.interactiveDelays, key);
+  if (sleepMs > 0) await ShuyuanSourceContext.waitInteractiveDelay(sleepMs);
   final outcome = await shuyuanInteractiveHost.openBrowser(
     url: url,
     title: title,
@@ -359,6 +363,11 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
         final html = open['html'] ?? '';
         final key = shuyuanBrowserOpenKey(url, title, html);
         if (!ctx.browserOpened.add(key)) continue;
+        // 审计 R78-02：`Thread.sleep` 后的 startBrowser/showBrowser，打开前等待。
+        final openDelayMs = int.tryParse(open['delay'] ?? '') ?? 0;
+        if (openDelayMs > 0) {
+          await ShuyuanSourceContext.waitInteractiveDelay(openDelayMs);
+        }
         final outcome = await shuyuanInteractiveHost.openBrowser(
           url: url,
           title: title,
@@ -448,6 +457,9 @@ Future<int> _settleVerificationCode(
   String key,
 ) async {
   try {
+    // 审计 R78-02：脚本 `Thread.sleep` 在验证码调用点之前，弹窗前才等。
+    final sleepMs = ShuyuanSourceContext.takeDelay(ctx.interactiveDelays, key);
+    if (sleepMs > 0) await ShuyuanSourceContext.waitInteractiveDelay(sleepMs);
     final imageUrl = ctx.verificationArgs[key] ?? '';
     if (imageUrl.isEmpty) {
       ctx.verificationCodeCache[key] = '';
@@ -504,6 +516,9 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanReplay(
 }) async {
   var fetched = 0;
   var waited = Duration.zero;
+  // 审计 R78-02：本轮结算里脚本 sleep 的宿主等待不计入重放截止预算，
+  // 结算结束时按 waited 归还（不重复计入交互段的墙钟 waited）。
+  ctx.sleepWaitedMs = 0;
   for (final seg in ctx.replaySegments()) {
     switch (seg.kind) {
       case 'webview':
@@ -549,5 +564,9 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanReplay(
     waited += r.waited;
   }
   ctx.replayOrder.clear();
+  if (ctx.sleepWaitedMs > 0) {
+    waited += Duration(milliseconds: ctx.sleepWaitedMs);
+    ctx.sleepWaitedMs = 0;
+  }
   return ShuyuanInteractiveSettleResult(fetched, waited);
 }

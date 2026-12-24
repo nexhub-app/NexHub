@@ -137,7 +137,23 @@ const String sourceContextJsPrelude = r'''
     var n = syNextOpSeq();
     var rec = { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n };
     if (c != null) rec.c = c;
+    // 审计 R78-02：Thread.sleep 记在「下一条由宿主异步执行、且结果会被脚本再次读取的桥 op」
+    // 上，由宿主在该 op 真正发起前等待，执行顺序才对（之前只跟 java.ajax，其它 op 直接丢等待）。
+    // 纯本地记账类 op（setCookie/sourceVar/cache* 等）由 applyOps 同步完成，不消耗等待。
+    if (syDelayableOp(op)) {
+      var slp = global.__sySleepMs || 0;
+      if (slp > 0) {
+        global.__sySleepMs = 0;
+        rec.w = slp;
+      }
+    }
     v['__syop_' + n] = JSON.stringify(rec);
+  }
+  // 需要宿主异步落地的桥 op：等待附着在其上，命中缓存时必须丢弃（不产生 op）。
+  function syDelayableOp(op) {
+    return op === 'ajax' || op === 'ajaxBytes' || op === 'webview'
+      || op === 'browserAwait' || op === 'verificationCode'
+      || op === 'fileOp' || op === 'browserOpen';
   }
 
   // Cookie 覆盖层的键是 `host\u0001path\u0001name`（RFC 6265 的三元组身份），
@@ -1695,20 +1711,17 @@ const String sourceContextJsPrelude = r'''
       if (out) out.key = key;
       var c = global.__ajaxCache;
       if (c && c[key] != null) {
+        // 缓存命中不发请求（结果已就绪），此前的等待没有作用对象，丢弃。
+        global.__sySleepMs = 0;
         return c[key];
       }
       // legado ajax/connect 的 callTimeout（毫秒）：随请求键记入 op，宿主
       // settle 时按该键的超时发起真实请求（缺省用宿主默认）。
       var to = (timeoutMs === undefined || timeoutMs === null)
         ? '' : String(timeoutMs);
-      // `Thread.sleep` 累积的时长随下一条请求透传（flags 尾缀 `+w<ms>`），
-      // 由宿主 settle 在真正发请求前等待——脚本内不能阻塞 isolate。
+      // `Thread.sleep` 累积的时长由 syOp 统一挂到 op 的 `w` 字段（见 syDelayableOp），
+      // 宿主 settle 真正发请求前按该键等待——脚本内不能阻塞 isolate。
       var flagsOut = flags ? String(flags) : 's';
-      var sleepMs = global.__sySleepMs || 0;
-      if (sleepMs > 0) {
-        global.__sySleepMs = 0;
-        flagsOut += '+w' + sleepMs;
-      }
       syOp('ajax', key, to, flagsOut);
       global.__ajaxN = (global.__ajaxN || 0) + 1;
       return '__AJAX_' + global.__ajaxN + '__';
@@ -2141,9 +2154,22 @@ const String sourceContextJsPrelude = r'''
       var cf = cacheFirst ? 1 : 0;
       var sig = h + '\u0001' + u + '\u0001' + j + '\u0001' +
           src + '\u0001' + ovr + '\u0001' + String(delay) + '\u0001' + cf;
-      var key = prefix + syHash(sig) + ':' + sig.length;
+      var base = prefix + syHash(sig) + ':' + sig.length;
+      // 审计 R78-01：同 (html,url,js,…) 的同页多次 WebView 调用必须各成一路
+      // （第 1 次用基础键，第 n 次追加 `||DUP||n`，与 ajax 的调用序号拆键同构）：
+      // 否则两次调用共享一个键，宿主 settle 只能放下一份结果，重放轮第二次直接
+      // 命中第一次的结果。计数器每个求值轮复位（见 js_engine 复位脚本），
+      // 重放轮生成同一组键命中缓存。
+      var wseq = global.__webviewCallSeq;
+      if (!wseq) wseq = global.__webviewCallSeq = Object.create(null);
+      var wn = (wseq[base] || 0) + 1;
+      wseq[base] = wn;
+      var key = wn === 1 ? base : base + '||DUP||' + wn;
       var c = global.__webviewCache;
-      if (c && c[key] != null) return c[key];
+      if (c && c[key] != null) {
+        global.__sySleepMs = 0;
+        return c[key];
+      }
       // legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(ua, true))`：
       // 重放必须带源 header 快照（源 header + 显式 UA + 登录头）。旧载荷
       // 没有 header，settleWebview 只补宿主 UA，源定制的 UA/Referer/登录
@@ -2395,13 +2421,17 @@ const String sourceContextJsPrelude = r'''
     // 登记宿主解码（严格 UTF-8 → GBK 回落），结果缓存进虚拟文本表。
     function syFsText(path) {
       var files = global.__cacheFiles;
-      if (files[path] != null) return files[path];
+      if (files[path] != null) {
+        global.__sySleepMs = 0;
+        return files[path];
+      }
       var b64 = global.__fsBytes[path];
       if (b64 == null) return null;
       var key = 'tx:' + syMd5Hex16(b64) + '|';
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
+        global.__sySleepMs = 0;
         try {
           var o = JSON.parse(r);
           if (o && typeof o.t === 'string') {
@@ -2427,6 +2457,7 @@ const String sourceContextJsPrelude = r'''
       var cache = global.__fileOpCache;
       var r = cache && cache[opKey];
       if (r != null) {
+        global.__sySleepMs = 0;
         try {
           var entries = JSON.parse(r);
           for (var n in entries) {
@@ -2462,6 +2493,7 @@ const String sourceContextJsPrelude = r'''
       var p = 'shuyuan_cache/' + syMd5Hex16(u) + '.' + syUrlSuffix(u);
       var cached = global.__ajaxBytesCache && global.__ajaxBytesCache[u];
       if (cached != null) {
+        global.__sySleepMs = 0;
         global.__fsBytes[p] = cached;
         return p;
       }
@@ -2490,12 +2522,16 @@ const String sourceContextJsPrelude = r'''
       if (explicit && cs.trim() === '') {
         throw new Error('java.io.UnsupportedEncodingException: ' + cs);
       }
-      if (files[p] != null) return files[p];
+      if (files[p] != null) {
+        global.__sySleepMs = 0;
+        return files[p];
+      }
       var key = 'tx:' + syMd5Hex16(b64 + '|' + cs) + '|' + cs +
           (explicit ? '|x' : '');
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
+        global.__sySleepMs = 0;
         var o = null;
         try { o = JSON.parse(r); } catch (e) {}
         // 宿主解码失败（未知 charset）：按 Java 式异常上抛，脚本可 try/catch。
@@ -2595,6 +2631,7 @@ const String sourceContextJsPrelude = r'''
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
+        global.__sySleepMs = 0;
         var o = null;
         try { o = JSON.parse(r); } catch (err) {}
         // 显式 charset 未知：宿主回传 `{e}`，重放轮上抛（脚本可 try/catch）；
@@ -2629,6 +2666,7 @@ const String sourceContextJsPrelude = r'''
       var cache = global.__fileOpCache;
       var r = cache && cache[key];
       if (r != null) {
+        global.__sySleepMs = 0;
         try {
           var o = JSON.parse(r);
           if (o && typeof o.b === 'string') return syAsBytes(syB64ToBytes(o.b));
@@ -2692,6 +2730,8 @@ const String sourceContextJsPrelude = r'''
       var key = n === 1 ? base : base + '||DUP||' + n;
       var c = global.__browserAwaitCache;
       if (c && c[key] != null) {
+        // 命中缓存不产生 op：等待没有落点，丢弃（R78-02）。
+        global.__sySleepMs = 0;
         try {
           var o = JSON.parse(c[key]);
           return syAwaitResp(o.body || '', o.code || 0, o.url || '', o.headers || {});
@@ -3048,7 +3088,10 @@ const String sourceContextJsPrelude = r'''
       seq[base] = n;
       var key = n === 1 ? base : base + '||DUP||' + n;
       var c = global.__verificationCodeCache;
-      if (c && c[key] != null) return c[key];
+      if (c && c[key] != null) {
+        global.__sySleepMs = 0;
+        return c[key];
+      }
       syOp('verificationCode', key, u);
       return '';
     };
@@ -5115,8 +5158,15 @@ const String javaExtensionsJsPrelude = r'''
     }
     var n = (globalThis.__syopSeq || 0) + 1;
     globalThis.__syopSeq = n;
-    v['__syop_' + n] = JSON.stringify(
-        { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n });
+    var rec = { op: op, a: a == null ? '' : a, b: b == null ? '' : b, n: n };
+    // 审计 R78-02：本段也会发延迟桥 op（ajaxBytes / browserOpen），
+    // 与 syOp 同口径消耗 `Thread.sleep` 累积等待，挂到 op 的 `w` 上。
+    if ((op === 'ajaxBytes' || op === 'browserOpen')
+        && (global.__sySleepMs || 0) > 0) {
+      rec.w = global.__sySleepMs;
+      global.__sySleepMs = 0;
+    }
+    v['__syop_' + n] = JSON.stringify(rec);
   }
   var __ttfCache = {};
 

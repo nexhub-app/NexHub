@@ -1548,6 +1548,7 @@ class JsEngine {
     _lastEvalNullish = false;
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
+          'globalThis.__webviewCallSeq = Object.create(null);'
           'globalThis.__baCallSeq = Object.create(null);'
           'globalThis.__vcCallSeq = Object.create(null);'
           'globalThis.__asymGenSeq = 0;'

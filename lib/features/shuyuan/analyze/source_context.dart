@@ -614,7 +614,59 @@ class ShuyuanSourceContext {
 
   /// 脚本 `Thread.sleep(ms)` 累积的等待：请求键 → ms。settle 在真正发起该
   /// 请求前等待这段时长（legado 是阻塞脚本线程，沙箱不能阻塞 isolate）。
+  /// 覆盖 ajax 与 ajaxBytes（downloadFile/zip 读取的二进制请求同键）。
   final Map<String, int> ajaxDelays = <String, int>{};
+
+  /// WebView 族（java.webView/webViewGetSource/webViewGetOverrideUrl）重放键
+  /// → 脚本 sleep 毫秒（审计 R78-02）：settleWebview 真正加载前等待。
+  final Map<String, int> webviewDelays = <String, int>{};
+
+  /// 交互桥（verificationCode / browserAwait）重放键 → 脚本 sleep 毫秒
+  /// （审计 R78-02）：对应的交互真正开始前等待。
+  final Map<String, int> interactiveDelays = <String, int>{};
+
+  /// fileOp（readTxtFile/getZip*Content/unArchiveFile 的解码/取条目）重放键
+  /// → 脚本 sleep 毫秒（审计 R78-02）：宿主真正执行前等待。
+  final Map<String, int> fileDelays = <String, int>{};
+
+  /// 本次 settle 已等待的 sleep 累计（毫秒）：等待期间不计入重放截止预算，
+  /// settleShuyuanReplay 结束时把该值计入 waited 归还（审计 R78-02）。
+  int sleepWaitedMs = 0;
+
+  /// 丢弃所有尚未被 settle 消费的 sleep 等待登记（每轮重放重置前调用）。
+  void clearScriptDelays() {
+    ajaxDelays.clear();
+    webviewDelays.clear();
+    interactiveDelays.clear();
+    fileDelays.clear();
+    sleepWaitedMs = 0;
+  }
+
+  /// 取走某键登记的等待时长（取后即清，重放/缓存命中不重复等待）。
+  static int takeDelay(Map<String, int> delays, String key) =>
+      delays.remove(key) ?? 0;
+
+  /// 宿主侧落地脚本的阻塞等待：累加 [sleepWaitedMs] 供预算扣除，再真正等待。
+  static Future<void> waitScriptDelay(
+      ShuyuanSourceContext ctx, int ms) async {
+    if (ms <= 0) return;
+    ctx.sleepWaitedMs += ms;
+    await Future<void>.delayed(Duration(milliseconds: ms));
+  }
+
+  /// 交互桥（验证码/浏览器/startBrowser）之前的等待：交互结算的 waited 已按
+  /// 墙钟计时，这里不再累加 [sleepWaitedMs]（避免重复归还预算）。
+  static Future<void> waitInteractiveDelay(int ms) async {
+    if (ms <= 0) return;
+    await Future<void>.delayed(Duration(milliseconds: ms));
+  }
+
+  /// 把「本次 settle 已等待的 sleep」从截止判断中扣除后的有效截止时间。
+  DateTime? effectiveDeadline(DateTime? deadline) {
+    if (deadline == null) return null;
+    if (sleepWaitedMs <= 0) return deadline;
+    return deadline.add(Duration(milliseconds: sleepWaitedMs));
+  }
 
   /// `java.ajaxAll` 批请求的限流豁免集合：settle 发请求时跳过
   /// concurrentRate 门（legado 逐键透传 getStrResponseAwait(skipRateLimit)）。
@@ -843,6 +895,10 @@ class ShuyuanSourceContext {
     replayOrder.clear();
     ajaxTimeouts.clear();
     ajaxDelays.clear();
+    webviewDelays.clear();
+    interactiveDelays.clear();
+    fileDelays.clear();
+    sleepWaitedMs = 0;
     ajaxSkipRateLimit.clear();
     ajaxBatch.clear();
     ajaxBatchIds.clear();
@@ -937,7 +993,12 @@ class ShuyuanSourceContext {
     }
     var fetched = 0;
     for (final key in keys) {
-      if (deadline != null && !DateTime.now().isBefore(deadline)) {
+      // 审计 R78-02：该键挂着的脚本 sleep 在真正加载前等待；等待时长从重放
+      // 预算里剔除（effectiveDeadline），不因脚本自身 sleep 判超时。
+      final sleepMs = takeDelay(ctx.webviewDelays, key);
+      if (sleepMs > 0) await waitScriptDelay(ctx, sleepMs);
+      final deadlineNow = ctx.effectiveDeadline(deadline);
+      if (deadlineNow != null && !DateTime.now().isBefore(deadlineNow)) {
         ctx.webviewCache[key] = '';
         fetched++;
         continue;
@@ -2458,6 +2519,9 @@ class ShuyuanSourceContext {
             final sleepMs = int.tryParse(sleepMatch.group(1) ?? '') ?? 0;
             if (sleepMs > 0) ajaxDelays[a] = sleepMs;
           }
+          // 审计 R78-02：syOp 统一把 `Thread.sleep` 记在 op 的 `w` 字段。
+          final ajaxOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (ajaxOpDelay > 0) ajaxDelays[a] = ajaxOpDelay;
           final m = RegExp(r'^([bt])(1?)(.*)$').firstMatch(mainFlags);
           if (m != null) {
             ajaxBatch.add(a);
@@ -2470,6 +2534,10 @@ class ShuyuanSourceContext {
           // 'ajax'，settle 按并集抓取一次、双缓存填充）。
           if (!ajaxBytesPending.contains(a)) ajaxBytesPending.add(a);
           if (initUrlRequested) ajaxAfterInitUrl.add(a);
+          // 审计 R78-02：downloadFile / zip 读取的二进制请求同样带等待
+          // （ajaxBytes 键就是请求键，参与 settleAjax 的 ajaxDelays 查找）。
+          final bytesOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (bytesOpDelay > 0) ajaxDelays[a] = bytesOpDelay;
           _markReplayOrder(_opSeqOf(op), 'ajax', a);
         case 'browserOpen':
           var title = b;
@@ -2490,9 +2558,15 @@ class ShuyuanSourceContext {
             'title': title,
             'html': html,
             'options': openOptions,
+            // 审计 R78-02：`Thread.sleep` 后的 startBrowser/showBrowser，
+            // 打开前等待（交互宿主落地 browserOpen 时消费）。
+            'delay': '${int.tryParse(op['w']?.toString() ?? '') ?? 0}',
           });
         case 'browserAwait':
           // startBrowserAwait：a=键，b=[url, title, refetch, html]。
+          // 审计 R78-02：脚本 sleep 在该键真正开始浏览器交互前等待。
+          final baOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (baOpDelay > 0) interactiveDelays[a] = baOpDelay;
           if (!browserAwaitPending.contains(a)) {
             browserAwaitPending.add(a);
             try {
@@ -2507,6 +2581,9 @@ class ShuyuanSourceContext {
           _markReplayOrder(_opSeqOf(op), 'interactive', a);
         case 'verificationCode':
           // getVerificationCode：a=键，b=图片 URL。
+          // 审计 R78-02：脚本 sleep 在该键真正弹验证码前等待。
+          final vcOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (vcOpDelay > 0) interactiveDelays[a] = vcOpDelay;
           if (!verificationPending.contains(a)) {
             verificationPending.add(a);
             verificationArgs[a] = b;
@@ -2515,6 +2592,9 @@ class ShuyuanSourceContext {
         case 'fileOp':
           // 文件/归档族本地运算（unzipFile / getZipStringContent /
           // readTxtFile 文本解码）：a=运算键，b=JSON 载荷，settle 同步执行。
+          // 审计 R78-02：脚本 sleep 在该键真正执行前等待。
+          final fileOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (fileOpDelay > 0) fileDelays[a] = fileOpDelay;
           if (!fileOpPending.contains(a)) {
             fileOpPending.add(a);
             fileOpArgs[a] = b;
@@ -2598,6 +2678,9 @@ class ShuyuanSourceContext {
           // 参数覆盖：旧实现仅在首次登记时写 args，首个未解析 headers
           // 快照会固化到 settle 执行。
           if (!webviewPending.contains(a)) webviewPending.add(a);
+          // 审计 R78-02：脚本 sleep 在该键真正加载 WebView 前等待。
+          final webviewOpDelay = int.tryParse(op['w']?.toString() ?? '') ?? 0;
+          if (webviewOpDelay > 0) webviewDelays[a] = webviewOpDelay;
           try {
             final decoded = jsonDecode(b);
             if (decoded is List) {
@@ -3976,23 +4059,6 @@ class ShuyuanSourceContext {
     }
   }
 
-  /// 消费脚本累积的 `Thread.sleep`：按本轮**总和**等待一次后清空。
-  ///
-  /// 基准 `Thread.sleep` 阻塞脚本线程，多次 sleep 是串行叠加（各 1s 就是
-  /// 2s）；旧实现取最大值，多个 sleep 只等最长的那一段。逐键延迟只在脚本
-  /// 「sleep 后立刻发一条请求」时记录一条，故按键求和不会重复计数。
-  static Future<void> _drainScriptSleep(ShuyuanSourceContext ctx) async {
-    if (ctx.ajaxDelays.isEmpty) return;
-    var total = 0;
-    for (final v in ctx.ajaxDelays.values) {
-      total += v;
-    }
-    ctx.ajaxDelays.clear();
-    if (total > 0) {
-      await Future<void>.delayed(Duration(milliseconds: total));
-    }
-  }
-
   /// settle：抓取 ajaxPending 中未满足的请求写入 ajaxCache（登录脚本等
   /// 非阶段流程复用；resolver 阶段循环委托本方法）。
   /// POST 记录键为 `url||POST||body` 组合（shim 约定），拆分后组装
@@ -4009,13 +4075,12 @@ class ShuyuanSourceContext {
     DateTime? deadline,
     Set<String>? onlyKeys,
   }) async {
-    // `Thread.sleep` 在基准是**阻塞脚本线程**：同一轮里后续所有请求都被
-    // 推后，且多次 sleep 串行叠加。沙箱把等待挪到宿主后按整批处理：
-    // 先按本轮 sleep 总和等一次，再并发/串行发请求。
-    // 没有任何网络待办时也照等——脚本 sleep 后的副作用时序不变。
-    // 分段结算（RJ02）会多次调用本方法：`_drainScriptSleep` 取后即清，
-    // 第二次起 total=0，天然幂等。
-    await _drainScriptSleep(ctx);
+    // 审计 R78-02：`Thread.sleep` 不再按「本轮总和在入口等一次」处理（那样
+    // 同段多条请求全部被推后、缓存命中/重放轮也照等）。等待随 op 记在
+    // 各请求键上（ctx.ajaxDelays），由内部 fetch 在该键**真正发起请求前**
+    // 逐条等待——legado 的 sleep 阻塞调用点之后的所有操作，这里等价于
+    // 「该键请求晚 [ms] 发出」，同段多请求自然按序叠加。缓存命中不发请求，
+    // 对应的等待被丢弃（不产生 op）。
     var fetched = 0;
     // bodyAsBytes 与 java.ajax 可能记录同一 URL：按并集各抓一次，
     // 依各自的待办标志分别填充文本/二进制缓存。
@@ -4053,10 +4118,21 @@ class ShuyuanSourceContext {
     Future<void> fetch(String key) async {
       final wantBody = ctx.ajaxPending.contains(key);
       final wantBytes = ctx.ajaxBytesPending.contains(key);
-      if (wantBody && ctx.ajaxCache.containsKey(key)) return;
-      if (wantBytes && ctx.ajaxBytesCache.containsKey(key)) return;
+      if (wantBody && ctx.ajaxCache.containsKey(key)) {
+        ctx.ajaxDelays.remove(key);
+        return;
+      }
+      if (wantBytes && ctx.ajaxBytesCache.containsKey(key)) {
+        ctx.ajaxDelays.remove(key);
+        return;
+      }
       fetched++;
-      if (deadline != null && !DateTime.now().isBefore(deadline)) {
+      // 审计 R78-02：该请求键挂着的脚本 sleep 在真正发请求前等待；等待时长
+      // 由 effectiveDeadline 从重放预算里剔除（不因脚本自身 sleep 判超时）。
+      final sleepMs = ShuyuanSourceContext.takeDelay(ctx.ajaxDelays, key);
+      if (sleepMs > 0) await waitScriptDelay(ctx, sleepMs);
+      final deadlineNow = ctx.effectiveDeadline(deadline);
+      if (deadlineNow != null && !DateTime.now().isBefore(deadlineNow)) {
         _recordAjaxFailure(ctx, key, key, '请求超时',
             isTest: testKeys.contains(key),
             wantBody: wantBody,
@@ -4356,6 +4432,12 @@ class ShuyuanSourceContext {
     ctx.fileOpPending.removeWhere(keys.contains);
     for (final key in keys) {
       final raw = ctx.fileOpArgs.remove(key) ?? '';
+      // 审计 R78-02：该键挂着的脚本 sleep 在真正执行解码/解包前等待。
+      final sleepMs = takeDelay(ctx.fileDelays, key);
+      if (sleepMs > 0) {
+        ctx.sleepWaitedMs += sleepMs;
+        await Future<void>.delayed(Duration(milliseconds: sleepMs));
+      }
       ctx.fileOpResults[key] = await _runFileOp(key, raw);
     }
     return keys.length;
