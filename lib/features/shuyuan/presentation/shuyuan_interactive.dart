@@ -323,72 +323,142 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
 
   // [onlyKeys] 非空时只处理这一段（分段结算），其余留在队列给其它段。
   //
-  // 逐个处理：成功/失败只移除**本键**，未处理的键留在队列——旧实现在循环前
-  // 整批清空，同批多个验证码/浏览器等待时第一个失败就把后面的待办一起吞掉，
-  // 重放轮再也不知道还有这些键（审计 §83）。
-  final awaitKeys = ctx.browserAwaitPending
-      .where((k) => onlyKeys == null || onlyKeys.contains(k))
-      .toList();
-  for (final key in awaitKeys) {
-    try {
-      fetched += await _settleBrowserAwait(
-        ctx,
-        key,
-        bookSource,
-        pluginSource,
-      );
-    } finally {
-      ctx.browserAwaitPending.remove(key);
-    }
-  }
-
-  if (openBrowsers && onlyKeys == null) {
-    final opens = List<Map<String, String>>.from(ctx.kindBrowserOpens);
-    ctx.kindBrowserOpens.clear();
-    for (final open in opens) {
-      final url = open['url'] ?? '';
-      final title = open['title'] ?? '';
-      final html = open['html'] ?? '';
-      final key = shuyuanBrowserOpenKey(url, title, html);
-      if (!ctx.browserOpened.add(key)) continue;
-      final outcome = await shuyuanInteractiveHost.openBrowser(
-        url: url,
-        title: title,
-        refetchAfterSuccess: false,
-        html: html,
-        options: open['options'] ?? '',
-        source: pluginSource,
-      );
-      if (outcome != null) {
-        for (final e in outcome.cookieHeaders.entries) {
-          ctx.syncCookies(e.key, e.value);
-        }
+  // 段内按 [ctx.replayOrder] 的调用登记顺序逐个处理：legado 里
+  // startBrowserAwait / getVerificationCode 都是同步桥，脚本
+  // 「验证码 → 浏览器 → 验证码」的交错次序就是执行次序；旧实现先批量跑完
+  // 全部浏览器等待再跑全部验证码，交错调用会被重排（审计 R77-03）。
+  //
+  // 逐个处理：成功/失败只移除**本键**（finally），未处理的键留在队列——
+  // 旧实现在循环前整批清空，同批多个验证码/浏览器等待时第一个失败就把
+  // 后面的待办一起吞掉，重放轮再也不知道还有这些键（审计 §83、R77-04）。
+  final ordered = _orderedInteractiveKeys(ctx, onlyKeys);
+  try {
+    for (final item in ordered) {
+      if (!item.isBrowserAwait) {
+        fetched += await _settleVerificationCode(ctx, item.key);
+        continue;
       }
-      fetched++;
+      try {
+        fetched += await _settleBrowserAwait(
+          ctx,
+          item.key,
+          bookSource,
+          pluginSource,
+        );
+      } finally {
+        ctx.browserAwaitPending.remove(item.key);
+      }
     }
+
+    if (openBrowsers && onlyKeys == null) {
+      final opens = List<Map<String, String>>.from(ctx.kindBrowserOpens);
+      ctx.kindBrowserOpens.clear();
+      for (final open in opens) {
+        final url = open['url'] ?? '';
+        final title = open['title'] ?? '';
+        final html = open['html'] ?? '';
+        final key = shuyuanBrowserOpenKey(url, title, html);
+        if (!ctx.browserOpened.add(key)) continue;
+        final outcome = await shuyuanInteractiveHost.openBrowser(
+          url: url,
+          title: title,
+          refetchAfterSuccess: false,
+          html: html,
+          options: open['options'] ?? '',
+          source: pluginSource,
+        );
+        if (outcome != null) {
+          for (final e in outcome.cookieHeaders.entries) {
+            ctx.syncCookies(e.key, e.value);
+          }
+        }
+        fetched++;
+      }
+    }
+  } finally {
+    // 浏览器/登录窗/验证码步骤捕获的 Cookie 必须即时落盘：settle 返回后
+    // 解析器可能复用缓存的另一 ctx 实例，未落盘的写入既读不到，也会在
+    // dirty 期间让 refreshCookiesFromStore 变成 no-op，最终被陈旧快照覆盖。
+    // 放 finally：某一步取消/失败上抛时，前序步骤已写入的 Cookie 同样要落盘
+    //（审计 R77-04）。
+    await ctx.persistIfNeeded();
   }
 
-  final codeKeys = ctx.verificationPending
-      .where((k) => onlyKeys == null || onlyKeys.contains(k))
-      .toList();
-  if (onlyKeys == null) {
-    ctx.verificationPending.clear();
-  } else {
-    ctx.verificationPending.removeWhere(onlyKeys.contains);
+  return ShuyuanInteractiveSettleResult(
+    fetched,
+    DateTime.now().difference(started),
+  );
+}
+
+/// 一次交互结算里待处理的单个键：区分浏览器等待与验证码两类待办。
+class _InteractiveKey {
+  const _InteractiveKey(this.key, this.isBrowserAwait);
+
+  final String key;
+  final bool isBrowserAwait;
+}
+
+/// 汇总本轮要结算的交互键，段内保持脚本调用顺序。
+///
+/// 1) 先按 [ShuyuanSourceContext.replayOrder] 中 kind=='interactive' 的登记顺序
+///    逐个取出（只保留仍在 pending 且落在 [onlyKeys] 范围内的键）；
+/// 2) 未登记进 replayOrder 的待办兜底追加：沿用旧批量顺序（浏览器等待在前、
+///    验证码在后），保证任何情况下都不会漏处理（审计 R77-03）。
+List<_InteractiveKey> _orderedInteractiveKeys(
+  ShuyuanSourceContext ctx,
+  Set<String>? onlyKeys,
+) {
+  final out = <_InteractiveKey>[];
+  final seen = <String>{};
+  bool inScope(String key) => onlyKeys == null || onlyKeys.contains(key);
+  void addIfPending(String key, bool isBrowserAwait) {
+    if (!inScope(key)) return;
+    final pending = isBrowserAwait
+        ? ctx.browserAwaitPending.contains(key)
+        : ctx.verificationPending.contains(key);
+    if (!pending) return;
+    if (!seen.add((isBrowserAwait ? 'b:' : 'c:') + key)) return;
+    out.add(_InteractiveKey(key, isBrowserAwait));
   }
-  for (final key in codeKeys) {
+
+  for (final step in ctx.replayOrder) {
+    if (step.kind != 'interactive') continue;
+    if (ctx.browserAwaitPending.contains(step.key)) {
+      addIfPending(step.key, true);
+    } else if (ctx.verificationPending.contains(step.key)) {
+      addIfPending(step.key, false);
+    }
+  }
+  for (final key in ctx.browserAwaitPending) {
+    addIfPending(key, true);
+  }
+  for (final key in ctx.verificationPending) {
+    addIfPending(key, false);
+  }
+  return out;
+}
+
+/// 处理单个 `getVerificationCode` 待办：取用户输入并写缓存。
+///
+/// 返回本次完成数（拿到输入即 1；空图片 URL 直接缓存空串返回 0）。
+/// 取消/留空抛「验证结果为空」且不写成功缓存。无论成功失败都只移除本键
+/// （finally），不吞同批其余待办（审计 R77-04）。
+Future<int> _settleVerificationCode(
+  ShuyuanSourceContext ctx,
+  String key,
+) async {
+  try {
     final imageUrl = ctx.verificationArgs[key] ?? '';
     if (imageUrl.isEmpty) {
       ctx.verificationCodeCache[key] = '';
-      continue;
+      return 0;
     }
     final headers = <String, String>{};
     final imgUri = Uri.tryParse(imageUrl);
     final hostName = imgUri?.host.toLowerCase() ?? '';
     if (hostName.isNotEmpty) {
       try {
-        headers['User-Agent'] =
-            HttpFetcher.instance.userAgentForUrl(imageUrl);
+        headers['User-Agent'] = HttpFetcher.instance.userAgentForUrl(imageUrl);
       } catch (_) {}
       final overlay = ctx.cookiesForHost(
         hostName,
@@ -411,18 +481,10 @@ Future<ShuyuanInteractiveSettleResult> settleShuyuanInteractive(
       throw Exception('验证结果为空：用户取消或未填写验证码');
     }
     ctx.verificationCodeCache[key] = input;
-    fetched++;
+    return 1;
+  } finally {
+    ctx.verificationPending.remove(key);
   }
-
-  // 浏览器/登录窗捕获的 Cookie 必须即时落盘：settle 返回后解析器可能复用
-  // 缓存的另一 ctx 实例，未落盘的写入既读不到，也会在 dirty 期间让
-  // refreshCookiesFromStore 变成 no-op，最终被陈旧快照覆盖。
-  await ctx.persistIfNeeded();
-
-  return ShuyuanInteractiveSettleResult(
-    fetched,
-    DateTime.now().difference(started),
-  );
 }
 
 /// 按脚本调用顺序结算本轮全部重放待办（ajax / webview / 交互式）。

@@ -1548,6 +1548,8 @@ class JsEngine {
     _lastEvalNullish = false;
     try {
       runtime.evaluate('globalThis.__ajaxCallSeq = Object.create(null);'
+          'globalThis.__baCallSeq = Object.create(null);'
+          'globalThis.__vcCallSeq = Object.create(null);'
           'globalThis.__asymGenSeq = 0;'
           'globalThis.__sySleepMs = 0;');
       // 完成值先落到本次求值独立的全局槽：`runtime.evaluate` 只回传字符串化

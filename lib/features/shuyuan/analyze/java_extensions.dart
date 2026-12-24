@@ -2679,8 +2679,17 @@ const String sourceContextJsPrelude = r'''
       var h = html == null ? '' : String(html);
       var refetch = refetchAfterSuccess === false ? 0 : 1;
       if (!u && !h) return syAwaitResp('', 0, '', {});
-      var key = 'ba:' + syHash(h + '\u0001' + u + '\u0001' + refetch) + ':' +
+      var base = 'ba:' + syHash(h + '\u0001' + u + '\u0001' + refetch) + ':' +
           (h.length + u.length);
+      // 与 java.ajax 同口径（见 __ajaxReq）：按「每次顶层求值内的同键调用序号」
+      // 拆键。legado 里 startBrowserAwait 是同步阻塞桥，同一脚本内每次调用都
+      // 重新打开浏览器；缓存只该服务确定性重放（重放轮计数器复位 → 同脚本
+      // 生成同一组键命中宿主回灌的缓存），不能把同轮的第二次调用也吞成旧响应。
+      var seq = global.__baCallSeq;
+      if (!seq) seq = global.__baCallSeq = Object.create(null);
+      var n = (seq[base] || 0) + 1;
+      seq[base] = n;
+      var key = n === 1 ? base : base + '||DUP||' + n;
       var c = global.__browserAwaitCache;
       if (c && c[key] != null) {
         try {
@@ -3024,11 +3033,20 @@ const String sourceContextJsPrelude = r'''
       return t;
     };
     // legado getVerificationCode(imageUrl)：弹验证码输入并返回用户文本。
-    // 首轮记 op 返回空串；宿主缓存输入值后重放。取消/空输入缓存空串。
+    // 首轮记 op 返回空串；宿主缓存输入值后重放。取消/空输入由宿主抛
+    // 「验证结果为空」且不写缓存（旧注释「缓存空串」已陈旧）。
+    // 键按「每次顶层求值内的同键调用序号」拆（同 __ajaxReq）：脚本输错后
+    // 再次调用会得到新键、重新登记待办并重新弹窗；重放轮计数器复位后仍
+    // 生成同一组键命中宿主回灌的缓存。
     global.java.getVerificationCode = function (imageUrl) {
       var u = String(imageUrl == null ? '' : imageUrl);
       if (!u) return '';
-      var key = 'vc:' + syHash(u) + ':' + u.length;
+      var base = 'vc:' + syHash(u) + ':' + u.length;
+      var seq = global.__vcCallSeq;
+      if (!seq) seq = global.__vcCallSeq = Object.create(null);
+      var n = (seq[base] || 0) + 1;
+      seq[base] = n;
+      var key = n === 1 ? base : base + '||DUP||' + n;
       var c = global.__verificationCodeCache;
       if (c && c[key] != null) return c[key];
       syOp('verificationCode', key, u);
