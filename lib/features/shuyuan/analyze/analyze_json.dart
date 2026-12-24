@@ -221,11 +221,14 @@ class AnalyzeByJson {
       // 切开，与基准一致）。
       final text = getString(rule.substring(open + 1, end - 1));
       // legado innerRule（RuleAnalyzer.kt:308-337）：内层求值成功（非空）
-      // 才替换；失败时占位符按字面量保留，从 `{$.` 标记之后继续找下一个
-      // 占位符——不得静默替换成空串（审计 R34）。
+      // 才替换；失败时占位符按字面量保留——不得静默替换成空串（审计 R34）。
+      // 空结果时 startX 不更新，且 pos 在配对 `}` 之后再前进 inner.length
+      // （`"{$."` 长度 3，RuleAnalyzer.kt:326），因此紧跟前一个占位符
+      // （`}` 后 0~2 字符内起始）的下一个 `{$.` 会被跳过（R73-01）。
       if (text.isEmpty) {
-        out.write(rule.substring(open, open + 3));
-        i = open + 3;
+        final skipTo = end + 3 < rule.length ? end + 3 : rule.length;
+        out.write(rule.substring(open, skipTo));
+        i = skipTo;
         continue;
       }
       out.write(text);

@@ -2275,7 +2275,23 @@ class AnalyzeUrl {
         body = '<?xml version="1.0"?>$body';
       } else if (!typeHex && bodyJs != null && bodyJs!.trim().isNotEmpty) {
         // legado bodyJs：响应体作为 `result` 再过一遍 JS（JSON 解包等）。
-        body = _evalJs(bodyJs!, body);
+        final rawBody = body;
+        body = _evalJs(bodyJs!, rawBody);
+        // legado `AnalyzeUrl.evalJS`（AnalyzeUrl.kt:523-525）：bodyJs 里的
+        // `java.initUrl()` 在调用点同步重跑 URL 模板。沙箱 JS 不能回调宿主，
+        // `_evalJs` 只记标记（§157 R41-06）；这里补上消费：按基准重解析后
+        // 用同一份原始响应体重放一次 bodyJs，使 `java.initUrl(); java.url` 这类在
+        // initUrl() 之后读取新地址/请求头的脚本拿到重算结果（R73-02）。
+        // 重放只做一次（与 loginCheck 的沙箱重放同形）；若脚本在 initUrl
+        // 之前有非幂等副作用（自增变量等），可能叠加一次。
+        if (_urlInitRequested) {
+          _urlInitRequested = false;
+          url = _rawUrl;
+          _initUrl();
+          body = _evalJs(bodyJs!, rawBody);
+          // 第二遍里再次调用 initUrl() 不再回跳（防递归）。
+          _urlInitRequested = false;
+        }
       }
 
       // legado `AnalyzeUrl`：`url` 字段只在 analyzeUrl() 里赋值，重定向后

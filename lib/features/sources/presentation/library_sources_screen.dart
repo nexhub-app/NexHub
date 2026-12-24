@@ -262,7 +262,9 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
         if (rating == null) {
           try {
             final t = (await CdnMirror.fetch(url)).text;
-            final cfgs = SourceRepository.parseMixedSources(t);
+            // 源库/订阅 rawUrl 可能是 `{"sourceUrls":[…]}` 包装：必须走会异步
+            // 展开订阅并后台解析的入口，同步 parseMixedSources 只认内联数组（R73-03）。
+            final cfgs = await SourceRepository.parseMixedSourcesAsync(t);
             if (cfgs.isNotEmpty) {
               rating = _strictestRating(cfgs);
               _ageRatingCache[url] = rating;
@@ -322,13 +324,16 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
         if (entry.rawUrl != null && entry.rawUrl!.isNotEmpty) {
           try {
             final t = (await CdnMirror.fetch(entry.rawUrl!)).text;
-            parsed = SourceRepository.parseMixedSources(t);
+            // 同 R73-03：rawUrl 可能是 sourceUrls 订阅包装，不能走同步内联解析。
+            parsed = await SourceRepository.parseMixedSourcesAsync(t);
           } on Object {
             // 抓 rawUrl 失败时回退到条目本身
           }
         }
         if (parsed.isEmpty) {
-          parsed = SourceRepository.parseMixedSources(jsonEncode(entry.raw));
+          parsed = await SourceRepository.parseMixedSourcesAsync(
+            jsonEncode(entry.raw),
+          );
         }
         if (parsed.isEmpty) {
           failed++;
