@@ -369,7 +369,9 @@ class AnalyzeUrl {
     if (!origin._headerMapReplaced) {
       origin._sourceHeaders().forEach((k, v) => _putHeader(headerMap, k, v));
       ShuyuanSourceContext.current?.loginHeader.forEach((k, v) {
-        if (k.isNotEmpty && v.isNotEmpty) _putHeader(headerMap, k, v);
+        // 空串值也是合法声明：legado `getHeaderMap` 对登录头是 `putAll`，
+        // 空值同样生效并覆盖源 header 的同名键（R81-02）。
+        if (k.isNotEmpty) _putHeader(headerMap, k, v);
       });
     }
     headerMap.addAll(origin.headerMap);
@@ -798,13 +800,16 @@ class AnalyzeUrl {
   /// + `AnalyzeUrl.init`（源 header → 登录头 → URL 选项头，后者覆盖），
   /// POST 表单编码判定看得到登录头声明的类型（审计 §120.3.2、§177 R59U-01）。
   String? _declaredContentType() {
-    final optionType = _headerValue(headerMap, 'Content-Type');
+    // legado `headerMap["Content-Type"].isNullOrEmpty()`：空串等同未声明
+    //（R81-02 后空值登录头/源 header 也会原样写入请求头，判定需同口径）。
+    final optionType = _nonEmptyHeader(headerMap, 'Content-Type');
     if (optionType != null) return optionType;
     if (_headerMapReplaced) return null;
-    final loginType =
-        _headerValue(ShuyuanSourceContext.current?.loginHeader ?? const {}, 'Content-Type');
+    final loginType = _nonEmptyHeader(
+        ShuyuanSourceContext.current?.loginHeader ?? const {},
+        'Content-Type');
     if (loginType != null) return loginType;
-    return _headerValue(_sourceHeaders(), 'Content-Type');
+    return _nonEmptyHeader(_sourceHeaders(), 'Content-Type');
   }
 
   /// 生成 `urlNoQuery` / `encodedQuery` / `encodedForm`，对齐 legado
@@ -1229,7 +1234,7 @@ class AnalyzeUrl {
       final activeCtx = ShuyuanSourceContext.current;
       if (activeCtx != null) {
         activeCtx.loginHeader.forEach((k, v) {
-          if (k.isNotEmpty && v.isNotEmpty) _putHeader(out, k, v);
+          if (k.isNotEmpty) _putHeader(out, k, v);
         });
       }
     }
@@ -1334,7 +1339,8 @@ class AnalyzeUrl {
     // loginHeader 并进源 header，选项 headers 最后写入覆盖）——选项头优先。
     if (activeCtx != null && !_headerMapReplaced) {
       activeCtx.loginHeader.forEach((k, v) {
-        if (k.isNotEmpty && v.isNotEmpty) _putHeader(out, k, v);
+        // legado 登录头 `putAll`：空值项同样覆盖源 header 同名键（R81-02）。
+        if (k.isNotEmpty) _putHeader(out, k, v);
       });
     }
     headerMap.forEach((k, v) => _putHeader(out, k, v));
@@ -1530,7 +1536,10 @@ class AnalyzeUrl {
             break;
           }
         }
-        if (sourceUa != null && sourceUa.isNotEmpty) {
+        // legado `has(UA_NAME, true)` 以「键是否存在」判定是否补默认 UA：
+        // 源显式声明空 UA 也算已声明，保留空串随请求发送，不回退默认 UA
+        // （R81-01）。空串必须在 remove 之后写回，否则 forEach 里已无该键。
+        if (sourceUa != null) {
           requestHeaders['User-Agent'] = sourceUa;
         }
         sourceHeader.forEach((k, v) => _putHeader(requestHeaders, k, v));
@@ -1542,7 +1551,9 @@ class AnalyzeUrl {
     // 替换模式跳过（legado headerMapF 已完全替换登录头来源）。
     if (activeCtx != null && !_headerMapReplaced) {
       activeCtx.loginHeader.forEach((k, v) {
-        if (k.isNotEmpty && v.isNotEmpty) _putHeader(requestHeaders, k, v);
+        // legado 登录头 `putAll`：空值项同样生效并覆盖源 header/选项头
+        // 的同名键（如 `{"Referer": ""}` 撤下源 Referer，R81-02）。
+        if (k.isNotEmpty) _putHeader(requestHeaders, k, v);
       });
     }
 
@@ -1561,7 +1572,10 @@ class AnalyzeUrl {
     // 自动补出的 POST Content-Type（表单/JSON）只在请求组装时携带，不写回
     // 声明型 headerMap；显式声明/显式 headers 已给出类型时不覆盖（§133.3.3）。
     final autoCt = _autoContentType;
-    if (autoCt != null && _headerValue(requestHeaders, 'Content-Type') == null) {
+    final existingCt = _headerValue(requestHeaders, 'Content-Type');
+    // legado 判 `headerMap["Content-Type"].isNullOrEmpty()`：空串等同未声明，
+    // 自动补出的类型覆盖空的登录头/源 header 声明（R81-02 配套）。
+    if (autoCt != null && (existingCt == null || existingCt.isEmpty)) {
       _putHeader(requestHeaders, 'Content-Type', autoCt);
     }
 
@@ -1782,7 +1796,9 @@ class AnalyzeUrl {
                 break;
               }
             }
-            if (sourceUa != null && sourceUa.isNotEmpty) {
+            // 与 HTTP 分支/legado `has(UA_NAME, true)` 同口径：显式空 UA 保留
+            // 空串，不回退宿主默认 UA（R81-01）。
+            if (sourceUa != null) {
               webHeaders['User-Agent'] = sourceUa;
             }
             sourceHeader.forEach((k, v) => _putHeader(webHeaders, k, v));
@@ -1793,8 +1809,9 @@ class AnalyzeUrl {
       // + 登录头 + URL 选项 headers 的并集（选项头最后写入、优先级最高）；
       // 显式 headers 参数与 HTTP 分支同序补上。
       if (activeCtx != null && !_headerMapReplaced) {
-        activeCtx.loginHeader
-            .forEach((k, v) => _putHeader(webHeaders, k, v));
+        activeCtx.loginHeader.forEach((k, v) {
+          if (k.isNotEmpty) _putHeader(webHeaders, k, v);
+        });
       }
       headerMap.forEach((k, v) => _putHeader(webHeaders, k, v));
       if (headers != null) {
@@ -2757,6 +2774,12 @@ class AnalyzeUrl {
       if (e.key.toLowerCase() == lower) return e.value;
     }
     return null;
+  }
+
+  /// 大小写不敏感读取且把空串视为未声明（legado `isNullOrEmpty` 口径）。
+  static String? _nonEmptyHeader(Map<String, String> headers, String name) {
+    final value = _headerValue(headers, name);
+    return (value == null || value.isEmpty) ? null : value;
   }
 
   /// legado `UrlOption.retry`（Int?）的 Gson 反序列化口径：JSON 整数落在
