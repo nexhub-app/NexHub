@@ -2263,8 +2263,12 @@ class AnalyzeUrl {
 
       // legado AnalyzeUrl：XML 响应且正文未带声明时补 `<?xml version="1.0"?>`；
       // 原实现该分支先于 bodyJs 命中（补声明时不执行 bodyJs）。
+      // 基准 `contentType.matches(xmlContentTypeRegex)` 是整串匹配；Dart 的
+      // `hasMatch` 是部分匹配，必须锚定整串，否则 `x-application/xml`、
+      // `application/octet-stream; text/xml` 类畸形/复合头会被误判为 XML，
+      // 导致补声明并跳过 bodyJs（R71-01）。
       final isXmlResponse = contentType != null &&
-          RegExp(r'(application|text)/\w*\+?xml.*').hasMatch(contentType);
+          RegExp(r'^(?:application|text)/\w*\+?xml.*$').hasMatch(contentType);
       if (!typeHex &&
           isXmlResponse &&
           !body.trim().toLowerCase().startsWith('<?xml')) {

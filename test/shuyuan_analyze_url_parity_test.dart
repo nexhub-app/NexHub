@@ -476,6 +476,56 @@ void main() {
       }
     });
 
+    test('R71-01：畸形/复合 Content-Type 不得按 XML 补声明并跳过 bodyJs', () async {
+      Future<HttpServer> startWithContentType(String contentType) async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((req) {
+          req.response
+            ..statusCode = 200
+            ..headers.set('Content-Type', contentType)
+            ..write('PREFIX:{"a":1}');
+          req.response.close();
+        });
+        return server;
+      }
+
+      // 基准 AnalyzeUrl.kt:518 用 Kotlin String.matches（整串匹配）：
+      // `x-application/xml`、`application/octet-stream; text/xml` 都不是 XML，
+      // 不补 `<?xml version="1.0"?>`，bodyJs 照常执行。
+      for (final ct in <String>[
+        'x-application/xml',
+        'application/octet-stream; text/xml',
+      ]) {
+        final server = await startWithContentType(ct);
+        try {
+          final au = AnalyzeUrl(
+            url: '${_origin(server)}/data,'
+                '{"bodyJs":"result.replace(\'PREFIX:\',\'\')"}',
+            baseUrl: _origin(server),
+          );
+          expect(await au.getStrResponse(), '{"a":1}', reason: 'Content-Type=$ct');
+        } finally {
+          await server.close(force: true);
+        }
+      }
+
+      // 正常 XML 头仍走补声明分支（与基准一致）：不执行 bodyJs。
+      final xmlServer = await startWithContentType('text/xml; charset=utf-8');
+      try {
+        final au = AnalyzeUrl(
+          url: '${_origin(xmlServer)}/data,'
+              '{"bodyJs":"result.replace(\'PREFIX:\',\'\')"}',
+          baseUrl: _origin(xmlServer),
+        );
+        expect(
+          await au.getStrResponse(),
+          '<?xml version="1.0"?>PREFIX:{"a":1}',
+        );
+      } finally {
+        await xmlServer.close(force: true);
+      }
+    });
+
     test('`_syRawBody`（java.post）：原文发送、不补 Content-Type', () async {
       String? method;
       String? body;
