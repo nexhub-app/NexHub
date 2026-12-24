@@ -1172,9 +1172,10 @@ class ShuyuanNovelResolver
             );
             return imageUrlsFromBlocks(imageBlocks, baseUrl: imageBase);
           case 'content':
-            // 正文：用 [BookContent] 解析渲染后 HTML（与 [WebBook.getContent] 同口径，
-            // 声明式 ruleContent 而非脚本 override——书源渲染路径一致）。正文分页跟随
-            // 在渲染路径下不做（WebView 取回的已是单页渲染结果），绝大多数章节单页。
+            // 正文：渲染后 HTML 经 WebBook.getContentFromFirstPage 走整章解析
+            //（legado BookContent.analyzeContent 全流程：首页规则、nextContentUrl
+            // 后续页、subContent/title/replaceRegex），声明式 ruleContent 与直连
+            // 正文同口径（§203 R82-03 起含分页跟随）。
             final chapterUrl = vars['url'] ?? vars['chapter'] ?? '';
             final contentBookId = vars['id'] ?? '';
             final cachedBook = contentBookId.isEmpty
@@ -1201,42 +1202,27 @@ class ShuyuanNovelResolver
               chapter,
               bookSource.bookSourceUrl,
             );
-            final isMediaSource = bookSource.bookSourceType == 1 ||
-                bookSource.bookSourceType == 4;
             // 渲染页最终地址（legado `res.url`）：正文里的相对链接/插图按它解析。
             final contentPageUrl = _renderedPageUrl(vars, bookSource);
             final contentBase =
                 contentPageUrl.isNotEmpty ? contentPageUrl : chapterUrl;
-            final blocks = BookContent.analyzeContent(
-              bookSource: bookSource,
+            // 与直连链路同一实现（legado BookContent.analyzeContent 全流程）：
+            // 首页规则 + nextContentUrl 跟随/并发分页 + 整章后处理
+            //（subContent / title / replaceRegex）。旧实现只跑首页并直接
+            // assembleChapter，渲染回灌时丢掉 nextContentUrl 后续页（§203
+            // R82-03）。
+            final parsed = await _webBook.getContentFromFirstPage(
+              source: bookSource,
               book: book,
-              bookChapter: chapter,
+              chapter: chapter,
               baseUrl: chapterUrl,
-              redirectUrl: contentBase,
-              body: html,
-              mediaSource: isMediaSource,
-              nextChapterUrl: renderedNextChapterUrl.isEmpty
-                  ? null
-                  : renderedNextChapterUrl,
-              // 整章后处理（subContent / title / replaceRegex / 缩进）统一交给
-              // assembleChapter：与直连链路同一实现，渲染回灌不再丢附加正文。
-              processTitle: false,
-              deferChapterPostProcess: true,
-            );
-            final assembly = await BookContent.assembleChapter(
-              bookSource: bookSource,
-              book: book,
-              bookChapter: chapter,
               firstBody: html,
-              baseUrl: chapterUrl,
-              redirectUrl: contentBase,
-              blocks: blocks,
-              mediaSource: isMediaSource,
+              firstBaseUrl: contentBase,
               nextChapterUrl: renderedNextChapterUrl.isEmpty
                   ? null
                   : renderedNextChapterUrl,
             );
-            if (assembly.blocks.isEmpty) {
+            if (parsed.blocks.isEmpty) {
               throw SourceResolveException(
                 sourceId: source.id,
                 apiName: 'content',
@@ -1244,7 +1230,7 @@ class ShuyuanNovelResolver
               );
             }
             return NovelContentResult(
-              assembly.blocks,
+              parsed.blocks,
               title: chapter.title.isEmpty ? null : chapter.title,
             );
           case 'video':

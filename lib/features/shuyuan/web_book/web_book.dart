@@ -1050,6 +1050,35 @@ class WebBook {
           '长度=${firstBody.length} 耗时=${fetchWatch.elapsedMilliseconds}ms');
       firstBaseUrl = analyzeUrl.lastFinalUrl ?? analyzeUrl.url;
     }
+    return getContentFromFirstPage(
+      source: source,
+      book: book,
+      chapter: chapter,
+      baseUrl: absoluteChapterUrl,
+      firstBody: firstBody,
+      firstBaseUrl: firstBaseUrl,
+      nextChapterUrl: nextChapterUrl,
+    );
+  }
+
+  /// 从已抓取（或外部渲染）的首页响应出发，执行整章正文解析：首页规则、
+  /// 后续页抓取（多页并发 / 串行跟随）、整章 subContent/title/replaceRegex
+  /// 与空正文判定（legado `BookContent.analyzeContent` 全流程）。
+  ///
+  /// 供 [getContent] 与浏览器渲染路径（`resolveRenderedHtml` 的 content 规则）
+  /// 共用同一实现，使「渲染后正文」与直连正文在 nextContentUrl / subContent /
+  /// replaceRegex 上按同一顺序执行（§203 R82-03）。`baseUrl` 为章节原始地址，
+  /// `firstBaseUrl` 为首页响应最终地址（redirectUrl）。
+  Future<BookContentResult> getContentFromFirstPage({
+    required XiaoshuoBookSource source,
+    required XiaoshuoBook book,
+    required XiaoshuoBookChapter chapter,
+    required String baseUrl,
+    required String firstBody,
+    required String firstBaseUrl,
+    String? nextChapterUrl,
+  }) async {
+    final contentRule = source.getContentRule();
     // legado BookContent：空串 body 照样进页解析——subContent 可以靠 JS 或
     // 常量给出在线正文，早退会把整章直接判空。最终仍为空才在上层报错。
     // 音频/视频源正文即媒体直链，跳过 HTML 格式化（legado 同款）。
@@ -1070,7 +1099,7 @@ class WebBook {
       book: book,
       bookChapter: chapter,
       // legado：baseUrl=章节原始地址，redirectUrl=响应最终地址。
-      baseUrl: absoluteChapterUrl,
+      baseUrl: baseUrl,
       redirectUrl: firstBaseUrl,
       body: firstBody,
       nextChapterUrl: nextChapterUrl,
@@ -1094,7 +1123,7 @@ class WebBook {
       // 多页并发模式：规则一次命中多个"下一页"链接（如分页条全量
       // 选择器返回整组页码链接）时，按声明顺序并发抓取（≤4 并发）并保序
       // 拼接；各页独立取回解析，不因中间页为空/失败而截断后续页。
-      final batchUrls = _filterNextContentUrls(firstNextRaw, absoluteChapterUrl);
+      final batchUrls = _filterNextContentUrls(firstNextRaw, baseUrl);
       if (batchUrls.length > 1) {
         // legado BookContent 并发正文：threadCount.coerceIn(1, 4)。
         final contentThreads = (await _downloadThreadCount()).clamp(1, 4);
@@ -1147,8 +1176,7 @@ class WebBook {
           // legado：下一页与目录中的"下一章"同一地址时停止（最后页的
           // "下一页"元素常指向下一章），基址固定为首页响应地址。
           if (nextChapterUrl != null && nextChapterUrl.isNotEmpty) {
-            final absNext =
-                AnalyzeRule.absoluteUrl(firstBaseUrl, nextUrl);
+            final absNext = AnalyzeRule.absoluteUrl(firstBaseUrl, nextUrl);
             final absChapter =
                 AnalyzeRule.absoluteUrl(firstBaseUrl, nextChapterUrl);
             if (absNext == absChapter) break;
@@ -1195,7 +1223,7 @@ class WebBook {
       book: book,
       bookChapter: chapter,
       firstBody: firstBody,
-      baseUrl: absoluteChapterUrl,
+      baseUrl: baseUrl,
       redirectUrl: firstBaseUrl,
       blocks: blocks,
       mediaSource: mediaSource,

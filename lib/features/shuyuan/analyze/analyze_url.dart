@@ -668,10 +668,11 @@ class AnalyzeUrl {
       final optionStr = originalUrl.substring(paramMatch.end);
       final option = parseJsonLenient(optionStr);
       // legado `UrlOption` 的 retry/serverID/webViewDelayTime 是 Int?/Long?
-      // 强类型字段：JSON 里写成小数、字符串或超出范围时 GSONStrict 整对象
-      // 反序列化失败（option = null），method/headers/body 等全部不生效。
-      // 旧实现用 tryParse 宽容回落，非法字段只丢该字段、其余选项照常应用
-      //（与基准「整块忽略」不一致）。校验前置，失败时不应用任何字段。
+      // 强类型字段，经 Gson `JsonReader.nextInt/nextLong` 反序列化：整数文本
+      // 优先解析，失败退化为 double 并要求整值（`1.0`、`2e2`、`"1e3"` 合法，
+      // `1.5` 非法），Long 越界饱和、Int 越界失败（§203 R82-01）。整对象任一
+      // 字段非法即反序列化失败（option = null），method/headers/body 等全部
+      // 不生效。校验前置，失败时不应用任何字段。
       if (option != null &&
           _isGsonInt32(option['retry']) &&
           _isGsonInt64(option['serverID']) &&
@@ -716,12 +717,10 @@ class AnalyzeUrl {
         }
         requestType = option['type']?.toString();
         charset = option['charset']?.toString();
-        // 上方已按 Gson 口径校验（JSON 整数或十进制整数字符串、Int32
-        // 范围内）；null 表示未声明 → 0（legado `option.getRetry() ?: 0`）。
+        // 上方已按 Gson 口径校验（Int32 范围，整值小数/指数串/空白串均可）；
+        // null 表示未声明 → 0（legado `option.getRetry() ?: 0`）。
         final retryRaw = option['retry'];
-        retry = retryRaw is int
-            ? retryRaw
-            : (retryRaw is String ? int.tryParse(retryRaw) ?? 0 : 0);
+        retry = retryRaw == null ? 0 : (_gsonInt32Value(retryRaw) ?? 0);
         // legado URL 选项键是 `webView`；`useWebView` 是历史兼容写法。
         final wvRaw = option['webView'] ?? option['useWebView'];
         useWebView = legadoUseWebView(wvRaw);
@@ -776,13 +775,12 @@ class AnalyzeUrl {
 
         final sid = option['serverID'];
         if (sid != null) {
-          serverID = sid is num ? sid.toInt() : int.tryParse('$sid'.trim());
+          serverID = _gsonInt64Value(sid);
         }
         // legado `max(0, option.webViewDelayTime ?: 0)`：页面加载后额外等待。
         final wvDelay = option['webViewDelayTime'];
-        webViewDelayTime = wvDelay is num
-            ? wvDelay.toInt()
-            : int.tryParse('${wvDelay ?? ''}'.trim()) ?? 0;
+        webViewDelayTime =
+            wvDelay == null ? 0 : (_gsonInt64Value(wvDelay) ?? 0);
         if (webViewDelayTime < 0) webViewDelayTime = 0;
         final frRaw = option['followRedirects'];
         if (frRaw != null) {
@@ -2782,43 +2780,102 @@ class AnalyzeUrl {
     return (value == null || value.isEmpty) ? null : value;
   }
 
-  /// legado `UrlOption.retry`（Int?）的 Gson 反序列化口径：JSON 整数落在
-  /// Int32 范围内，或十进制整数字符串（`JsonReader.nextInt` 的 STRING 分支
-  /// 同样调用 `Integer.parseInt`，`"2"` 合法）；小数/布尔/越界/非数字串会
-  /// 使整对象反序列化失败。null 表示未声明。
-  static bool _isGsonInt32(dynamic v) {
-    if (v == null) return true;
-    if (v is int) return v >= -2147483648 && v <= 2147483647;
-    if (v is String) {
-      final n = _parseGsonLong(v);
-      return n != null && n >= -2147483648 && n <= 2147483647;
+  /// legado `UrlOption.retry`（Int?）的 Gson `JsonReader.nextInt` 口径
+  /// （Gson 2.14，§203 R82-01）：JSON 整数 / 可带空白与正负号的十进制整数
+  /// 文本先按整数解析；失败退化为 double，要求有限且为整值（`1.0`、`2e2`、
+  /// `"2e2"` 合法），Int32 越界或非整值失败（`1.5`、`2147483648`、`1e10`
+  /// 非法）。null 表示未声明。
+  static bool _isGsonInt32(dynamic v) =>
+      v == null || _gsonInt32Value(v) != null;
+
+  /// 解析为 Gson Int32；失败返回 null（仅非 null 输入调用）。
+  static int? _gsonInt32Value(dynamic v) {
+    if (v is int) {
+      return (v >= -2147483648 && v <= 2147483647) ? v : null;
     }
-    return false;
+    if (v is double) return _gsonDoubleToInt32(v);
+    if (v is String) {
+      final t = v.trim();
+      if (_gsonIntText.hasMatch(t)) {
+        final n = int.tryParse(t);
+        return (n != null && n >= -2147483648 && n <= 2147483647) ? n : null;
+      }
+      return _gsonDoubleToInt32(_parseGsonNumberText(t));
+    }
+    return null;
   }
 
-  /// legado `UrlOption.serverID` / `webViewDelayTime`（Long?）的 Gson 口径：
-  /// JSON 整数（Dart VM 的 int 即 64 位有符号）或十进制整数字符串；小数
-  /// （`1.5`）、布尔、非数字串、超出 Int64 范围的整数字面量一律拒绝。
-  static bool _isGsonInt64(dynamic v) {
-    if (v == null) return true;
-    if (v is int) return v >= _int64Min && v <= _int64Max;
-    if (v is String) return _parseGsonLong(v) != null;
-    return false;
+  /// legado `UrlOption.serverID` / `webViewDelayTime`（Long?）的 Gson
+  /// `JsonReader.nextLong` 口径：整数字面量/文本优先，失败退化为 double 并
+  /// 要求整值；Long 越界按 Java `(long)` 转换饱和到 Long.MAX/MIN
+  ///（`"9223372036854775808"` → Long.MAX，§203 R82-01）。非整值（`1.5`）、
+  /// 非数字、超出 Long 可表示范围的 double（`1e20`）、布尔等失败。null 表示
+  /// 未声明。
+  static bool _isGsonInt64(dynamic v) =>
+      v == null || _gsonInt64Value(v) != null;
+
+  static int? _gsonInt64Value(dynamic v) {
+    if (v is int) return v;
+    if (v is double) return _gsonDoubleToInt64(v);
+    if (v is String) {
+      final t = v.trim();
+      if (_gsonIntText.hasMatch(t)) {
+        final n = int.tryParse(t);
+        if (n != null) return n;
+        // 超出 Int64 的十进制文本：Gson 退化为 double，越界饱和。
+        final d = double.tryParse(t);
+        return d == null ? null : _gsonDoubleToInt64(d);
+      }
+      return _gsonDoubleToInt64(_parseGsonNumberText(t));
+    }
+    return null;
   }
 
-  /// Java `Long.parseLong` 口径：可带正负号的十进制 ASCII 数字（不接受
-  /// 前后空白、十六进制、下划线），且落 Int64 范围。Dart `int.tryParse`
-  /// 会接受 `0x10`/下划线等形态，故先用正则限定字符集。
+  static final RegExp _gsonIntText = RegExp(r'^[+-]?[0-9]+$');
+  static final RegExp _gsonNumberText = RegExp(
+      r'^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$');
+
+  /// 指数/小数形态文本 → double；不符合数字文法（`0x10`、`1_0`、`NaN`、
+  /// `Infinity`、空串）返回 NaN（随后按非有限值拒绝）。
+  static double _parseGsonNumberText(String t) {
+    if (!_gsonNumberText.hasMatch(t)) return double.nan;
+    return double.tryParse(t) ?? double.nan;
+  }
+
+  /// Java `(int) d` 转换语义 + Gson「结果与 double 相等」校验：NaN/Inf 失败，
+  /// 非整值失败，越界仅当恰为饱和值本身（`2147483647.0`）才通过。
+  static int? _gsonDoubleToInt32(double d) {
+    if (!d.isFinite) return null;
+    final int r;
+    if (d >= 2147483647.0) {
+      r = 2147483647;
+    } else if (d <= -2147483648.0) {
+      r = -2147483648;
+    } else {
+      r = d.truncate();
+    }
+    return r.toDouble() == d ? r : null;
+  }
+
+  /// Java `(long) d` 转换语义 + Gson「结果与 double 相等」校验：Long 越界
+  /// 饱和（`9223372036854775808.0` → Long.MAX），更大的 double（`1e20`）或
+  /// 非整值失败。
+  static int? _gsonDoubleToInt64(double d) {
+    if (!d.isFinite) return null;
+    const double twoPow63 = 9223372036854775808.0;
+    final int r;
+    if (d >= twoPow63) {
+      r = _int64Max;
+    } else if (d <= -twoPow63) {
+      r = _int64Min;
+    } else {
+      r = d.truncate();
+    }
+    return r.toDouble() == d ? r : null;
+  }
+
   static const int _int64Max = 9223372036854775807;
   static const int _int64Min = -9223372036854775807 - 1;
-  static int? _parseGsonLong(String s) {
-    if (!RegExp(r'^[+-]?[0-9]+$').hasMatch(s)) return null;
-    final n = int.tryParse(s);
-    if (n == null || n < _int64Min || n > _int64Max) {
-      return null;
-    }
-    return n;
-  }
 
   /// 模拟 Gson 默认数值反序列化：JSON 数字经 `Map<String,Any>` 后都是
   /// Double，`toString()`/`toJson()` 会保留 `.0`（如 `1` → `1.0`）。
@@ -3078,7 +3135,12 @@ class AnalyzeUrl {
     final decoded = parseJsonLenient(text);
     if (decoded != null) {
       for (final entry in decoded.entries) {
-        headers[entry.key.toString()] = entry.value.toString();
+        final value = entry.value;
+        // legado `Map<String,String>` + StringJsonDeserializer：对象/数组值
+        // 走 `JsonElement.toString()` 输出紧凑 JSON（§203 R82-02），非 Dart
+        // `Map.toString()` 的 `{a: 1}` 形态。
+        headers[entry.key.toString()] =
+            (value is Map || value is List) ? jsonEncode(value) : '$value';
       }
       return headers;
     }
