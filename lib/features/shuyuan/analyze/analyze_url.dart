@@ -662,7 +662,15 @@ class AnalyzeUrl {
     if (paramMatch != null && urlNoOption.length != originalUrl.length) {
       final optionStr = originalUrl.substring(paramMatch.end);
       final option = parseJsonLenient(optionStr);
-      if (option != null) {
+      // legado `UrlOption` 的 retry/serverID/webViewDelayTime 是 Int?/Long?
+      // 强类型字段：JSON 里写成小数、字符串或超出范围时 GSONStrict 整对象
+      // 反序列化失败（option = null），method/headers/body 等全部不生效。
+      // 旧实现用 tryParse 宽容回落，非法字段只丢该字段、其余选项照常应用
+      //（与基准「整块忽略」不一致）。校验前置，失败时不应用任何字段。
+      if (option != null &&
+          _isGsonInt32(option['retry']) &&
+          _isGsonInt64(option['serverID']) &&
+          _isGsonInt64(option['webViewDelayTime'])) {
         if (option['_syArbitraryMethod'] == true) _arbitraryMethod = true;
         // 字段处理次序对齐 legado `AnalyzeUrl.analyzeUrl`：
         // method → headers → body → type → charset → retry → webView →
@@ -674,7 +682,7 @@ class AnalyzeUrl {
         final headers = option['headers'];
         if (headers is Map) {
           for (final entry in headers.entries) {
-            headerMap[entry.key.toString()] = entry.value.toString();
+            headerMap[entry.key.toString()] = _gsonHeaderValue(entry.value);
           }
         } else if (headers is String && headers.trim().isNotEmpty) {
           // legado UrlOption.getHeaderMap 兼容字符串形态：`"headers":
@@ -682,7 +690,7 @@ class AnalyzeUrl {
           final decoded = parseJsonLenient(headers);
           if (decoded != null) {
             for (final entry in decoded.entries) {
-              headerMap[entry.key.toString()] = entry.value.toString();
+              headerMap[entry.key.toString()] = _gsonHeaderValue(entry.value);
             }
           }
         }
@@ -695,12 +703,20 @@ class AnalyzeUrl {
         if (rawBody is String) {
           body = rawBody;
         } else if (rawBody != null) {
-          body = jsonEncode(rawBody);
+          // legado `UrlOption.body` 是 `Map<String,Any>`，Gson 反序列化后
+          // 数值一律是 Double（1 → 1.0），再经 GSON.toJson 回写成 `1.0`。
+          // 旧实现用 Dart 原生数值序列化，`"size":1` 变 `1`，校验整数的
+          // 服务端/签名会拒绝。
+          body = jsonEncode(_gsonNumbers(rawBody));
         }
         requestType = option['type']?.toString();
         charset = option['charset']?.toString();
-        // legado `UrlOption.setRetry`：`toIntOrNull` 宽容，非数字回落 0。
-        retry = int.tryParse('${option['retry'] ?? ''}'.trim()) ?? 0;
+        // 上方已按 Gson 口径校验（JSON 整数或十进制整数字符串、Int32
+        // 范围内）；null 表示未声明 → 0（legado `option.getRetry() ?: 0`）。
+        final retryRaw = option['retry'];
+        retry = retryRaw is int
+            ? retryRaw
+            : (retryRaw is String ? int.tryParse(retryRaw) ?? 0 : 0);
         // legado URL 选项键是 `webView`；`useWebView` 是历史兼容写法。
         final wvRaw = option['webView'] ?? option['useWebView'];
         useWebView = legadoUseWebView(wvRaw);
@@ -834,7 +850,9 @@ class AnalyzeUrl {
       // RequestBody.create(null, body)）。
       if (_syRawBody) return;
       final b = body;
-      if (b == null || b.isEmpty) {
+      // legado POST 判空用 `body.isNullOrBlank()`（空白 body 也走零长度
+      // 表单）；旧实现只判 isEmpty，全空白 body 会被送去表单/结构化判定。
+      if (b == null || b.trim().isEmpty) {
         // legado：空/缺失 body 仍走 `postForm(encodedForm ?: "")` 发零长度
         // 表单体，未声明 Content-Type 时用表单类型；旧实现直接 return，请求
         // 变成无 Content-Type 的空 POST（审计 §106.3.4）。
@@ -1178,6 +1196,44 @@ class AnalyzeUrl {
     return idx == -1 ? u : u.substring(0, idx);
   }
 
+  /// URL 求值阶段 `java.headerMap` 的种子（legado `AnalyzeUrl.init`）：
+  /// 基准把 `source.getHeaderMap(userAgent, hasLoginHeader = true)`
+  /// （源 header + 缺省 UA + 登录头）或 `headerMapF` 整体装入 `headerMap`，
+  /// 之后 URL 选项 `headers` 逐个覆盖。旧实现只种了选项级 `headerMap`，
+  /// 脚本在 `@js:`/选项 js 里读 `java.headerMap` 看不到源声明的 UA/Referer
+  /// 与登录头，按 `java.headerMap.get(...)` 做分支或二次计算的源行为失真。
+  Map<String, String> _urlEvalHeaderSeed() {
+    final out = <String, String>{};
+    if (!_headerMapReplaced && source != null) {
+      if (source?.header != null && source!.header!.isNotEmpty) {
+        try {
+          _sourceHeaders().forEach((k, v) => _putHeader(out, k, v));
+        } catch (_) {}
+      }
+      var hasUa = false;
+      for (final k in out.keys) {
+        if (k.toLowerCase() == 'user-agent') {
+          hasUa = true;
+          break;
+        }
+      }
+      if (!hasUa) {
+        try {
+          final ua = HttpFetcher.instance.userAgentForUrl(url);
+          if (ua.isNotEmpty) out['User-Agent'] = ua;
+        } catch (_) {}
+      }
+      final activeCtx = ShuyuanSourceContext.current;
+      if (activeCtx != null) {
+        activeCtx.loginHeader.forEach((k, v) {
+          if (k.isNotEmpty && v.isNotEmpty) _putHeader(out, k, v);
+        });
+      }
+    }
+    headerMap.forEach((k, v) => _putHeader(out, k, v));
+    return out;
+  }
+
   /// URL 模板 / `bodyJs` 的脚本求值。
   ///
   /// 异常**原样传播**（对齐 legado `AnalyzeUrl.evalJS`：Rhino 异常不捕获）。
@@ -1210,7 +1266,7 @@ class AnalyzeUrl {
           // 基准 AnalyzeUrl.url 到 analyzeUrl() 才赋值：模板展开阶段为空串，
           // 选项 js / bodyJs 阶段是绝对地址（§157 R41-06）。
           'url': _urlPhaseParsed ? url : '',
-          'headers': Map<String, String>.from(headerMap),
+          'headers': _urlEvalHeaderSeed(),
         },
         // 调用方追加占位符（如段评的 `paragraph`）：放在内置绑定之后，
         // 同名键覆盖内置值（调用方明确知道自己在覆盖什么）。
@@ -1317,7 +1373,26 @@ class AnalyzeUrl {
     // 那会在渲染前多发一次站点根请求，并对 POST 再放一次（可能重复提交），
     // 与「渲染前只发一次」的基准不符（审计 UN24）。
     _webviewPrefetch = true;
-    return getStrResponse(headers: headers).whenComplete(() {
+    // legado `executeStrRequest` 的 POST 分支直接调用 `postForm(...)` /
+    // `postJson(body)`，由它们自带 Content-Type：表单固定
+    // `application/x-www-form-urlencoded`（无 charset），其余固定
+    // `application/json; charset=UTF-8`；请求头里源声明的 Content-Type
+    // 在这条路径上不生效。预取走同一个 getStrResponse，explicit headers
+    // 会覆盖选项/源声明，需在这里按同一口径强制覆盖，否则「先预取、再
+    // 渲染」发出的 POST 与基准（无预取直发）的 Content-Type 不一致。
+    Map<String, String>? prefetchHeaders = headers;
+    if ((method ?? '').toUpperCase() == 'POST') {
+      final blankBody = body == null || body!.trim().isEmpty;
+      final useForm =
+          (encodedForm != null && encodedForm!.isNotEmpty) || blankBody;
+      prefetchHeaders = <String, String>{
+        ...?headers,
+        'Content-Type': useForm
+            ? 'application/x-www-form-urlencoded'
+            : 'application/json; charset=UTF-8',
+      };
+    }
+    return getStrResponse(headers: prefetchHeaders).whenComplete(() {
       useWebView = savedWebView;
       skipRateLimit = savedSkipRateLimit;
       skipPageCache = savedSkipPageCache;
@@ -2652,6 +2727,63 @@ class AnalyzeUrl {
       if (e.key.toLowerCase() == lower) return e.value;
     }
     return null;
+  }
+
+  /// legado `UrlOption.retry`（Int?）的 Gson 反序列化口径：JSON 整数落在
+  /// Int32 范围内，或十进制整数字符串（`JsonReader.nextInt` 的 STRING 分支
+  /// 同样调用 `Integer.parseInt`，`"2"` 合法）；小数/布尔/越界/非数字串会
+  /// 使整对象反序列化失败。null 表示未声明。
+  static bool _isGsonInt32(dynamic v) {
+    if (v == null) return true;
+    if (v is int) return v >= -2147483648 && v <= 2147483647;
+    if (v is String) {
+      final n = _parseGsonLong(v);
+      return n != null && n >= -2147483648 && n <= 2147483647;
+    }
+    return false;
+  }
+
+  /// legado `UrlOption.serverID` / `webViewDelayTime`（Long?）的 Gson 口径：
+  /// JSON 整数（Dart VM 的 int 即 64 位有符号）或十进制整数字符串；小数
+  /// （`1.5`）、布尔、非数字串、超出 Int64 范围的整数字面量一律拒绝。
+  static bool _isGsonInt64(dynamic v) {
+    if (v == null) return true;
+    if (v is int) return v >= _int64Min && v <= _int64Max;
+    if (v is String) return _parseGsonLong(v) != null;
+    return false;
+  }
+
+  /// Java `Long.parseLong` 口径：可带正负号的十进制 ASCII 数字（不接受
+  /// 前后空白、十六进制、下划线），且落 Int64 范围。Dart `int.tryParse`
+  /// 会接受 `0x10`/下划线等形态，故先用正则限定字符集。
+  static const int _int64Max = 9223372036854775807;
+  static const int _int64Min = -9223372036854775807 - 1;
+  static int? _parseGsonLong(String s) {
+    if (!RegExp(r'^[+-]?[0-9]+$').hasMatch(s)) return null;
+    final n = int.tryParse(s);
+    if (n == null || n < _int64Min || n > _int64Max) {
+      return null;
+    }
+    return n;
+  }
+
+  /// 模拟 Gson 默认数值反序列化：JSON 数字经 `Map<String,Any>` 后都是
+  /// Double，`toString()`/`toJson()` 会保留 `.0`（如 `1` → `1.0`）。
+  static dynamic _gsonNumbers(dynamic v) {
+    if (v is num) return v.toDouble();
+    if (v is List) return v.map(_gsonNumbers).toList();
+    if (v is Map) {
+      return <String, dynamic>{
+        for (final e in v.entries) e.key.toString(): _gsonNumbers(e.value),
+      };
+    }
+    return v;
+  }
+
+  /// `Map<String,Any>` 头值经 Gson `toString()` 的文本形态（数字带 `.0`）。
+  static String _gsonHeaderValue(dynamic v) {
+    final g = _gsonNumbers(v);
+    return g == null ? 'null' : g.toString();
   }
 
   static bool _hasReplayPlaceholder(String v) =>

@@ -169,11 +169,21 @@ class XiaoshuoBookChapter {
   }
 
   /// 写入大变量（legado `putBigVariable`，不参与 `variable` 序列化）。
+  ///
+  /// 非空写入时同步移除同名小变量并刷新 `variable` JSON：`getVariable`
+  /// 的取值链是「小表 → 大表」，若旧小值仍留在 variableMap，新写入的大值
+  /// 永远读不到；`putVariable` 的大变量分支同样先移除小表键（legado
+  /// `RuleDataInterface.putVariable`）。旧实现不删小表键 → 先小后大写入
+  /// 后 getVariable 返回旧值，且旧值还被持久化进 `variable`。
   void putBigVariable(String key, String? value) {
+    _ensureVariableMap();
     if (value == null) {
       bigVariableMap.remove(key);
     } else {
       bigVariableMap[key] = value;
+      if (variableMap.remove(key) != null) {
+        variable = variableMap.isEmpty ? null : jsonEncode(variableMap);
+      }
     }
   }
 

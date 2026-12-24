@@ -257,10 +257,14 @@ class XiaoshuoBook {
   static const int bigVariableThreshold = 10000;
 
   void putBigVariable(String key, String? value) {
+    _ensureVariableMap();
     if (value == null) {
       bigVariableMap.remove(key);
     } else {
       bigVariableMap[key] = value;
+      // 同章节模型：非空大变量写入须移除同名小变量并同步 `variable` JSON，
+      // 否则 getVariable（小表优先）永远返回旧小值、旧值还会被持久化。
+      if (variableMap.remove(key) != null) _syncVariableJson();
     }
   }
 

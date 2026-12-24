@@ -110,17 +110,21 @@ void main() {
   });
 
   group('java.webViewGetOverrideUrl', () {
-    test('登记 [html,url,js,delay,"","",overrideUrlRegex,0,cacheFirst]', () {
+    test('登记 [html,url,js,delay,"","",overrideUrlRegex,0,cacheFirst,headersJson]', () {
       final ctx = ShuyuanSourceContext('wvo_test');
       ShuyuanSourceContext.run(ctx, () {
         engine().eval(r"java.webViewGetOverrideUrl('', 'https://v.test/p', '', "
             r"'https://v\\.test/go.*', true, 0)");
         final args = ctx.webviewArgs[ctx.webviewPending.single]!;
-        expect(args.length, 9);
+        expect(args.length, 10);
         expect(args[5], '');
         expect(args[6], r'https://v\.test/go.*');
         expect(args[7], '0');
         expect(args[8], '1');
+        // 第 10 位：调用时的源请求头快照（legado BackstageWebView 的
+        // headerMap = getSource()?.getHeaderMap(ua, true)）。
+        final hdr = jsonDecode(args[9]) as Map<String, dynamic>;
+        expect(hdr.keys.any((k) => k.toLowerCase() == 'user-agent'), isTrue);
       });
     });
 

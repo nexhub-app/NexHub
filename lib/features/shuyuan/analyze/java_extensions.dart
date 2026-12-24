@@ -197,21 +197,29 @@ const String sourceContextJsPrelude = r'''
     },
     setCookie: function (url, cookieStr) {
       var ctx = syCtx(); var host = syHost(url);
-      String(cookieStr == null ? '' : cookieStr).split(/;\s*/).forEach(function (p) {
-        var i = p.indexOf('=');
-        if (i <= 0) return;
-        var name = p.substring(0, i).trim();
-        var value = p.substring(i + 1).trim();
-        if (name) {
-          ctx.cookies[syCookieKey(host, '', name)] =
-              { value: value, host: host, name: name };
-          syOp('setCookie', url, name + '=' + value);
-        }
-      });
+      var s = String(cookieStr == null ? '' : cookieStr);
+      // legado `CookieStore.setCookie(url, cookie)`：按域名整串覆盖写入
+      //（旧域内未出现在新串里的键必须消失）；同名保留其余键是
+      // replaceCookie 的合并语义。旧实现逐对 upsert，旧 cookie 永不消失。
+      var drop = [];
+      for (var ck in ctx.cookies) {
+        var meta0 = ctx.cookies[ck];
+        if (meta0 && syHost(meta0.host) === host) drop.push(ck);
+      }
+      for (var di = 0; di < drop.length; di++) delete ctx.cookies[drop[di]];
+      var pairs = cookie.cookieToMap(s);
+      for (var name in pairs) {
+        ctx.cookies[syCookieKey(host, '', name)] =
+            { value: pairs[name], host: host, name: name };
+      }
+      syOp('setCookie', url, s);
       return null;
     },
     removeCookie: function (url) {
       var ctx = syCtx(); var host = syHost(url);
+      // 空地址定位不到域：legado removeCookie('') 不会整库清空；旧实现经
+      // syHostMatch(_, '')===true 全清（清空语义另由 clear() 独立 op 承载）。
+      if (!host) return null;
       for (var ck in ctx.cookies) {
         var meta = ctx.cookies[ck];
         if (!meta) continue;
@@ -268,7 +276,8 @@ const String sourceContextJsPrelude = r'''
       var ctx = syCtx();
       var keys = Object.keys(ctx.cookies);
       for (var i = 0; i < keys.length; i++) delete ctx.cookies[keys[i]];
-      syOp('removeCookie', '', '');
+      // 独立 op：不再借空 host 的 removeCookie 表达（宿主空 host 改为 no-op）。
+      syOp('clearCookie', '', '');
       return null;
     },
   };
@@ -2123,8 +2132,19 @@ const String sourceContextJsPrelude = r'''
       var key = prefix + syHash(sig) + ':' + sig.length;
       var c = global.__webviewCache;
       if (c && c[key] != null) return c[key];
+      // legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(ua, true))`：
+      // 重放必须带源 header 快照（源 header + 缺省 UA + 登录头）。旧载荷
+      // 没有 header，settleWebview 只补宿主 UA，源定制的 UA/Referer/登录
+      // Cookie 在 java.webView* 打开的页面里全部丢失。
+      var hdrJson = '';
+      try {
+        var srcObj = (typeof source !== 'undefined' && source) ? source : global.source;
+        if (srcObj && typeof srcObj.getHeaderMap === 'function') {
+          hdrJson = JSON.stringify(srcObj.getHeaderMap('', true) || {});
+        }
+      } catch (eHdr) { hdrJson = ''; }
       syOp('webview', key, JSON.stringify(
-          [h, u, j, String(delay), '', src, ovr, '0', String(cf)]));
+          [h, u, j, String(delay), '', src, ovr, '0', String(cf), hdrJson]));
       global.__wvN = (global.__wvN || 0) + 1;
       return sp + (global.__wvN) + op;
     }

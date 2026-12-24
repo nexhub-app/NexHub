@@ -942,14 +942,40 @@ class ShuyuanSourceContext {
       final cacheFirst = args.length > 8 && args[8] == '1';
       final headers = <String, String>{};
       final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-      if (host.isNotEmpty) {
+      // 第 10 位：调用时的源请求头快照（源 header + 缺省 UA + 登录头，
+      // legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(
+      // userAgent, true))` 等效）。旧实现只有宿主 UA + Cookie 覆盖层，
+      // 源声明的 UA/Referer 与登录头在 WebView 加载页面时全部缺失。
+      final snapshotJson = args.length > 9 ? args[9] : '';
+      if (snapshotJson.isNotEmpty) {
         try {
-          headers['User-Agent'] = HttpFetcher.instance.userAgentForUrl(url);
+          final decoded = jsonDecode(snapshotJson);
+          if (decoded is Map) {
+            decoded.forEach((k, v) {
+              headers[k.toString()] = v?.toString() ?? '';
+            });
+          }
         } catch (_) {}
+      }
+      if (host.isNotEmpty) {
+        final hasUa =
+            headers.keys.any((k) => k.toLowerCase() == 'user-agent');
+        if (!hasUa) {
+          try {
+            headers['User-Agent'] = HttpFetcher.instance.userAgentForUrl(url);
+          } catch (_) {}
+        }
         final overlay = ctx.cookieJarEnabled ? ctx.cookiesForHost(host) : null;
         if (overlay != null && overlay.isNotEmpty) {
-          headers['Cookie'] =
+          final overlayStr =
               overlay.entries.map((e) => '${e.key}=${e.value}').join('; ');
+          final cookieKeys = headers.keys
+              .where((k) => k.toLowerCase() == 'cookie')
+              .toList();
+          final existingCookie =
+              cookieKeys.isEmpty ? null : headers[cookieKeys.first];
+          headers.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+          headers['Cookie'] = _mergeCookieHeader(existingCookie, overlayStr);
         }
       }
       // 与 settleAjax 一致：先计尝试再抓取，失败也必须算这一轮有进展。
@@ -2229,28 +2255,42 @@ class ShuyuanSourceContext {
       final b = op['b']?.toString() ?? '';
       switch (type) {
         case 'setCookie':
-          final i = b.indexOf('=');
-          if (i <= 0) break;
-          final ckName = b.substring(0, i).trim();
+          // legado `CookieStore.setCookie(url, cookie)`：按域名整串覆盖写入
+          //（旧串里没有的键必须消失——同名保留其余键是 replaceCookie 语义）。
+          // 旧实现只解析单个 name=value 并 upsert，旧 cookie 永不消失。
           final ckHost = _hostOf(a);
-          final existingKey = _findCookieKey(ckHost, ckName);
-          if (existingKey != null) {
-            // 脚本只给 name=value：沿用已记录属性（Path/Secure/过期），
-            // 否则一次 setCookie 会把受限条目降级成全站/持久条目。
-            cookies[existingKey]!['value'] = b.substring(i + 1);
-          } else {
+          cookies.removeWhere(
+              (_, meta) => (meta['host'] ?? '').toLowerCase().trim() == ckHost);
+          for (final part in b.split(';')) {
+            final i = part.indexOf('=');
+            if (i <= 0) continue;
+            final ckName = part.substring(0, i).trim();
+            final ckValue = part.substring(i + 1).trim();
+            if (ckName.isEmpty) continue;
+            // legado cookieToMap：值非空或字面量 "null" 才收录。
+            if (ckValue.isEmpty && ckValue != 'null') continue;
             cookies[cookieKeyOf(ckHost, '', ckName)] = {
-              'value': b.substring(i + 1),
+              'value': ckValue,
               'host': ckHost,
               'name': ckName,
             };
           }
           cookiesDirty = true;
+        case 'clearCookie':
+          // legado CookieStore.clear() 只清 OkHttp 出站会话罐；本应用无该罐，
+          // 保留「清空本源覆盖层」为已登记超集，改用独立 op，不再借空 host
+          // 的 removeCookie 表达。
+          cookies.clear();
+          cookiesDirty = true;
         case 'removeCookie':
           final host = _hostOf(a);
-          cookies.removeWhere((_, meta) =>
-              _hostMatch((meta['host'] ?? '').toLowerCase().trim(), host));
-          cookiesDirty = true;
+          // 空地址定位不到域：legado removeCookie('') 不会整库清空。旧实现
+          // 经 hostMatches('', '')==true 全清（清空走 clearCookie）。
+          if (host.isNotEmpty) {
+            cookies.removeWhere((_, meta) =>
+                _hostMatch((meta['host'] ?? '').toLowerCase().trim(), host));
+            cookiesDirty = true;
+          }
         case 'sourceVar':
           if (sourceVars[a] != b) {
             sourceVars[a] = b;
@@ -2524,18 +2564,20 @@ class ShuyuanSourceContext {
           copiedTexts.add(a);
         case 'webview':
           // 脚本发起的无头 WebView 取源（settle 循环执行）。参数为
-          // [html, url, js] 的 JSON 数组，b 里带着。
-          if (!webviewPending.contains(a)) {
-            webviewPending.add(a);
-            try {
-              final decoded = jsonDecode(b);
-              if (decoded is List) {
-                webviewArgs[a] = <String>[
-                  for (final e in decoded) e?.toString() ?? '',
-                ];
-              }
-            } catch (_) {}
-          }
+          // [html, url, js, delay, resultJson, sourceRegex, overrideUrlRegex,
+          //  ruleMode, cacheFirst, headersJson] 的 JSON 数组，b 里带着。
+          // 同键重放（如动态源 header 经规则桥求解后脚本重跑）要用最新
+          // 参数覆盖：旧实现仅在首次登记时写 args，首个未解析 headers
+          // 快照会固化到 settle 执行。
+          if (!webviewPending.contains(a)) webviewPending.add(a);
+          try {
+            final decoded = jsonDecode(b);
+            if (decoded is List) {
+              webviewArgs[a] = <String>[
+                for (final e in decoded) e?.toString() ?? '',
+              ];
+            }
+          } catch (_) {}
           _markReplayOrder(_opSeqOf(op), 'webview', a);
         case 'loginInfo':
           try {
@@ -2637,6 +2679,26 @@ class ShuyuanSourceContext {
 
   static bool _hostMatch(String cookieHost, String requestHost) =>
       hostMatches(cookieHost, requestHost);
+
+  /// 合并两段 Cookie 头：后者同名覆盖前者，其余按首次出现的顺序保留。
+  static String _mergeCookieHeader(String? existing, String overlay) {
+    final order = <String>[];
+    final map = <String, String>{};
+    void add(String raw) {
+      for (final part in raw.split(';')) {
+        final idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        final name = part.substring(0, idx).trim();
+        if (name.isEmpty) continue;
+        if (!map.containsKey(name)) order.add(name);
+        map[name] = part.substring(idx + 1).trim();
+      }
+    }
+
+    if (existing != null && existing.isNotEmpty) add(existing);
+    add(overlay);
+    return order.map((n) => '$n=${map[n]}').join('; ');
+  }
 
   /// Set-Cookie `Domain` 是否可被请求 host 接受（OkHttp `Cookie.parseAll`
   /// 的 domain-match 口径）：完全相等，或是请求 host 的父域；请求 host 为

@@ -1005,7 +1005,7 @@ class AnalyzeRule {
     if (cached != null) return cached;
     // 参数位与 settleWebview 对齐：
     // [html, url, js, delayMs, window.result, sourceRegex, overrideUrlRegex,
-    //  ruleMode, cacheFirst]
+    //  ruleMode, cacheFirst, headersJson]
     // 规则片标记 ruleMode=1：页面上下文注入 legado `isRule` 模式的
     // cache/source/java 别名（规则求值才需要，普通取源路径不暴露）；
     // cacheFirst=1：legado `AnalyzeRule.getWebJsResult` 固定 true。
@@ -1019,11 +1019,49 @@ class AnalyzeRule {
       '',
       '1',
       '1',
+      jsonEncode(_webviewHeadersSnapshot(ctx)),
     ];
     if (!ctx.webviewPending.contains(key)) {
       ctx.webviewPending.add(key);
     }
     return '';
+  }
+
+  /// legado `BackstageWebView(headerMap = getSource()?.getHeaderMap(
+  /// userAgent, true))`：规则 WebView（`@webjs:`）重放同样带源 header
+  /// （含缺省 UA 与登录头）。旧实现不传任何头快照，settleWebview 只补宿主
+  /// UA，源声明的 Referer/UA/Cookie 在 WebView 内加载页面时全部缺失。
+  Map<String, String> _webviewHeadersSnapshot(ShuyuanSourceContext ctx) {
+    final out = <String, String>{};
+    void put(String k, String v) {
+      final key = k.trim();
+      if (key.isEmpty) return;
+      final lower = key.toLowerCase();
+      out.removeWhere((existing, _) => existing.toLowerCase() == lower);
+      out[key] = v;
+    }
+
+    final raw = (ctx.sourceMeta['header'] ?? '').toString();
+    if (raw.trim().isNotEmpty) {
+      try {
+        _resolveSourceHeaderMap(raw).forEach(put);
+      } catch (_) {}
+    }
+    var hasUa = false;
+    for (final k in out.keys) {
+      if (k.toLowerCase() == 'user-agent') {
+        hasUa = true;
+        break;
+      }
+    }
+    if (!hasUa) {
+      final dflt = (ctx.sourceMeta['defaultUserAgent'] ?? '').toString();
+      if (dflt.isNotEmpty) put('User-Agent', dflt);
+    }
+    ctx.loginHeader.forEach((k, v) {
+      if (k.trim().isNotEmpty && v.isNotEmpty) put(k, v);
+    });
+    return out;
   }
 
   static String _webJsCacheKey(
