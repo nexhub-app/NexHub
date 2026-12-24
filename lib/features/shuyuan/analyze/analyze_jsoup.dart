@@ -266,6 +266,12 @@ class AnalyzeByJsoup {
     }
     void walk(Element el) {
       for (final node in el.nodes) {
+        // jsoup `Element.data()` 同时拼接 `DataNode`（script/style 内容）与
+        // `Comment` 节点的数据；普通文本节点不参与。
+        if (node is Comment) {
+          buf.write(node.data);
+          continue;
+        }
         if (node is! Element) continue;
         final name = (node.localName ?? '').toLowerCase();
         if (name == 'script' || name == 'style') {
@@ -1459,27 +1465,33 @@ class AnalyzeByJsoup {
 
   /// `:has(inner)`：inner 可为后代选择器，也支持 `>` / `+` / `~` 相对写法。
   static bool _hasMatch(Element el, String inner) {
-    var t = inner.trim();
+    final t = inner.trim();
     if (t.isEmpty) return false;
-    if (t.startsWith('>')) {
-      final rest = t.substring(1).trim();
-      if (rest.isEmpty) return el.children.isNotEmpty;
-      return el.children.any((c) => _matchesSelector(c, rest));
+    // `:has(> a, > b)`：顶层逗号分组各自求值（任一组命中即可）。
+    final groups = _splitTopLevel(t, ',');
+    if (groups.length > 1) {
+      return groups.any((g) => _hasMatch(el, g));
     }
-    if (t.startsWith('+')) {
-      final rest = t.substring(1).trim();
-      final ns = el.nextElementSibling;
-      return ns != null && (rest.isEmpty || _matchesSelector(ns, rest));
-    }
-    if (t.startsWith('~')) {
-      final rest = t.substring(1).trim();
-      final parent = el.parent;
-      if (parent == null) return false;
-      final idx = parent.children.indexOf(el);
-      if (idx < 0) return false;
-      return parent.children
-          .sublist(idx + 1)
-          .any((c) => rest.isEmpty || _matchesSelector(c, rest));
+    final head = t[0];
+    if (head == '>' || head == '+' || head == '~') {
+      // 纯组合器（`:has(>)` / `:has(+)` / `:has(~)`，无后续复合选择器）。
+      if (t.length == 1) {
+        if (head == '>') return el.children.isNotEmpty;
+        if (head == '+') return el.nextElementSibling != null;
+        final parent = el.parent;
+        if (parent == null) return false;
+        final idx = parent.children.indexOf(el);
+        return idx >= 0 && idx < parent.children.length - 1;
+      }
+      // 相对链（`> div > i`、`+ div > i`、`~ div i`）按组合器逐段展开。
+      // 不能把 rest 整段交给 `_matchesSelector(child, rest)`：那是
+      // `parent.querySelectorAll(rest).contains(child)`，`package:html`
+      // 允许 scope 宿主充当 rest 的祖先前缀，会返回错位元素（内层而非宿主）
+      // 或漏配。与 `_applyAfterCombinator` 一样走 `_splitCombinators` +
+      // `_advance`（首段组合器即相对锚点）。
+      final segs = _splitCombinators(t);
+      if (segs.isEmpty) return false;
+      return _advance([el], segs, 0).isNotEmpty;
     }
     return _safeQuery(el, t).isNotEmpty;
   }
@@ -2134,10 +2146,9 @@ class AnalyzeByJsoup {
   }
 
   List<Element> _getElementsCss(Element element, String ruleStr) {
-    final lastAt = ruleStr.lastIndexOf('@');
-    if (lastAt >= 0) {
-      return _safeQuery(element, ruleStr.substring(0, lastAt).trim());
-    }
+    // 基准 `getElements` 的 CSS 分支把整段 ruleStr 交给 `select`，不以 `@`
+    // 截断：属性值/`:contains(@)` 里的 `@` 不是取值方法分隔符。取值方法的
+    // 最后一个 `@` 只在 `getStringList` 的 `_getResultLastCss` 里拆。
     return _safeQuery(element, ruleStr);
   }
 
