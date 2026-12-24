@@ -176,7 +176,7 @@ JSON.stringify([{title: "t", url: "/u"}]);
       expect(kinds[1].isBrowsable, false);
     });
 
-    test('文本形态：名称::URL / 纯 URL / 分段引号', () {
+    test('文本形态：名称::URL / 无 :: 段（标题项）/ 分段引号', () {
       const text = '''
 玄幻::https://a.com/xh
 "都市::https://a.com/ds"&&https://a.com/all
@@ -186,8 +186,11 @@ JSON.stringify([{title: "t", url: "/u"}]);
       expect(kinds[0].title, '玄幻');
       expect(kinds[0].url, 'https://a.com/xh');
       expect(kinds[1].title, '都市');
+      // legado 文本分支 split("::") 只有一段 → ExploreKind(title=整段, url=null)，
+      // 落成不可点击的标题项（R70-01）。
       expect(kinds[2].title, 'https://a.com/all');
-      expect(kinds[2].isBrowsable, true);
+      expect(kinds[2].url, isNull);
+      expect(kinds[2].isBrowsable, false);
     });
 
     test('JSON 字符串值含裸换行仍可解析', () {

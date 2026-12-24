@@ -155,17 +155,30 @@ const String infoMapCompatJs =
     '      try { Object.defineProperty(infoMap, n, {value: f,'
     ' enumerable: false, configurable: true, writable: true}); } catch (e) {}\n'
     '    };\n'
+    // R70-02：legado 的 InfoMap 是 Kotlin MutableMap<String, String>，put/set/
+    // putAll 的参数是非空 Java String。Rhino 1.8.1 调 `put(k, null/undefined)`
+    // 时在重载解析阶段就抛 EvaluatorException（无法匹配 (string,null) 到
+    // put(String,String)），Kotlin 字节码对 Java 传入的 null 也会做非空断言，
+    // 绝不会把它写成 ""。这里同样抛 TypeError（脚本 try/catch 可捕获）。
+    '    var __badArg = function (n, v) {\n'
+    '      if (v === null || v === undefined) {\n'
+    '        throw new TypeError("infoMap." + n + ": null/undefined is not allowed'
+    ' (non-null Java String required)");\n'
+    '      }\n'
+    '    };\n'
     '    if (typeof infoMap.get !== "function") __def("get", function (k) {'
     ' var v = infoMap[String(k)]; return v == null ? null : v; });\n'
     '    if (typeof infoMap.put !== "function") __def("put", function (k, v) {'
+    ' __badArg("put", k); __badArg("put", v);'
     ' var key = String(k); var prev = infoMap[key];'
-    ' infoMap[key] = v == null ? "" : String(v);'
+    ' infoMap[key] = String(v);'
     ' return prev == null ? null : prev; });\n'
     '    if (typeof infoMap.set !== "function") __def("set", function (k, v) {'
     ' if (k && typeof k === "object") {'
+    ' for (var kk0 in k) { __badArg("set", k[kk0]); }'
     ' var ks = Object.keys(infoMap);'
     ' for (var i = 0; i < ks.length; i++) { delete infoMap[ks[i]]; }'
-    ' for (var kk in k) { infoMap[kk] = k[kk] == null ? "" : String(k[kk]); }'
+    ' for (var kk in k) { infoMap[kk] = String(k[kk]); }'
     ' return null; }'
     ' return infoMap.put(k, v); });\n'
     '    if (typeof infoMap.remove !== "function") __def("remove", function (k) {'
@@ -176,7 +189,8 @@ const String infoMapCompatJs =
     ' return Object.prototype.hasOwnProperty.call(infoMap, String(k)); });\n'
     '    if (typeof infoMap.containsValue !== "function")'
     ' __def("containsValue", function (v) {'
-    ' var t = String(v == null ? "" : v);'
+    ' if (v === null || v === undefined) return false;'
+    ' var t = String(v);'
     ' for (var k in infoMap) { if (String(infoMap[k]) === t) return true; }'
     ' return false; });\n'
     '    if (typeof infoMap.isEmpty !== "function") __def("isEmpty", function () {'
@@ -188,7 +202,8 @@ const String infoMapCompatJs =
     ' for (var i = 0; i < ks.length; i++) { delete infoMap[ks[i]]; } });\n'
     '    if (typeof infoMap.putAll !== "function") __def("putAll", function (m) {'
     ' if (m && typeof m === "object") {'
-    ' for (var k in m) { infoMap[k] = m[k] == null ? "" : String(m[k]); } } });\n'
+    ' for (var k in m) { __badArg("putAll", m[k]); }'
+    ' for (var k in m) { infoMap[k] = String(m[k]); } } });\n'
     '    if (typeof infoMap.keySet !== "function") __def("keySet", function () {'
     ' return Object.keys(infoMap); });\n'
     '    if (typeof infoMap.values !== "function") __def("values", function () {'
@@ -198,6 +213,20 @@ const String infoMapCompatJs =
     ' __def("save", function () { return null; });\n'
     '    if (typeof infoMap.saveNow !== "function")'
     ' __def("saveNow", function () { return null; });\n'
+    // 下标写 `infoMap[k] = v` 在 legado 走 Map.put 桥（Rhino NativeJavaObject
+    // 的 put 属性钩子），同样受 Kotlin 非空参数断言约束，null/undefined 会抛。
+    // 普通对象静默存成 null 会被宿主快照成空串，这里用 Proxy 拦住。
+    '    if (typeof Proxy === "function" && !infoMap.__syNullGuard) {\n'
+    '      var __p = new Proxy(infoMap, { set: function (t, p, v) {\n'
+    '        if (typeof p !== "symbol" && (v === null || v === undefined)) {\n'
+    '          throw new TypeError("infoMap[" + String(p) + "]: null/undefined is not'
+    ' allowed (non-null Java String required)");\n'
+    '        }\n'
+    '        t[p] = v; return true; } });\n'
+    '      try { Object.defineProperty(__p, "__syNullGuard", {value: true,'
+    ' enumerable: false, configurable: true, writable: false}); } catch (e) {}\n'
+    '      infoMap = __p;\n'
+    '    }\n'
     '  }\n';
 
 /// 执行 exploreUrl 的 JS 片段，返回脚本原始结果（JSON 数组原样保留）。
@@ -231,7 +260,26 @@ const String infoMapCompatJs =
         '  var result;\n'
         '  globalThis.__shuyuanInfoOut = "";\n'
         '$infoMapCompatJs'
-        '  var __v = eval(${jsonEncode(_applyRhinoSyntaxCompat(jsCode))});\n'
+        // R70-05：legado 的 evalJS 每次新建临时顶层作用域，未声明赋值
+        // （`cnt = 0` 这类漏 var 的写法）随调用丢弃；池化 runtime 里它们会落
+        // 到 globalThis 并泄漏给同源后续规则。eval 前快照全局自有属性，结束后
+        // 清理本次新增项（`__`/`$` 前缀是引擎桥内部槽位，不能动）。direct
+        // eval 里的 var/function 声明只进本 IIFE 函数作用域，不会进快照。
+        '  var __g = globalThis;\n'
+        '  var __before = Object.getOwnPropertyNames(__g);\n'
+        '  var __v;\n'
+        '  try {\n'
+        '    __v = eval(${jsonEncode(_applyRhinoSyntaxCompat(jsCode))});\n'
+        '  } finally {\n'
+        '    var __after = Object.getOwnPropertyNames(__g);\n'
+        '    for (var __i = 0; __i < __after.length; __i++) {\n'
+        '      var __n = __after[__i];\n'
+        '      if (__before.indexOf(__n) < 0 && __n.indexOf("__") !== 0'
+        ' && __n.charAt(0) !== String.fromCharCode(36)) {\n'
+        '        try { delete __g[__n]; } catch (e) {}\n'
+        '      }\n'
+        '    }\n'
+        '  }\n'
         '  if (__v === undefined || __v === null) {\n'
         '    __v = (typeof result !== "undefined") ? result : "";\n'
         '  }\n'
@@ -669,10 +717,17 @@ List<ExploreKind> _parseKindsJson(String raw) {
   if (decoded is! List) {
     throw const FormatException('exploreUrl JSON 不是数组');
   }
-  return <ExploreKind>[
-    for (final e in decoded)
-      if (e is Map) ExploreKind.fromJson(Map<String, dynamic>.from(e)),
-  ];
+  final kinds = <ExploreKind>[];
+  for (final e in decoded) {
+    if (e is! Map) {
+      // R70-04：legado 用 GSON 反射解析 List<ExploreKind>——非对象元素（含 null）
+      // 抛 JsonSyntaxException，整条被 exploreKinds 的 runCatching 捕获成 ERROR
+      // 项；静默跳过会让「少了几条分类」看起来像正常结果。
+      throw FormatException('exploreUrl JSON 元素不是对象: $e');
+    }
+    kinds.add(ExploreKind.fromJson(Map<String, dynamic>.from(e)));
+  }
+  return kinds;
 }
 
 List<ExploreKind> _parseKindsText(
@@ -704,31 +759,35 @@ List<ExploreKind> _parseKindsText(
       continue;
     }
 
-    String name = '';
-    String url = trimmed;
+    // R70-01：legado 文本分支 `kindCfg = kindStr.split("::")`，无 `::` 时
+    // kindCfg 只有一段 → ExploreKind(title=整段文本, url=null)，落成无跳转的
+    // 标题项；旧实现把整段同时当 title 与 url，会在点击时去打开一个不存在的
+    // 地址。有 `::` 才拆出 url 并做后续去装饰清理。
+    String name = trimmed;
+    String? url;
     final colonColon = trimmed.indexOf('::');
     if (colonColon >= 0) {
       name = trimmed.substring(0, colonColon).trim();
       url = trimmed.substring(colonColon + 2).trim();
-    }
+      final backtickMatch = RegExp(r'`([^`]+)`').firstMatch(url);
+      if (backtickMatch != null) url = backtickMatch.group(1)!.trim();
 
-    final backtickMatch = RegExp(r'`([^`]+)`').firstMatch(url);
-    if (backtickMatch != null) url = backtickMatch.group(1)!.trim();
-
-    final quoteMatch = RegExp(r'''["']([^"']+)["']''').firstMatch(url);
-    if (quoteMatch != null) {
-      final extracted = quoteMatch.group(1)!.trim();
-      if (extracted.startsWith('http') ||
-          extracted.startsWith('/') ||
-          extracted.contains('.')) {
-        url = extracted;
+      final quoteMatch = RegExp(r'''["']([^"']+)["']''').firstMatch(url);
+      if (quoteMatch != null) {
+        final extracted = quoteMatch.group(1)!.trim();
+        if (extracted.startsWith('http') ||
+            extracted.startsWith('/') ||
+            extracted.contains('.')) {
+          url = extracted;
+        }
       }
+      url = url.replaceAll(RegExp(r'[,;]+$'), '').trim();
     }
-    url = url.replaceAll(RegExp(r'[,;]+$'), '').trim();
-    if (url.isEmpty && name.isEmpty) continue;
+    final String? cleanUrl = (url == null || url.isEmpty) ? null : url;
+    if (cleanUrl == null && name.isEmpty) continue;
     kinds.add(ExploreKind(
-      title: name.isEmpty ? url : name,
-      url: url.isEmpty ? null : url,
+      title: name.isEmpty ? cleanUrl! : name,
+      url: cleanUrl,
     ));
   }
   return kinds;
