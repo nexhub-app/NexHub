@@ -7672,6 +7672,49 @@ const String javaExtensionsJsPrelude = r'''
     return '[' + this.__a.join(', ') + ']';
   };
 
+  // ── java.util.Properties（java.lang.System.getProperties）──
+  //
+  // Legado/Rhino 下 `System.getProperties()` 返回 JVM 单例 Properties
+  // （继承 Hashtable），书源可用 `properties.compute(key, fn)` 做跨脚本
+  // 作用域的同步互斥锁。QuickJS 单运行时同步求值，回调在 compute 内原子
+  // 完成；该实例由 IIFE 闭包持有、跨 eval 持久，等价于同 JVM 单例的生命周期。
+  // 未实现 load/store/list 等 IO 族：缺能力时由脚本自行 try/catch 处理，
+  // 不伪造成功结果。
+  function JavaProperties(init) {
+    if (!(this instanceof JavaProperties)) return new JavaProperties(init);
+    JavaMap.call(this, init);
+  }
+  jmark(JavaProperties, 'java.util.Properties');
+  JavaProperties.prototype = Object.create(JavaMap.prototype);
+  JavaProperties.prototype.constructor = JavaProperties;
+  JavaProperties.prototype.compute = function (key, fn) {
+    if (typeof fn !== 'function') {
+      throw new Error('java.lang.NullPointerException: remappingFunction');
+    }
+    var i = this.__find(key);
+    var old = i >= 0 ? this.__e[i].v : null;
+    var next = fn(key, old);
+    if (next == null) {
+      if (i >= 0) this.__e.splice(i, 1);
+    } else if (i >= 0) {
+      this.__e[i].v = next;
+    } else {
+      this.__e.push({ k: key, v: next });
+    }
+    return next == null ? null : next;
+  };
+  JavaProperties.prototype.getProperty = function (k, d) {
+    var v = this.get(k);
+    return typeof v === 'string' ? v : (d === undefined ? null : d);
+  };
+  JavaProperties.prototype.setProperty = function (k, v) {
+    if (k == null || v == null) {
+      throw new Error('java.lang.NullPointerException');
+    }
+    return this.put(String(k), String(v));
+  };
+  var sySystemProperties = null;
+
   // ── java.lang.System / Thread ──
   //
   // `System.nanoTime()` 是**单调时钟**（起点任意、不受改表影响）。沙箱拿不到
@@ -7690,6 +7733,10 @@ const String javaExtensionsJsPrelude = r'''
   var JavaSystem = jmark({
     currentTimeMillis: function () { return Date.now(); },
     nanoTime: syNanoTime,
+    getProperties: function () {
+      if (sySystemProperties == null) sySystemProperties = new JavaProperties();
+      return sySystemProperties;
+    },
     getProperty: function (k) {
       return String(k == null ? '' : k) === 'line.separator' ? '\n' : '';
     },
@@ -10510,6 +10557,7 @@ const String javaExtensionsJsPrelude = r'''
     HashSet: JavaSet,
     LinkedHashSet: JavaSet,
     Set: JavaSet,
+    Properties: JavaProperties,
   }, { zip: P_java_util_zip });
   var P_java_io = jpkg({
     ByteArrayOutputStream: ByteArrayOutputStream,
