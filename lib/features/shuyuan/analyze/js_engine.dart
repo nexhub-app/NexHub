@@ -751,6 +751,34 @@ class JsEngine {
     _syncedFileOpKeys.clear();
   }
 
+  /// 已注入当前运行时的元素 DOM 根 id（`AnalyzeRule` 按根 Element 分配）。
+  /// 目录页几百章共用同一卷容器，首次注入解析后，后续每章只传 id + 路径，
+  /// 不再反复把整卷/整页 HTML 塞进 JS 源码并重新解析。运行时重建时清空。
+  final Set<int> _cachedElementRootIds = <int>{};
+
+  /// 幂等登记一个元素 DOM 根；[id] 在引擎生命周期内唯一。
+  void ensureElementRoot(int id, String html) {
+    if (_cachedElementRootIds.contains(id)) return;
+    if (_cachedElementRootIds.length >= 32) {
+      _cachedElementRootIds.clear();
+      try {
+        runtime.evaluate('globalThis.__syElRoots = {};');
+      } catch (_) {}
+    }
+    _cachedElementRootIds.add(id);
+    // 首次求值时 bindings 构造早于 _evaluatePrepared 的预置注入：
+    // 这里用到的 org.jsoup.Jsoup 必须先就位。
+    if (!_preludeInjected) _injectPrelude();
+    try {
+      runtime.evaluate('globalThis.__syElRoots[$id] = '
+          'org.jsoup.Jsoup.parse("${_escapeJs(html)}", "");');
+    } catch (e) {
+      _cachedElementRootIds.remove(id);
+      AppLog.instance.w('[书源JS] DOM 根缓存注入失败 id=$id '
+          '长度=${html.length} → $e');
+    }
+  }
+
   /// 丢弃当前运行时并按需重建（预置脚本下次访问 [runtime] 时重新注入）。
   ///
   /// 用于 jsLib 刷新/重试：legado `SharedJsScope.remove` 与「库失败不缓存
@@ -762,6 +790,7 @@ class JsEngine {
   void _rebuildRuntime() {
     _runtime?.dispose();
     _runtime = null;
+    _cachedElementRootIds.clear();
     _preludeInjected = false;
     _preludeAttempts = 0;
     _jsLibApplied = null;

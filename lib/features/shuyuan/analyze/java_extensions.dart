@@ -3795,17 +3795,21 @@ const String javaExtensionsJsPrelude = r'''
   function __cxNode(ctx, o) {
     if (!ctx || !o || !o.p) return null;
     var ri = o.r || 0;
-    var key = ri + ':' + o.p.join('.');
+    var lr = !!o.lr;
+    var key = (lr ? 'L' : '') + ri + ':' + o.p.join('.');
     if (ctx.nodes[key] !== undefined) return ctx.nodes[key];
     var doc = __elDoc(ctx, ri);
     var n = null;
     if (doc) {
       var tag = String(o.g == null ? '' : o.g).toLowerCase();
-      n = __walkPath(doc, o.p);
+      // 局部根：r[ri] 是某个祖先元素的 outerHtml，Jsoup.parse 会补
+      // html/head/body 外壳，路径从 body 下第一个元素（原祖先）起算。
+      var start = lr ? __docElementRoot(doc) : doc;
+      n = start ? __walkPath(start, o.p) : null;
+      if (n && tag && String(n.tagName()).toLowerCase() !== tag) n = null;
       // 文档已归一为 html/head/body：宿主路径若以「内容根」起算（首段落在
       // html 外壳上、标签不匹配），改从 body 下潜再走一遍。
-      if (n && tag && String(n.tagName()).toLowerCase() !== tag) n = null;
-      if (!n) {
+      if (!n && !lr) {
         var kids = doc.children();
         var first = kids && kids.length ? kids.get(0) : null;
         if (first && String(first.tagName()).toLowerCase() === 'html') {
@@ -3857,11 +3861,33 @@ const String javaExtensionsJsPrelude = r'''
     var attrs = {};
     var raw = n.__attrs || {};
     for (var k in raw) attrs[k] = raw[k];
-    return {
-      t: n.text(), h: n.html(), ot: n.ownText(), o: n.outerHtml(),
+    var o = {
       a: attrs, u: base == null ? '' : String(base),
       g: n.tagName(), p: __nodePath(n), r: 0
     };
+    // 祖先容器可能含整卷/整页子树：text/html/ownText/outerHtml 改为首次
+    // 读取才算。parentNode() 链只导航不读文本时零成本；syncLit 等写入
+    // 会就地降级为普通值属性。
+    var lazy = {
+      t: function () { return n.text(); },
+      h: function () { return n.html(); },
+      ot: function () { return n.ownText ? n.ownText() : n.text(); },
+      o: function () { return n.outerHtml(); }
+    };
+    for (var k in lazy) {
+      (function (key, compute) {
+        Object.defineProperty(o, key, {
+          enumerable: true, configurable: true,
+          get: compute,
+          set: function (v) {
+            Object.defineProperty(o, key, {
+              value: v, writable: true, enumerable: true, configurable: true
+            });
+          }
+        });
+      })(k, lazy[k]);
+    }
+    return o;
   }
 
   // 沙箱节点 → 包装列表；ctx 直接以节点所在文档为种子（不再解析根 HTML），
@@ -4226,6 +4252,9 @@ const String javaExtensionsJsPrelude = r'''
         var n = nav();
         return n ? one(n.parent()) : null;
       },
+      // jsoup Node.parentNode()（Rhino 直调 Java getter 风格）：
+      // 书源 @js 规则常写 result.parentNode().parentNode()… 上溯父容器。
+      parentNode: function () { return el.parent(); },
       parents: function () {
         var n = nav();
         return n ? many(n.parents()) : __javaElements([]);
@@ -4614,6 +4643,15 @@ const String javaExtensionsJsPrelude = r'''
       els = v.els || [];
     }
     var ctx = ctxSeed || (payload ? __elCtx(payload.r || []) : null);
+    // 引擎侧预解析的根 DOM（按 id 复用）：目录页每章只传 id + 元素路径，
+    // 不再反复搬运并 parse 整页/整卷 HTML。
+    if (ctx && payload && payload.rk) {
+      if (!global.__syElRoots) global.__syElRoots = {};
+      for (var i = 0; i < payload.rk.length; i++) {
+        var rid = payload.rk[i];
+        ctx.docs[rid] = global.__syElRoots[rid] || null;
+      }
+    }
     var list = [];
     for (var i = 0; i < els.length; i++) list.push(__wrapEl(els[i], ctx));
     return __decorateElements(list);

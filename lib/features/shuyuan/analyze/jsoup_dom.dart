@@ -1778,6 +1778,8 @@ final String _jsoupDomBody = r'''
       return list.length ? list[0] : null;
     },
     parent: function () { return parentEl(this); },
+    // jsoup Node.parentNode() 别名（书源 @js 规则常调用）
+    parentNode: function () { return parentEl(this); },
     parents: function () {
       var out = [];
       var p = parentEl(this);

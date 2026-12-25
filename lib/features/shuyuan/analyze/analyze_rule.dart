@@ -49,6 +49,17 @@ class AnalyzeRule {
   final Map<String, String> _variables = {};
   final Map<String, List<SourceRule>> _stringRuleCache = {};
 
+  /// 元素 outerHtml 及长度缓存（按 Element 实例身份）。同一目录页几百章
+  /// 共用同一个整页根与卷容器，避免逐章重复序列化百万字符整页 HTML
+  /// （连续 20+ 条规则求值占满主线程曾触发系统强杀）。
+  final Expando<String> _elementOuterHtml = Expando<String>();
+  final Expando<int> _elementOuterHtmlLength = Expando<int>();
+
+  String _cachedOuterHtml(Element e) => _elementOuterHtml[e] ??= e.outerHtml;
+
+  int _cachedOuterHtmlLength(Element e) =>
+      _elementOuterHtmlLength[e] ??= _cachedOuterHtml(e).length;
+
   /// 对齐 legado `AnalyzeRule(book, source, preUpdateJs = false, isFromBookInfo = false)`：
   /// JS 绑定里的 `fromBookInfo` 只由第四参 `isFromBookInfo` 决定；第三参
   /// `preUpdateJs` 是目录前置脚本标记（基准全仓不置 isFromBookInfo=true，
@@ -1992,10 +2003,15 @@ class AnalyzeRule {
   /// 同一 jsoup DOM 节点（对应 legado 里 Rhino 直调 jsoup 的上下文语义）；
   /// 根 HTML 超体积上限时省略 r/p，遍历降级为空，其余读取不受影响。
   /// JSON 模式的元素额外带 `j`（原始对象）供字段直读。
+  /// 元素 DOM 根 id（引擎内按 id 缓存解析后的整页/局部根，避免逐章搬运 HTML）。
+  static int _nextElementRootId = 1;
+  final Expando<int> _elementRootIds = Expando<int>();
+
+  int _rootIdFor(Element e) => _elementRootIds[e] ??= _nextElementRootId++;
+
   String _elementsJsLiteral(List<dynamic> elements) {
     final base = redirectUrl ?? baseUrl ?? '';
-    final roots = <String>[];
-    final rootIndex = <Element, int>{};
+    final rootIds = <int>[];
     final els = <Map<String, dynamic>>[];
     for (final e in elements) {
       if (e is Element) {
@@ -2015,16 +2031,19 @@ class AnalyzeRule {
           'u': base,
           'g': (e.localName ?? '').toLowerCase(),
         };
-        final root = _elementRootPath(e);
-        if (root != null) {
-          final html = root.$1.outerHtml;
-          if (html.length <= _jsElementRootMax) {
-            final id = rootIndex.putIfAbsent(root.$1, () {
-              roots.add(html);
-              return roots.length - 1;
-            });
+        final ctxPath = _elementContextPath(e);
+        if (ctxPath != null) {
+          final html = _cachedOuterHtml(ctxPath.root);
+          final limit = ctxPath.local
+              ? _jsElementLocalRootHardMax
+              : _jsElementRootMax;
+          if (html.length <= limit) {
+            final id = _rootIdFor(ctxPath.root);
+            _jsEngine?.ensureElementRoot(id, html);
+            rootIds.add(id);
             lit['r'] = id;
-            lit['p'] = root.$2;
+            lit['p'] = ctxPath.path;
+            if (ctxPath.local) lit['lr'] = 1;
           }
         }
         els.add(lit);
@@ -2034,31 +2053,69 @@ class AnalyzeRule {
         els.add(<String, dynamic>{'t': e?.toString() ?? ''});
       }
     }
-    return jsonEncode(<String, dynamic>{'r': roots, 'els': els});
+    return jsonEncode(<String, dynamic>{'rk': rootIds, 'els': els});
   }
 
-  /// 元素在文档中的元素子序号路径（文档根在前）。游离/片段树返回 null
-  /// （沙箱侧无法用整页 HTML 复原其上下文）。
-  (Element, List<int>)? _elementRootPath(Element e) {
-    final path = <int>[];
+  /// 元素在沙箱侧的 DOM 定位上下文：根 HTML + 从根起算的子序号路径，
+  /// 以及根是否为「局部根」（JS 侧 `lr` 标记）。
+  ///
+  /// 普通页面用整页 `<html>` 作根，保证 parents()/siblings() 完整祖先链。
+  /// 超长页面（整页 HTML > [_jsElementRootMax]，如百万字符目录页）若放弃
+  /// 上下文会让 parentNode() 链全断；改为从目标元素向上取最小必要祖先作
+  /// 局部根：至少保留 5 级父链（常见 `parentNode()`×5 + `select` 规则），
+  /// 并尽量扩到 8 级且不超过 [_jsElementLocalRootMax]，避免每次求值搬运
+  /// 整页 HTML。游离/片段树返回 null。
+  ({Element root, List<int> path, bool local})? _elementContextPath(Element e) {
+    // chain 从内到外：chain[0]=e，chain.last=文档根下的顶层元素（通常是 html）；
+    // chain[i].$2 是 chain[i] 在其父 chain[i+1] 中的元素子序号。
+    final chain = <(Element, int)>[];
     Element cur = e;
     while (true) {
       final parent = cur.parentNode;
       if (parent == null) return null;
       final idx = parent.children.indexOf(cur);
       if (idx < 0) return null;
-      path.insert(0, idx);
-      if (parent is Document) return (cur, path);
+      chain.add((cur, idx));
+      if (parent is Document) break;
       if (parent is Element) {
         cur = parent;
         continue;
       }
       return null;
     }
+    final last = chain.length - 1;
+    var j = last;
+    if (_cachedOuterHtmlLength(chain[last].$1) > _jsElementRootMax) {
+      if (last < 5) return null;
+      j = 5;
+      for (var k = 6; k <= last && k <= 8; k++) {
+        if (_cachedOuterHtmlLength(chain[k].$1) > _jsElementLocalRootMax) {
+          break;
+        }
+        j = k;
+      }
+      if (_cachedOuterHtmlLength(chain[j].$1) > _jsElementLocalRootHardMax) {
+        return null;
+      }
+    }
+    final path = <int>[];
+    if (j == last) path.add(chain[last].$2);
+    for (var k = j - 1; k >= 0; k--) {
+      path.add(chain[k].$2);
+    }
+    return (root: chain[j].$1, path: path, local: j < last);
   }
 
-  /// 单个规则载荷附带的根 HTML 体积上限（字符）；超限不带 DOM 上下文。
+  /// 单个规则载荷附带的根 HTML 体积上限（字符）；超限改用局部根。
   static const int _jsElementRootMax = 512 * 1024;
+
+  /// 局部根优先扩张的体积上限（字符）；越小越省每次求值的序列化开销。
+  static const int _jsElementLocalRootMax = 256 * 1024;
+
+  /// 局部根硬上限：超长页面里 5 级祖先可能仍包含整卷甚至近整页体积
+  /// （实测 1MB 级目录页），根 DOM 在引擎内按 id 只解析一次并缓存，
+  /// 放宽上限换取 `parentNode()` 父链不断。
+  static const int _jsElementLocalRootHardMax = 2 * 1024 * 1024;
 
   String _replaceRegex(String result, _RuleState st) {
     if (st.replaceRegex.isEmpty) return result;

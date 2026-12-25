@@ -121,6 +121,8 @@ void main() {
           e.eval('${d}doc.select("ul").first().firstElementChild()'
               '.attr("data-id")'),
           '1');
+      expect(e.eval('${d}doc.select("li").first().parentNode().tagName()'),
+          'ul');
     });
 
     test('文本/属性集合语义：hasText/eachText/eachAttr/attr/hasAttr/text', () {
@@ -213,6 +215,14 @@ lr.size();''';
       final r = _rule();
       expect(r.getString("@js:java.getElement('li.hot').parent().tagName()"),
           'ul');
+      // jsoup Node.parentNode() 别名：书源规则常链式上溯父容器
+      expect(
+          r.getString("@js:java.getElement('li.hot').parentNode().tagName()"),
+          'ul');
+      expect(
+          r.getString("@js:java.getElement('a')"
+              ".parentNode().parentNode().parentNode().select('.tail').text()"),
+          '尾');
       expect(
           r.getString("@js:java.getElement('li.hot').parents().size()"), '4');
       expect(
@@ -271,6 +281,24 @@ lr.size();''';
       expect(
           r.getString("@js:java.getElement('ul.items').children().size()"),
           '4');
+    });
+
+    test('超长页面局部根：parentNode()×5 + select 链不丢上下文', () {
+      final pad = '<!-- ${'x' * (520 * 1024)} -->';
+      final html = '<html><body><div class="volume"><h2>第一卷</h2>'
+          '<div><div><ul><li><a class="chapter" href="/1">第一章</a></li>'
+          '<li><a class="chapter" href="/2">第二章</a></li>'
+          '</ul></div></div></div>$pad</body></html>';
+      final r = AnalyzeRule()
+        ..setContent(html)
+        ..setBaseUrl('https://x.test/');
+      const rule = '@js:var title = result.parentNode().parentNode().'
+          'parentNode().parentNode().parentNode();'
+          'result = title.select("h2").text() + "：" + result.text()';
+      final els = r.getElements('a.chapter');
+      expect(r.getString(rule, mContent: els[0]), '第一卷：第一章');
+      // 同一局部根跨章复用（引擎侧按 id 缓存，不再逐章搬运 HTML）
+      expect(r.getString(rule, mContent: els[1]), '第一卷：第二章');
     });
 
     test('parents().contains 去重嵌套列表（节点同一性跨列表）', () {

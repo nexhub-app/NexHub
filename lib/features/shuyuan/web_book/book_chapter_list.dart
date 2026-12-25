@@ -1,7 +1,10 @@
 /// 章节目录解析：依据书源 `ruleToc` 解析章节列表（标题、URL、卷/VIP/付费标记）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/scheduler.dart';
 
 import '../../../core/utils/app_log.dart';
 import '../analyze/js_engine.dart';
@@ -24,9 +27,28 @@ class TocEmptyException implements Exception {
 }
 
 class BookChapterList {
-  /// 章节解析分批让出的批量：每解析 N 章 `await` 一次，让出事件循环。
-  /// 设置页（高级 → 书源解析）可覆盖；默认 16。
-  static int chapterYieldEvery = 16;
+  /// 章节解析分批让出的批量：每解析 N 章 `await` 一次，等界面画完一帧再继续。
+  /// 设置页（高级 → 书源解析）可覆盖；默认 8。
+  static int chapterYieldEvery = 8;
+
+  /// 等界面真正画完一帧再继续解析：仅让出事件循环不够，连续同步计算仍会
+  /// 饿死渲染帧导致页面冻住；这里挂到帧末回调，确保用户能持续滑动/点击。
+  static Future<void> _yieldToFrame() async {
+    try {
+      final binding = SchedulerBinding.instance;
+      final done = Completer<void>();
+      binding.addPostFrameCallback((_) {
+        if (!done.isCompleted) done.complete();
+      });
+      binding.scheduleFrame();
+      await done.future.timeout(
+        const Duration(milliseconds: 32),
+        onTimeout: () {},
+      );
+    } catch (_) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+  }
 
   /// [nextUrlsOut] 非空时回填本页 `ruleToc.nextTocUrl` 解析出的后续目录页
   /// 绝对 URL（对齐 legado：先取下一页列表，再解析章节；首页/串行跟随页
@@ -135,14 +157,23 @@ class BookChapterList {
       final ruleIsPay = analyzeRule.splitSourceRule(tocRule.isPay ?? '');
       final ruleUpdateTime = analyzeRule.splitSourceRule(tocRule.updateTime ?? '');
 
+      var sliceStart = DateTime.now();
       for (int i = 0; i < elements.length; i++) {
-        // 章节多时（数百章，每章 chapterUrl 规则约 8–12ms JS 求值）同步循环会
-        // 连续占用 UI 主线程，触发系统 THREAD_BLOCK_3S/6S 强杀（hilog 实证：
-        // 20:09:27 连续 20+ 条 185 规则求值后主线程 3 秒无事件 →
-        // THREAD_BLOCK_6S → signal:9）。每 [chapterYieldEvery] 章让出事件
-        // 循环一次（默认 16，可在设置页调整），保持单段连续执行 < 3 秒。
-        if (chapterYieldEvery > 0 && i > 0 && i % chapterYieldEvery == 0) {
-          await Future<void>.delayed(Duration.zero);
+        // 章节多时（数百章，每章 @js 规则同步占用 UI isolate）连续循环会
+        // 冻结页面并触发系统 THREAD_BLOCK_3S/6S 强杀。每 [chapterYieldEvery]
+        // 章、或单片耗时已超过一帧（16ms）就等界面画完一帧再继续，
+        // 保证滑动/点击始终不被冻住。
+        final needYield = i > 0 &&
+            ((chapterYieldEvery > 0 && i % chapterYieldEvery == 0) ||
+                DateTime.now().difference(sliceStart) >=
+                    const Duration(milliseconds: 16));
+        if (needYield) {
+          await _yieldToFrame();
+          sliceStart = DateTime.now();
+        }
+        if (ShuyuanSourceContext.current?.cancelProbe?.call() ?? false) {
+          AppLog.instance.i('[书源目录] 解析已取消，停止剩余章节');
+          break;
         }
         // 逐条隔离：源规则对个别条目抛异常（典型是 @js 空值）时跳过该条，
         // 不吞掉后续章节——否则一条坏数据会让整页目录解析为 0 章。
@@ -543,3 +574,4 @@ class BookChapterList {
     return false;
   }
 }
+

@@ -31,7 +31,7 @@ class AdvancedSettings {
 
   /// 书源章节列表解析时每解析多少章让出一次事件循环，避免详情页加载时
   /// 主线程被章节解析长时间占用（鸿蒙 THREAD_BLOCK_6S 强杀）。
-  /// 范围 1–1000，默认 16。
+  /// 范围 1–1000，默认 8（每 8 章等界面画完一帧）。
   final int chapterYieldEvery;
 
   const AdvancedSettings({
@@ -40,7 +40,7 @@ class AdvancedSettings {
     this.autoCacheCleanEnabled = true,
     this.cacheMaxAgeDays = 30,
     this.cacheMaxTotalMb = 1024,
-    this.chapterYieldEvery = 16,
+    this.chapterYieldEvery = 8,
   });
 
   /// 缓存总容量上限（字节）。
@@ -84,9 +84,12 @@ class AdvancedSettings {
         cacheMaxTotalMb:
             ((json['cacheMaxTotalMb'] as num?)?.toInt() ?? 1024)
                 .clamp(128, 10240),
-        chapterYieldEvery:
-            ((json['chapterYieldEvery'] as num?)?.toInt() ?? 16)
-                .clamp(1, 1000),
+        // 旧默认 16 会连续占满主线程触发系统强杀，迁移到 8。
+        chapterYieldEvery: (() {
+          final v =
+              ((json['chapterYieldEvery'] as num?)?.toInt() ?? 8).clamp(1, 1000);
+          return v == 16 ? 8 : v;
+        })(),
       );
 }
 
