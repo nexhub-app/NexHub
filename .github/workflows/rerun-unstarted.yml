@@ -1,0 +1,74 @@
+# =============================================================================
+# 自动重跑「未获取到 runner 就被取消」的作业
+# -----------------------------------------------------------------------------
+# 背景：GitHub 托管 macOS（arm64）runner 容量紧张时，作业会排队约 15 分钟后
+# 被平台直接取消，表现为 runner_id=0、没有任何 step 执行，整条运行结论为
+# failure。这不是代码或构建失败，但会让发布流程变红。
+#
+# 本工作流在 Build & Release NexHub / build-ohos 结束后检查：
+#   - 仅当所有未完成的作业都是「零步骤被取消」时，逐个原样重跑；
+#   - 只要有真正执行过步骤仍失败的作业，就不重跑（避免掩盖真实故障）；
+#   - 最多自动重跑 3 次（run_attempt < 4），之后交给人工处理。
+# =============================================================================
+
+name: 自动重跑未启动的作业
+
+on:
+  workflow_run:
+    workflows: ["Build & Release NexHub", "build-ohos"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检测并重跑零步骤取消的作业
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ['REPO']
+          run_id = os.environ['RUN_ID']
+          attempt = os.environ['ATTEMPT']
+          data = json.load(open('jobs.json', encoding='utf-8'))
+          jobs = data.get('jobs', [])
+          print(f'run {run_id} attempt {attempt}')
+          print([(j['name'], j.get('conclusion'), len(j.get('steps') or [])) for j in jobs])
+
+          unstarted = [
+              j for j in jobs
+              if j.get('conclusion') == 'cancelled' and len(j.get('steps') or []) == 0
+          ]
+          real_failures = [
+              j for j in jobs
+              if j.get('conclusion') == 'failure' and len(j.get('steps') or []) > 0
+          ]
+          if real_failures:
+              print('存在执行过步骤仍失败的作业，跳过自动重跑:', [j['name'] for j in real_failures])
+              sys.exit(0)
+          if not unstarted:
+              print('没有零步骤被取消的作业，跳过重跑')
+              sys.exit(0)
+          for j in unstarted:
+              print(f"重跑未启动作业: {j['name']} (job {j['id']})")
+              subprocess.check_call([
+                  'gh', 'api', '-X', 'POST',
+                  f'repos/{repo}/actions/jobs/{j["id"]}/rerun',
+              ])
+          print('重跑请求已提交')
+          PY

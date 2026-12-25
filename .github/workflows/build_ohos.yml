@@ -56,7 +56,9 @@ env:
 jobs:
   ohos:
     name: HarmonyOS HAP (unsigned)
-    runs-on: macos-latest
+    # 固定 macos-15（arm64）：macos-latest 当前指向 macOS 26 镜像，容量紧张时
+    # 作业排队约 15 分钟会被平台取消；arm64 宿主满足 ohos 工件要求。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

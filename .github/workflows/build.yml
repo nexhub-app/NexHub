@@ -870,7 +870,9 @@ jobs:
 
   macos:
     name: macOS
-    runs-on: macos-latest
+    # 固定 macos-15（arm64）而非 macos-latest：后者当前指向 macOS 26 镜像，
+    # 该池容量长期紧张，作业会排队约 15 分钟后被平台直接取消（runner_id=0、零步骤）。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -924,7 +926,8 @@ jobs:
 
   ios:
     name: iOS (无签名)
-    runs-on: macos-latest
+    # 同 macos 作业：固定 macos-15（arm64），避开 macos-latest（macOS 26）排队被取消。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
