@@ -1,5 +1,16 @@
 [
   {
+    "id": "v4.0.0-beta.10-announce",
+    "date": "2026-12-25",
+    "title": "NexHub 4.0.0-beta.10 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.10 (pre-release beta)",
+    "body": "4.0 第十个测试版，书源兼容分支已合并进主分支：目录解析不再卡住、章节再多也能继续滑动，JSON 正文图源图片恢复加载；书源解析再补一批细节（选择器、脚本顺序、Cookie、登录、导入、正文插图）；小说与漫画新增「跟随系统亮度」；仓库新增与 Legado 的功能差异对照文档。",
+    "bodyEn": "The tenth 4.0 beta; the source-compatibility branch is now merged into main: TOC parsing no longer stalls and stays scrollable with many chapters, and images load again in JSON text sources; a batch of source-parsing details (selectors, script order, cookies, login, import, body illustrations) is filled in; the novel and manga readers gain follow-system brightness; and a NexHub vs Legado feature comparison doc is added.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.9-announce",
     "date": "2026-12-20",
     "title": "NexHub 4.0.0-beta.9 预发布测试版",

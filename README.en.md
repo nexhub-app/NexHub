@@ -30,7 +30,7 @@ All-in-one media aggregator (Anime / Manga / Novel / Video) — an open-source r
 
 </div>
 
-> Latest release: **v4.0.0-beta.9 (pre-release beta)**. The previous stable release is **v3.6.0** (seamless novel reading and video-driven orientation). This beta is built from the not-yet-merged source-compatibility branch and focuses on local auto-backup, RSS auto-fetch full text, novel first-line indent, and a large batch of source-parsing alignments.
+> Latest release: **v4.0.0-beta.10 (pre-release beta)**. The previous stable release is **v3.6.0** (seamless novel reading and video-driven orientation). The source-compatibility branch is now merged into main; this beta focuses on finishing source-parsing alignment and fixing TOC / body experience (no TOC stalls, images loading in JSON text sources), adds follow-system brightness to the novel and manga readers, and a new NexHub vs Legado feature comparison doc.
 >
 > 📱 **HarmonyOS / OpenHarmony is officially supported**: fully usable on arm64 devices; an unsigned iOS build is also provided. See [Platform Support & HarmonyOS Notes](./docs/PLATFORM_SUPPORT.en.md).
 >

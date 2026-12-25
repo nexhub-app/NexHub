@@ -1,12 +1,12 @@
-# NexHub v4.0.0-beta.9
+# NexHub v4.0.0-beta.10
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the ninth test build of 4.0.0 (still from the `feature/legado-booksource-compat` branch, not yet merged into main)**: 25 commits relative to v4.0.0-beta.8 — a large batch of source-parsing alignments (variable chains / network / encoding / JSONPath / crypto), local auto-backup and a simpler cloud-sync page, RSS auto-fetch full text with inline display, a novel first-line indent toggle, and RSS / player settings moving to separate file storage. **Core features are complete and upgrading is safe.**
+> ⚠️ **This is the tenth test build of 4.0.0 (the source-compatibility branch is now merged into main)**: 39 commits relative to v4.0.0-beta.9 — continuing source-parsing alignment and performance fixes (TOC parsing stalls, image loading for JSON text sources, selectors / script call order / cookies / login / import / body illustrations), a follow-system-brightness option in the novel and manga readers, and a new NexHub vs Legado feature comparison doc. **Core features are complete and upgrading is safe.**
 >
-> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; RSS subscriptions and player settings now use separate file storage with automatic migration on first launch; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
+> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
 > - **Recommendation**: This is a beta; if a non-standard source fails to parse, please report it with the in-app "Runtime Log", including device model and scenario for audio / live-stream paths.
 
@@ -38,6 +38,34 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 **Signing key**: Since v0.3.0 a single fixed signing key has been used (injected via CI Secret, not stored in the repo), so you can reinstall over the top; older random-signed packages must be uninstalled once first. v0.2.12 introduced a fixed signature, and v0.3.1 switched to CI injection (the key itself is identical).
 
 ## 📝 Changelog (reverse order · newest first)
+
+### 📝 Changelog (v4.0.0-beta.9 → v4.0.0-beta.10)
+
+> 🧪 **Pre-release beta.** 39 commits; **the source-compatibility branch is merged into main in this version**. Continuing source-parsing alignment and performance fixes lead (TOC parsing stalls, image loading for JSON text sources), with follow-system-brightness in the novel and manga readers and a new NexHub vs Legado comparison doc. No breaking data changes.
+
+**Reader**
+- `0ff7b7b4`: the novel and manga readers support "follow system brightness" — a new switch in both the in-reader sheet and global reading settings (`readerBrightnessFollowSystem` / `novelBrightnessFollowSystem` / `comicReaderBrightnessFollowSystem`, off by default); when on, the reader's own brightness is ignored and the system brightness (including auto-brightness) is used directly; the desktop brightness compatibility layer falls back cleanly.
+
+**TOC, details and body**
+- `2de271f3`: adds the jsoup `parentNode()` alias and the same method on the sandbox DOM; very long pages switch to a local root that keeps the ancestor chain (at least 5 levels, extendable to 8, local root capped at 2MB); parsed element DOM roots are cached by id and child text / HTML is computed lazily; chapter-by-chapter TOC parsing yields a frame every 8 chapters or when one piece runs past its frame (`chapterYieldEvery` default and migration both set to 8, 16ms time budget + cancel probe).
+- `a2138f66`: single-flight detail fetching for the same source and book — an in-flight request is reused, and a cache or in-flight hit returns immediately instead of queueing behind the TOC top-up fetch.
+- `102edad1`: the JS `book` binding gains the `useReplaceRule` property and `setUseReplaceRule/getUseReplaceRule`; `absoluteUrl` restores JSON-escaped slashes `\/` and collapses extra slashes after the scheme, fixing host-less image URLs in JSON text sources.
+- `6b04ca09`: the QuickJS preset provides a singleton `java.lang.System.getProperties` and a mutex-synchronized `Properties.compute`.
+
+**Selectors and rule evaluation**
+- `53ff1058` / `79a8952e` / `d71b86fb` / `f3ec4e28` / `fe3b1737` / `3b4bb231` / `8830b033` / `b9966dde` / `31ca2912`: CSS `:has()` multi-step relative chains, comma groups deduplicated in document order, `data()` including comments, attribute selector comparison rules, `:empty`, Java regex; XPath union deduplication and document order, `text()` taking direct text only, positional and relative-path predicates, quoted literals protected; JSoup DOM shim entities / comments / rawtext; multi-line body illustrations, empty volume-chapter bodies, illustration option whitespace and `rawParam` backfill, rendered-fallback paging following `nextContentUrl`; root text taking the whole `<html>` tree and intro trimmed by Java `trimStart`; WebView branch cache guards, 31 page-host call methods plus `source.login()` in the page preset, layered `cache` (memory / persistent) with persisted cache reseeded into the synchronous script context, explicit charset and `UnsupportedEncodingException` for file operations, and virtual file tables across host round-trips.
+- `6b2cacb7` / `f571f228` / `a57fabf1` / `1a76f5be` / `2562eab0`: JSONPath missing-value sentinel comparison and empty-result rescan, whole-string `@js:` `replaceRegex` across lines; JS evaluation preserves the strings `"null"` / `"undefined"`; whole-chapter bare-regex replacement keeps per-line anchors; body image options travel into `replaceRegex` with the tag and backfill in order, `URLEncoder/URLDecoder` real charsets and `%` truncation semantics, `TextUtils.equals` null semantics, URL method values not trimmed, stage cache keys including request shape; concurrency-rate strings parsed strictly as `toIntOrNull`.
+- `7a4271d4` / `ce1fa7a3` / `90b5f6b5` / `b20a39b7`: the rule bridge replays `java.put` in script call order, speculative-round writes roll back the host, nested `_evalJs` variables are isolated; interactive bridge retries are keyed and settled in script order; `sleep` waits pass through the bridge op and land at the call site; identical-parameter WebView calls get separate keys.
+- `27fe65a6` / `000ce641` / `3d9fde0c`: XPath last-step fallback predicates grouped per parent with `last()±N`, JSoup comma groups in document order, login info lazily bootstrapped from `loginUi` defaults / row actions rebuild the form / `upLoginData(null)` resets / title scripts bind saved login values; retry and 401 / 412 paths store cookies hop by hop and attribute them to the final URL, rebuilding the Cookie header each retry; discovery filter titles keyed verbatim, rendered-fallback detail cache and `exploreUrl` JSON checks, action `infoMap` write-back and empty script cache fixes.
+
+**Network, cookies and request headers**
+- `ea1d2244` / `7ad4a92c` / `8b5668f9` / `54521026` / `2cd6befe` / `466eeb9f`: strict URL option types and Gson numeric rules, whole-domain cookie semantics, WebView prefetch POST Content-Type and rendered request-header snapshots, `setCookie` whole-domain overwrite, `cookie.clear` scope, `putBigVariable` clearing same-name small variables; live default UA resolution and Java-text serialization of nested header values; `resolveRequestHeaders` adds default UA / Accept / Accept-Language; an empty UA is kept, empty login headers can override, an empty Content-Type counts as undeclared; the image-header fast path detects URL options via `paramPattern`; XML Content-Type matched as a whole string; GB18030 four-byte decoding and lenient `data:` URL decoding.
+
+**Login, discovery and import**
+- `7b17e44d` / `8dfdb249` / `a9030c85` / `15e3f9bc` / `bd1ee7af` / `c4ffbfa6`: discovery `exploreKinds` alignment (segments without `::` are title-only, writing empty into `infoMap` throws, non-object `exploreUrl` entries fail the whole list, leaked globals cleaned up), `viewName` empty / error fallbacks and empty-title kinds kept, explore option bar cache migration latch / serialized clear and save / `viewName` side-effect write-back; `sourceUrls` subscription-wrapper import (including `#requestWithoutUA`; the source library page's import and availability probe also go through the async importer), full multi-source XML import, line-by-line tolerant NDJSON, merging source-library results in manifest order; `ruleBookInfo` as a JSON string is decoded before merging `tocUrl`; `java.initUrl()` inside `bodyJs` recomputes the URL and replays; `reGetBook` matches name and author strictly; redirect limits and source-import hints.
+
+**Docs**
+- `4d8a4d3a`: adds `docs/NEXHUB_VS_LEGADO.md` (feature comparison with Legado: user view + developer view + what NexHub does better + trade-offs), allow-listed in `.gitignore` and linked from the README docs navigation.
 
 ### 📝 Changelog (v4.0.0-beta.8 → v4.0.0-beta.9)
 

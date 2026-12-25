@@ -1,12 +1,12 @@
-# NexHub v4.0.0-beta.9
+# NexHub v4.0.0-beta.10
 
 > 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— 源即插件 · 共创社区。
 
 这是 NexHub 的四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）。NexHub **不内置任何内容源**，所有内容都来自你自行导入的「源」。
 
-> ⚠️ **这是 4.0.0 的第九个测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.8 共 25 个提交——书源解析兼容面的大批语义对齐（变量链 / 网络 / 编码 / JSONPath / 加密）、本地自动备份与云同步简化、RSS 自动抓全文回显、小说首行缩进开关，以及 RSS / 播放设置独立文件存储迁移。**基础功能完整、可安全升级**。
+> ⚠️ **这是 4.0.0 的第十个测试版（书源兼容分支已合并进主分支）**：相对 v4.0.0-beta.9 共 39 个提交——书源解析兼容面的继续收口与性能修复（目录解析卡顿、JSON 正文图源图片加载、选择器 / 脚本顺序 / Cookie / 登录 / 导入 / 正文插图），小说与漫画阅读器新增跟随系统亮度，仓库新增与 Legado 的功能差异对照文档。**基础功能完整、可安全升级**。
 >
-> - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；RSS 订阅与播放设置改为独立文件存储，首次启动自动迁移旧数据；旧源 JSON 无需修改、无需重新导入；沿用同一签名密钥可直接覆盖安装。
+> - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；旧源 JSON 无需修改、无需重新导入；沿用同一签名密钥可直接覆盖安装。
 > - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个预发布 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
 > - **建议**：这是 beta，非常规源若解析失败请附应用内「运行日志」反馈；音频 / 直播路径也请一并反馈机型与场景。
 
@@ -38,6 +38,34 @@
 **签名密钥**：自 v0.3.0 起使用同一固定签名密钥（经 CI Secret 注入，不入库），可直接覆盖安装；更早的随机签名旧包需先卸载一次再装。v0.2.12 曾引入固定签名，v0.3.1 起改为 CI 注入（密钥本体一致）。
 
 ## 📝 更新日志（倒序 · 最新在前）
+
+### 📝 更新日志（v4.0.0-beta.9 → v4.0.0-beta.10）
+
+> 🧪 **预发布测试版**。39 个提交，**书源兼容分支本版已合并进主分支**。主线是书源解析兼容面的继续收口与性能修复（目录解析卡顿、JSON 正文图源图片加载），小说与漫画阅读器新增跟随系统亮度，仓库新增与 Legado 的差异对照文档。无破坏性数据变更。
+
+**阅读器**
+- `0ff7b7b4`：小说与漫画阅读器支持「跟随系统亮度」——阅读器内嵌设置与全局阅读设置均新增开关（`readerBrightnessFollowSystem` / `novelBrightnessFollowSystem` / `comicReaderBrightnessFollowSystem`，默认关闭）；开启后忽略阅读器独立亮度、直接使用系统屏幕亮度（含自动亮度），桌面端亮度兼容层补回落。
+
+**目录、详情与正文**
+- `2de271f3`：补 jsoup `parentNode()` 别名与沙箱 DOM 同名方法；超长页面改用局部根保留父链（至少 5 级、可扩到 8 级，局部根上限 2MB）；元素 DOM 根按 id 缓存、子节点文本 / HTML 懒计算；目录逐章解析每 8 章或单片超一帧时等界面绘制一帧再继续（`chapterYieldEvery` 默认与旧值迁移均改 8，16ms 时间预算 + 取消探针）。
+- `a2138f66`：同源同书详情抓取冷启动单飞——飞行中复用同一 Future，detail 命中缓存或 in-flight 直接返回，不再排队等目录补抓后重抓。
+- `102edad1`：JS `book` 绑定补 `useReplaceRule` 属性与 `setUseReplaceRule/getUseReplaceRule`；`absoluteUrl` 还原 JSON 转义斜杠 `\/` 并折叠 scheme 后多余斜杠，修复 JSON 正文图源图片无 host。
+- `6b04ca09`：QuickJS 预置脚本提供单例 `java.lang.System.getProperties` 与同步互斥的 `Properties.compute`。
+
+**选择器与规则求值**
+- `53ff1058` / `79a8952e` / `d71b86fb` / `f3ec4e28` / `fe3b1737` / `3b4bb231` / `8830b033` / `b9966dde` / `31ca2912`：CSS `:has()` 多段相对链、逗号分组按文档序去重、`data()` 收注释、属性选择器口径、`:empty`、Java 正则；XPath 并集去重与文档序、`text()` 只取直系文本、位置谓词与相对路径谓词、引号内字面量保护；JSoup DOM shim 实体 / 注释 / rawtext；正文跨行插图、卷章空正文、插图选项空白与 `rawParam` 回填、渲染回灌分页跟随 `nextContentUrl`；根级 text 取 `<html>` 整树、简介首部按 Java `trimStart` 裁剪；WebView 分支缓存守卫、页面预置 31 个宿主回取方法与 `source.login()`、分层 `cache`（内存层 / 持久层）与持久 cache 补种进同步脚本上下文、文件运算显式字符集与 `UnsupportedEncodingException`、虚拟文件表跨回取等规则求值细节。
+- `6b2cacb7` / `f571f228` / `a57fabf1` / `1a76f5be` / `2562eab0`：JSONPath 缺失哨兵比较与空结果续扫、`replaceRegex` 整串 `@js:` 跨行；JS 求值保留字符串 `"null"` / `"undefined"`；裸正则整章替换保留逐行锚点；正文图片选项随标签进入 `replaceRegex` 并按出现顺序回填、`URLEncoder/URLDecoder` 真实字符集与 `%` 截断语义、`TextUtils.equals` null 语义、URL method 值不 trim、阶段缓存键纳入请求形态；并发率字符串按 `toIntOrNull` 严格解析。
+- `7a4271d4` / `ce1fa7a3` / `90b5f6b5` / `b20a39b7`：规则桥按脚本调用顺序回放 `java.put`、推测轮写入回滚宿主、嵌套 `_evalJs` 变量隔离；交互桥重试拆键并按脚本顺序结算；`sleep` 等待随桥 op 透传并在调用点落地、同参 WebView 调用拆键。
+- `27fe65a6` / `000ce641` / `3d9fde0c`：XPath 末步降级谓词按父节点分组与 `last()±N`、JSoup 逗号分组文档序、登录信息按 `loginUi` 默认值惰性自举 / 行动作重建表单 / `upLoginData(null)` 重置 / 标题脚本绑定已保存登录值；重试与 401 / 412 异常逐跳落库 Cookie 并按最终地址归属、每次重试重建 Cookie 头；发现筛选标题按原文键、回灌详情缓存与 `exploreUrl` JSON 判定、action `infoMap` 回写与空脚本缓存修复。
+
+**网络、Cookie 与请求头**
+- `ea1d2244` / `7ad4a92c` / `8b5668f9` / `54521026` / `2cd6befe` / `466eeb9f`：URL 选项严格类型与 Gson 数值口径、Cookie 整域语义、WebView 预取 POST 的 Content-Type 与渲染请求头快照、`setCookie` 全域覆盖、`cookie.clear` 作用域、`putBigVariable` 清同名小变量；缺省 UA 实时解析、headers 嵌套值 Java 文本化；`resolveRequestHeaders` 补默认 UA / Accept / Accept-Language；空 UA 保留、空登录头可覆盖、空 Content-Type 视为未声明；图片头快路径按 `paramPattern` 判 URL 选项；XML Content-Type 整串匹配；响应 gb18030 四字节解码与 `data:` URL 容错解码。
+
+**登录、发现与导入**
+- `7b17e44d` / `8dfdb249` / `a9030c85` / `15e3f9bc` / `bd1ee7af` / `c4ffbfa6`：发现页 `exploreKinds` 对齐（无 `::` 段落仅标题、`infoMap` 写空抛错、`exploreUrl` 非对象整条失败、清理泄漏的全局变量）、`viewName` 空 / 异常回退与空标题 kind 保留、探索选项栏缓存迁移门闩 / clear 与保存串行 / `viewName` 副作用回写；`sourceUrls` 订阅包装导入（含 `#requestWithoutUA`，源库页导入与可用性探测同走异步导入）、多源 XML 全量导入、NDJSON 逐行容错、书源库按清单顺序合并并发结果；`ruleBookInfo` 为 JSON 字符串时先解码再合并 `tocUrl`；`bodyJs` 里 `java.initUrl()` 重算 URL 并重放；`reGetBook` 严格匹配书名与作者；重定向上限与源导入提示。
+
+**文档**
+- `4d8a4d3a`：新增 `docs/NEXHUB_VS_LEGADO.md`（与 Legado 的功能差异对照，用户版 + 开发者版 + 更好的部分 + 各有取舍），`.gitignore` 白名单放行、README 文档导航加入口。
 
 ### 📝 更新日志（v4.0.0-beta.8 → v4.0.0-beta.9）
 

@@ -1,15 +1,15 @@
-# NexHub v4.0.0-beta.9 (pre-release)
+# NexHub v4.0.0-beta.10 (pre-release)
 
 > All-in-one media aggregator (anime / manga / novels / video) — Source-as-Plugin · co-created community.
 
 ---
 
-## The ninth 4.0 test build
+## The tenth 4.0 test build
 
-beta.9 keeps refining **source compatibility**: a large batch of alignments across parsing rules, variable chains, network requests and crypto semantics (mostly edge cases that only a few sources hit), plus **local auto-backup**, **RSS auto-fetch full text with inline display**, and a **novel first-line indent toggle**. 25 commits since v4.0.0-beta.8.
+beta.10 ships 39 commits since v4.0.0-beta.9 and **is now merged into main**, so later builds come from main. The focus is still **source compatibility**: this round fills in details that only a few sources hit — selectors, script call order, network cookies, login and import, and body illustrations — while fixing **TOC parsing stalls** and **image loading in JSON text sources**. On the reader side, both the novel and manga readers gain "follow system brightness", and the repo adds a "NexHub vs Legado" feature comparison doc.
 
-> - **Still built from the `feature/legado-booksource-compat` branch**, not merged into main; version v4.0.0-beta.9.
-> - **Compatibility**: no breaking data changes — RSS subscriptions and player settings now use separate file storage with automatic migration on first launch; old source JSON needs no re-import; the same signing key applies, so overwrite-install works.
+> - **Branch status**: the source-compatibility branch is merged into main; from v4.0.0-beta.10 onward the app is no longer kept on a side branch.
+> - **Compatibility**: no breaking data changes; old source JSON needs no re-import; the same signing key applies, so overwrite-install works.
 > - **Beta note**: when reporting, use Settings → Advanced → Runtime Log → Export log file; include your device model and scenario to help pinpoint issues.
 
 > ⚠️ **This app ships with no content sources.** It is empty on first launch. Import at least one source JSON before you can see anything. Sources are shared by the community; assess their compliance and legality yourself.
@@ -18,48 +18,48 @@ beta.9 keeps refining **source compatibility**: a large batch of alignments acro
 
 ## ✨ What's new
 
-### 💾 Backup and sync
+### 📖 Novel and manga reading
 
-- **Local auto-backup**: backs up all data to the app directory at a configurable interval, keeping only the most recent copies with automatic retry on failure. The import/export page lets you toggle it, set the interval and retention, back up now, and restore from a local backup list (with per-item deletion and a confirmation).
-- **Simpler cloud-sync page**: "Backup content" is now a single card with direct checkboxes; redundant switches and status cards are gone. The highlight-notes switch defaults on, so returning users are not silently disabled.
-- **Auto-sync actually triggers**: previously, if you had never uploaded, a missing baseline time meant auto-sync never fired. It now treats that as due immediately; a failed upload retries in 5 minutes instead of waiting a full cycle.
+- **Follow system brightness**: a new "Follow system brightness" switch in settings (available both in the in-reader sheet and in global reading settings). When on, the reader uses the system screen brightness (including auto-brightness) directly instead of its own brightness slider; it is off by default, so behavior is unchanged unless you enable it.
 
-### 📰 RSS feeds
+### 🚀 Faster, steadier TOC and details
 
-- **Auto-fetch full text, and see it**: new articles are auto-fetched after detection and displayed inline as soon as they arrive, instead of showing only a summary. The same applies when opening from a notification or when detection finds a new article.
-- **List follows updates**: the feed list refreshes automatically when new articles are detected — no manual pull-to-refresh. Fetching runs only in the main isolate, so unread counts and notifications are not slowed down.
-- **Safer fetching**: unattended fetches only allow ordinary web addresses and reject localhost / internal networks; fetches you trigger manually are unaffected.
+- **TOC no longer stalls**: fixes TOC rules calling `parentNode()` throwing an error and freezing the detail page; very long pages (hundreds of thousands of characters) keep their ancestor context, so "parent node unavailable" no longer happens.
+- **Scrollable even with many chapters**: the parsed page DOM is cached and reused per element, with child text computed lazily; the TOC parses in batches — every 8 chapters or when a frame runs past its budget, it yields so the UI can paint one frame and then continues.
+- **One fewer request for details**: the first detail open shares a single request with the TOC top-up fetch instead of fetching twice.
 
-### 📖 Novel reading
+### 🖼 Body text and images
 
-- **First-line indent toggle**: two-space paragraph indent, adjustable both in the reader and in global reading settings, applied to local imports and online sources alike. TTS and side-by-side translation strip the indent so sentences do not pause at the start.
-- **Traditional/Simplified conversion fix**: enabling it no longer drops the chapter-title style.
+- **Images now load for JSON text sources**: `book.setUseReplaceRule(false)` in scripts no longer throws; image URLs containing escaped slashes `\/` are no longer assembled into host-less addresses.
+- **More accurate illustration parsing**: multi-line illustrations no longer leak tag fragments into the text; illustration option strings accept whitespace before the comma; multiple images on the same URL each take their own options in order; rebuilt image blocks keep the raw options; empty bodies in volume chapters are no longer treated as parse failures.
+- **Body pagination**: rendered-fallback bodies follow the "next page" link and run whole-chapter post-processing.
 
 ### 🧩 Source compatibility and parsing (the bulk of this release)
 
-- **Mirror switching takes full effect**: after switching mirrors, the player page, download sniffing, relative covers / video, login cookies, verification pages, web favorites and detail addresses all follow the active mirror instead of silently pointing at the default domain.
-- **Variable chains aligned**: variable reads/writes and write-backs in list rules, details, login checks and discovery scripts follow the reference; dynamic image headers and cover/illustration decoding scripts can now read persisted source variables.
-- **Concurrency and order**: concurrent TOC output now follows input order instead of completion order; duplicate review content is kept by sequence.
-- **Network and sessions**: cookies from intermediate redirect hops are stored per hop (no more broken login / anti-bot sessions), cookie merging timing is corrected; source-header proxies and Content-Type now take part in request construction.
-- **Encoding and filenames**: text without a charset is auto-detected as Big5 / GBK; filenames are percent-decoded, support more charsets, and strip URL option strings before extraction.
-- **Rules / JSONPath / crypto**: JSONPath gains filter grouping, path comparison, set membership and regex, reverse slicing and null checks; a batch of Java semantics and tolerance details in XPath, Jsoup, Gson, SymmetricCrypto and Cipher are aligned.
-- **Data storage**: RSS subscriptions and player settings move to separate file storage with automatic migration; these categories are also added to backups so exports no longer miss them.
+- **Selectors**: CSS `:has()` multi-step relative selectors, comma groups deduplicated in document order, `data()` including comments, attribute selector comparison rules, `:empty`, Java regex syntax; XPath union deduplication and document order, `text()` taking only direct text, positional predicates like `last()` and relative-path predicates, quoted literals left untouched; JSONPath missing-field comparison, empty-result rescan, reverse slicing and more; root-level text falls back to the whole tree.
+- **Scripts and variables**: `java.put/get` settle in script call order so they no longer read "future" values; speculative-round writes are rolled back; nested script variables stay isolated; JS returning the strings `"null"` / `"undefined"` is no longer swallowed as empty; whole-chapter `@js:` `replaceRegex` can span lines; `java.url` / `java.headerMap` / `java.initUrl()` work during URL evaluation and in `bodyJs`; adds `java.lang.System.getProperties` and `Properties.compute`.
+- **Network and cookies**: retry and 401 / 412 paths also store cookies hop by hop and attribute them to the final URL, rebuilding the Cookie header on each retry; an empty source-declared UA is kept, empty login headers can override, an empty Content-Type counts as undeclared, nested header values serialize as text; the default UA is resolved live; GB18030 responses decode the four-byte range and GBK decodes leniently.
+- **Images and request headers**: image options like `url, {json}` with whitespace are recognized for headers / WebView too; image request headers now include the default UA / Accept / Accept-Language, which also applies to direct video and audio playback.
+- **Login and discovery**: login info is auto-filled from UI defaults, row actions rebuild the form, `upLoginData(null)` resets, title scripts read saved login values; discovery categories keep titles with leading/trailing spaces verbatim as keys, segments without `::` are title-only, writing empty into `infoMap` throws, and globals leaked by discovery scripts are cleaned up.
+- **Import**: supports `{"sourceUrls": [...]}` subscription-wrapper import (also in the source library page's import and availability probe); supports full multi-source XML import, line-by-line tolerant NDJSON, and merging concurrent results in manifest order; a `ruleBookInfo` that is a JSON string no longer overwrites the whole detail rule.
+- **WebView and interaction bridge**: bridge retries settle in script call order; `sleep` waits pass through the bridge; identical WebView calls are keyed separately; POST Content-Type and the rendered request-header snapshot for WebView prefetch are filled in.
+- **Tests**: 35 new test files and 69 test files changed in total (around 8,000 lines of assertions); `dart analyze lib` reports 0 errors.
 
-### 🔧 Other
+### 📚 Docs
 
-- Added a batch of parity assertions and unit tests (90+ across source-parsing rounds, 116 RSS, 57 backup, etc.); `dart analyze lib` reports 0 errors against the official dependency set.
+- **New "NexHub vs Legado" feature comparison**: a user-side comparison, a developer capability table, what NexHub does better, and where each side trades off — at `docs/NEXHUB_VS_LEGADO.md`, linked from the README docs navigation.
 
 ---
 
 ## ⬆️ Install & upgrade
 
-- This is a branch test build; Android / Windows / Linux / macOS / iOS / HarmonyOS artifacts ship in the same pre-release.
+- Android / Windows / Linux / macOS / iOS / HarmonyOS artifacts ship in the same pre-release.
 - The same signing key applies, so overwrite-install works. The HarmonyOS HAP remains unsigned and must be signed before sideloading.
 
 ## 📄 Known limitations
 
-- Most parsing alignments come from static comparison; on-device and real-source acceptance still depends on actual use; some new tests need `flutter test` on your machine.
-- Verify cross-device behavior of auto-backup and cloud sync on a small scale before relying on them.
+- Most parsing fixes come from static comparison; real-source acceptance still depends on actual use.
+- With "Follow system brightness" on, the reader no longer adjusts brightness itself — use the system brightness in dark rooms, or turn the switch off.
 
 ## 📄 Disclaimer
 
