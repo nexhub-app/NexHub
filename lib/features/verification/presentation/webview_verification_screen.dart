@@ -60,6 +60,13 @@ class WebViewExtractionOutcome {
   final String? extractedUrl;
   final String? renderedHtml;
 
+  /// 抓取时刻页面自身的地址（导航/验证后的最终地址）。
+  ///
+  /// legado `StrResponse.url` 就是 WebView 的最终地址：规则解析里的相对
+  /// 链接、`bookUrlPattern` 回退与列表基址都按它拼接。为 null 表示旧路径
+  /// 未取到（调用方退回请求前的地址）。
+  final String? finalUrl;
+
   /// 抽取地址配套的防盗链 Referer（嗅探捕获时记录；可空）。
   final String? extractedReferer;
 
@@ -67,6 +74,7 @@ class WebViewExtractionOutcome {
     required this.result,
     this.extractedUrl,
     this.renderedHtml,
+    this.finalUrl,
     this.extractedReferer,
   });
 
@@ -612,6 +620,12 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
                     useShouldOverrideUrlLoading: true,
                     useShouldInterceptRequest: true,
                     useOnLoadResource: true,
+                    // 反爬挑战页常把令牌写进 localStorage，并用第三方 iframe
+                    // 下发 Cookie：缺这两项会「过了人机验证但拿不到凭据」
+                    //（审计 UN26，与无头取数同口径）。
+                    domStorageEnabled: true,
+                    databaseEnabled: true,
+                    thirdPartyCookiesEnabled: true,
                     // 过验证的 UA 必须与后续 HttpFetcher 重试的 UA 完全一致，
                     // 否则反爬把 Cookie 绑定到 UA+IP，UA 漂移→Cookie 失效→验证死循环。
                     userAgent: HttpFetcher.instance
@@ -752,6 +766,9 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
                       useShouldInterceptRequest: true,
                       // 插件默认 false：不开这个开关 onLoadResource 永远不回调。
                       useOnLoadResource: true,
+                      domStorageEnabled: true,
+                      databaseEnabled: true,
+                      thirdPartyCookiesEnabled: true,
                       // 过验证的 UA 必须与后续 HttpFetcher 重试的 UA 完全一致，
                       // 否则反爬把 Cookie 绑定到 UA+IP，UA 漂移→Cookie 失效→验证死循环。
                       userAgent: HttpFetcher.instance
@@ -1184,6 +1201,33 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
     });
     try {
       await _syncWebviewCookies();
+      // webJs（legado URL 选项）：页面内执行取值脚本，返回值即响应体
+      //（书源 URL 选项声明时由 resolver 经 WebViewHtmlRequest.js 传入）。
+      final webJs = widget.htmlRequest?.js;
+      if (webJs != null && webJs.trim().isNotEmpty) {
+        var text = (await controller.evaluateJavascript(source: webJs))
+            ?.toString()
+            .trim() ??
+            '';
+        // 兼容 evaluateJavascript 把字符串包成 JSON（带外层引号）的情况。
+        if (text.startsWith('"') && text.endsWith('"')) {
+          try {
+            final decoded = jsonDecode(text);
+            if (decoded is String) text = decoded;
+          } catch (_) {}
+        }
+        if (text.isNotEmpty && text != 'null' && mounted) {
+          Navigator.of(context).pop(
+            WebViewExtractionOutcome(
+              result: VerificationResult.done,
+              renderedHtml: text,
+              // 最终地址随回灌透传：书源解析的相对链接按它拼接。
+              finalUrl: _currentPageUrl,
+            ),
+          );
+          return;
+        }
+      }
       final html = await controller.getHtml();
       // 守卫：当前仍是验证/挑战页时回灌只会让选择器解析出 0 条并被缓存成
       // 「正常内容」（MacCMS 系统安全验证页实测 5KB、结构完整）。此时不 pop，
@@ -1209,6 +1253,8 @@ class _WebViewVerificationScreenState extends State<WebViewVerificationScreen> {
             WebViewExtractionOutcome(
               result: VerificationResult.done,
               renderedHtml: html,
+              // 页面此时的地址（验证/跳转后的最终地址）：legado `res.url`。
+              finalUrl: _currentPageUrl,
             ),
           );
         }

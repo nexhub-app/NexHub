@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/rss/rss_background.dart';
 import '../../../core/rss/rss_update_checker.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -104,6 +105,17 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
                     }
                   },
                 ),
+                // ── 后台检测（应用未打开时由系统唤醒；仅接入系统调度的平台显示）──
+                if (checker.backgroundState != RssBackgroundState.unsupported)
+                  SettingsTile(
+                    icon: Icons.cloud_sync_rounded,
+                    title: l10n.rssBackgroundStatus,
+                    subtitle: _backgroundSubtitle(context, l10n, checker),
+                    // 登记失败时才可点：重试一次登记。
+                    onTap: checker.backgroundState == RssBackgroundState.failed
+                        ? () => checker.retryBackgroundSchedule()
+                        : null,
+                  ),
                 // ── 关键词自动已读（信息降噪）──
                 SettingsTile(
                   icon: Icons.auto_delete_rounded,
@@ -181,7 +193,9 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
               0,
             ),
             child: Text(
-              l10n.rssNotificationHint,
+              checker.backgroundState == RssBackgroundState.unsupported
+                  ? l10n.rssNotificationHint
+                  : l10n.rssNotificationHintBackground,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -190,6 +204,53 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// 后台检测一行的说明：调度状态 + 系统实际生效的间隔 + 上次检测。
+  String _backgroundSubtitle(
+    BuildContext context,
+    AppLocalizations l10n,
+    RssUpdateChecker checker,
+  ) {
+    final RssBackgroundState state = checker.backgroundState;
+    if (state == RssBackgroundState.off) return l10n.rssBackgroundOff;
+    if (state == RssBackgroundState.failed) return l10n.rssBackgroundFailed;
+
+    final int chosen = checker.interval.duration.inMinutes;
+    final int effective = checker.backgroundIntervalMinutes ?? chosen;
+    final String interval = _minutesLabel(l10n, effective);
+    final RssLastCheck? last = checker.lastCheck;
+    final String lastLine = last == null
+        ? l10n.rssLastCheckNever
+        : l10n.rssLastCheckAt(_formatDateTime(context, last.at), last.newCount);
+    // 平台下限高于用户所选（如鸿蒙最短 2 小时）时如实说明。
+    final String raised = effective > chosen
+        ? '\n${l10n.rssBackgroundIntervalRaised(interval)}'
+        : '';
+    return '${l10n.rssBackgroundScheduled(interval)}$raised\n$lastLine';
+  }
+
+  String _minutesLabel(AppLocalizations l10n, int minutes) {
+    switch (minutes) {
+      case 15:
+        return l10n.interval15m;
+      case 30:
+        return l10n.interval30m;
+      case 60:
+        return l10n.interval1h;
+      case 120:
+        return l10n.interval2h;
+      case 240:
+        return l10n.interval4h;
+      default:
+        return l10n.rssIntervalMinutes(minutes);
+    }
+  }
+
+  String _formatDateTime(BuildContext context, DateTime time) {
+    final MaterialLocalizations loc = MaterialLocalizations.of(context);
+    return '${loc.formatShortDate(time)} '
+        '${loc.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
   }
 
   String _intervalLabel(AppLocalizations l10n, RssUpdateInterval interval) {

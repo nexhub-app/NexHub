@@ -50,6 +50,9 @@ import '../../../core/history/media_watched_manager.dart';
 import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
+import '../../../core/novel/novel_pay_action.dart' show confirmAndRunNovelPay;
+import '../../../core/novel/novel_pay_result.dart'
+    show NovelPayOutcome, NovelPayResult;
 import '../../../core/download/download_manager.dart';
 import '../../../core/download/local_to_online.dart';
 import '../../../core/download/download_settings.dart';
@@ -58,6 +61,7 @@ import '../../../core/reader/reading_queue_store.dart';
 import '../../../core/widgets/reading_queue_sheet.dart'
     show openReadingQueueSheet;
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/stats/reading_session_recorder.dart';
 import '../../../core/stats/stats_models.dart';
@@ -73,6 +77,8 @@ import '../../../core/widgets/web_favorite_action.dart';
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/widgets/source_image.dart';
 import '../../../core/local/pdf_util.dart';
+import '../../shuyuan/model/source_callback_result.dart';
+import '../../shuyuan/presentation/shuyuan_callback_host.dart';
 import '../../verification/presentation/webview_verification_screen.dart';
 import 'reader_image_actions.dart';
 import 'reader_image_filter.dart';
@@ -207,6 +213,9 @@ class ComicReaderScreen extends StatefulWidget {
   /// 详情页 URL（用于收藏时透传，避免历史/收藏详情灰屏）。
   final String? detailUrl;
 
+  /// 书籍作者（书源事件回调的 book.author 字段）。
+  final String? bookAuthor;
+
   /// 封面 URL（用于收藏时透传，避免收藏书架缺封面）。
   final String? coverUrl;
 
@@ -225,6 +234,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.restoreProgress = true,
     this.initialPage,
     this.detailUrl,
+    this.bookAuthor,
     this.coverUrl,
   });
 
@@ -276,6 +286,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   String? _error;
   PluginConfig? _source;
 
+  /// 本会话内购买成功的章节 id（购买入口随即隐藏；服务端目录在下次
+  /// 进入阅读器时会回传 isPay）。
+  final Set<String> _paidChapterIds = <String>{};
+
   /// 章节加载令牌：每次发起加载自增，仅最新请求的加载结果会被应用，
   /// 避免快速翻章时旧章节覆盖新章节（竞态导致「显示的章节与 _chapterIndex 不一致」）。
   final AsyncSession _loadSession = AsyncSession();
@@ -283,6 +297,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   /// 正在预加载的章节下标集合（防止同一章重复发起请求）。
   final Set<int> _preloading = <int>{};
+
+  /// 在途预载 Future：手动加载命中同章时直接共享，避免同一章被并发抓两份。
+  /// 后台预载与手动加载都要过源站的每主机串行闸门，重复请求会让阅读器
+  /// 排在多余的长请求后面，表现为「一直加载」。
+  final Map<int, Future<List<String>>> _preloadFutures =
+      <int, Future<List<String>>>{};
+
+  /// 预载并发上限：同时最多两章（上/下邻章）。手动加载进行中不再新增预载，
+  /// 让用户当前章的请求优先进入串行闸门。
+  static const int _maxConcurrentPreloads = 2;
 
   /// 图片 URL → Referer（取图反盗链用）。
   ///
@@ -299,6 +323,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   /// 按章节缓存渲染后 HTML：每个章节 images 路由 URL 不同，需分别抓取回灌。
   final Map<int, String> _renderedHtmlByChapter = <int, String>{};
+  /// 渲染回灌页面的最终地址（按章节）：图片相对链接按它解析。
+  final Map<int, String> _renderedUrlByChapter = <int, String>{};
 
   PageController? _pageController;
   ItemScrollController? _itemScrollController;
@@ -801,6 +827,59 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _isAggregatedLocal =>
       widget.localArchivePaths != null && widget.localArchivePaths!.isNotEmpty;
 
+  /// 写历史时带的「本地标记」（在线模式返回 null）。
+  ///
+  /// 历史条目只存 id/标题；不带本地路径信息时，从「历史」点回来会被当成在线
+  /// 条目去请求详情页 → 报「内容已过期」。这里把当前打开的本地形态原样记下，
+  /// 由 `openSearchResultEntry` 按同一形态重新打开。
+  Map<String, dynamic>? get _localHistoryExtra {
+    if (!_isLocalMode) return null;
+    final List<String>? dirs = widget.localChapterDirs;
+    if (dirs != null && dirs.isNotEmpty) {
+      // 下载聚合（每话一个图片目录）≠ 归档文件，单独标记避免被当 cbz 解压。
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'chapterDirs': true,
+        'filePaths': dirs,
+      };
+    }
+    final List<String>? archives = widget.localArchivePaths;
+    if (archives != null && archives.isNotEmpty) {
+      final bool isPdf = archives.first.toLowerCase().endsWith('.pdf');
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': isPdf ? 'pdf' : 'images',
+        'filePaths': archives,
+      };
+    }
+    final String? cbz = widget.localCbzPath;
+    if (cbz != null && cbz.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'localPath': cbz,
+      };
+    }
+    final String? pdf = widget.localPdfPath;
+    if (pdf != null && pdf.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'pdf',
+        'localPath': pdf,
+      };
+    }
+    final List<String>? images = widget.localImages;
+    if (images != null && images.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'images',
+        'localPath': images.first,
+      };
+    }
+    return <String, dynamic>{'isLocal': true};
+  }
+
   /// 段式连续模型（跨章无缝续读）是否生效。
   ///
   /// 满足条件：webtoon（条漫）连续模式 + [ReaderPreferences.seamlessReading] 开启 +
@@ -1249,7 +1328,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
     // MD3「Toggle」：收藏开关切换 → tick。
     wasFavorite ? AppHaptics.toggleOff() : AppHaptics.toggleOn();
-    await fav.toggleFavorite(item);
+    try {
+      await fav.toggleFavorite(item);
+    } on Object {
+      // 落盘失败（部分 ROM 落盘不可靠）：内存态仍生效，但重启会丢，
+      // 必须让用户知道而不是静默假装成功。
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.favoriteSaveFailed)),
+        );
+      }
+      return;
+    }
     if (mounted) {
       setState(() => _isFav = !wasFavorite);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1635,9 +1725,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   // ─────────────────────── 数据加载 ───────────────────────
 
+  /// 书源（规则引擎）源：取图请求只带源声明的头，不做浏览器式 Referer 推导。
+  ///
+  /// 对齐 legado `BookHelp.acquireReadingImage` → `AnalyzeUrl(src, source =
+  /// bookSource)`：漫画取图只注入源声明的 UA/防盗链 Referer，页面推导的
+  /// Referer 在对等语义里不存在。按页推导仅保留给原生漫画源（图片与章节页
+  /// 绑定校验、且源无法声明逐图 Referer 的站点）。
+  bool get _declaredImageHeadersOnly {
+    final PluginConfig? source = _source ?? _repo.getById(widget.sourceId);
+    return source?.isShuyuanSource ?? false;
+  }
+
   /// 登记一批图片的取图 Referer（章节页 URL 推导，见 [_urlReferers] 注释）。
   /// best-effort：章节页 URL 非法（本地章节等）时静默跳过。
   void _registerImageReferers(List<String> urls, String chapterPageUrl) {
+    if (_declaredImageHeadersOnly) return;
     for (final String u in urls) {
       final String? referer =
           HttpFetcher.refererForSubresource(chapterPageUrl, u);
@@ -1654,6 +1756,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     // 翻章后刷新顶栏章节书签状态。
     unawaited(_refreshChapterBookmark());
     if (mounted) setState(() => _loading = true);
+    final chapterWatch = Stopwatch()..start();
+    AppLog.instance.i('[漫画阅读器] 加载章节 index=$index');
     try {
       final source = _repo.getById(widget.sourceId);
       if (source == null)
@@ -1662,13 +1766,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       // 翻译控制器的防盗链 headers 需要源配置（源异步加载后补传）。
       _translation.updateSource(source);
       final chapter = widget.chapters[index];
+      final String? renderedHtml = _renderedHtmlByChapter[index];
+      // 与在途预载共享 Future（同章只抓一份）。已回填渲染 HTML 时不共享：
+      // 预载可能起步于 WebView 回灌之前，复用会再次失败。
+      final bool preloadCached = _preload.containsKey(index);
+      final Future<List<String>>? preloadFuture =
+          renderedHtml == null ? _preloadFutures[index] : null;
       final List<String> imgs = _preload.remove(index) ??
-          await _service.fetchImages(
-            source,
-            comicId: widget.comicId,
-            chapterId: chapter.id,
-            renderedHtml: _renderedHtmlByChapter[index],
-          );
+          await (preloadFuture ??
+              _service.fetchImages(
+                source,
+                comicId: widget.comicId,
+                chapterId: chapter.id,
+                renderedHtml: renderedHtml,
+                renderedUrl: _renderedUrlByChapter[index],
+              ));
+      AppLog.instance.i('[漫画阅读器] 章节就绪 index=$index 图=${imgs.length} '
+          '来源=${preloadCached ? '预载缓存' : preloadFuture != null ? '共享预载' : '直接请求'} '
+          '耗时=${chapterWatch.elapsedMilliseconds}ms');
       // 登记本章图片的取图 Referer（章节页 URL 推导，见 _urlReferers 注释）。
       _registerImageReferers(imgs, chapter.url);
       // 翻译控制器 OCR 拉图同源指纹：同步当前章节页 URL 供 Referer 推导。
@@ -1729,6 +1844,49 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
+  /// 本章可走书源付费（legado `ReaderChapterInput.isPayable`）：在线书 +
+  /// 源声明 payAction + 章节 isVip 且未购买（含本会话已购买）。
+  bool get _currentChapterPayable {
+    if (_isLocalMode) return false;
+    if (_chapterIndex < 0 || _chapterIndex >= widget.chapters.length) {
+      return false;
+    }
+    final Episode chapter = widget.chapters[_chapterIndex];
+    if (!chapter.isVip || chapter.isPay) return false;
+    if (_paidChapterIds.contains(chapter.id)) return false;
+    final PluginConfig? source = _source ?? _repo.getById(widget.sourceId);
+    if (source == null) return false;
+    return _service.canPayNovelChapter(source);
+  }
+
+  /// 购买本章（legado payAction）：确认后执行源规则；已购则清本话图片 /
+  /// 预载缓存并重载，返回支付 URL 时打开内置浏览器。
+  Future<void> _payCurrentChapter() async {
+    final PluginConfig? source = _source ?? _repo.getById(widget.sourceId);
+    if (source == null || _isLocalMode) return;
+    if (_chapterIndex < 0 || _chapterIndex >= widget.chapters.length) return;
+    final Episode chapter = widget.chapters[_chapterIndex];
+    final NovelPayResult? result = await confirmAndRunNovelPay(
+      context,
+      service: _service,
+      source: source,
+      novelId: widget.comicId,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+    );
+    if (result == null || !mounted) return;
+    if (result.outcome != NovelPayOutcome.refreshed) return;
+    _paidChapterIds.add(chapter.id);
+    // 清本话的预载 / 在途 / 渲染 HTML 缓存，强制重取已购正文。
+    _preload.remove(_chapterIndex);
+    _preloading.remove(_chapterIndex);
+    _preloadFutures.remove(_chapterIndex);
+    _renderedHtmlByChapter.remove(_chapterIndex);
+    _renderedUrlByChapter.remove(_chapterIndex);
+    setState(() {});
+    await _loadChapter(_chapterIndex, restorePage: _currentPage);
+  }
+
   /// 渲染后抽取完成后回填 HTML 并重试抓取当前章节图片（webview-html 源）。
   Future<void> _captureAndRetry() async {
     final req = _htmlCaptureRequest;
@@ -1737,6 +1895,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!mounted) return;
     if (outcome?.hasRenderedHtml == true && outcome!.renderedHtml != null) {
       _renderedHtmlByChapter[_chapterIndex] = outcome.renderedHtml!;
+      final finalUrl = (outcome.finalUrl ?? '').trim();
+      if (finalUrl.isNotEmpty) {
+        _renderedUrlByChapter[_chapterIndex] = finalUrl;
+      }
       setState(() => _htmlCaptureRequest = null);
       await _loadChapter(_chapterIndex, restorePage: _currentPage);
     } else {
@@ -1759,6 +1921,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final int hi = _chapterIndex + 2;
     _preload.removeWhere((k, _) => k < lo || k > hi);
     _renderedHtmlByChapter.removeWhere((k, _) => k < lo || k > hi);
+    _renderedUrlByChapter.removeWhere((k, _) => k < lo || k > hi);
     // 段式连续模型依赖 [_images]/[_prefs]/[_preload] 的当前状态：本章数据就绪后
     // （[loadChapter]/[_loadLocalImages] 已写入 [_images]）或偏好变化后（[applySettingsAuto]/
     // [_onPrefsChanged] 已更新 [_prefs]）在此重建扁平列表；paged/非 seamless 时清空 seam。
@@ -2134,19 +2297,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _preloadChapter(int index) {
     if (index < 0 || index >= widget.chapters.length) return;
     if (_preload.containsKey(index) || _preloading.contains(index)) return;
-    _preloading.add(index);
+    // 手动加载优先：正在转圈的章节请求不该再排到后台预载后面。
+    if (_loading) return;
+    if (_preloading.length >= _maxConcurrentPreloads) return;
     final source = _repo.getById(widget.sourceId);
-    if (source == null) {
-      _preloading.remove(index);
-      return;
-    }
-    _service
-        .fetchImages(
-          source,
-          comicId: widget.comicId,
-          chapterId: widget.chapters[index].id,
-          renderedHtml: _renderedHtmlByChapter[index],
-        )
+    if (source == null) return;
+    _preloading.add(index);
+    final future = _service.fetchImages(
+      source,
+      comicId: widget.comicId,
+      chapterId: widget.chapters[index].id,
+      renderedHtml: _renderedHtmlByChapter[index],
+      renderedUrl: _renderedUrlByChapter[index],
+    );
+    _preloadFutures[index] = future;
+    future
         .then((imgs) {
           if (!mounted) return;
           _preload[index] = imgs;
@@ -2161,7 +2326,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           }
         })
         .catchError((Object _) {})
-        .whenComplete(() => _preloading.remove(index));
+        .whenComplete(() {
+          _preloading.remove(index);
+          _preloadFutures.remove(index);
+        });
   }
 
   /// 预加载本地模式相邻章节（聚合本地 / 本地下载目录），走与 [_loadLocalImages]
@@ -2623,6 +2791,40 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
+  /// 书源自定义按钮（md3 漫画阅读器 RunSourceCustomButton）：
+  /// 长按触发 longClickCustomButton；脚本未消费/异常时静默（无默认动作）。
+  Future<void> _runSourceCustomButton({required bool longPress}) async {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    final MediaApiService api = context.read<MediaApiService>();
+    if (!api.canRunSourceCallback(source)) return;
+    final int index = _chapterIndex;
+    final Episode? chapter =
+        index >= 0 && index < widget.chapters.length
+            ? widget.chapters[index]
+            : null;
+    final String bookUrl = (widget.detailUrl ?? widget.comicId);
+    try {
+      final SourceCallbackResult r = await api.runSourceCallback(
+        source,
+        longPress ? 'longClickCustomButton' : 'clickCustomButton',
+        bookUrl: bookUrl,
+        bookName: widget.title,
+        author: widget.bookAuthor,
+        chapterUrl: chapter?.url,
+        chapterTitle: chapter?.title,
+        chapterIndex: index,
+        chapterVip: chapter?.isVip ?? false,
+        chapterPay: chapter?.isPay ?? false,
+      );
+      if (mounted) {
+        await drainShuyuanCallbackEffects(context, source, r);
+      }
+    } on Object catch (e) {
+      AppLog.instance.e('[书源回调] clickCustomButton 出错: $e');
+    }
+  }
+
   void _saveProgress(int page) {
     // 单文件本地模式（无章节表，章恒为 0）：主进度同样落盘，供重进恢复到已读页；
     // 章节联动（收藏/历史/已读标记）不适用，跳过。此前直接 return 导致本地漫画
@@ -2666,6 +2868,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         sourceType: SourceType.mangaSource,
         coverUrl: widget.coverUrl,
         detailUrl: widget.detailUrl,
+        // 本地模式：把本地路径/形态记进历史，否则从历史点开会被当成在线条目。
+        extra: _localHistoryExtra,
       );
       unawaited(history.addHistory(
         item,
@@ -3706,7 +3910,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (prev.orientation != next.orientation) _applyOrientation();
     if (prev.fullscreen != next.fullscreen) _applyFullscreen();
     if (prev.keepScreenOn != next.keepScreenOn) _applyWakelock();
-    if (prev.readerBrightness != next.readerBrightness) _applyBrightness();
+    if (prev.readerBrightness != next.readerBrightness ||
+        prev.readerBrightnessFollowSystem != next.readerBrightnessFollowSystem) {
+      _applyBrightness();
+    }
     if (prev.showClockBattery != next.showClockBattery) {
       if (next.showClockBattery) {
         _initTimeAndBattery();
@@ -4329,9 +4536,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   // ── 系统亮度双轨──
 
   /// 应用阅读亮度：
+  /// - 跟随系统（[ReaderPreferences.readerBrightnessFollowSystem]）：清除应用级
+  ///   亮度覆盖，不叠加遮罩，直接使用系统屏幕亮度。
   /// - [readerBrightness] > 0：正值写入系统亮度（0.0–1.0）。
   /// - [readerBrightness] < 0：系统亮度压到最低，并叠加黑色遮罩（透明度随 |值|）。
-  /// - 0：不干预系统亮度（退出/关闭时由 [_resetBrightness] 恢复）。
+  /// - 0：不干预系统亮度（清除可能存在的应用级覆盖，回到系统亮度）。
   ///
   /// 写入系统亮度是异步 MethodChannel 调用：部分平台/显示器不支持改系统亮度
   /// （如 Windows 报 "Problem setting monitor brightness"），异常在异步阶段抛出，
@@ -4339,9 +4548,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   /// （UI 遮罩仍生效，仅系统亮度不干预），否则成为 Uncaught zone error。
   void _applyBrightness() {
     // 亮度按三层覆盖后的实际生效值应用（设备层可临时覆盖）。
-    final double v = _effectivePrefs.readerBrightness;
+    final ReaderPreferences effective = _effectivePrefs;
+    if (effective.readerBrightnessFollowSystem) {
+      // 跟随系统：清除应用级亮度覆盖，不叠加黑遮罩。
+      _dimBrightnessActive = false;
+      unawaited(_brightnessPlugin
+          .resetApplicationScreenBrightness()
+          .catchError((Object _) {}));
+      if (mounted) setState(() {});
+      return;
+    }
+    final double v = effective.readerBrightness;
     if (v == 0.0) {
       _dimBrightnessActive = false;
+      // 0 = 不干预：清除此前可能写入的应用级覆盖，回到系统亮度。
+      unawaited(_brightnessPlugin
+          .resetApplicationScreenBrightness()
+          .catchError((Object _) {}));
       if (mounted) setState(() {});
       return;
     }
@@ -6201,15 +6424,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final chapter =
         widget.chapters.isEmpty ? null : widget.chapters[_chapterIndex];
     final String? chapterUrl = chapter?.url;
-    // 章节链接拼接：源返回相对路径时补 baseUrl；已是绝对 URL（http 开头）
-    // 时直接使用，避免拼出 `https://a.comhttps://b.com/...` 的非法地址。
+    // 章节链接拼接：源返回相对路径时补源当前基址（激活镜像，与抓取同一口径）；
+    // 已是绝对 URL（http 开头）时直接使用，避免拼出 `https://a.comhttps://b.com/...` 的非法地址。
+    final String base =
+        _source == null ? '' : ConfigLoader.instance.getActiveMirror(_source!);
     final String? absoluteChapterUrl =
         (chapterUrl != null && chapterUrl.isNotEmpty)
-            ? (chapterUrl.startsWith('http') ||
-                    _source == null ||
-                    _source!.site.baseUrl.isEmpty
+            ? (chapterUrl.startsWith('http') || base.isEmpty
                 ? chapterUrl
-                : _source!.site.baseUrl + chapterUrl)
+                : base + chapterUrl)
             : null;
     // 本地模式标题：文件名 · 本地文件（无章节概念）。
     final String titleText = _isLocalMode
@@ -6302,6 +6525,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                       case 'readingQueue':
                         openReadingQueueSheet(context);
                         return;
+                      case 'payChapter':
+                        _payCurrentChapter();
+                        return;
                     }
                     if (absoluteChapterUrl == null) return;
                     switch (value) {
@@ -6338,6 +6564,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                         dense: true,
                       ),
                     ),
+                    // 书源付费章节入口（legado payAction 可购买时显示）。
+                    if (_currentChapterPayable)
+                      PopupMenuItem<String>(
+                        value: 'payChapter',
+                        child: ListTile(
+                          leading: const Icon(Icons.paid_rounded),
+                          title: Text(l10n.novelPayChapter),
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                        ),
+                      ),
                     const PopupMenuDivider(),
                     PopupMenuItem<String>(
                       value: 'webview',
@@ -6642,6 +6879,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           tooltip: l10n.readerRotatePage,
           onPressed: _rotateCurrentPage,
         ),
+        if (_source != null && shuyuanHasCustomButton(_source!))
+          // 长按要触发 longClickCustomButton，故不用 IconButton.tooltip：
+          // Tooltip 自带长按识别器会赢下手势竞技场，长按只弹提示不执行回调。
+          Semantics(
+            label: l10n.sourceCustomButton,
+            button: true,
+            child: GestureDetector(
+              onLongPress: () => _runSourceCustomButton(longPress: true),
+              child: IconButton(
+                icon: const Icon(Icons.extension_rounded),
+                onPressed: () => _runSourceCustomButton(longPress: false),
+              ),
+            ),
+          ),
         IconButton(
           icon: const Icon(Icons.tune_rounded),
           tooltip: l10n.readerSettings,

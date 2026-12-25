@@ -249,6 +249,10 @@ class MainActivity : FlutterFragmentActivity() {
         // 卡片渲染与点击 PendingIntent 见 HomeWidgetBridge.kt / NexHubWidgetProvider.kt。
         HomeWidgetBridge.register(flutterEngine.dartExecutor.binaryMessenger, this)
 
+        // RSS 后台检测：登记「主 isolate 还活着」的引擎引用与调度/互斥锁通道，
+        // 系统定时任务到点后优先把检测交给它（见 RssBackgroundBridge.kt）。
+        RssBackgroundBridge.register(flutterEngine, this)
+
         // Event channel for volume key events
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,

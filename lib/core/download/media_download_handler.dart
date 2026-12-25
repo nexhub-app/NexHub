@@ -18,6 +18,7 @@ import '../scraper/http_fetcher.dart';
 import '../scraper/media_api_service.dart';
 import '../utils/app_log.dart';
 import 'download_file_system.dart';
+import 'download_abort.dart';
 import 'download_handler.dart';
 import 'download_task.dart';
 import 'video_link_sniffer.dart';
@@ -52,6 +53,39 @@ class MediaDownloadHandler implements DownloadHandler {
     final taskDir = task.localPath!;
     await fs.createDir(taskDir);
 
+    // 逐集文件路径：下标对齐 chapters（缺则为空串，供上层跳过未下载集）。
+    final List<String> chapterPaths =
+        List<String>.filled(chapters.length, '');
+    // 断点续传：先把已落盘的集直接计入，只对缺的集做嗅探/下载。
+    // 暂停后「继续」不必把已下好的整季重新嗅探一遍（最贵的阶段）。
+    final List<int> pending = <int>[];
+    var written = 0;
+    for (var i = 0; i < chapters.length; i++) {
+      final int seq = chapters[i].number ?? (i + 1);
+      final String mp4 = fs.join(taskDir, '${_pad(seq)}.mp4');
+      final String ts = fs.join(taskDir, '${_pad(seq)}.ts');
+      if (await fs.exists(mp4)) {
+        chapterPaths[i] = mp4;
+        written++;
+      } else if (await fs.exists(ts)) {
+        chapterPaths[i] = ts;
+        written++;
+      } else {
+        pending.add(i);
+      }
+    }
+    if (pending.isEmpty) {
+      return DownloadResult(workPath: taskDir, chapterFilePaths: chapterPaths);
+    }
+    // 已完成集数计入总进度分母：进度从「已有集数」起步，不会从 0 重来。
+    final int totalCh = chapters.length;
+    final int preDone = written;
+    void report(double workFraction) => reportOverallProgress(
+          onProgress,
+          (preDone + workFraction * pending.length) / totalCh,
+          totalCh,
+        );
+
     // 阶段一：逐集解析真实下载地址（后台静默嗅探 / 直连解析）。
     // 受并发上限约束（默认 1，最多 3），避免同时拉起过多无界面 WebView。
     //
@@ -62,7 +96,7 @@ class MediaDownloadHandler implements DownloadHandler {
     const downloadSpan = 1.0 - sniffSpan;
     final resolved = List<SniffedVideoLink?>.filled(chapters.length, null);
     final sniffConcurrency = min(concurrency, 3).clamp(1, 3);
-    final idxList = [for (var i = 0; i < chapters.length; i++) i];
+    final idxList = List<int>.from(pending);
     var resolvedFloor = 0.0;
     await estimateOpaqueProgress(
       () => runPool(sniffConcurrency, idxList, (i) async {
@@ -81,16 +115,20 @@ class MediaDownloadHandler implements DownloadHandler {
       }, onItemDone: (completed, total) {
         resolvedFloor = completed / total;
       }),
-      onValue: (v) => reportOverallProgress(onProgress,
-          sniffSpan * max(v, resolvedFloor), chapters.length),
+      onValue: (v) => report(sniffSpan * max(v, resolvedFloor)),
     );
 
     final resolvable = <int>[];
-    for (var i = 0; i < chapters.length; i++) {
+    for (final i in pending) {
       if (resolved[i] != null) resolvable.add(i);
     }
 
     if (resolvable.isEmpty) {
+      if (written > 0) {
+        // 已有集数落盘（暂停后继续，仅剩的集解析失败）：按已完成收口，
+        // 不要把整个任务判失败、把已下好的内容一起作废。
+        return DownloadResult(workPath: taskDir, chapterFilePaths: chapterPaths);
+      }
       AppLog.instance.e('[视频下载失败] ${task.title}: 所有集均无法解析出可下载地址'
           '（源为 HLS/流媒体或地址已失效）');
       throw Exception('本任务没有可下载的直链剧集（源为 HLS/流媒体或地址已失效）');
@@ -99,20 +137,14 @@ class MediaDownloadHandler implements DownloadHandler {
     // 阶段二：并行下载已解析的集（直链写字节；HLS 分段下载拼接）。
     // 每集进度映射进后 90% 区间：f = 0.1 + 0.9 * (k + fileProgress) / N，
     // k 为本集在 resolvable 中的序号——进度在阶段切换处单调接管，不回跳。
-    var written = 0;
-    // 逐集文件路径：下标对齐 chapters（缺则为空串，供上层跳过未下载集）。
-    final List<String> chapterPaths =
-        List<String>.filled(chapters.length, '');
     await runPool(concurrency, resolvable, (idx) async {
       _throwIfCancelled(isCancelled);
       // 集序号取「全局序号」：单集/分批下载时文件名与整本下载一致，
       // 避免第二批下载用本地 1..N 覆盖第一批文件（内容在管理器里对不上）。
       final int seq = chapters[idx].number ?? (idx + 1);
       final k = resolvable.indexOf(idx);
-      void episodeReport(double fileProgress) => reportOverallProgress(
-          onProgress,
-          sniffSpan + downloadSpan * (k + fileProgress) / resolvable.length,
-          chapters.length);
+      void episodeReport(double fileProgress) =>
+          report(sniffSpan + downloadSpan * (k + fileProgress) / resolvable.length);
       final link = resolved[idx]!;
       var ok = false;
       String? path;
@@ -163,8 +195,7 @@ class MediaDownloadHandler implements DownloadHandler {
         written++;
       }
     }, onItemDone: (completed, total) {
-      reportOverallProgress(onProgress,
-          sniffSpan + downloadSpan * completed / total, chapters.length);
+      report(sniffSpan + downloadSpan * completed / total);
     });
 
     // 一个直链都没写成 → 明确报错（覆盖「全部被跳过（HLS 拼接失败）→ 假完成」）。
@@ -208,6 +239,14 @@ class MediaDownloadHandler implements DownloadHandler {
         out,
       );
       return true;
+    } on DownloadCancelledException {
+      // 暂停/取消：清掉半截文件后原样抛出，交给上层立即收口
+      // （不要当成「这条线路失败」继续试备用线路）。
+      try {
+        final String path = fs.join(taskDir, '${_pad(idx + 1)}.ts');
+        if (await fs.exists(path)) await fs.delete(path);
+      } on Object {/* 忽略清理失败 */}
+      rethrow;
     } on Object catch (e) {
       AppLog.instance.w('[HLS 下载失败] ${link.url}: $e');
       // 清掉半截文件，避免「假完成」。
@@ -277,6 +316,11 @@ class MediaDownloadHandler implements DownloadHandler {
     var failed = 0;
     final int totalSegs = segments.length;
     await runPool(8, [for (var k = 0; k < segments.length; k++) k], (k) async {
+      // 分片池边界同样检查暂停/取消：一集 HLS 可能上百个分片，只在集间
+      // 检查会让「暂停」等上几十秒。
+      if (DownloadAbort.requestedHere()) {
+        throw const DownloadCancelledException();
+      }
       final b = await _getSegmentTolerant(segments[k], link.headers);
       if (b == null) {
         failed++;
@@ -311,6 +355,10 @@ class MediaDownloadHandler implements DownloadHandler {
   }) async {
     Object? lastErr;
     for (var attempt = 0; attempt < retries; attempt++) {
+      // 暂停/取消后不再重试（重试只会在暂停后继续占用网络）。
+      if (DownloadAbort.requestedHere()) {
+        throw const DownloadCancelledException();
+      }
       try {
         final b = await HttpFetcher.instance
             .getBytes(url, headers: headers, fetchDest: 'video');
@@ -333,6 +381,9 @@ class MediaDownloadHandler implements DownloadHandler {
   ) async {
     try {
       return await _getBytesRetry(url, headers, what: 'HLS 分片', retries: 3);
+    } on DownloadCancelledException {
+      // 暂停/取消：不要吞成「本分片失败」，让整集立刻收口。
+      rethrow;
     } on Object catch (e) {
       AppLog.instance.w('[HLS 分片重试耗尽] $url: $e');
       return null;
@@ -392,6 +443,11 @@ class MediaDownloadHandler implements DownloadHandler {
                 }
               })
           .asyncMap((chunk) {
+        // 逐块检查暂停/取消：直链视频动辄几百 MB，只在集间检查会让「暂停」
+        // 等整集下完才生效。
+        if (DownloadAbort.requestedHere()) {
+          throw const DownloadCancelledException();
+        }
         if (firstChunk) {
           firstChunk = false;
           if (_looksLikeHtml(chunk)) {
@@ -411,6 +467,15 @@ class MediaDownloadHandler implements DownloadHandler {
       }));
       if (!await fs.exists(path)) return false;
       return true;
+    } on DownloadCancelledException {
+      // 暂停/取消：删掉半截文件（避免下次续传把它当已完成）后原样抛出。
+      try {
+        final String path = fs.join(taskDir, '${_pad(idx + 1)}.mp4');
+        if (await fs.exists(path)) await fs.delete(path);
+      } on Object {
+        // 半截文件删不掉不影响中止：续传判据另有 writeStream 的完成语义。
+      }
+      rethrow;
     } on Object catch (e) {
       AppLog.instance.w('[直链下载失败] $url: $e');
       try {

@@ -5,30 +5,32 @@
 /// night mode / justify / paragraph spacing / content width) persisted through
 /// [ArticleReadingPreferencesNotifier]. A top-bar button triggers on-demand
 /// full-text fetch from the source website.
+///
+/// 订阅开着「自动抓取全文」时（[BrowseArticleDetailScreen.autoFetchFullText]），
+/// 打开 / 翻到的文章本地还没有正文就自动抓一次，抓到直接显示出来。
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_html/flutter_html.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/article/article_font_loader.dart';
 import '../../../core/article/article_reading_preferences.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/rss/rss_feed.dart';
 import '../../../core/rss/rss_article_store.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/theme/reader_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/scrolling_title.dart';
 import '../../../core/widgets/translatable_text.dart';
 import '../../../core/widgets/source_image.dart';
 import '../../../features/rss/presentation/rss_image_actions.dart';
@@ -53,12 +55,17 @@ class BrowseArticleDetailScreen extends StatefulWidget {
   final List<RssItem> contextItems;
   final int contextIndex;
 
+  /// 所在订阅是否开着「自动抓取全文」：打开 / 翻到的文章本地还没有正文时
+  /// 自动抓一次并显示。收藏页等拿不到订阅设置的入口不传（只读缓存正文）。
+  final bool autoFetchFullText;
+
   const BrowseArticleDetailScreen({
     super.key,
     required this.item,
     this.feedId,
     this.contextItems = const <RssItem>[],
     this.contextIndex = -1,
+    this.autoFetchFullText = false,
   });
 
   @override
@@ -70,18 +77,57 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   late RssItem _item;
   bool _fetching = false;
   late int _navIndex;
-  final ScrollController _scrollCtrl = ScrollController();
+
+  /// 自动抓全文进行中（页面顶部细进度条）。
+  bool _autoFetching = false;
+
+  /// 最近一次自动抓全文的序号：翻篇后，上一篇那次抓完的结果不再往页面上贴。
+  int _autoFetchJob = 0;
+
+  /// 进度条最多显示这么久：慢站不让它一直转，正文晚点抓到仍会显示出来。
+  static const Duration _kAutoFetchIndicatorMax = Duration(seconds: 15);
+  Timer? _autoFetchHideTimer;
+
+  /// 文章翻页控制器：一页一篇。
+  ///
+  /// 横向模式下 PageView 自己跟手——拖动时**当前页与相邻页同屏可见**，正是
+  /// 「滑动时能同时看见这一章和上一章 / 下一章」的效果。纵向模式的页内还要
+  /// 竖向滚动，PageView 不接管手势，改由越界拖动触发 [animateToPage]。
+  late final PageController _pageCtrl =
+      PageController(initialPage: _initialPage);
+
+  int get _initialPage => widget.contextIndex >= 0 ? widget.contextIndex : 0;
+
+  /// 可翻的页数：没有上下文列表时只有当前这一篇。
+  int get _pageCount => widget.contextItems.isEmpty
+      ? 1
+      : widget.contextItems.length;
+
+  RssItem _itemAt(int index) {
+    final List<RssItem> items = widget.contextItems;
+    if (items.isEmpty || index < 0 || index >= items.length) return _item;
+    final RssItem raw = items[index];
+    // 带上离线缓存 / 已抓取的正文：列表项本身只有摘要，正文在文章库里。
+    final String? content =
+        RssArticleStore.instance.getContent(_effectiveFeedId, raw) ??
+            raw.content;
+    return content == null ? raw : raw.copyWith(content: content);
+  }
 
   @override
   void initState() {
     super.initState();
     _item = widget.item;
     _navIndex = widget.contextIndex;
+    // 一进页面就算读过（包括从通知直达、没经过列表的入口）。
+    unawaited(RssArticleStore.instance.markRead(_effectiveFeedId, _item));
+    unawaited(_autoFetchFullText());
   }
 
   @override
   void dispose() {
-    _scrollCtrl.dispose();
+    _autoFetchHideTimer?.cancel();
+    _pageCtrl.dispose();
     super.dispose();
   }
 
@@ -91,19 +137,39 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
           ? 'adhoc'
           : widget.feedId!;
 
-  /// 上下篇切换：标记已读 → 取缓存正文 → 替换正文并滚回顶部。
-  Future<void> _navigateTo(RssItem item) async {
+  /// 翻到某一页（PageView 带动画，滑动过程中两页同时可见）。
+  void _jumpToPage(int index) {
+    if (index < 0 || index >= _pageCount) return;
+    if (!_pageCtrl.hasClients) return;
+    _pageCtrl.animateToPage(
+      index,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 翻页完成：更新当前文章，并把「刚读完的」与「新看到的」都标为已读。
+  void _onPageChanged(int index) {
     final String feedId = _effectiveFeedId;
-    unawaited(RssArticleStore.instance.markRead(feedId, item));
-    final String? content =
-        RssArticleStore.instance.getContent(feedId, item) ?? item.content;
+    unawaited(RssArticleStore.instance.markRead(feedId, _item));
+    final RssItem next = _itemAt(index);
+    unawaited(RssArticleStore.instance.markRead(feedId, next));
     if (!mounted) return;
     setState(() {
-      _item = item.copyWith(content: content ?? item.content);
-      _navIndex = widget.contextItems.indexOf(item);
+      _item = next;
+      _navIndex = index;
     });
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.jumpTo(0);
+    unawaited(_autoFetchFullText());
+  }
+
+  /// 上一篇 / 下一篇（越界时不动）。
+  void _goPrev() {
+    if (_navIndex > 0) _jumpToPage(_navIndex - 1);
+  }
+
+  void _goNext() {
+    if (_navIndex >= 0 && _navIndex < _pageCount - 1) {
+      _jumpToPage(_navIndex + 1);
     }
   }
 
@@ -130,8 +196,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   }
 
   /// 按文章页地址把相对/协议相对地址绝对化（封面与画廊 rel 解析共用）。
-  String _abs(String raw) {
-    final Uri? base = Uri.tryParse(_item.url);
+  String _abs(String raw, String pageUrl) {
+    final Uri? base = Uri.tryParse(pageUrl);
     if (base == null) return raw;
     return base.resolve(raw).toString();
   }
@@ -159,9 +225,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   /// - 协议相对地址 `//host/path` → 继承文章页协议补全；
   /// - 文档相对地址 `/path`、`./path` → 按文章页地址解析成绝对地址。
   /// 被拦截与打不开都给提示，不再静默吞掉。
-  Future<void> _openLinkSafely(BuildContext context, String? url) async {
+  Future<void> _openLinkSafely(
+      BuildContext context, String? url, String pageUrl) async {
     if (url == null || url.isEmpty) return;
-    final Uri? resolved = _resolveUrl(url);
+    final Uri? resolved = _resolveUrl(url, pageUrl);
     final AppLocalizations l10n = AppLocalizations.of(context);
     if (resolved == null) {
       _toast(context, l10n.loadFailed);
@@ -180,10 +247,10 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   }
 
   /// 把 HTML 里的链接解析为绝对地址（协议相对与文档相对都覆盖）。
-  Uri? _resolveUrl(String raw) {
+  Uri? _resolveUrl(String raw, String pageUrl) {
     final String s = raw.trim();
     if (s.isEmpty) return null;
-    final Uri? base = Uri.tryParse(_item.url);
+    final Uri? base = Uri.tryParse(pageUrl);
     // 协议相对：//host/path → 继承文章页协议（缺省 https）。
     if (s.startsWith('//')) {
       return Uri.tryParse('${base?.scheme ?? 'https'}:$s');
@@ -201,466 +268,75 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _showReadingSettingsSheet(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (BuildContext ctx) {
-        return Consumer<ArticleReadingPreferencesNotifier>(
-          builder: (BuildContext ctx,
-              ArticleReadingPreferencesNotifier notifier, _) {
-            final prefs = notifier.prefs;
-            return ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-              ),
-              child: SingleChildScrollView(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    AppTokens.spaceLg,
-                    AppTokens.spaceSm,
-                    AppTokens.spaceLg,
-                    AppTokens.spaceLg + MediaQuery.paddingOf(ctx).bottom,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        l10n.articleReadingSettings,
-                        style: Theme.of(ctx).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      // —— 排版 ——
-                      _ArticleSectionHeader(title: l10n.articleSecTypography),
-                      Text(l10n.articleFontSize),
-                      Row(
-                        children: <Widget>[
-                          const Text('A'),
-                          Expanded(
-                            child: Slider(
-                              min: 12,
-                              max: 24,
-                              divisions: 12,
-                              value: prefs.fontSize,
-                              label: prefs.fontSize.toStringAsFixed(0),
-                              onChangeStart: (_) => AppHaptics.light(),
-                              onChanged: notifier.setFontSize,
-                            ),
-                          ),
-                          const Text('A', style: TextStyle(fontSize: 22)),
-                        ],
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      Text(l10n.articleLineHeight),
-                      Slider(
-                        min: 1.0,
-                        max: 2.5,
-                        divisions: 15,
-                        value: prefs.lineHeight,
-                        label: prefs.lineHeight.toStringAsFixed(1),
-                        onChangeStart: (_) => AppHaptics.light(),
-                        onChanged: notifier.setLineHeight,
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      // 夜间模式已同步应用主题，不再提供独立开关。
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.articleJustify),
-                        value: prefs.justify,
-                        onChanged: (_) {
-                          _ == true
-                              ? AppHaptics.toggleOn()
-                              : AppHaptics.toggleOff();
-                          notifier.setJustify(!prefs.justify);
-                        },
-                      ),
-                      Text(l10n.articleParagraphSpacing),
-                      Slider(
-                        min: 0,
-                        max: 24,
-                        divisions: 12,
-                        value: prefs.paragraphSpacing,
-                        label: prefs.paragraphSpacing.toStringAsFixed(0),
-                        onChangeStart: (_) => AppHaptics.light(),
-                        onChanged: notifier.setParagraphSpacing,
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      Text(l10n.articleContentWidth),
-                      SegmentedButton<int>(
-                        segments: <ButtonSegment<int>>[
-                          ButtonSegment(
-                            value: 0,
-                            label: Text(l10n.articleWidthNarrow),
-                          ),
-                          ButtonSegment(
-                            value: 1,
-                            label: Text(l10n.articleWidthNormal),
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            label: Text(l10n.articleWidthWide),
-                          ),
-                        ],
-                        selected: <int>{prefs.contentWidthMode},
-                        onSelectionChanged: (Set<int> s) =>
-                            notifier.setContentWidthMode(s.first),
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      Text(l10n.articleFontFamily),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      SegmentedButton<int>(
-                        segments: <ButtonSegment<int>>[
-                          ButtonSegment(
-                            value: 0,
-                            label: Text(l10n.fontSystem),
-                          ),
-                          ButtonSegment(
-                            value: 1,
-                            label: Text(l10n.fontSerif),
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            label: Text(l10n.fontMono),
-                          ),
-                        ],
-                        selected: <int>{prefs.fontFamilyMode},
-                        onSelectionChanged: (Set<int> s) {
-                          AppHaptics.selectionClick();
-                          notifier.setFontFamilyMode(s.first);
-                        },
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      Text(l10n.articleLetterSpacing),
-                      Slider(
-                        min: -1,
-                        max: 3,
-                        divisions: 8,
-                        value: prefs.letterSpacing,
-                        label: prefs.letterSpacing.toStringAsFixed(1),
-                        onChangeStart: (_) => AppHaptics.light(),
-                        onChanged: notifier.setLetterSpacing,
-                      ),
-                      const Divider(),
-                      // —— 文字样式 ——
-                      _ArticleSectionHeader(title: l10n.articleSecTextStyle),
-                      Text(l10n.articleMargin),
-                      Slider(
-                        min: 0,
-                        max: 48,
-                        divisions: 12,
-                        value: prefs.margin,
-                        label: prefs.margin.toStringAsFixed(0),
-                        onChangeStart: (_) => AppHaptics.light(),
-                        onChanged: notifier.setMargin,
-                      ),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Wrap(
-                        spacing: AppTokens.spaceXs,
-                        runSpacing: 4,
-                        children: <Widget>[
-                          FilterChip(
-                            label: Text(l10n.fontBold),
-                            selected: prefs.fontBold,
-                            onSelected: notifier.setFontBold,
-                          ),
-                          FilterChip(
-                            label: Text(l10n.fontItalic),
-                            selected: prefs.fontItalic,
-                            onSelected: notifier.setFontItalic,
-                          ),
-                          FilterChip(
-                            label: Text(l10n.articleFontUnderline),
-                            selected: prefs.fontUnderline,
-                            onSelected: notifier.setFontUnderline,
-                          ),
-                          if (prefs.fontUnderline)
-                            FilterChip(
-                              label: Text(l10n.articleUnderlineDashed),
-                              selected: prefs.underlineDashed,
-                              onSelected: notifier.setUnderlineDashed,
-                            ),
-                        ],
-                      ),
-                      if (prefs.fontUnderline) ...<Widget>[
-                        const SizedBox(height: AppTokens.spaceSm),
-                        Text(l10n.articleUnderlineThickness),
-                        Slider(
-                          min: 0.5,
-                          max: 4,
-                          divisions: 7,
-                          value: prefs.underlineThickness,
-                          label: prefs.underlineThickness.toStringAsFixed(1),
-                          onChangeStart: (_) => AppHaptics.light(),
-                          onChanged: notifier.setUnderlineThickness,
-                        ),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: _ArticleColorSwatch(
-                            color: prefs.underlineColor,
-                          ),
-                          title: Text(l10n.articleUnderlineColor),
-                          trailing: const Icon(Icons.palette_rounded),
-                          onTap: () async {
-                            final int? v = await _pickArticleColor(ctx,
-                                title: l10n.articleUnderlineColor);
-                            if (v == null || !ctx.mounted) return;
-                            if (v == -1) {
-                              notifier.setUnderlineColor(null);
-                            } else {
-                              notifier.setUnderlineColor(v);
-                            }
-                          },
-                        ),
-                      ],
-                      const Divider(),
-                      // —— 颜色与背景 ——
-                      _ArticleSectionHeader(title: l10n.articleSecColor),
-                      Text(l10n.articleBackground),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: <Widget>[
-                          for (int i = 0;
-                              i < ReaderTokens.bgPresets.length;
-                              i++)
-                            InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () {
-                                AppHaptics.selectionClick();
-                                notifier.setBgPresetIndex(i);
-                              },
-                              child: Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: ReaderTokens.bgPresets[i],
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: prefs.bgPresetIndex == i
-                                        ? Theme.of(ctx).colorScheme.primary
-                                        : Colors.grey.shade400,
-                                    width: prefs.bgPresetIndex == i ? 3 : 1,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading:
-                            _ArticleColorSwatch(color: prefs.customBgColor),
-                        title: Text(l10n.articleTextColor),
-                        subtitle: Text(l10n.articleBackground),
-                        trailing: const Icon(Icons.palette_rounded),
-                        onTap: () async {
-                          final int? v = await _pickArticleColor(ctx,
-                              title: l10n.articleBackground);
-                          if (v == null || !ctx.mounted) return;
-                          if (v == -1) {
-                            notifier.setCustomBgColor(null);
-                          } else {
-                            notifier.setCustomBgColor(v);
-                          }
-                        },
-                      ),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading:
-                            _ArticleColorSwatch(color: prefs.customTextColor),
-                        title: Text(l10n.articleTextColor),
-                        trailing: const Icon(Icons.palette_rounded),
-                        onTap: () async {
-                          final int? v = await _pickArticleColor(ctx,
-                              title: l10n.articleTextColor);
-                          if (v == null || !ctx.mounted) return;
-                          if (v == -1) {
-                            notifier.setCustomTextColor(null);
-                          } else {
-                            notifier.setCustomTextColor(v);
-                          }
-                        },
-                      ),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading:
-                            _ArticleColorSwatch(color: prefs.emphasisColor),
-                        title: Text(l10n.articleEmphasisColor),
-                        trailing: const Icon(Icons.palette_rounded),
-                        onTap: () async {
-                          final int? v = await _pickArticleColor(ctx,
-                              title: l10n.articleEmphasisColor);
-                          if (v == null || !ctx.mounted) return;
-                          if (v == -1) {
-                            notifier.setEmphasisColor(null);
-                          } else {
-                            notifier.setEmphasisColor(v);
-                          }
-                        },
-                      ),
-                      const Divider(),
-                      // —— 阴影 ——
-                      _ArticleSectionHeader(title: l10n.articleSecShadow),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.articleShadow),
-                        value: prefs.shadow,
-                        onChanged: (bool v) {
-                          v == true
-                              ? AppHaptics.toggleOn()
-                              : AppHaptics.toggleOff();
-                          notifier.setShadow(v);
-                        },
-                      ),
-                      if (prefs.shadow) ...<Widget>[
-                        Text(l10n.articleShadowBlur),
-                        Slider(
-                          min: 0,
-                          max: 12,
-                          divisions: 12,
-                          value: prefs.shadowBlur,
-                          label: prefs.shadowBlur.toStringAsFixed(1),
-                          onChangeStart: (_) => AppHaptics.light(),
-                          onChanged: notifier.setShadowBlur,
-                        ),
-                        Text(l10n.articleShadowOffsetX),
-                        Slider(
-                          min: -6,
-                          max: 6,
-                          divisions: 12,
-                          value: prefs.shadowOffsetX,
-                          label: prefs.shadowOffsetX.toStringAsFixed(0),
-                          onChangeStart: (_) => AppHaptics.light(),
-                          onChanged: notifier.setShadowOffsetX,
-                        ),
-                        Text(l10n.articleShadowOffsetY),
-                        Slider(
-                          min: -6,
-                          max: 6,
-                          divisions: 12,
-                          value: prefs.shadowOffsetY,
-                          label: prefs.shadowOffsetY.toStringAsFixed(0),
-                          onChangeStart: (_) => AppHaptics.light(),
-                          onChanged: notifier.setShadowOffsetY,
-                        ),
-                      ],
-                      const Divider(),
-                      // —— 字体 ——
-                      _ArticleSectionHeader(title: l10n.articleSecFont),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.font_download_rounded),
-                        title: Text(l10n.articleChooseFont),
-                        subtitle: prefs.customFontPath != null
-                            ? Text(
-                                prefs.customFontPath!
-                                    .split(RegExp(r'[/\\]'))
-                                    .last,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              )
-                            : null,
-                        trailing: prefs.customFontPath != null
-                            ? IconButton(
-                                icon: const Icon(Icons.delete_rounded),
-                                tooltip: l10n.articleClearFont,
-                                onPressed: () =>
-                                    notifier.setCustomFontPath(null),
-                              )
-                            : null,
-                        onTap: () async {
-                          String? path;
-                          try {
-                            final FilePickerResult? result =
-                                await FilePicker.platform.pickFiles(
-                              type: FileType.custom,
-                              allowedExtensions: <String>['ttf', 'otf'],
-                            );
-                            path = result?.files.single.path;
-                          } on Object {
-                            path = null;
-                          }
-                          if (path == null || !ctx.mounted) return;
-                          await _loadCustomFont(path);
-                          notifier.setCustomFontPath(path);
-                        },
-                      ),
-                      const Divider(),
-                      // —— 标题样式 ——
-                      _ArticleSectionHeader(title: l10n.articleSecTitle),
-                      Text(l10n.articleTitleScale),
-                      Slider(
-                        min: 0.8,
-                        max: 1.6,
-                        divisions: 8,
-                        value: prefs.titleFontScale,
-                        label: prefs.titleFontScale.toStringAsFixed(2),
-                        onChangeStart: (_) => AppHaptics.light(),
-                        onChanged: notifier.setTitleFontScale,
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(l10n.articleTitleBold),
-                        value: prefs.titleBold,
-                        onChanged: (bool v) {
-                          v == true
-                              ? AppHaptics.toggleOn()
-                              : AppHaptics.toggleOff();
-                          notifier.setTitleBold(v);
-                        },
-                      ),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Text(l10n.articleTitleAlign),
-                      SegmentedButton<int>(
-                        segments: <ButtonSegment<int>>[
-                          ButtonSegment(
-                            value: 0,
-                            label: Text(l10n.alignLeft),
-                          ),
-                          ButtonSegment(
-                            value: 1,
-                            label: Text(l10n.alignCenter),
-                          ),
-                          ButtonSegment(
-                            value: 2,
-                            label: Text(l10n.alignRight),
-                          ),
-                        ],
-                        selected: <int>{prefs.titleAlign},
-                        onSelectionChanged: (Set<int> s) =>
-                            notifier.setTitleAlign(s.first),
-                      ),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: _ArticleColorSwatch(color: prefs.titleColor),
-                        title: Text(l10n.articleTitleColor),
-                        trailing: const Icon(Icons.palette_rounded),
-                        onTap: () async {
-                          final int? v = await _pickArticleColor(ctx,
-                              title: l10n.articleTitleColor);
-                          if (v == null || !ctx.mounted) return;
-                          if (v == -1) {
-                            notifier.setTitleColor(null);
-                          } else {
-                            notifier.setTitleColor(v);
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        );
-      },
+  /// 「更多操作」菜单里的一行。
+  ///
+  /// 不用 [ListTile]：弹出菜单给的是松散约束，ListTile 拿不到有限宽度会布局
+  /// 报错；这里用最小宽度的 Row 就够。
+  Widget _menuRow({required IconData icon, required String label}) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(icon, size: 20),
+        const SizedBox(width: AppTokens.spaceMd),
+        Text(label),
+      ],
     );
+  }
+
+  /// 自动抓全文（按订阅开关 [BrowseArticleDetailScreen.autoFetchFullText]）。
+  ///
+  /// 本地已有正文（更新检测时已经抓好）就不抓。页面当前只有摘要的，抓到就
+  /// 替换显示；feed 自带正文的不打断阅读——只后台缓存，供下次离线读。
+  /// 失败不出声：摘要照常可读，要明确反馈用菜单里的「拉取网站解析」。
+  Future<void> _autoFetchFullText() async {
+    if (!widget.autoFetchFullText || _item.url.isEmpty) return;
+    final RssArticleStore store = RssArticleStore.instance;
+    try {
+      await store.init();
+    } on Object {
+      return;
+    }
+    if (!mounted) return;
+    final String feedId = _effectiveFeedId;
+    final RssItem target = _item;
+    final int job = ++_autoFetchJob;
+    final bool summaryOnly = target.content == null;
+
+    final String? cached = store.getContent(feedId, target);
+    if (cached != null && cached.isNotEmpty) {
+      _autoFetchHideTimer?.cancel();
+      if (_autoFetching) setState(() => _autoFetching = false);
+      if (summaryOnly) setState(() => _item = target.copyWith(content: cached));
+      return;
+    }
+
+    // 只有「页面上现在是摘要」时才显示进度：feed 自带正文的抓取用户看不见。
+    if (_autoFetching != summaryOnly) {
+      setState(() => _autoFetching = summaryOnly);
+    }
+    _autoFetchHideTimer?.cancel();
+    if (summaryOnly) {
+      _autoFetchHideTimer = Timer(_kAutoFetchIndicatorMax, () {
+        if (mounted && _autoFetchJob == job) {
+          setState(() => _autoFetching = false);
+        }
+      });
+    }
+
+    bool ok = false;
+    try {
+      ok = await store.fetchFullText(feedId, target);
+    } on Object {
+      ok = false;
+    }
+    // 等待期间翻到别的文章了：这篇的结果已经进了文章库，翻回去自然会带上。
+    if (!mounted || _autoFetchJob != job || !identical(_item, target)) return;
+    _autoFetchHideTimer?.cancel();
+    if (_autoFetching) setState(() => _autoFetching = false);
+    if (!ok || !summaryOnly) return;
+    final String? content = store.getContent(feedId, target);
+    if (content == null || content.isEmpty) return;
+    setState(() => _item = target.copyWith(content: content));
   }
 
   /// 按需拉取网站解析：抓取文章原站全文（启发式正文识别）并刷新正文。
@@ -694,63 +370,60 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
       );
   }
 
-  /// 底部「上一篇 / 下一篇」导航条：仅当来源列表多于一条时显示。
-  /// 切换不重建页面（保留阅读偏好与滚动状态语义），标记已读 + 滚回顶部。
-  Widget? _buildArticleNavBar(BuildContext context, AppLocalizations l10n) {
-    final items = widget.contextItems;
-    if (items.length <= 1 || _navIndex < 0) return null;
-    final scheme = Theme.of(context).colorScheme;
-    final bool hasPrev = _navIndex > 0;
-    final bool hasNext = _navIndex < items.length - 1;
-    if (!hasPrev && !hasNext) return null;
-    return BottomAppBar(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.spaceSm,
-        vertical: AppTokens.spaceXs,
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed:
-                  hasPrev ? () => _navigateTo(items[_navIndex - 1]) : null,
-              icon: const Icon(Icons.skip_previous_rounded, size: 18),
-              label: Text(l10n.rssPrevArticle,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceSm),
-            child: Text(
-              '${_navIndex + 1}/${items.length}',
-              style: Theme.of(context)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-          Expanded(
-            child: OutlinedButton.icon(
-              onPressed:
-                  hasNext ? () => _navigateTo(items[_navIndex + 1]) : null,
-              icon: const Icon(Icons.skip_next_rounded, size: 18),
-              label: Text(l10n.rssNextArticle,
-                  maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ),
-        ],
-      ),
+  /// 纵向切换（上下滑动）的累计位移：正文滚到顶 / 底后继续拖动才生效。
+  ///
+  /// 用累计量而不是单次速度：`OverscrollNotification.overscroll` 每帧只报增量，
+  /// 单帧值很小；累计到阈值才算「用户确实想翻篇」，也避免误触。
+  static const double _kVerticalSwitchDistance = 96;
+  double _overscroll = 0;
+
+  bool _onScrollNotification(ScrollNotification n) {
+    if (widget.contextItems.length <= 1 || _navIndex < 0) return false;
+    if (n is OverscrollNotification) {
+      // 只累计越界距离用于「要不要切篇」的判断，**不移动正文**：
+      // 纵向平移会让下方/上方的内容露出来，看着像翻到了别的文章。
+      _overscroll += n.overscroll;
+      return false;
+    }
+    if (n is ScrollEndNotification) {
+      final double pulled = _overscroll;
+      _overscroll = 0;
+      final bool canNext = _navIndex < widget.contextItems.length - 1;
+      final bool canPrev = _navIndex > 0;
+      // 延后到 layout 之后：这里切篇会 setState。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (pulled >= _kVerticalSwitchDistance && canNext) {
+          _goNext();
+        } else if (pulled <= -_kVerticalSwitchDistance && canPrev) {
+          _goPrev();
+        }
+      });
+    }
+    return false;
+  }
+
+  /// 纵向模式：给一页包上越界检测。
+  ///
+  /// 页内列表要竖向滚动，所以 PageView 不接管手势；滚到顶 / 底后继续拖，
+  /// 累计越界距离超阈值就翻到相邻页（翻页动画期间两页同屏可见）。
+  Widget _withVerticalSwitch(Widget child) {
+    if (_pageCount <= 1) return child;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: child,
     );
   }
 
   /// 文章附件区：音频（播客）走播放器，其余（视频/文件）以「打开附件」链接。
-  Widget _buildEnclosureWidgets(BuildContext context, AppLocalizations l10n) {
+  Widget _buildEnclosureWidgets(
+      BuildContext context, AppLocalizations l10n, RssItem item) {
     // 统一走 [RssEnclosure.isAudio]/[isVideo] 判定（含 MIME 缺失时按后缀归属），
     // 不再按 type 是否为 null 自造一套——否则 MIME 缺失的视频附件会被当音频。
-    final audio = _item.enclosures.where((e) => e.isAudio).toList();
-    final video = _item.enclosures.where((e) => e.isVideo).toList();
+    final audio = item.enclosures.where((e) => e.isAudio).toList();
+    final video = item.enclosures.where((e) => e.isVideo).toList();
     final others =
-        _item.enclosures.where((e) => !e.isAudio && !e.isVideo).toList();
+        item.enclosures.where((e) => !e.isAudio && !e.isVideo).toList();
 
     final children = <Widget>[];
     if (audio.isNotEmpty) {
@@ -840,14 +513,15 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   }
 
   /// 打开全屏图片画廊（图片查看器）。
-  void _openGallery(BuildContext context, List<String> images, int index) {
+  void _openGallery(
+      BuildContext context, List<String> images, int index, String pageUrl) {
     if (images.isEmpty) return;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => RssImageGallery(
           images: images,
           initialIndex: index,
-          pageUrl: _item.url,
+          pageUrl: pageUrl,
         ),
       ),
     );
@@ -876,26 +550,12 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     }
   }
 
-  /// 已加载过的自定义字族（幂等，避免重复 load 报错）。
-  static final Set<String> _loadedFonts = <String>{};
-
   /// 从字体文件路径加载并注册字族（.ttf/.otf），渲染时经
   /// [ArticleReadingPreferences.customLoadedFontFamily] 间接引用。
-  Future<void> _loadCustomFont(String path) async {
-    if (_loadedFonts.contains(path)) return;
-    try {
-      final File file = File(path);
-      if (!await file.exists()) return;
-      final Uint8List bytes = await file.readAsBytes();
-      final FontLoader loader =
-          FontLoader(ArticleReadingPreferences.customLoadedFontFamily);
-      loader.addFont(Future<ByteData>.value(ByteData.sublistView(bytes)));
-      await loader.load();
-      _loadedFonts.add(path);
-    } on Object {
-      // 加载失败不阻塞阅读，字族回退系统默认。
-    }
-  }
+  ///
+  /// 加载逻辑与设置面板共用 [ensureArticleFontLoaded]：面板里刚换的字体，回到
+  /// 文章页也能立刻生效（同一进程内只注册一次）。
+  Future<void> _loadCustomFont(String path) => ensureArticleFontLoaded(path);
 
   /// 标题 h1-h6 样式：相对正文的倍数 × [ArticleReadingPreferences.titleFontScale]，
   /// 加粗 / 颜色 / 对齐可配（对齐小说阅读器标题排版）。
@@ -919,77 +579,11 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     return out;
   }
 
-  /// 颜色选择对话框：返回 `-1`=跟随默认、`>=0`=选中的 ARGB、`null`=取消。
-  Future<int?> _pickArticleColor(
-    BuildContext ctx, {
-    required String title,
-  }) async {
-    final AppLocalizations l10n = AppLocalizations.of(ctx);
-    const List<int> palette = <int>[
-      0xFF000000,
-      0xFFFFFFFF,
-      0xFF9E9E9E,
-      0xFF616161,
-      0xFFF44336,
-      0xFFE91E63,
-      0xFF9C27B0,
-      0xFF673AB7,
-      0xFF3F51B5,
-      0xFF2196F3,
-      0xFF03A9F4,
-      0xFF00BCD4,
-      0xFF009688,
-      0xFF4CAF50,
-      0xFF8BC34A,
-      0xFFFFEB3B,
-      0xFFFFC107,
-      0xFFFF9800,
-      0xFFFF5722,
-      0xFF795548,
-    ];
-    return showDialog<int>(
-      context: ctx,
-      builder: (BuildContext dctx) => AppAlertDialog(
-        title: Text(title),
-        content: Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.center,
-          children: <Widget>[
-            for (final int c in palette)
-              InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => Navigator.of(dctx).pop(c),
-                child: Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: Color(c),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Theme.of(dctx).colorScheme.outlineVariant,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton.icon(
-            onPressed: () => Navigator.of(dctx).pop(-1),
-            icon: const Icon(Icons.restart_alt_rounded, size: 18),
-            label: Text(l10n.colorFollowDefault),
-          ),
-        ],
-      ),
-    );
-  }
-
   /// 从正文 HTML 提取所有图片地址（懒加载属性优先），按文章页地址绝对化
   /// （用于全屏画廊）。
-  List<String> _extractImageUrls(String html) {
+  List<String> _extractImageUrls(String html, String pageUrl) {
     if (html.isEmpty) return const <String>[];
-    final Uri? base = Uri.tryParse(_item.url);
+    final Uri? base = Uri.tryParse(pageUrl);
     final tags = RegExp(r'<img\b[^>]*>', caseSensitive: false).allMatches(html);
     final List<String> urls = <String>[];
     for (final t in tags) {
@@ -1023,8 +617,6 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    final String html = _item.content ?? _item.description ?? '';
-    final List<String> imgUrls = _extractImageUrls(html);
 
     return Consumer<ArticleReadingPreferencesNotifier>(
       builder: (BuildContext context,
@@ -1109,69 +701,155 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
         return Scaffold(
           backgroundColor: bg,
           appBar: AppBar(
-            title: AutoTranslatedText(
-              text: _item.title,
-              kind: TranslatableTextKind.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            // 长标题缓慢滚动显示，不再被省略号截断。
+            title: ScrollingTitle(
+              child: AutoTranslatedText(
+                text: _item.title,
+                kind: TranslatableTextKind.title,
+                maxLines: 1,
+                overflow: TextOverflow.visible,
+              ),
             ),
             actions: <Widget>[
-              if (canFetch || _fetching)
-                AppIconButton(
-                  icon: _fetching
-                      ? Icons.hourglass_top_rounded
-                      : Icons.cloud_download_rounded,
-                  tooltip: l10n.rssFetchWebsite,
-                  onPressed: canFetch ? () => _fetchFull(context, l10n) : null,
-                ),
-              AppIconButton(
-                icon: Icons.text_fields_rounded,
-                tooltip: l10n.articleReadingSettings,
-                onPressed: () => _showReadingSettingsSheet(context),
-              ),
-              AppIconButton(
-                icon: Icons.share_rounded,
-                tooltip: l10n.share,
-                onPressed: () {
-                  unawaited(
-                    Share.share('${_item.title}\n${_item.url}'),
-                  );
-                },
-              ),
+              // 阅读全文（打开原站）：最常用的操作，留在顶栏。
               AppIconButton(
                 icon: Icons.open_in_browser_rounded,
                 tooltip: l10n.articleDetailReadFull,
+                compact: true,
                 onPressed: () => _openInBrowser(context, l10n),
+              ),
+              // 不常用的收进「更多操作」：拉取网站解析、分享、复制链接。
+              // 阅读设置已整体搬到「设置 → 阅读设置」，读文章时不再挂入口。
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded),
+                tooltip: l10n.moreActions,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                iconSize: 22,
+                onSelected: (String value) {
+                  switch (value) {
+                    case 'fetch':
+                      _fetchFull(context, l10n);
+                    case 'share':
+                      unawaited(Share.share('${_item.title}\n${_item.url}'));
+                    case 'copy':
+                      unawaited(
+                        Clipboard.setData(
+                          ClipboardData(text: '${_item.title}\n${_item.url}'),
+                        ),
+                      );
+                      _toast(context, l10n.copiedToClipboard);
+                  }
+                },
+                itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+                  if (canFetch || _fetching)
+                    PopupMenuItem<String>(
+                      value: 'fetch',
+                      enabled: canFetch,
+                      child: _menuRow(
+                        icon: _fetching
+                            ? Icons.hourglass_top_rounded
+                            : Icons.cloud_download_rounded,
+                        label: l10n.rssFetchWebsite,
+                      ),
+                    ),
+                  PopupMenuItem<String>(
+                    value: 'share',
+                    child: _menuRow(
+                      icon: Icons.share_rounded,
+                      label: l10n.share,
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'copy',
+                    child: _menuRow(
+                      icon: Icons.link_rounded,
+                      label: l10n.copyArticleLink,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openInBrowser(context, l10n),
-            icon: const Icon(Icons.open_in_new_rounded),
-            label: Text(l10n.articleDetailReadFull),
-          ),
-          bottomNavigationBar: _buildArticleNavBar(context, l10n),
-          body: ListView(
-            controller: _scrollCtrl,
-            padding: context.pageInset(AppTokens.spaceLg),
+          // 一页一篇：横向模式下 PageView 跟手拖动时，当前页与相邻页同时可见，
+          // 这就是「滑动时能同时看见这一章和上一章 / 下一章」。
+          body: Stack(
             children: <Widget>[
-              if (_item.author != null || _item.publishedAt != null)
+              PageView.builder(
+                controller: _pageCtrl,
+                scrollDirection:
+                    prefs.verticalNav ? Axis.vertical : Axis.horizontal,
+                // 纵向模式页内还要竖向滚动，PageView 不接管手势（越界翻页见
+                // _withVerticalSwitch）。
+                physics: prefs.verticalNav
+                    ? const NeverScrollableScrollPhysics()
+                    : const PageScrollPhysics(),
+                itemCount: _pageCount,
+                // 预建相邻页：滑动开始的那一刻邻页内容就已经在，才谈得上
+                // 「同时看见这一章和上一章 / 下一章」。纵向模式不接管手势，无需预建。
+                allowImplicitScrolling: !prefs.verticalNav,
+                onPageChanged: _onPageChanged,
+                itemBuilder: (BuildContext context, int index) =>
+                    _buildArticlePage(
+                      index,
+                      context: context,
+                      l10n: l10n,
+                      prefs: prefs,
+                      bg: bg,
+                      metaColor: metaColor,
+                      htmlStyle: htmlStyle,
+                    ),
+              ),
+              // 自动抓全文进行中：顶部一条细进度条，不占布局，摘要照常可读。
+              if (_autoFetching)
+                const Align(
+                  alignment: Alignment.topCenter,
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 一页 = 一篇文章。
+  ///
+  /// 相邻页由 PageView 一起构建：滑动过程中两页同时可见、各自独立滚动
+  /// （`PageStorageKey` 记住每篇自己的位置）。
+  Widget _buildArticlePage(
+    int index, {
+    required BuildContext context,
+    required AppLocalizations l10n,
+    required ArticleReadingPreferences prefs,
+    required Color bg,
+    required Color metaColor,
+    required Map<String, Style> htmlStyle,
+  }) {
+    final RssItem item = _itemAt(index);
+    final String html = item.content ?? item.description ?? '';
+    final List<String> imgUrls = _extractImageUrls(html, item.url);
+    // 每篇文章独立的滚动位置（PageStorageKey）：切回来还停在原处。
+    final Widget list = ListView(
+      key: PageStorageKey<String>('rss-article:${item.url}'),
+      padding: context.pageInset(AppTokens.spaceLg),
+      children: <Widget>[
+              if (item.author != null || item.publishedAt != null)
                 Row(
                   children: <Widget>[
-                    if (_item.author != null)
+                    if (item.author != null)
                       Expanded(
                         child: Text(
-                            '${l10n.articleDetailAuthor}：${_item.author}',
+                            '${l10n.articleDetailAuthor}：${item.author}',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
                                 ?.copyWith(color: metaColor)),
                       ),
-                    if (_item.publishedAt != null)
+                    if (item.publishedAt != null)
                       AnimatedBuilder(
                         animation: GeneralSettingsStore.instance,
                         builder: (context, _) => Text(
-                          '${l10n.articleDetailPublishedAt}：${_formatDate(_item.publishedAt)}',
+                          '${l10n.articleDetailPublishedAt}：${_formatDate(item.publishedAt)}',
                           style: Theme.of(context)
                               .textTheme
                               .bodySmall
@@ -1180,25 +858,26 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                       ),
                   ],
                 ),
-              if (_item.author != null || _item.publishedAt != null)
+              if (item.author != null || item.publishedAt != null)
                 const SizedBox(height: AppTokens.spaceMd),
-              if (_item.coverUrl != null)
+              if (item.coverUrl != null)
                 GestureDetector(
                   onTap: () =>
-                      _openGallery(context, <String>[_abs(_item.coverUrl!)], 0),
+                      _openGallery(context,
+                          <String>[_abs(item.coverUrl!, item.url)], 0, item.url),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(AppTokens.radiusMd),
                     // 封面同样走 SourceImage（带文章页 Referer + 重试）：
                     // AppCoverImage 无源配置时不注入 Referer，防盗链站点拿不到封面。
                     // 相对地址先按文章页地址绝对化，否则会被当成本地文件。
                     child: SourceImage(
-                      url: _abs(_item.coverUrl!),
+                      url: _abs(item.coverUrl!, item.url),
                       fit: BoxFit.cover,
-                      refererOverride: _item.url.isNotEmpty ? _item.url : null,
+                      refererOverride: item.url.isNotEmpty ? item.url : null,
                     ),
                   ),
                 ),
-              if (_item.coverUrl != null)
+              if (item.coverUrl != null)
                 const SizedBox(height: AppTokens.spaceMd),
               if (html.isNotEmpty)
                 Center(
@@ -1224,7 +903,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                           tagsToExtend: <String>{'img'},
                           builder: (ExtensionContext ext) => _HtmlImage(
                             src: _pickImgUrl(ext.attributes),
-                            pageUrl: _item.url,
+                            pageUrl: item.url,
                             images: imgUrls,
                           ),
                         ),
@@ -1247,7 +926,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                               }
                             }
                             if (src.isEmpty) return const SizedBox.shrink();
-                            final Uri? base = Uri.tryParse(_item.url);
+                            final Uri? base = Uri.tryParse(item.url);
                             final String url = base != null
                                 ? base.resolve(src).toString()
                                 : src;
@@ -1259,8 +938,8 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                                     vertical: AppTokens.spaceSm),
                                 child: RssInlineVideoPlayer(
                                   url: url,
-                                  title: _item.title,
-                                  pageUrl: _item.url,
+                                  title: item.title,
+                                  pageUrl: item.url,
                                 ),
                               );
                             }
@@ -1282,7 +961,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                           builder: (ExtensionContext ext) {
                             final src = ext.attributes['src'] ?? '';
                             if (src.isEmpty) return const SizedBox.shrink();
-                            final Uri? base = Uri.tryParse(_item.url);
+                            final Uri? base = Uri.tryParse(item.url);
                             final String url = base != null
                                 ? base.resolve(src).toString()
                                 : src;
@@ -1300,7 +979,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                       ],
                       onLinkTap:
                           (String? url, Map<String, String> attributes, _) {
-                        _openLinkSafely(context, url);
+                        _openLinkSafely(context, url, item.url);
                       },
                     ),
                   ),
@@ -1309,11 +988,13 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
                 AppEmptyState(
                     icon: Icons.article_rounded,
                     message: l10n.articleDetailEmpty),
-              _buildEnclosureWidgets(context, l10n),
+              _buildEnclosureWidgets(context, l10n, item),
             ],
-          ),
-        );
-      },
+          );
+    // 纵向模式才需要越界翻页检测；横向交给 PageView 自己的手势。
+    return ColoredBox(
+      color: bg,
+      child: prefs.verticalNav ? _withVerticalSwitch(list) : list,
     );
   }
 }
@@ -1389,48 +1070,3 @@ class _HtmlImage extends StatelessWidget {
   }
 }
 
-/// 阅读设置面板里颜色选择项的左侧色块：`null`（跟随默认）显示自动图标占位。
-class _ArticleColorSwatch extends StatelessWidget {
-  final int? color;
-
-  const _ArticleColorSwatch({this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 28,
-      height: 28,
-      decoration: BoxDecoration(
-        color: color != null ? Color(color!) : null,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.grey.shade400),
-      ),
-      child: color == null
-          ? const Icon(Icons.brightness_auto_rounded,
-              size: 16, color: Colors.grey)
-          : null,
-    );
-  }
-}
-
-/// 阅读设置面板的分节标题。
-class _ArticleSectionHeader extends StatelessWidget {
-  final String title;
-
-  const _ArticleSectionHeader({required this.title});
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: AppTokens.spaceMd),
-      child: Text(
-        title,
-        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-              color: scheme.primary,
-              fontWeight: FontWeight.w600,
-            ),
-      ),
-    );
-  }
-}

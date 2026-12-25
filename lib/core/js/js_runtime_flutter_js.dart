@@ -16,6 +16,13 @@ class FlutterJsRuntime implements NexJsRuntime {
   @override
   NexJsEvalResult evaluate(String code) => _wrap(_runtime.evaluate(code));
 
+  /// flutter_js 未导出 `JS_SetInterruptHandler`（0.8.x 的 Dart 绑定只有
+  /// evaluate/handlePromise 面），无法在指令边界中断同步求值。这里保持
+  /// 无操作：真正的兜底是 JS 预置脚本里 `syOp` 的截止检查（每个宿主调用
+  /// 点都会命中），纯计算死循环仍无法中断（已在差异账本标注残余）。
+  @override
+  void setEvaluationDeadline(DateTime? deadline) {}
+
   @override
   Future<NexJsEvalResult> evaluateAsync(String code) async =>
       _wrap(await _runtime.evaluateAsync(code));

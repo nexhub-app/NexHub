@@ -137,6 +137,18 @@ class OhosJsRuntime implements NexJsRuntime {
     });
   }
 
+  /// 原生中断句柄：`JS_SetInterruptHandler` 在指令边界检查截止时间，
+  /// 超时返回 1 让 QuickJS 抛 interrupt 异常（等价 legado Rhino 每 1e4
+  /// 指令 `ensureActive`）。null 表示清除。
+  @override
+  void setEvaluationDeadline(DateTime? deadline) {
+    if (_disposed || _handle == nullptr) return;
+    _bindings.setDeadline?.call(
+      _handle,
+      deadline == null ? 0 : deadline.millisecondsSinceEpoch,
+    );
+  }
+
   @override
   Future<NexJsEvalResult> handlePromise(
     NexJsEvalResult promise, {
@@ -187,11 +199,27 @@ class _QuickJsBindings {
               'nexhub_qjs_drain_jobs',
             )
             .asFunction(),
+        setDeadline = _optional(library, 'nexhub_qjs_set_deadline'),
         freeString = library
             .lookup<NativeFunction<Void Function(Pointer<Utf8>)>>(
               'nexhub_qjs_free_string',
             )
             .asFunction();
+
+  /// 可选符号：老版本 .so 没有该入口时返回 null（不能因为缺一个可选的
+  /// 中断句柄就让整个运行时创建失败）。
+  static void Function(Pointer<Void>, int)? _optional(
+    DynamicLibrary library,
+    String symbol,
+  ) {
+    try {
+      return library
+          .lookup<NativeFunction<Void Function(Pointer<Void>, Int64)>>(symbol)
+          .asFunction();
+    } on Object {
+      return null;
+    }
+  }
 
   factory _QuickJsBindings.open() {
     final override = Platform.environment['NEXHUB_QUICKJS_LIBRARY'];
@@ -206,5 +234,6 @@ class _QuickJsBindings {
   final _EvaluateDart evaluate;
   final void Function(Pointer<Void>) disposeHandle;
   final void Function(Pointer<Void>) drainJobs;
+  final void Function(Pointer<Void>, int)? setDeadline;
   final void Function(Pointer<Utf8>) freeString;
 }

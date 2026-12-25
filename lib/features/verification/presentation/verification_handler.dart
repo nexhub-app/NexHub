@@ -13,6 +13,7 @@ import '../../../core/models/plugin_config.dart';
 import '../../../core/network/runtime/webview_source_network.dart';
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/scraper/verification_detector.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import 'webview_verification_screen.dart';
 
@@ -48,6 +49,7 @@ Future<bool> handleVerificationRequest(
   Object error, {
   void Function(String extractedUrl)? onExtracted,
   void Function(String renderedHtml)? onRenderedHtml,
+  void Function(String renderedUrl)? onRenderedUrl,
 }) async {
   if (error is WebViewHtmlRequest) {
     // 单飞：同一 host 并发的多个路由请求（如 9 个 homeSections）只走一次
@@ -68,6 +70,9 @@ Future<bool> handleVerificationRequest(
         if (outcome.hasRenderedHtml && outcome.renderedHtml != null) {
           onRenderedHtml?.call(outcome.renderedHtml!);
         }
+        // 页面最终地址（验证/跳转后）：书源解析按它拼相对链接。
+        final finalUrl = (outcome.finalUrl ?? '').trim();
+        if (finalUrl.isNotEmpty) onRenderedUrl?.call(finalUrl);
         // 取回渲染 HTML 或用户显式「已完成验证」都触发重试：重试路径会带上
         // 回灌的 renderedHtml 用既有选择器解析。
         return outcome.shouldRetry || outcome.hasRenderedHtml;
@@ -134,15 +139,31 @@ Future<bool> handleVerificationRequest(
 }
 
 /// 按 URL host 反查源：用于 [VerificationRequiredException]/[WebViewRequiredException]
-/// （这两类异常不带 sourceId）。匹配源的 `site.domain` 或任意 `site.mirrors[].domain`。
+/// （这两类异常不带 sourceId）。匹配源的 `site.domain`、`site.baseUrl`、声明 /
+/// 自定义镜像的域名，以及**当前激活镜像**的 host——切到自定义镜像后验证页落在
+/// 镜像域，只认声明字段会反查不到源，WebView 就不跟随该源的 hosts / DoH /
+/// 代理覆盖（镜像域在 DNS 污染环境下直接打不开验证页）。
 /// 找不到返回 null，[WebviewSourceNetwork.applyForSource] 对 null 安全空转。
 PluginConfig? _sourceForUrl(BuildContext context, String url) {
   final host = Uri.tryParse(url)?.host;
   if (host == null || host.isEmpty) return null;
   final repo = context.read<SourceRepository>();
+  String? hostOf(String? u) {
+    final h = Uri.tryParse(u ?? '')?.host;
+    return (h == null || h.isEmpty) ? null : h;
+  }
+
   for (final s in repo.all) {
     if (s.site.domain == host) return s;
-    if (s.site.mirrors.any((m) => m.domain == host)) return s;
+    if (hostOf(s.site.baseUrl) == host) return s;
+    if (hostOf(ConfigLoader.instance.getActiveMirror(s)) == host) return s;
+    final mirrors = <MirrorConfig>[
+      ...s.site.mirrors,
+      ...ConfigLoader.instance.getCustomMirrors(s.id),
+    ];
+    if (mirrors.any((m) => m.domain == host || hostOf(m.baseUrl) == host)) {
+      return s;
+    }
   }
   return null;
 }

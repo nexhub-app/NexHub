@@ -291,6 +291,9 @@ class SettingsSliderTile extends StatefulWidget {
   final String display;
   final ValueChanged<double> onChanged;
 
+  /// 是否可调；false 时仅展示当前值（如开启「跟随系统」后的亮度滑块）。
+  final bool enabled;
+
   const SettingsSliderTile({
     super.key,
     required this.label,
@@ -300,6 +303,7 @@ class SettingsSliderTile extends StatefulWidget {
     required this.divisions,
     required this.display,
     required this.onChanged,
+    this.enabled = true,
   });
 
   @override
@@ -335,15 +339,23 @@ class _SettingsSliderTileState extends State<SettingsSliderTile> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
               Expanded(
-                  child: Text(widget.label, style: theme.textTheme.bodyMedium)),
+                  child: Text(
+                widget.label,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: widget.enabled ? null : theme.disabledColor,
+                ),
+              )),
               // 数值变化时轻弹一下，给「正在调」的即时反馈。
               AppValuePulse(
                 trigger: widget.display,
                 from: 0.7,
                 child: Text(
                   widget.display,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.primary),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: widget.enabled
+                        ? theme.colorScheme.primary
+                        : theme.disabledColor,
+                  ),
                 ),
               ),
             ],
@@ -353,13 +365,15 @@ class _SettingsSliderTileState extends State<SettingsSliderTile> {
             min: widget.min,
             max: widget.max,
             divisions: widget.divisions,
-            onChanged: _onDrag,
+            onChanged: widget.enabled ? _onDrag : null,
             // MD3「Tick」：拖动跨过每一档刻度轻震一次（单档一次，不高频打扰），
             // 松手再轻震确认。官方规范：滑块按分档逐档 tick。
-            onChangeEnd: (_) {
-              _lastStep = null;
-              AppHaptics.tick();
-            },
+            onChangeEnd: widget.enabled
+                ? (_) {
+                    _lastStep = null;
+                    AppHaptics.tick();
+                  }
+                : null,
           ),
         ],
       ),
@@ -766,5 +780,54 @@ class SettingsTile extends StatelessWidget {
 
     if (onTap == null) return row;
     return InkWell(onTap: onTap, child: row);
+  }
+}
+
+/// 作用域提示条：说明本面板的设置只作用于「当前作品」，全局默认在设置页。
+///
+/// 阅读器（漫画 / 小说）内联设置面板的条目全部落在作品层偏好，而设置页里的
+/// 同名条目是全局默认值——用户在阅读器中改完容易误以为改了全局。此条在面板
+/// 顶部把边界讲清楚，并给出全局入口路径（弱底色 + 信息图标，不抢视觉焦点）。
+class SettingsScopeNote extends StatelessWidget {
+  final String message;
+
+  const SettingsScopeNote({super.key, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.16)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceMd),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Icon(
+                Icons.info_outline_rounded,
+                size: 18,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: AppTokens.spaceSm),
+              Expanded(
+                child: Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        height: 1.5,
+                      ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -1,5 +1,104 @@
 [
   {
+    "id": "v4.0.0-beta.9-announce",
+    "date": "2026-12-20",
+    "title": "NexHub 4.0.0-beta.9 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.9 (pre-release beta)",
+    "body": "4.0 第九个测试版：新增本地自动备份（定时备份、失败重试、一键恢复），云同步页精简为勾选备份内容；RSS 新文章自动抓全文并即时显示、列表跟着更新；小说新增首行缩进开关；书源解析兼容面大批对齐（镜像切换、变量链、编码、JSONPath、加密等）。",
+    "bodyEn": "The ninth 4.0 beta: local auto-backup (scheduled, auto-retry, one-tap restore) and a simpler cloud-sync page with backup-content checkboxes; RSS auto-fetches full text for new articles and shows it inline with the list following updates; a novel first-line indent toggle; and a large batch of source-parsing alignments (mirror switching, variable chains, encoding, JSONPath, crypto).",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.8-announce",
+    "date": "2026-12-13",
+    "title": "NexHub 4.0.0-beta.8 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.8 (pre-release beta)",
+    "body": "4.0 第八个测试版：订阅更新现在会在后台自动检测（安卓 / 鸿蒙），通知按文章一条条发、点开直达正文；文章可以左右 / 上下滑动切换、长标题循环滚动；支持 RSSHub 路由订阅与换实例迁移。书源侧补齐 SOCKS 代理、请求头聚合，并修复安全存储降级后凭据一直明文的问题。",
+    "bodyEn": "The eighth 4.0 beta: feed updates are now checked in the background on Android and HarmonyOS, with one notification per article that opens straight into it; swipe left/right or up/down between articles with looping long titles; RSSHub route subscriptions and instance migration are supported. Sources gain SOCKS proxies and request-header aggregation, and a fix ensures credentials are no longer left in plaintext after a secure-storage downgrade.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.7-announce",
+    "date": "2026-12-11",
+    "title": "NexHub 4.0.0-beta.7 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.7 (pre-release beta)",
+    "body": "4.0 第七个测试版：发现页报错能看懂、坏缓存会自愈；目录边解析边显示、退出详情页与换搜索词都会立即停止在跑请求；下载暂停真正生效并改流式落盘；本地归档可换目录、可从来源刷新；备份一次补齐——收藏 / 历史 / 下载 / 源 / 订阅都进备份，云端 ZIP 可直接导入。",
+    "bodyEn": "The seventh 4.0 beta: discovery errors are readable and corrupt caches self-heal; the TOC streams as it parses and leaving the detail page or changing search keywords stops in-flight work; download pause works and writes stream to disk; local archives survive folder moves and can refresh from source; backups are complete — favorites / history / downloads / sources / feeds are included and cloud ZIPs import directly.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.6-announce",
+    "date": "2026-12-06",
+    "title": "NexHub 4.0.0-beta.6 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.6 (pre-release beta)",
+    "body": "4.0 第六个测试版：搜索重做（源多不再卡、结果跨源去重与分档排序、书源可分页、失败原因可见），新增源可用性检测与失败源批量清理；书源引擎补齐日韩字符集、ECDSA、jsoup 元素写操作与按调用顺序的重放结算。",
+    "bodyEn": "The sixth 4.0 beta: a search overhaul (no stalls with many sources, cross-source dedupe with tiered ranking, book-source paging, visible failure reasons) plus source availability probing with batch cleanup of failed sources; the engine adds Japanese/Korean charsets, ECDSA, jsoup element writes and call-order replay settlement.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.5-announce",
+    "date": "2026-12-01",
+    "title": "NexHub 4.0.0-beta.5 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.5 (pre-release beta)",
+    "body": "4.0 第五个测试版：源可以分组折叠、拖拽与移动，导入/导出与搜索失败反馈更清楚；登录凭据改存系统安全存储，源配置保存不再丢字段；书源引擎继续对齐字符集、正则、请求构造与缓存归属；直播播放更流畅（流畅优先+边缘追回），关于页新增赞助与温和的 Star 提醒。现有源与阅读数据不受影响。",
+    "bodyEn": "The fifth 4.0 beta: sources can be grouped, collapsed and moved; import/export and search failures are more visible; login credentials moved to secure storage and source saves no longer drop fields; the engine keeps aligning charsets, regex, request construction and cache ownership; live playback is smoother (smoothness-first profile plus edge catch-up), and the About page gains a support page and a gentle Star reminder. Existing sources and reading data are unaffected.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.4-announce",
+    "date": "2026-11-28",
+    "title": "NexHub 4.0.0-beta.4 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.4 (pre-release beta)",
+    "body": "4.0 第四个测试版：修好了鸿蒙版装完打不开的问题——此前构建时补依赖的脚本判断写错，安全存储插件实际没进包，启动读取凭据就报错停在闪屏；本版起正常进入主界面，之前装过且打不开的覆盖安装即可。书源侧继续收敛：限流排队不再一起放行，发现页分类脚本并发只跑一次，正文分页与批量请求更省更稳，字数显示与 jsoup 连接选项也更准。现有源与阅读数据不受影响。",
+    "bodyEn": "The fourth 4.0 beta fixes the HarmonyOS build that would not open: the dependency check in the build preparation script was faulty, so the secure-storage plugin never made it into the package and startup failed on the splash screen. This build launches normally — overwrite-install if you have the broken one. The book-source engine also gets tighter: queued requests no longer all pass a rate limit at once, explore-page category scripts run only once under concurrency, content paging and batch requests are leaner and steadier, and word counts plus jsoup connection options are more accurate. Existing sources and reading data are unaffected.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.3-announce",
+    "date": "2026-11-27",
+    "title": "NexHub 4.0.0-beta.3 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.3 (pre-release beta)",
+    "body": "4.0 第三个测试版来了！书源引擎继续逐条对齐（变量删除、目录分页、编码表、二进制缓存、jsoup 集合、WebView 预取），并新增段评与正文内嵌图标。同时修掉一批硬伤：收藏重启后丢失、下载内容没封面、目录定位不准、运行日志只能复制一行（现在可导出文件）。现有源与阅读数据不受影响；遇到问题请用「运行日志 → 导出日志文件」反馈。",
+    "bodyEn": "The third 4.0 beta is here! The book-source engine keeps aligning item by item (variable deletion, TOC paging, charset table, binary cache, jsoup collections, WebView prefetch) and adds paragraph comments with inline icons. It also fixes real blockers: favorites lost after restart, downloaded content missing covers, inaccurate TOC positioning, and runtime logs that only copied one line (now exportable to a file). Existing sources and reading data are unaffected; please report with Runtime Log → Export log file.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.2-announce",
+    "date": "2026-11-22",
+    "title": "NexHub 4.0.0-beta.2 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.2 (pre-release beta)",
+    "body": "4.0 第二个测试版来了！新增音频播放三页界面（封面 / 章节列表 / 歌词，空间感缩放与自动回中）与直播流自适应（自动识别、低延迟、断流自愈）。书源兼容继续补齐：文件类书源、RSA/OAEP 与 AES-GCM、callBackJs 事件回调、章节购买、纯 JS jsoup DOM、412 会话重取；源列表加了搜索、多源导入更稳；引导页新增免责声明。现有源与阅读数据不受影响。",
+    "bodyEn": "The second 4.0 beta is here! New three-page audio playback (cover / chapter list / lyrics with spatial scaling and auto re-centre) and adaptive live streams (auto detection, low latency, self-healing on drops). Book-source compatibility continues: file sources, RSA/OAEP and AES-GCM, callBackJs events, chapter purchase, pure-JS jsoup DOM, 412 session refetch; source lists gained search and multi-source imports are steadier; onboarding now includes a disclaimer. Existing sources and reading data are unaffected.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "v4.0.0-beta.1-announce",
+    "date": "2026-11-18",
+    "title": "NexHub 4.0.0 预发布测试版",
+    "titleEn": "NexHub 4.0.0 (pre-release beta)",
+    "body": "NexHub 4.0 beta 来了！这是书源兼容分支的首次公开测试版（尚未合并主分支）：Legado 风格书源导入保真、java.* 规则桥补齐加密 / 字体还原 / 网络族、动态规则确定性重放、发现页选项栏与动态分类、漫画 / 音视频书源自动分发到对应模块、登录与 WebView 取数打通。现有源和阅读数据不受影响。少数未覆盖的 Java API 会明确降级；遇到问题请附应用内「运行日志」反馈。",
+    "bodyEn": "NexHub 4.0 beta is here! First public test build from the source-compatibility branch (not merged into main yet): Legado-style sources import without losing fields, the java.* bridge covers crypto / font restoration / networking, dynamic rules run through a deterministic replay protocol, discovery gains option bars and dynamic categories, comic and audio/video sources dispatch to the right modules, and login plus WebView fetching are wired up. Existing sources and reading data are unaffected. Uncovered Java APIs degrade explicitly; please include the in-app run log when reporting issues.",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v3.6.0-announce",
     "date": "2026-11-14",
     "title": "NexHub 3.6.0 正式版",

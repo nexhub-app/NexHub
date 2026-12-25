@@ -134,6 +134,82 @@ void main() {
       );
     });
 
+    test('resolveRouteUrl 复合模板里的 {detailUrl} 不拼出双 host', () {
+      final source = build(<String, dynamic>{
+        'id': 'pms_compound_detail',
+        'name': '示例',
+        'type': 'animeSource',
+        'site': {'baseUrl': 'https://mirror.example.com'},
+        'parser': {'type': 'builtin'},
+        'routes': {
+          'detail': {'url': '{detailUrl}?from=list'},
+        },
+      });
+      // 外域绝对地址：原样保留（以前会先补 base，得到 https://base/https://real）
+      expect(
+        source.resolveRouteUrl(
+          'detail',
+          activeBaseUrl: 'https://mirror.example.com',
+          vars: <String, String>{'detailUrl': 'https://other.example.org/book/1'},
+        ),
+        'https://other.example.org/book/1?from=list',
+      );
+      // 同源 http → https 升级，host 不变
+      expect(
+        source.resolveRouteUrl(
+          'detail',
+          activeBaseUrl: 'https://mirror.example.com',
+          vars: <String, String>{'detailUrl': 'http://mirror.example.com/book/2'},
+        ),
+        'https://mirror.example.com/book/2?from=list',
+      );
+    });
+
+    test('resolveRouteUrl 复合模板里的 {url} 不改外域 host', () {
+      final source = build(<String, dynamic>{
+        'id': 'pms_compound_video',
+        'name': '示例',
+        'type': 'animeSource',
+        'site': {'baseUrl': 'https://mirror.example.com'},
+        'parser': {'type': 'builtin'},
+        'routes': {
+          'video': {'url': '{url}&t=1'},
+        },
+      });
+      // 播放页在 CDN 域名上：绝不能把 host 改成镜像站
+      expect(
+        source.resolveRouteUrl(
+          'video',
+          activeBaseUrl: 'https://mirror.example.com',
+          vars: <String, String>{'url': 'https://player.cdn.example.net/p/9'},
+        ),
+        'https://player.cdn.example.net/p/9&t=1',
+      );
+    });
+
+    test('interpolateRouteBody 支持算术 / 别名 / 可选占位符', () {
+      expect(
+        PluginConfig.interpolateRouteBody(
+          '{"offset":{page*30-30},"id":"{sid}","kw":"{keyword}","cat":"{cat?}"}',
+          <String, String>{
+            'page': '2',
+            'id': 'book-1',
+            'keyword': '海贼王',
+            'cat': '热血',
+          },
+        ),
+        '{"offset":30,"id":"book-1","kw":"海贼王","cat":"热血"}',
+      );
+      // 缺 __processor 之外的另一类坏输入：未命中的裸占位符被清空，不残留花括号
+      expect(
+        PluginConfig.interpolateRouteBody(
+          '{"id":{season_id},"x":{unknown}}',
+          <String, String>{'id': '42'},
+        ),
+        '{"id":42,"x":}',
+      );
+    });
+
     test('responseTypeFor falls back to top-level', () {
       final source = build(<String, dynamic>{
         'id': 'p', 'name': 'p', 'type': 'animeSource',
@@ -398,6 +474,59 @@ void main() {
       expect(reparsed.comments, isNotNull);
       expect(reparsed.comments!.hasList, isTrue);
       expect(reparsed.comments!.login!.checkCookie, 'token');
+    });
+
+    test('toJson round-trips host fields read by fromJson', () {
+      final source = build(<String, dynamic>{
+        'id': 'p', 'name': 'p', 'type': 'animeSource',
+        'site': {'baseUrl': 'https://x.com'},
+        'parser': {'type': 'builtin'},
+        'routes': {'latest': {'url': '/l'}},
+        'engine': 'quickjs',
+        'antiHotlinking': {
+          'referer': 'https://x.com/',
+          'userAgent': 'UA/1.0',
+          'headers': {'X-Token': 'abc', 'X-Lang': 'zh'},
+        },
+        'webviewConfig': {
+          'adblock': false,
+          'timeoutSeconds': 30,
+          'extraUserAgent': 'Mobile/1.0',
+        },
+      });
+
+      // 用户导入源经 toJson 落盘，落盘内容必须自带这三个字段，
+      // 否则重启后 fromJson 读不回来（extraUserAgent 直接决定无头抓取 UA）。
+      final json = source.toJson();
+      expect(json['engine'], 'quickjs');
+      expect((json['antiHotlinking'] as Map)['headers'],
+          {'X-Token': 'abc', 'X-Lang': 'zh'});
+      expect((json['webviewConfig'] as Map)['extraUserAgent'], 'Mobile/1.0');
+
+      final reparsed = PluginConfig.fromJson(json);
+      expect(reparsed.engine, 'quickjs');
+      expect(reparsed.antiHotlinking.headers,
+          {'X-Token': 'abc', 'X-Lang': 'zh'});
+      expect(reparsed.antiHotlinking.userAgent, 'UA/1.0');
+      expect(reparsed.webviewConfig.extraUserAgent, 'Mobile/1.0');
+      expect(reparsed.webviewConfig.adblock, isFalse);
+      expect(reparsed.webviewConfig.timeoutSeconds, 30);
+    });
+
+    test('toJson omits unset host fields instead of writing null', () {
+      final source = build(baseJson());
+      final json = source.toJson();
+      expect(json.containsKey('engine'), isFalse);
+      expect((json['antiHotlinking'] as Map).containsKey('headers'), isFalse);
+      expect(
+        (json['webviewConfig'] as Map).containsKey('extraUserAgent'),
+        isFalse,
+      );
+      // 空字段不写，缺省回灌后仍是缺省值。
+      final reparsed = PluginConfig.fromJson(json);
+      expect(reparsed.engine, isNull);
+      expect(reparsed.antiHotlinking.headers, isNull);
+      expect(reparsed.webviewConfig.extraUserAgent, isNull);
     });
   });
 }

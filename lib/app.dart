@@ -18,6 +18,10 @@ import 'core/history/history_manager.dart';
 import 'core/history/media_playback_position_manager.dart';
 import 'core/home_widget/home_widget_launcher.dart';
 import 'core/home_widget/home_widget_service.dart';
+import 'core/rss/rss_notification_launcher.dart';
+import 'core/rss/rss_notification_service.dart';
+import 'core/rss/rss_update_checker.dart';
+import 'core/services/source_repository.dart';
 import 'core/settings/general_settings.dart';
 import 'core/services/software_announcement_service.dart';
 import 'core/widgets/software_announcement_dialog.dart';
@@ -61,6 +65,9 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     // 已取得壁纸主色后不再重复取色——鸿蒙窗口 resumed 事件可能被页面
     // 切换等场景频繁触发。壁纸变化由原生 colorChange 推送。
     if (state != AppLifecycleState.resumed) return;
+    // RSS：回前台补查一次（后台任务会被省电策略推迟），并处理点击通知的跳转。
+    context.read<RssUpdateChecker>().onAppResumed();
+    unawaited(RssNotificationLauncher.consumePending());
     if (context.read<ThemeController>().systemDynamicSeed != null) return;
     SystemWallpaperColor.readSeed().then(_applyWallpaperSeedIfAvailable);
   }
@@ -142,6 +149,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
       _maybePromptPublicDownloadDir();
       _consumeContinuation();
       _initHomeWidget();
+      _initRssNotifications();
     }
   }
 
@@ -158,6 +166,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
         favorites: context.read<FavoritesManager>(),
         downloads: context.read<DownloadManager>(),
         positions: context.read<MediaPlaybackPositionManager>(),
+        sources: context.read<SourceRepository>(),
         localizations: () {
           try {
             return AppLocalizations.of(context);
@@ -175,7 +184,26 @@ class _AppBootstrapState extends State<_AppBootstrap> {
           );
         },
       );
-      unawaited(HomeWidgetLauncher.consumePending(history: history));
+      unawaited(
+        HomeWidgetLauncher.consumePending(
+          history: history,
+          sources: context.read<SourceRepository>(),
+        ),
+      );
+    });
+  }
+
+  /// RSS 更新通知的两个界面侧钩子，同样放到首帧后：
+  /// - 通知文案取这里的界面语言（切换语言后通知跟着变）；
+  /// - 点通知后的跳转：应用在运行时由回调直接打开；冷启动（点通知拉起应用）
+  ///   的那一次在这里消费一次。
+  void _initRssNotifications() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      RssNotificationService.l10nProvider = () => AppLocalizations.of(context);
+      RssNotificationService.onRouteQueued =
+          () => unawaited(RssNotificationLauncher.consumePending());
+      unawaited(RssNotificationLauncher.consumePending());
     });
   }
 
@@ -197,6 +225,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
     _maybePromptPublicDownloadDir();
     _consumeContinuation();
     _initHomeWidget();
+    _initRssNotifications();
   }
 
   /// 引导用户选择公开下载目录（仅 Android + 尚未设置过目录时）。

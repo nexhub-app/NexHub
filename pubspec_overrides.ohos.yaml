@@ -131,16 +131,25 @@ dependency_overrides:
       path: sqflite_ohos
       ref: br_v2.4.2_ohos
   # WebView（验证流程 / 嗅探）。6.1.5 满足 ^6.0.0。
+  # ohos 实现走本地补丁包：ArkWeb 默认按 UA 是否含 "Mobile" 决定要不要解析
+  # 页面 meta viewport（平板/折叠屏会关闭 → 页面按 980px 桌面宽排版），
+  # 补丁显式开启 metaViewport。升级 fork 后需把新版本重新拷回 third_party
+  # 并回放 InAppWebViewSettings.ets / WebNodeController.ets / in_app_webview.dart
+  # / headless_in_app_webview.dart 里的 [nexhub patch] 标记。
   flutter_inappwebview:
     git:
       url: https://gitcode.com/CPF-Flutter/flutter_inappwebview.git
       path: flutter_inappwebview
       ref: br_v6.1.5_ohos
-  flutter_inappwebview_ohos:
+  # vendor 包（third_party）依赖本包；指向 fork 同版本，保证与主包/ohos
+  # 实现的类型定义一致（fork 在平台接口里新增了 layoutMode 等 ohos 类型）。
+  flutter_inappwebview_platform_interface:
     git:
       url: https://gitcode.com/CPF-Flutter/flutter_inappwebview.git
-      path: flutter_inappwebview_ohos
+      path: flutter_inappwebview_platform_interface
       ref: br_v6.1.5_ohos
+  flutter_inappwebview_ohos:
+    path: third_party/patched/flutter_inappwebview_ohos
   # PDF 漫画解析。2.9.2 与项目钉死版本完全一致（上游 2.10+ 与 vector_math 不兼容）。
   pdfx:
     git:

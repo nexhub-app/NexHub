@@ -2,12 +2,14 @@
 library;
 
 import 'dart:convert';
+import 'json_lenient.dart';
 
 import 'rule_search.dart';
 import 'rule_toc.dart';
 import 'rule_content.dart';
 import 'rule_book_info.dart';
 import 'rule_explore.dart';
+import 'rule_review.dart';
 
 class XiaoshuoBookSource {
   String bookSourceUrl;
@@ -33,12 +35,24 @@ class XiaoshuoBookSource {
   int weight;
   String? exploreUrl;
   String? exploreScreen;
+  bool eventListener;
+  bool customButton;
   ExploreRule? ruleExplore;
   String? searchUrl;
   SearchRule? ruleSearch;
   BookInfoRule? ruleBookInfo;
   TocRule? ruleToc;
   ContentRule? ruleContent;
+
+  /// 段评规则（legado `BookSource.ruleReview: ReviewRule?`）。
+  ///
+  /// 以原始 Map 承载（导入/导出往返不丢未知字段），需要按字段取值时用
+  /// [getReviewRule] 解析为 [ReviewRule]；渲染层阅读器「段评」面板消费。
+  Map<String, dynamic>? ruleReview;
+
+  /// 首页模块定义（legado `BookSource.homepageModules: String?`，JSON 数组
+  /// 文本）：原样保留，避免源数据往返损坏。
+  String? homepageModules;
 
   /// 解析器配置（保留字段）。
   Map<String, dynamic>? parserConfig;
@@ -76,12 +90,16 @@ class XiaoshuoBookSource {
     this.weight = 0,
     this.exploreUrl,
     this.exploreScreen,
+    this.eventListener = false,
+    this.customButton = false,
     this.ruleExplore,
     this.searchUrl,
     this.ruleSearch,
     this.ruleBookInfo,
     this.ruleToc,
     this.ruleContent,
+    this.ruleReview,
+    this.homepageModules,
     this.parserConfig,
     this.subCategoryDetection = true,
     this.filterKeywords = const [],
@@ -91,10 +109,39 @@ class XiaoshuoBookSource {
   String get key => bookSourceUrl;
   String get tag => bookSourceName;
 
+  /// legado `BookSource.getBookType()`：书源类型 → 书籍类型**位掩码**。
+  ///
+  /// legado `BookType`：video=4 / text=8 / audio=32 / image=64 / webFile=128；
+  /// 文件类书源是 `text | webFile`（136）。旧实现把 `bookSourceType`（本应用
+  /// 0..4 编号）直接写进 `Book.type`，脚本读 `book.type` 与位判断都和基准不同。
+  int get bookTypeMask {
+    switch (bookSourceType) {
+      case 3:
+        return 8 | 128; // text | webFile
+      case 2:
+        return 64; // image
+      case 1:
+        return 32; // audio
+      case 4:
+        return 4; // video
+      default:
+        return 8; // text
+    }
+  }
+
+  /// 有效源判据：含任一可解析规则即可。
+  ///
+  /// `ruleBookInfo` 必须计入——文件类源（`bookSourceType=3`）只有
+  /// `ruleBookInfo.downloadUrls`，旧判据会把它整条判为无效，与
+  /// `ShuyuanSource.isValid` 口径分裂（导入可用、运行期被拒）。
   bool get isValid =>
       bookSourceName.isNotEmpty &&
       bookSourceUrl.isNotEmpty &&
-      (ruleSearch != null || ruleToc != null || ruleContent != null || ruleExplore != null);
+      (ruleSearch != null ||
+          ruleBookInfo != null ||
+          ruleToc != null ||
+          ruleContent != null ||
+          ruleExplore != null);
 
   SearchRule getSearchRule() {
     ruleSearch ??= SearchRule();
@@ -121,41 +168,48 @@ class XiaoshuoBookSource {
     return ruleContent!;
   }
 
+  ReviewRule getReviewRule() =>
+      ReviewRule.fromJson(ruleReview ?? const <String, dynamic>{});
+
   factory XiaoshuoBookSource.fromJson(Map<String, dynamic> json) {
     return XiaoshuoBookSource(
-      bookSourceUrl: json['bookSourceUrl'] as String? ?? '',
-      bookSourceName: json['bookSourceName'] as String? ?? '',
-      bookSourceGroup: json['bookSourceGroup'] as String?,
-      bookSourceType: json['bookSourceType'] as int? ?? 0,
-      bookUrlPattern: json['bookUrlPattern'] as String?,
-      customOrder: json['customOrder'] as int? ?? 0,
-      enabled: json['enabled'] as bool? ?? true,
-      enabledExplore: json['enabledExplore'] as bool? ?? true,
-      jsLib: json['jsLib'] as String?,
-      enabledCookieJar: json['enabledCookieJar'] as bool? ?? true,
-      concurrentRate: json['concurrentRate']?.toString(),
-      header: json['header'] as String?,
-      loginUrl: json['loginUrl'] as String?,
-      loginUi: json['loginUi'] as String?,
-      loginCheckJs: json['loginCheckJs'] as String?,
-      coverDecodeJs: json['coverDecodeJs'] as String?,
-      bookSourceComment: json['bookSourceComment'] as String?,
-      variableComment: json['variableComment'] as String?,
-      lastUpdateTime: json['lastUpdateTime'] as int? ?? 0,
-      respondTime: json['respondTime'] as int? ?? 180000,
-      weight: json['weight'] as int? ?? 0,
-      exploreUrl: json['exploreUrl'] as String?,
-      exploreScreen: json['exploreScreen'] as String?,
+      bookSourceUrl: lenientString(json['bookSourceUrl']) ?? '',
+      bookSourceName: lenientString(json['bookSourceName']) ?? '',
+      bookSourceGroup: lenientString(json['bookSourceGroup']),
+      bookSourceType: lenientIntOr(json['bookSourceType'], 0),
+      bookUrlPattern: lenientString(json['bookUrlPattern']),
+      customOrder: lenientIntOr(json['customOrder'], 0),
+      enabled: lenientBool(json['enabled'], fallback: true),
+      enabledExplore: lenientBool(json['enabledExplore'], fallback: true),
+      jsLib: lenientString(json['jsLib']),
+      enabledCookieJar: lenientBool(json['enabledCookieJar'], fallback: true),
+      concurrentRate: lenientString(json['concurrentRate']),
+      header: lenientString(json['header']),
+      loginUrl: lenientString(json['loginUrl']),
+      loginUi: lenientString(json['loginUi']),
+      loginCheckJs: lenientString(json['loginCheckJs']),
+      coverDecodeJs: lenientString(json['coverDecodeJs']),
+      bookSourceComment: lenientString(json['bookSourceComment']),
+      variableComment: lenientString(json['variableComment']),
+      lastUpdateTime: lenientIntOr(json['lastUpdateTime'], 0),
+      respondTime: lenientIntOr(json['respondTime'], 180000),
+      weight: lenientIntOr(json['weight'], 0),
+      exploreUrl: lenientString(json['exploreUrl']),
+      exploreScreen: lenientString(json['exploreScreen']),
+      eventListener: lenientBool(json['eventListener']),
+      customButton: lenientBool(json['customButton']),
       ruleExplore: _parseExploreRule(json['ruleExplore']),
-      searchUrl: json['searchUrl'] as String?,
+      searchUrl: lenientString(json['searchUrl']),
       ruleSearch: _parseSearchRule(json['ruleSearch']),
       ruleBookInfo: _parseBookInfoRule(json['ruleBookInfo']),
       ruleToc: _parseTocRule(json['ruleToc']),
       ruleContent: _parseContentRule(json['ruleContent']),
+      ruleReview: _parseRuleDynamic(json['ruleReview']),
+      homepageModules: _parseModulesString(json['homepageModules']),
       parserConfig: json['parser'] is Map<String, dynamic>
           ? Map<String, dynamic>.from(json['parser'] as Map)
           : null,
-      subCategoryDetection: json['subCategoryDetection'] as bool? ?? true,
+      subCategoryDetection: lenientBool(json['subCategoryDetection'], fallback: true),
       filterKeywords: _parseStringList(json['filterKeywords']),
       subCategoryPatterns: _parseStringList(json['subCategoryPatterns']),
     );
@@ -185,12 +239,16 @@ class XiaoshuoBookSource {
         'weight': weight,
         if (exploreUrl != null) 'exploreUrl': exploreUrl,
         if (exploreScreen != null) 'exploreScreen': exploreScreen,
+        if (eventListener) 'eventListener': eventListener,
+        if (customButton) 'customButton': customButton,
         if (ruleExplore != null) 'ruleExplore': ruleExplore!.toJson(),
         if (searchUrl != null) 'searchUrl': searchUrl,
         if (ruleSearch != null) 'ruleSearch': ruleSearch!.toJson(),
         if (ruleBookInfo != null) 'ruleBookInfo': ruleBookInfo!.toJson(),
         if (ruleToc != null) 'ruleToc': ruleToc!.toJson(),
         if (ruleContent != null) 'ruleContent': ruleContent!.toJson(),
+        if (ruleReview != null) 'ruleReview': ruleReview,
+        if (homepageModules != null) 'homepageModules': homepageModules,
         if (parserConfig != null) 'parser': parserConfig,
         'subCategoryDetection': subCategoryDetection,
         if (filterKeywords.isNotEmpty) 'filterKeywords': filterKeywords,
@@ -259,4 +317,19 @@ dynamic _parseRuleDynamic(dynamic val) {
     }
   }
   return null;
+}
+
+/// legado `homepageModules` 是 JSON 数组字符串；容错接受对象/数组形态，
+/// 统一转为字符串承载（结构体原样序列化，避免 as String 抛 TypeError）。
+String? _parseModulesString(dynamic val) {
+  if (val == null) return null;
+  if (val is String) return val.isEmpty ? null : val;
+  if (val is Map || val is List) {
+    try {
+      return jsonEncode(val);
+    } catch (_) {
+      return val.toString();
+    }
+  }
+  return val.toString();
 }

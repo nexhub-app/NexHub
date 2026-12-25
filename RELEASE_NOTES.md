@@ -1,14 +1,14 @@
-# NexHub v3.6.0
+# NexHub v4.0.0-beta.9
 
 > 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— 源即插件 · 共创社区。
 
 这是 NexHub 的四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）。NexHub **不内置任何内容源**，所有内容都来自你自行导入的「源」。
 
-> ⚠️ **这是 3.6.0 正式版**：小说阅读 / 朗读与播放器体验的集中升级版——滚动模式章末无缝连排、章末续读默认开启（含存档迁移）、朗读位置单独记忆，并系统性修复连排进度、高亮跟随、暂停与句首丢音；播放器新增「跟随视频」自动横竖屏与竖屏页；源库改为分类页签 + 清单 / 源文件三源阶梯兜底；全局补齐 MD3 触感反馈。**基础功能完整、可安全升级**。相对 v3.5.0 共 16 个提交。
+> ⚠️ **这是 4.0.0 的第九个测试版（仍来自 `feature/legado-booksource-compat` 分支，尚未合并主分支）**：相对 v4.0.0-beta.8 共 25 个提交——书源解析兼容面的大批语义对齐（变量链 / 网络 / 编码 / JSONPath / 加密）、本地自动备份与云同步简化、RSS 自动抓全文回显、小说首行缩进开关，以及 RSS / 播放设置独立文件存储迁移。**基础功能完整、可安全升级**。
 >
-> - **数据兼容**：经代码核查，本版**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；阅读器偏好新增 schema 版本，旧存档中「章末续读 = 关」按历史默认值切为开启，用户后续选择照常保留；旧源 JSON 无需修改、无需重新导入；沿用同一签名密钥可直接覆盖安装。
-> - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
-> - **建议**：v3.5.0 用户直接覆盖安装；系统语音（flutter_tts）句首丢音仍有残留，介意者建议改用在线朗读链路。
+> - **数据兼容**：经代码核查，**无破坏性数据变更**——书架、收藏、进度、书签、历史、分组直接沿用；RSS 订阅与播放设置改为独立文件存储，首次启动自动迁移旧数据；旧源 JSON 无需修改、无需重新导入；沿用同一签名密钥可直接覆盖安装。
+> - **平台产物**：Android / Windows / Linux / macOS / iOS / 鸿蒙 HAP 统一发布在同一个预发布 Release；鸿蒙 HAP 不带签名，需自行签名后侧载。
+> - **建议**：这是 beta，非常规源若解析失败请附应用内「运行日志」反馈；音频 / 直播路径也请一并反馈机型与场景。
 
 ## ✨ 核心特性
 
@@ -26,6 +26,9 @@
 - **桌面卡片**（v3.4.0 新增）：Android 小组件与鸿蒙服务卡片，继续观看 / 追更 / 下载 / 统计 / 热力图 / 大数字 / 分模块 / 连续打卡 8 类，显示真实进度与当月打卡，深浅色跟随系统。
 - **宽屏双栏**（v3.5.0 新增）：宽窗口下一屏同看列表与详情，宽度可拖拽、可开关；鸿蒙平板原生全屏，漫画支持宽屏自动双页。
 - **小说连排与朗读**（v3.6.0 新增）：滚动章末无缝接续下一章、朗读位置单独记忆、章末续读默认开启；播放器支持跟随视频自动横竖屏与竖屏页。
+- **书源兼容层**（v4.0.0-beta.1 新增）：Legado 风格书源导入保真、`java.*` 规则桥与加密/字体/网络能力、动态规则重放、发现页选项栏与多类型分发。
+- **RSS 订阅**（v4.0.0-beta.* 增强）：后台定时检测（安卓系统任务 / 鸿蒙延迟任务）、通知按文章拆分并可点击直达、文章左右/上下滑动切篇、逐页翻页、长标题循环滚动、RSSHub 路由订阅与换实例迁移；自动抓全文并即时回显。
+- **本地自动备份**（v4.0.0-beta.9 新增）：按间隔备份全部数据到应用目录，只留最近若干份、失败自动重试；可从本地备份列表恢复。
 - **下载管理 / 历史与更新追踪 / Material 3 动态配色 / 多语言 / 跨平台**。
 
 ## 📌 通用升级说明
@@ -35,6 +38,181 @@
 **签名密钥**：自 v0.3.0 起使用同一固定签名密钥（经 CI Secret 注入，不入库），可直接覆盖安装；更早的随机签名旧包需先卸载一次再装。v0.2.12 曾引入固定签名，v0.3.1 起改为 CI 注入（密钥本体一致）。
 
 ## 📝 更新日志（倒序 · 最新在前）
+
+### 📝 更新日志（v4.0.0-beta.8 → v4.0.0-beta.9）
+
+> 🧪 **预发布测试版**。25 个提交，仍来自 `feature/legado-booksource-compat` 分支。书源解析兼容面的大批对齐为本版主线，辅以备份、RSS 与阅读体验。无破坏性数据变更；RSS / 播放设置迁独立文件存储并自动迁移。
+
+**备份与同步**
+- `c1fbcde1`：云同步页「备份内容」收成一张卡（数据分类 + 划线/小说导出勾选 + 状态摘要），删独立上传开关与状态卡；划线笔记开关落盘 `syncHighlights`（默认开）。新增 `LocalAutoBackupService`（间隔备份到应用支持目录、临时文件改名、只留最近 N 份、失败 5 分钟重试），调度挂 `AutoSyncScheduler`（启动 20s 补做一次 + 每分钟 tick）；导入/导出页新增自动备份设置组与恢复列表。修自动同步不触发：从未上传过时按立即到点处理、失败 5 分钟重试、开关/频率变更即刻检查。新增 3 个测试文件、57 项全过。
+
+**RSS 订阅**
+- `afe55309`：自动抓全文从「跳转后抓一次不回显」改为「新文章检测后补抓并即时显示」——检测判定为新条目且开关开着时挂待抓标记（落盘），主 isolate 每轮检测收尾补抓，后台 isolate 只标记不抓；每篇只自动抓一次。阅读页新增 `autoFetchFullText`（本地无正文时自己抓、抓到即替换显示，顶部细进度条最多 15s），订阅详情页/搜索/通知直达三入口接入；订阅详情页监听检测自动跟上列表。修 `RssManager.fetchFeed` 校验值被旧快照冲回、304 且缓存空时一直 304 列表空的问题。无人值守补抓前过 `isSafeRequestUrl`（只放行 http/https，拒绝本机/内网/保留地址）。RSS 相关 116 例全过。
+- `0d794773`：RSS 订阅/分组、文章缓存与已读、按剧集播放器设置与线路记忆改用 `FilePrefsBackend`（独立 JSON + 原子写 + 备份回退），与收藏/下载/历史同方案；新增 `legacy_prefs_migration` 首次读取自动搬迁旧偏好。备份分类补 `episode_player_settings_v1` / `episode_line_selection_v1`（随「进度」迁移）。
+
+**小说阅读**
+- `a29103c1`：首行缩进改由阅读设置控制（默认开，每段两个全角空格），阅读器内嵌与全局阅读设置均可调；缩进从解析层移到渲染层，本地导入（TXT/EPUB/PDF）与在线书源共用开关；TTS 与译文对照剥离段首空格；修繁简转换后章节标题块丢标题标志。
+
+**书源兼容与解析（主线）**
+- `7d28586b`：镜像切换后多处入口改走激活镜像——播放页/下载嗅探地址、`BuiltinResolver` 缺省基址、打开源站网站、阅读器应用内浏览器、登录 WebView UA/Cookie host、验证页源反查、网络收藏地址与 Referer、采集 API 详情、Bearer 令牌 Cookie 查找回退；新增契约测试。
+- `c20d3ff4` / `cb59cf03`：列表条目保留全量 `latestChapterTitle`（整页回退截 200），列表规则 `@put` 贯通条目与回退；`loginCheckJs`、源 header `@js:`、发现脚本的 `java.put/get` 按基准落对应变量；`preUpdateJs` 不映射 `fromBookInfo`；并发目录按输入顺序释放 `onBatch`；取图/解码同步上下文补齐持久源变量（`ShuyuanVariableStore.peek`）。
+- `07c44b7a` / `13730087`：变量合并以书对象新值为准、详情暂存变量请求前注入不覆盖；重定向中间跳 `Set-Cookie` 按跳落库、Cookie 合并移到并发闸门后；仅透明模式补 `Accept-Encoding` 并解压；HEAD 保留原始 query；源 header `proxy` 提取、`Content-Type` 参与 POST 判定；正文装配用绝对章节地址；选项串截断吞多余空白；`jsLib` 同名全局还原；AES 先解码密文再校验 IV；重定向基址守卫、JSONPath 内嵌占位回调、过滤器存在性判定。
+- `5b348571` / `62d7aefc`：WebFile 文件名按百分号解码后取末段、`filename*` 用统一字符集注册表（Big5/Shift_JIS/EUC-KR/GB18030）、先剥 URL 选项串；抽出共享 `ShuyuanCharset.detectEncoding`，文件文本无 charset 时识别 Big5/GBK。
+- `15123c7d` / `2dc9ce6a` / `2c251484` / `db0b6a77` / `f24cff1d` / `5e9a9d32`：WebJS 页面别名与加密串解码对齐、字节转文本非法 UTF-8 写 U+FFFD、JS 宿主操作序号统一、`@webjs` 预算收紧 10s、DOM abs 保留 base 路径；Jsoup.connect 表单头/GET 编码/data 空值校验；相对 `?query`/`#frag` 绝对化、GET query 按 UTF-16 码元编码、JSONPath 文本紧凑化、标题空白不覆盖；formatJs 的 gInt 跨章累计、XPath getString 多段按字符串判空。
+- `6476cc92` / `c311b086` / `8a9bd402` / `c58be779` / `7e3116a7` / `7d3b1b29` / `94526894` / `71a700fb`：JSONPath 过滤器分组/路径比较/集合/正则、反向切片、空值判定、操作符扫描；Jsoup 快捷方法与 gzip 多成员解压；Gson 返回对象补 Map 方法面；Cipher 的 IV 生成与 init 校验；org.json 空值哨兵与 hutool 解码返回类型；字符串字节构造与数组复制口径；Java 值语义、Cookie 域隔离（host+path+name）与交互结算逐键处理。
+
+### 📝 更新日志（v4.0.0-beta.7 → v4.0.0-beta.8）
+
+> 🧪 **预发布测试版**。24 个提交，仍来自 `feature/legado-booksource-compat` 分支。主线是 RSS 订阅的后台化与阅读交互，辅以书源兼容与解析加固。无破坏性数据变更。
+
+**RSS 订阅 · 后台定时检测（安卓 / 鸿蒙）**
+- `ba927c85`：此前 RSS 更新检测只有应用内前台定时器，进程冻结 / 杀掉即停，系统级后台检测从未落地。本次为两端补上系统定时唤醒（安卓 WorkManager 周期任务最短 15 分钟、UPDATE 策略；鸿蒙 workScheduler 延迟任务，repeatCycleTime 最短 2 小时、受系统每日配额），并把通知从「N 条新内容」改为列出具体文章、点击可跳转。新增 `rss_last_check_v1` 记录；后台调度仅在「更新检测 + 系统通知」都开启且有订阅时登记。修复 `RssArticleStore` 未加载即落盘会用空壳覆盖整份状态的问题（所有写方法先 `await init()`）。新增 21 项测试。
+- `27e94203`：修后台检测在 Dart 通道就绪前下发导致静默失败——原生无界面引擎拉起后立即 `runCheck`，handler 未注册时 `notImplemented` 被当成结果，进程回收后的检测永远拿不到结果。改为未就绪每 250ms 重试、最多 45s；安卓主 isolate 等待上限 6 分钟收到 2 分钟并加无界面兜底，鸿蒙上限压进系统单次执行时长内；记住上次请求间隔，设置未变且仍在调度时不重复登记（避免把系统下次执行一直后推）；补 `OhosInitializationSettings` 与通知授权、服务提醒槽位。
+
+**RSS 订阅 · 通知按文章拆分**
+- `7feccabe`：一条通知对应一篇文章（标题=文章、正文=订阅名），点击直达文章详情；通知 ID 由 `feedId + 条目稳定键` 逐字节算出并压到 1..99999——不用 `String.hashCode`（前后台两个 isolate 运行时哈希不一致会冒重复通知）。隐私模式合并为一条中性通知，单轮 >10 篇折叠「另有 N 条」。新路由 `rss-item:<feedId>|<url>` 三级回退（缓存列表 → 文章记录 → 订阅列表），原生两端 `requestCode` 按通知 id 区分（否则点任意一条都跳最后一篇）。
+
+**RSS 文章阅读交互**
+- `8bab5cdd`：删底部「上一篇 / 下一篇」栏改滑动切换，`navAxis` 持久化（0=左右 / 1=上下），按列表下标定位；顶栏重排（阅读全文入 AppBar，解析/分享/复制链接收进更多操作），长标题往返滚动；头部随列表滚动；新增文章阅读设置页。
+- `2196fce0`：切篇加滑入转场（方向相关、260ms 缓出），标题改循环滚动，阅读设置入口移到「设置 → 播放与阅读」模块列表（不再塞进漫画/小说阅读器设置页）。
+- `592ddc57`：文章页改 `PageView.builder` 逐页翻页，横向相邻页同屏并预建邻页，纵向越界拖动触发切页；每页 `ColoredBox` 铺底 + `PageStorageKey` 独立滚动位置；进入即标已读、翻页两篇都标。
+- `2abc3fde` / `dee2763e` / `13ad2b6c` / `dcd0af41`：修复标题消失与布局断言（弃 `OverflowBox + Transform` 回退 `SingleChildScrollView`）、切篇沿用旧偏移（加按 URL 的 key、`keepScrollOffset:false`）、跟手在 layout 阶段改状态触发断言（挪到 postFrame）、首屏加载标题抖动（静置 2.5s 再滚）；RSSHub 换实例时把旧实例订阅整体迁移并清 etag/lastModified；更多操作菜单项改 `Row` 避免 ListTile 松散约束报错。
+- `e0068ed3` / `399a1b0f`：修订阅列表用 `widget.feed` 快照导致自动抓全文勾选改不了（改 State 内可变副本）；RSSHub 非 http(s) 地址取 `Uri.origin` 崩溃导致订阅列表整页报错（按 siteUrl→url 依次取、跳过非 http）；阅读设置搬进设置页共享面板；列表顶栏收敛。
+- `69ffd5fe`：订阅标题兜底（空或等于地址时取末段），`discoverAndUpdate` 解析标题为空时保留原标题。
+
+**书源兼容与解析加固**
+- `da86df3c`：书源声明 SOCKS4/4a/5 代理时真正经代理建连（账号密码、域名远端解析），失败不回落直连；`@webjs` 规则可同步调用 `java.ajax`/`get`/`post`（prompt 桥）；字体反爬字形键改轮廓坐标串。连带修全局网络设置与源「网络覆盖」的 SOCKS5（拨号器挪到 `core/network/runtime`，`NetworkClientBuilder` 改写 SOCKS 决策为 DIRECT）。新增 31 项测试。
+- `6c62f3d6`：渲染 / 静默直连 / 可见验证页 / 视频嗅探链路补齐源请求头聚合（防盗链 → 站点 → 路由），脚本源渲染头为「源聚合头 + 脚本声明头」，修「列表能进、播放页空白」。
+- `dcbeb26a`：文件 / 归档运算登记重放序号进入分段结算；图片点击脚本按序结算全部待办；片段解析按 jsoup 语义；无头渲染崩溃后不回传半截 DOM；验签块解填充校验、数组越界按 Java 口径抛异常。
+- `8fde4a0d`：发现请求把模块参数同时以键值 + JSON 整串写入临时层（`source.getVariable()` 可直接 `JSON.parse` 本次参数，退出即恢复、不写回持久层）；「检测可用性」接入 `ruleSearch.checkKeyWord`。
+- `e4d66895`：XPath 谓词无法求值时不再剥离全部谓词重查（会把条件表达式退化成全量命中），谓词白名单移除 `ends-with`，新增自检脚本与边界单测。
+- `cae71510` / `508991dc`：Cookie 归一（全量枚举只收目标 host 或祖先域）、Base64 编解码器对齐 Java 语义、`SimpleDateFormat` 字段宽度与 EC 显式曲线参数（`SpecifiedECDomain`，拒绝隐式曲线与特征 2 域）。
+- `540704c9`：安全存储降级不再永久生效——失败后置回未探测状态、下次读写重试，成功即回加密路径并清明文副本，降级告警每进程一条。
+
+**社区文档**
+- `0d35ff3d` / `cb149864`：新增行为准则、贡献指南与安全策略（含英文版与 README 导航），修正贡献指南措辞与路径表述；安全渠道为 GitHub 私密漏洞报告。
+
+### 📝 更新日志（v4.0.0-beta.6 → v4.0.0-beta.7）
+
+> 🧪 **预发布测试版**。63 个提交，仍是 `feature/legado-booksource-compat` 分支；稳定性、取消语义、本地内容与备份为主。无破坏性数据变更；源状态/发现缓存改分键存储，首次读取自动迁移。
+
+- **发现页**：`<useweb>` 整页 HTML 布局支持；唯一分类错误提升为真实错误态；错误文案自带诊断；分类缓存损坏自愈；命中缓存补日志；全链路轨迹日志。
+- **预置脚本**：求值前复查并补注入 `source` / `java`，修复首次求值或重启后「source 未定义」导致整页空白；页面桥先落桩再升级；`b1a3067d` 锁定首次求值即注入。
+- **目录 / 搜索取消**：`ShuyuanLoadCancel` 以（源, 书）代际号取消（非布尔标记，重开不被上次误伤）；`WebBook.getChapterList(cancelKey:)` 串行/并发两处停止点；详情页 dispose 即取消；分页按阶段预算停止并保留已解析页；目录截断经 `onTruncated` 显示提示条；搜索用 `cancelProbe` + `vars['__cancelToken']`，换词/退出即取消在飞请求。
+- **下载**：暂停中断在飞请求、进度不回写、继续续传；`AnalyzeUrl.downloadToFile` 用 `dio.download` 流式写 `.part` + 原子改名 + 失败清理；`webFileDownload` 有 `savePath` 走流式；归档同样先 `.part` 再解压删除。
+- **本地内容**：`NovelArchiveEntry` 归档身份（归档路径 + 归档内相对路径 + 显示名）；`LocalContentEntry` 增 `archivePath/archiveEntryPath/fromArchive` 与 `sizeBytes/modifiedAt`；同路径重导入刷新记录；`classifyLocalFile` 统一判型（名 → 路径 → MIME）；`RemoteBookUpdater` 支持从来源刷新（归档按条目路径替换）；归档解压目录按内容版本命名、失败整目录回滚、清理保留已登记条目。
+- **备份**：`backup_archive` 支持 ZIP 魔数识别与云端结构转换（`isZipBytes` / `bundleFromArchive` / `decodeBackupBytes`）；`file_prefs` 段纳入收藏/历史/下载任务；云 ZIP 增 `file_prefs.json` 与 `prefs_by_category.json`；`syncNow` 改整包快照；`previewConflicts` 覆盖文件型偏好；恢复后 `refreshAfterBackupRestore` 刷新 Source/RSS/Favorites/History/Download 内存；默认六类覆盖全部 32 个 box。
+- **选择器**：jsoup 补 `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`；`[^prefix]`、`[attr~=正则]`、`pre/plaintext/textarea` 保留空白；`:contains` 搜索词折叠空白（含 NBSP、去零宽）；`:header` / `:first` / `:last` / `@abs:` 两路径统一；解析失败选择器改为恒不命中。
+- **页码判定**：`supportsPageSelectionRuleUrl` 抽到 `core/utils/page_selection_rule.dart`；`_maskRuleJs` 增补正则字面量掩码（区分除号），修复 `/page/` 误判。
+- **正则方言**：中途 `i` / `s` / `m` / `d` 标志展开；`\Q..\E` 与占有量词顺序、字符类首 `]`、`\uXXXX` 跳过。
+- **请求与超时**：`httpCallBudget`（90s）跨重试总截止 + 每次调用 `CancelToken`/`Timer`；转发代理 flush 上界 15s；超时不再重发 POST；`sendTimeout` 与取消句柄。
+- **源状态分键**：`source_prefs_shard.dart` 把变量 / 发现选项 / 发现缓存 / Cookie / 页面缓存改「一源一键」（`..._v2`），`migrateLegacy` 一次性拆分，旧键仅作迁移常量。
+- **其它规则项**：`__webview` 与批量 `__fetchUrls` 明确互斥；meta 缺 `__processor` 立即收口、预取命中验证墙 rethrow；内置源视频缓存请求头重算、`resolveFromHtml(pageUrl:)` 回灌补 `detailUrl`；无书回调绑定 null；书源导入即合并 `customOrder`。
+- **文档**：developer-guide 中英补「书源规则选择器能力速查」；平台支持与 ECH 说明按实际产物修正（Android/鸿蒙/Windows 带 ECH 原生库，macOS/Linux 无随包产物，iOS 回落直连）。
+- **测试**：对拍 70 条选择器 + 23 条 JS 语义 + 20 条源变量 + 27 条页码判定；新增备份 ZIP、归档身份、分键存储、目录取消等单测；官方依赖集 `dart analyze lib` 0 error。
+
+### 📝 更新日志（v4.0.0-beta.5 → v4.0.0-beta.6）
+
+> 🧪 **预发布测试版**。60 个提交，仍是 `feature/legado-booksource-compat` 分支；搜索重做 + 源可用性检测 + 引擎最后一批对齐。无破坏性数据变更。
+
+- **搜索重做**：新增 `ConcurrencyLimiter`（移动 4 / 桌面 6 路，队列按提交顺序、名额移交队首）与 120ms 合并节流（`_scheduleResultsFlush`）；`SearchResultMerger` 跨页跨源按 id 去重并合并来源，分值分档（作品 1000/900/800、作者 700/650/600、标签 500/400，选中字段 +2000），1000 条上限按分值→来源数→并入时间淘汰，本地条目免淘汰；`sourceSupportsSearchPaging` 按搜索路由 `{page}` 或书源 `{{page}}` 模板判定翻页，追加页全重复时移出可翻页集。
+- **源可用性检测**：新增 `SourceProbeService`（按分类逐个真实搜索、25s 超时、三态 ok/empty/failed、并发 4、`SourceProbeCancellation` 取消句柄）与 `SourceProbeStore`（SharedPreferences `source_probe_v1`，跨重启保留）；报告面板按原因分组、组头三态复选、批量禁用 / 删除（二次确认 + `forget`）；源行加 `extraBadge` 与「检测可用性」菜单，单源订阅避免整页重建。
+- **字符集**：新增 `jis0208`（Windows-31J / EUC-JP）与 `cp949_codec`（EUC-KR / CP949）纯 Dart 编解码；别名按 Java 补齐（sjis/ms932/cp932/eucjp/ksc5601/ms949/x-windows-949）；编码逐码点校验、不可映射写 `?`，解码坏字节替换 U+FFFD 继续。
+- **jsoup 与 DOM**：shim 补 `:containsOwn/:matchesOwn/:containsWholeText/:containsWholeNormalizedText/:hasText/:matchText` + `wholeTextOf`，`:empty` 改「无任何子节点」；解析补 `html/body` 外壳、游离 td/tr/th 打散；HTML5 无分号实体与 `&nbsp;` 对齐，空元素不再输出闭合标签；元素写操作（text/tagName/removeAttr/clearAttributes/empty/replaceWith/wrap/unwrap/clone）落到真实节点并刷新字面量与节点缓存。
+- **ECDSA**：新增宿主 EC 签名（PKCS#8/SEC1 私钥、X.509 SPKI 公钥、DER 编解码），支持 prime256v1/secp384r1/secp521r1/secp256k1/prime192v1 与 SHA-1/224/256/384/512withECDSA；未知曲线或算法显式抛错。
+- **重放顺序**：op 记录带序号（`__syopSeq`），宿主 `replayOrder` + `replaySegments()` 按「同类相邻段」结算（ajax / webview / interactive），`settleShuyuanReplay` 统一编排；`initUrl` 前请求保留并先结算；重放期冻结 `Date.now()`（`replayAnchorMs`），带时间戳签名的源收敛；未结算占位符记 warning。
+- **变量与登录**：源变量以整段字符串为权威（`source_variable_map.dart` 归一 + 镜像读写）；书级大变量 10000 字符阈值分流（`bigVariableMap` / `putBigVariable`）；登录信息 Map 补 `size/clear/putAll/keySet/values/containsValue/getOrDefault/entrySet`；事件回调按入口分档时限（书籍/进度 60s、源级 30s）。
+- **网络与缓存**：`get/post/head` 对 `code>=400` 抛 `HttpStatusException`；HEAD 探测继承已解析请求身份（`headProbe()`）；Cookie 的 Secure/Path/过期与会话分层；脚本缓存单源 256 条 / 1MiB 上界淘汰最旧；图片缓存键按书/章隔离，图片解码走结构化字节通道。
+- **内嵌页与 UI**：源内嵌页 JS 桥（`evalSourceScript` + `window.run/qmRun` + `java/source/cache` 代理，优先 `prompt` 同步桥）；鸿蒙内嵌页 `layoutMode=NONE` 与 `metaViewport` 补丁，面板高度/圆角读源声明；设置面板作用域提示；选区工具条横滑隔离层外移、段评入口前移；源失败展示统一（`SourceFailure` 系列组件）；源年龄分级改色点；桌面卡片去重与年龄过滤。
+- **其它修复**：源列表搜索框不再收键盘；检测停止即时生效；本地条目删除区分记录/文件；渐进目录批次按章节地址合并；主播放列表不再把变体地址当正文；崩溃日志附前序运行日志。
+- **测试**：新增搜索合并/并发闸门/检测/重放顺序/字符集/解析对拍/JS 语义断言等测试（`tool/parity/` 语料与脚本入库）；`dart analyze lib` 0 error。
+- **内部**：官方 SDK 构建复通——通知初始化、画中画调用与内嵌页布局字段中的鸿蒙专属 API 全部移入鸿蒙构建补丁，主线代码只依赖官方 SDK；官方依赖下 `dart analyze lib` 0 error。
+
+### 📝 更新日志（v4.0.0-beta.4 → v4.0.0-beta.5）
+
+> 🧪 **预发布测试版**。29 个提交，仍是 `feature/legado-booksource-compat` 分支；源管理 + 书源引擎对齐 + 直播体验。无破坏性数据变更。
+
+- **源分组**：`SourceGroupStore`（source_groups_v1）按源 id 打分组标签；管理页 / 在线列表按组渲染圆角卡，折叠状态持久化；搜索时拍平；组内长按拖拽落点合并回全表槽位；单组 >100 行截断并提供「显示全部」；`UnifiedSourceTile` 新增「移动到分组」与分组面板 / 命名 / 分配对话框。
+- **排序与导入**：可见子集排序只重排原全表槽位；`customOrder` 加载时并入初始顺序；`parseMixedSourcesDetailed` 返回 configs + issues，结构错 / 缺 baseUrl / 缺 name 整批取消；导入预览标注新增 / 更新 / 跳过，更新保留启用 / 隐藏覆盖。
+- **源导出与搜索可见性**：共享 `source_export_sheet`（全部 / 仅启用 / 选择源，选择面板带搜索与过滤后全选）；`_fetchSourcePage` 非验证错误 rethrow 交 `_runSourceSearch` 留痕；失败详情弹层列 id / 名称 / 最多 300 字原因（SelectableText 可复制），空态加「查看详情」。
+- **配置保真**：`PluginConfig.copyWith` 保留 `cdn` / `imageTransform` / `mediaHostRewrite`；`setVisibleSourceOrder` 按可见 id 重排；`SourceRepository.replaceSource` 走保存快照 → `lastUpdateTime` → 按 jsLib / 地址 / 并发率差异失效运行时、发现选项与限流。
+- **凭据与宽松解析**：登录信息 / 头改存 FlutterSecureStorage（旧明文迁移并删除，异常退回明文 + 日志）；新增 `json_lenient.dart`，书 / 章 / SearchBook / 书源 / 四类规则统一宽松转换；对称加密按 JCE 口径抛错，构造期短密钥仍按原行为。
+- **字符集与正则**：`Gb18030Codec`（206 段压缩表）支持四字节区与补充平面；UTF-16 通用别名 BE+BOM、无 BOM 默认 BE，非法字节 U+FFFD；正则属性表 ~110 项（Han 扩展 A–H），`(?x)` 注释剥离、`(?u)` 条件抛错、可空占有量词抛错；`java.timeFormatUTC` 按 JDK 实现。
+- **请求构造**：Jsoup `method(M)` 任意方法写 `opts.method`，非 POST 的 `data()` 走 body；`postDataCharset` 交宿主按字符集编码；`maxBodySize` 按 UTF-8 字节；未显式 timeout 统一 30s；okhttp 头容器大小写归一、multipart 保留 part 头与二进制（`_syBodyB64`）。
+- **响应元数据**：成功 ajax 写 `lastCallTimeMs`；WebView 分支写 200/OK/空头/耗时；`loginCheck` 可替换 message / callTime；WebView 设 `domStorageEnabled/databaseEnabled/mixedContentMode=ALWAYS_ALLOW`、非嗅探 `blockNetworkImage`。
+- **缓存与状态归属**：详情 / 搜索 / 章节缓存键带 `origin`（`origin\0url` 等），无来源身份不读写；`tocUrl != baseUrl` 时清 `tocHtml`；`isRedirect` 改独立事实位；限流窗口按自身 interval prune；发现 kinds 按源单飞 + 身份检查。
+- **求值绑定**：无书上下文发布 `book = null`（`__syBookPresent`）；列表项 / 整页回退在求值前播种 origin 与 URL 变量；`_resetStaleBindings` 清残留；jsLib 失败不缓存 applied、重试前重建运行时；`refreshJSLib` 清远程库缓存。
+- **其它书源项**：`java.getCookie(tag[,key])` 补齐；`getString` 重载 / `List.get` 越界 / JSONPath 缺失哨兵 / HEAD query 编码 / 限流窗口等契约对齐；字符集主机桥 `__cs*`；`copyText` 多次按序提交；`dnsIp` 多地址逐个尝试。
+- **直播与界面**：直播「流畅优先」配方 + HLS 兼容 + 边缘追回重开 + 看门狗分级；关于页赞助卡与保存；赞助说明并入滑动首页第 0 页，桌面拖动切换与箭头导航；Star 温和提醒（前台满 1 小时、最多 3 次、可永久静默、仅主页空闲 8 秒后），判定快照写 `[Star提醒]` 日志。
+- **测试**：新增 GB18030 / 正则 / 宽松标量 / 源导入排序 / 配置往返 / JSONPath null / 目录去重等测试；`dart analyze lib` 0 error。
+
+### 📝 更新日志（v4.0.0-beta.3 → v4.0.0-beta.4）
+
+> 🧪 **预发布测试版**。6 个提交，仍是 `feature/legado-booksource-compat` 分支；鸿蒙启动修复 + 书源并发 / 限流 / 网络语义收口。无破坏性数据变更。
+
+- **鸿蒙启动**：`tool/ohos/prepare_ohos.sh` 原以全文件字符串匹配判断依赖是否已存在，而 `pubspec.yaml` 注释里同样出现 `media_kit_libs_ohos` / `flutter_secure_storage_ohos`，判断恒为「已存在」→ 两个依赖从未写入 → `GeneratedPluginRegistrant` 缺 `FlutterSecureStorageOhosPlugin` → 启动时 `CloudSyncConfigStore.loadPassword` 抛 `MissingPluginException`，停在闪屏无法进入主界面。改为按依赖行正则判断（`^  <pkg>:` + 多行模式）。
+- **限流**：`ConcurrentRateLimiter.gate` 拆出同步判定 `_tryAcquire`——命中窗口直接放行，超限只返回等待时长，睡醒后重新判定；窗口期满重置时计数直接置 1，避免「先置 0 再 ++」的一拍空隙。旧实现在 await 之后无条件重置并计数，多个等待者同一时刻一起放行，实际并发可达声明值的数倍。
+- **发现页分类**：`resolveExploreKinds` 按 `source.id` 复用同一在飞 Future；refresh 先等在飞请求结束再强制重抓，避免旧结果覆盖新值。
+- **正文分页**：`nextContentUrl` 回到页级 `AnalyzeRule` 求值（与 content 同实例、异常不再吞成空），并发页不提取下一页；`mapOrderedPool` 在首个失败后停止派发后续任务；WebView 页内 JS 空结果按每秒重试（上限 30 次、30 秒总预算），耗尽后保留 HTML 回退；`wordCountFormat` 复刻 `DecimalFormat("#.#")` 的 HALF_EVEN 与 float32 精度。
+- **批量请求**：`java.ajax(List)` 取首元素；`ajaxAll` 任一项失败整批抛错，不再把部分成功当完整成功；新增 `ajaxTestAll(urls, timeout, skipRateLimit)`，逐项 `callTimeout` + isTest 负 callTime（-1..-7）；批次按调用编号登记，两次批量调用不再合并成一个并发窗口。
+- **网络与模型**：`Jsoup.connect` 消费 timeout / followRedirects / maxBodySize（0=不限）/ ignoreHttpErrors，表单 data 按 URLEncoder 编码，HTTP 错误与连接失败按 jsoup 口径抛错；替换模板按 Java Matcher 展开（越界组号、未知命名分组、非法 `$` 抛错后整条回退字面量）；`Book` / `BookChapter` 序列化前对齐 `variable` 与 `variableMap`，直接改 map 的写入不再在往返时丢失；发现页 `viewName` 与 action 共用 live `InfoMap`，脚本写入回写宿主并随既有流程落盘。
+- **规则与归档**：规则切尾、占有量词、XML 解析、JSONPath 取值、自动密钥、多格式归档、目录回灌、临时源变量等边界按基准口径对齐。
+- **验证**：`dart analyze lib` 0 error；测试结果与改动前逐条一致，无新增回归。
+
+### 📝 更新日志（v4.0.0-beta.2 → v4.0.0-beta.3）
+
+> 🧪 **预发布测试版**。42 个提交，仍是 `feature/legado-booksource-compat` 分支；书源引擎逐条对齐 + 段评 + 收藏 / 下载封面 / 目录 / 日志修复。无破坏性数据变更。
+
+- **段评与内嵌图标**：书源正文支持段落评论（面板内查看 / 加载 / 翻页），正文内嵌图标按规则位置渲染并可打开对应讨论；求值走书源规则链。
+- **收藏防丢**：`FilePrefsBackend` 覆盖前备份旧文件、读失败回退 `.json.bak`、双失败抛异常；`FavoritesManager` 记录 `_loadFailed` 并**拒绝写盘**；历史加载加启动兜底；四处收藏入口 `toggleFavorite` 加 try/catch 与 `favoriteSaveFailed` 提示。
+- **下载封面**：`_saveCoverImage` 改传源级 `effectiveFor(source)` 网络档案；`_normalizeRemoteCoverUrl` 兜底协议相对地址；`AppCoverImage` 统一 `//` 开头归一；coverKey 分隔符改 `_`；0 字节残留判空删除重下；本地分组封面按批次回退取首个非空。
+- **目录定位**：`chapter_list_sheet` 改用 `scrollable_positioned_list` 按条目下标定位（首帧精确对位、定位当前章 jumpTo、筛选先清再定位、置顶置底同走下标、筛选变化重建列表）。
+- **日志导出**：新增 `core/debug/log_export.dart`（日志 + 环境头写临时文件；鸿蒙走 FileExporter 另存为，其余走 share_plus）；运行日志正文改单块 `SelectableText`，修复只能复制一行；两页 AppBar 加「导出日志文件」。
+- **书源 · 规则求值**：上行规则参数按逆序求值、结果按原索引回填；`@put` 无括号、`@js:` 内嵌、选择器分组切分、XPath 未知谓词返回 false、`AnalyzeJson` 内层规则平衡扫描等一批边界收口。
+- **书源 · 变量**：源 / 书 / 章节三级 put null 即删除、整段替换先删后加、跨轮回写与 `bookVarsDeleted` / `chapter.__syDeleted` 对齐；大变量按 10000 阈值分流；`getVariable` 走普通表 → 大变量 → 空串。
+- **书源 · 目录与分页**：空首页仍求 nextTocUrl、目录页上限 200→2000 并告警、`nextChapterUrl` 统一走缓存兜底、列表与详情多页变量贯通、失败即失败。
+- **书源 · 网络与编码**：新增 `charset_registry`（Java charset 别名 + GBK/GB18030/Big5 等）；PUT/DELETE/PATCH 与二进制 `_syBodyB64`；缓存键纳入 body / webJs / charset / proxy 等；限流改固定窗口并保留窗口进度；Dio 超时 15s/60s；`filename*` 按 RFC 5987 解码。
+- **书源 · jsoup / WebView / 登录**：补齐 `Elements`/`Element` 集合与遍历、`abs:` 按 baseUri、兄弟集合不含自身；WebView POST 预取（`_postPrefetchForWebView`）；`loginCheck` 整体替换响应（url/headers）并逐轮推进；源 header 的 `@js:` 宿主求值回填；`initUrl` / 测速 / 缓存键等一批修正。
+- **稳定性**：修复预置脚本 `source` 字段重复 `defineProperty` 导致整段脚本中断（`java.ajax` / 全局对象全失效），书源测试 719→844 通过；`cache` 段跨 IIFE 调用改走 `global.__syB64FromBytes`。
+- **测试**：书源全集 857 通过 / 23 失败（与基线逐条一致）；新增段评、变量删除、二进制缓存、charset、JS 预置脚本断言等；`dart analyze lib` 0 error。
+- **已知限制**：未知 charset 仍按 UTF-8 容错；`unrar` / `un7z` 仍只解析 zip；`JavaMap` 键统一 String 化；WebView 路径需真机验证。
+
+### 📝 更新日志（v4.0.0-beta.1 → v4.0.0-beta.2）
+
+> 🧪 **预发布测试版**。46 个提交，仍是 `feature/legado-booksource-compat` 分支；新增音频播放与直播流，书源兼容继续补齐。无破坏性数据变更。
+
+- **音频播放**：新增三页音频界面（封面 / 章节列表 / 歌词）与单行空间感控制栏；列表与歌词按距中线距离缩放，停手约 3 秒自动回中（首尾项同样可居中）；底栏仅封面页常驻并支持封面取色；倍速弹层选中行改主题色；书源音频源的内嵌歌词接入播放器。
+- **直播流**：新增 `LiveStreamPolicy` 与协议判定（duration 恒 0 且位置推进约 3 秒 / rtsp、rtmp 前缀）；直播缓存配方（cache-secs=4 / 迟滞 1s / 16MiB / 禁用强制可拖动）；点播链路对直播的三处误伤修复（就绪判定、恢复 seek、重连 seek）；30s 连续缓冲看门狗 + 底层错误订阅 + 90s 稳定后重置重连预算；直播底栏红点徽标、键盘左右键守卫。
+- **文件类书源**：支持下载链接与本地导入；详情页目录改源文件列表（未下载先下载、已下载直接打开），进度卡读本地进度与浏览历史；`LocalContentManager` 插入 / 去重 / 补封面保留作者与绑定字段。
+- **书源求值**：RSA 改宿主导出并补齐 OAEP / 严格语义；AES-GCM；随机源按内容定种子（重放收敛）；重放占位符不落缓存、hex 严格解码；`java` 对象双语义与正文标题规则贯通阅读器；`data:` 章节地址与 `type` 选项字节 hex；JS 组合列表规则与数组分页修复。
+- **发现页**：纯 JS `org.jsoup.Jsoup.parse` + 最小 DOM / CSS 选择器；脚本异常可见错误态；分类列表按源持久缓存、exploreUrl 变更失效、刷新强制重抓；`viewName`/`action` 共享 infoMap 的 Java Map 方法面；补齐 source/cache/infoMap 语义与 AES-GCM。
+- **会话与鉴权**：HTTP 412 从站点根域取会话 Cookie 重试；Cookie 合并显式值优先；`callBackJs` 事件回调与事件位；章节购买 `payAction`；取图期求值脚本式 header 与登录 Cookie 覆盖层；`loginCheckJs` 的 AnalyzeUrl 门面与响应重取。
+- **书源身份与列表**：身份对齐 `bookSourceUrl` 主键，修复在线列表缺源；书源列表与在线源列表新增搜索、搜索框随列表滚动；移除在线列表发现页展开箭头。
+- **图片与漫画**：漫画取图头对齐 legado 并补齐重放等待上界；修复漫画源章节图片解析失败；图片下载加正文闸门并在失败时逐出坏缓存。
+- **鸿蒙**：书源 WebView 交互与取源在鸿蒙启用；桥错误文案补定位，修复 jsLib 兼容改写不触发。
+- **源管理**：放行文件类书源导入；修复网络导入卡态与多源列表崩溃；多源导入批量入库 + 后台解析，缓解卡顿卡退；移除「一键启用推荐源」，只保留逐源开关。
+- **引导页**：末尾新增免责声明页（5 条要点 + 必须勾选同意才能开始使用）。
+- **致谢与工程**：新增 Legado with MD3 致谢（README 中英 / 应用内致谢页 / 发布说明）；发布流水线拼接中英双语 Release 正文（中文在前、`## English` 分隔），发布文档同步增加英文版。
+- **测试**：书源兼容套件与新增单测（直播配方、桥 / 上下文 / 正则兼容层）通过；`dart analyze lib` 0 error。
+
+### 📝 更新日志（v3.6.0 → v4.0.0-beta.1）
+
+> 🧪 **预发布测试版**。42 个提交，来自尚未合并的 `feature/legado-booksource-compat` 分支；主线是 Legado 书源兼容层。现有源与用户数据无破坏性变更。
+
+- **导入保真**：`ruleData` / `jsLib` 等书源字段不再在导入时丢失；源变量并入源管理并持久化（重启保留），脚本 `source.putVariable` 落盘。
+- **规则语法**：对齐 ElementsSingle（下标 / 排除 / 区间步长 / 负索引 / `tag.` `class.` `id.` `text.` `children.` 前缀，CSS 仅 `@css:` 时使用）、XPath（td/tr 补壳 / 谓词 / 并集 / 复合）、JSONPath 全集、`textNodes` 逐节点语义、`replaceRegex` 多形态、`@js:` 内嵌规则、`@put` 无括号、`bookUrlPattern`；RegexCompat 翻译内联标志 / `\Q..\E` / 占有量词 / 原子分组 / `\p{In…}`；allInOne 正则不再默认 dotAll。
+- **java.* 桥 · 互操作**：纯 JS 实现 `Packages` / `JavaImporter`，按语料补齐 Cipher / Base64 / Arrays / String / hutool / GZIP / okhttp3 / Jsoup connect / RSA 签名等高频类；未注册类保留 TypeError。
+- **java.* 桥 · 加密**：`createAsymmetricCrypto('RSA')`（SPKI/PKCS#8/裸 PKCS#1、PKCS#1 v1.5 type1/type2 与 NoPadding、按密钥长度分块、自带 2^16 limb + Montgomery 模幂）；AES ECB/CBC + PKCS5/7、DES/3DES、SHA/HMAC、变量链；OAEP/EC/CTR/GCM/CFB/OFB 明确返回空。
+- **java.* 桥 · 字体与元素**：`queryTTF`/`replaceFont` 纯 JS 解析 sfnt（cmap format 4/12、loca/glyf）还原混淆字符；`getElements`/`getElement`/`getStringList` 宿主内联求值 + jsoup 风格包装；`timeFormat` 对齐 legado。
+- **java.* 桥 · 网络族**：`java.ajax/get/post/head` 支持 headers 合入与 `followRedirects:false`；`StrResponse` 超集（body/code/statusCode/headers/header/cookies/url/isSuccessful/bodyAsBytes/raw）；AnalyzeUrl 暴露 lastStatusCode/lastResponseHeaders/lastFinalUrl；`syResp` 与 `String(body)` 语义。
+- **动态规则重放**：`java.*` 由「记录调用 → 宿主求值 → 回填缓存 → 重跑」确定性协议支撑（≤4 轮）；settle 上限 4 → 16 轮 / 120s / 零新抓取即停，ajax 与 webview 并入同一轮调度；重放缓存增量推送 JS 全局，长目录不再整表重灌。
+- **发现页**：ExploreKind 结构化解析（type/action/chars/default/viewName/style）与 6 类内嵌选项栏（url/text/button/toggle/select），值按源持久化；动态分类占位符宿主抓取后重放，跨页去重、空页自动连翻、首个分类失效兜底；GSON 宽松 kinds JSON 解析修复 29 源分类缺失。
+- **书源类型分发**：`bookSourceType=2` → mangaSource + `images` 适配（正文管线收图片 URL，纯 URL 行兜底，Episode.id 存章节 URL）；type=1/4 → 媒体栏 + 小说阅读器媒体章节播放卡片，直链确定性解析优先；`bookSourceType` 从 selectors 读取。
+- **登录与 WebView**：`loginCheckJs` / `loginUi` / WebView 登录三件套，登录作用域内表单值可读；无头 WebView 取源器（`java.webView`、`webView:true` 选项），`webJs` 在 WebView 内执行后回灌；登录态不再在分类解析中丢失。
+- **上下文与隔离**：`run()` 改 Zone 传递，修复 async 首帧出栈导致 await 后上下文为 null 与多源并发串上下文；cookie domain-match 收紧；按源 JS 引擎池化（上限 8，淘汰释放）；删除源清理 cookie / 变量与池化引擎。
+- **请求头与 Cookie**：响应 Set-Cookie 按源落库自动回放；默认与图片请求不再兜底注入 baseUrl Referer（对齐 legado 只补 UA），存量 Referer 迁移；带 `##` 后缀源全链路请求修复；java.get 按参数个数双语义分派。
+- **规则细节修复**：列表 / 详情 / 目录规则语义、简介缺失、目录错序、发现 URL 编码与选项消费、baseUrl 分工与后处理时序、`source.key` 返回书源 URL、discover 限定与去重等一批对齐修复。
+- **测试与工程**：shuyuan 套件 84/84；桥 / 上下文 / 正则兼容层测试与独立校验脚本；本地化补音频 / 视频章节文案；提交信息中的内部代号已中性化；未覆盖的 Java API 约 2.6% 调用 / 3% 源，明确降级不伪造结果。
 
 ### 📝 更新日志（v3.5.0 → v3.6.0）
 
@@ -1280,7 +1458,7 @@ NexHub 是一款开源技术演示项目，本身**不提供、不存储、不�
 
 ## 🙏 致谢
 
-感谢 [Legado](https://github.com/gedoor/legado)（及各类改版）与 [Mihon](https://github.com/mihonapp/mihon)（Tachiyomi 衍生版，及各类改版）——前者「书源」规则系统启发了 NexHub「源即插件」的解析与共创理念，后者的扩展源与漫画阅读器交互为漫画解析与阅读体验提供了重要参考。也感谢 [Flutter](https://flutter.dev) / Dart 团队，以及 [flutter_js](https://pub.dev/packages/flutter_js)、[media_kit](https://pub.dev/packages/media_kit)、[canvas_danmaku](https://pub.dev/packages/canvas_danmaku) 等开源项目，和所有为「源即插件 · 共创社区」理念做出贡献的开发者与源作者。
+感谢 [Legado](https://github.com/gedoor/legado)（及各类改版）与 [Mihon](https://github.com/mihonapp/mihon)（Tachiyomi 衍生版，及各类改版）——前者「书源」规则系统启发了 NexHub「源即插件」的解析与共创理念，后者的扩展源与漫画阅读器交互为漫画解析与阅读体验提供了重要参考。也感谢 [Legado with MD3](https://github.com/HapeLee/legado-with-MD3)，其书源解析规则为 NexHub 的源解析提供了参考（GPL-3.0 © HapeLee，仅借鉴规则思路、未复制源码，本致谢仅作启发署名）。也感谢 [Flutter](https://flutter.dev) / Dart 团队，以及 [flutter_js](https://pub.dev/packages/flutter_js)、[media_kit](https://pub.dev/packages/media_kit)、[canvas_danmaku](https://pub.dev/packages/canvas_danmaku) 等开源项目，和所有为「源即插件 · 共创社区」理念做出贡献的开发者与源作者。
 
 ## 📝 已知限制
 

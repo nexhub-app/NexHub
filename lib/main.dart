@@ -13,6 +13,7 @@ import 'core/debug/crash_log.dart';
 import 'core/utils/app_log.dart';
 import 'features/splash/splash_screen.dart';
 import 'core/player/audio_playback_service.dart';
+import 'core/rss/rss_background.dart';
 import 'core/rss/rss_notification_service.dart';
 import 'core/theme/app_tokens.dart';
 import 'core/theme/system_wallpaper_color.dart';
@@ -85,13 +86,14 @@ void main() {
     // 全局异常落盘：Flutter 框架错误（构建 / 布局 / 断言）写入崩溃日志，
     // 供「设置 → 高级 → 崩溃日志」查看。presentError 保留默认控制台输出。
     FlutterError.onError = (FlutterErrorDetails details) {
+      // 顺序有依赖：先入运行日志，CrashLog 才能把本次错误之前的上下文
+      // 写进「崩溃前日志」段落（段落会自动跳过与正文重复的这条错误）。
+      AppLog.instance.e('Flutter 错误: ${details.exceptionAsString()}');
       unawaited(CrashLog.record(
         'Flutter 错误',
         details.exceptionAsString(),
         stack: details.stack,
       ));
-      // 同步进运行日志缓冲（设置 → 高级 → 运行日志 可看）。
-      AppLog.instance.e('Flutter 错误: ${details.exceptionAsString()}');
       FlutterError.presentError(details);
     };
 
@@ -161,10 +163,20 @@ void main() {
 
     runApp(const SplashScreen());
   }, (Object error, StackTrace stack) {
-    unawaited(CrashLog.record('未捕获异常', error.toString(), stack: stack));
-    // 同步进运行日志（设置 → 高级 → 运行日志），避免该异常只在崩溃日志里、
-    // 用户从运行日志排查时看不到。
+    // 与 FlutterError.onError 同理：先入运行日志，崩溃日志的「崩溃前日志」
+    // 段落才有本次异常之前的上下文（段落会跳过与正文重复的这条）。
     AppLog.instance.eWithStack('未捕获异常', error, stack);
+    unawaited(CrashLog.record('未捕获异常', error.toString(), stack: stack));
     debugPrint('Uncaught zone error: $error\n$stack');
   });
+}
+
+/// RSS 后台检测的 Dart 入口：应用未运行时，系统定时任务拉起一个无界面引擎，
+/// 按名字执行本函数（安卓 `DartEntrypoint` / 鸿蒙 `DartExecutor` 都只认根库
+/// `package:nexhub/main.dart` 里的顶层函数，所以必须写在这里）。
+///
+/// 必须保留 [pragma]：没有它 release 构建会把本函数裁掉，原生按名字找不到。
+@pragma('vm:entry-point')
+void rssBackgroundDispatcher() {
+  installRssBackgroundDispatcher();
 }

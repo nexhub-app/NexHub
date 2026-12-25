@@ -26,6 +26,7 @@ typedef VerifyCallback = Future<bool> Function(
   Object error, {
   void Function(String extractedUrl)? onExtracted,
   void Function(String renderedHtml)? onRenderedHtml,
+  void Function(String renderedUrl)? onRenderedUrl,
 });
 
 /// Common verification navigator.
@@ -44,6 +45,20 @@ class VerificationNavigator {
       error is WebViewRequiredException ||
       error is WebViewExtractionRequest ||
       error is WebViewHtmlRequest;
+
+  /// 验证异常携带的 URL 阶段变量快照（没有则为空，调用方按「无快照」处理）。
+  ///
+  /// 直连时列表规则与 URL 求值共用同一份变量；回灌重试是另一次请求，只能
+  /// 由异常把快照带出来，列表规则的 `@get` 才不会读空。
+  static Map<String, String> urlVariablesOf(Object error) {
+    if (error is VerificationRequiredException) {
+      return error.urlVariables ?? const <String, String>{};
+    }
+    if (error is WebViewHtmlRequest) {
+      return error.ruleData ?? const <String, String>{};
+    }
+    return const <String, String>{};
+  }
 
   /// Handles a verification exception and retries exactly once.
   ///
@@ -73,6 +88,7 @@ class VerificationNavigator {
     void Function(String errorText)? onErrorText,
     void Function(String extractedUrl)? onExtracted,
     void Function(String renderedHtml)? onRenderedHtml,
+    void Function(String renderedUrl)? onRenderedUrl,
     /// 重试前固定退避延迟，给「验证回灌 Cookie → 服务端会话建立」留出时间，
     /// 避免验证刚过就立刻高频重试触发更严苛的限流 / IP 封禁（幻梦ACG _guard
     /// 滑块反复弹的核心诱因之一）。生产默认 1500ms；单元测试可传 0 关闭。
@@ -90,6 +106,7 @@ class VerificationNavigator {
         error,
         onExtracted: onExtracted,
         onRenderedHtml: onRenderedHtml,
+        onRenderedUrl: onRenderedUrl,
       );
       if (!verified) {
         return false;

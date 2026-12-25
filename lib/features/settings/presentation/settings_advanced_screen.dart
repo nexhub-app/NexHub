@@ -24,6 +24,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../shuyuan/web_book/book_chapter_list.dart';
 import 'crash_log_screen.dart';
 import 'log_viewer_screen.dart';
 import 'settings_cache_manager_screen.dart';
@@ -85,6 +86,52 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
   Future<void> _setUserAgent(String ua) async {
     _update(_s.copyWith(defaultUserAgent: ua));
     HttpFetcher.instance.rebuildAll();
+  }
+
+  /// 「书源解析 → 章节列表分批让出」：输入每 N 章让出一次（1–1000）。
+  Future<void> _editChapterYieldEvery(
+      BuildContext context, AppLocalizations l10n) async {
+    final TextEditingController ctrl =
+        TextEditingController(text: '${_s.chapterYieldEvery}');
+    final int? value = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.chapterYieldEvery),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: l10n.chapterYieldEvery,
+            hintText: l10n.chapterYieldEveryHint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () {
+              final int v = int.tryParse(ctrl.text.trim()) ?? 0;
+              Navigator.pop(ctx, v);
+            },
+            child: Text(l10n.confirm),
+          ),
+        ],
+      ),
+    );
+    if (value == null) return;
+    final int clamped = value.clamp(1, 1000);
+    _update(_s.copyWith(chapterYieldEvery: clamped));
+    // 让正在进行的解析立即生效（下一次目录解析读静态字段）。
+    BookChapterList.chapterYieldEvery = clamped;
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.chapterYieldEverySaved)),
+      );
+    }
   }
 
   Future<bool> _confirm(
@@ -346,6 +393,25 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
                   title: l10n.defaultUserAgent,
                   subtitle: uaLabel,
                   onTap: () => _pickUserAgent(context, l10n),
+                ),
+              ],
+            ),
+            // ── 书源解析 ──
+            //
+            // 章节列表解析逐章同步执行 JS 规则会占用 UI 主线程（鸿蒙
+            // THREAD_BLOCK_6S 强杀）；分批让出批量开放给用户按机型调节。
+            SettingsCard(
+              key: const ValueKey<String>('advanced.shuyuanParse'),
+              title: l10n.chapterYieldEveryTitle,
+              index: 3,
+              children: <Widget>[
+                SettingsTile(
+                  key: const ValueKey<String>('advanced.chapterYieldEvery'),
+                  icon: Icons.vertical_split_rounded,
+                  title: l10n.chapterYieldEvery,
+                  subtitle: '${l10n.chapterYieldEveryDesc} · '
+                      '${_s.chapterYieldEvery}',
+                  onTap: () => _editChapterYieldEvery(context, l10n),
                 ),
               ],
             ),

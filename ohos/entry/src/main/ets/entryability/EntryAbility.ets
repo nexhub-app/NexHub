@@ -17,6 +17,7 @@ import WindowControlPlugin from '../plugins/WindowControlPlugin';
 import HarmonyContinuationPlugin from '../plugins/HarmonyContinuationPlugin';
 import BackgroundTaskPlugin from '../plugins/BackgroundTaskPlugin';
 import HomeWidgetPlugin from '../plugins/HomeWidgetPlugin';
+import RssBackgroundPlugin from '../plugins/RssBackgroundPlugin';
 
 /// 跨设备接续数据在 want.parameters 中的键（与 Dart 侧约定一致）。
 const CONTINUATION_KEY: string = 'nexhub_continuation';
@@ -60,6 +61,8 @@ export default class EntryAbility extends FlutterAbility {
     flutterEngine.getPlugins()?.add(this.backgroundTask)
     // 应用级原生通道：桌面卡片快照与点击跳转（见 HomeWidgetPlugin 注释）。
     flutterEngine.getPlugins()?.add(this.homeWidget)
+    // 应用级原生通道：RSS 后台检测的调度登记与检测互斥锁（见 RssBackgroundPlugin）。
+    flutterEngine.getPlugins()?.add(new RssBackgroundPlugin())
   }
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam) {

@@ -657,8 +657,17 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         divisions: 20,
                         display:
                             '${(_settings.novelBrightness * 100).round()}%',
+                        enabled: !_settings.novelBrightnessFollowSystem,
                         onChanged: (v) =>
                             _update(_settings.copyWith(novelBrightness: v)),
+                      ),
+                      // 跟随系统亮度：开启后滑块仅展示系统亮度，不可单独调节。
+                      SettingsSwitchTile(
+                        title: l10n.readerBrightnessFollowSystem,
+                        subtitle: l10n.readerBrightnessFollowSystemDesc,
+                        value: _settings.novelBrightnessFollowSystem,
+                        onChanged: (v) => _update(_settings.copyWith(
+                            novelBrightnessFollowSystem: v)),
                       ),
                       // 背景预设
                       Text(l10n.readerBackground,
@@ -819,6 +828,14 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             '${_settings.novelParagraphSpacing.toStringAsFixed(0)} px',
                         onChanged: (v) => _update(
                             _settings.copyWith(novelParagraphSpacing: v)),
+                      ),
+                      // 首行缩进：每段首行缩进两个字符；本地导入的书同样生效。
+                      SettingsSwitchTile(
+                        title: l10n.novelParagraphIndent,
+                        subtitle: l10n.novelParagraphIndentHint,
+                        value: _settings.novelParagraphIndent,
+                        onChanged: (v) => _update(
+                            _settings.copyWith(novelParagraphIndent: v)),
                       ),
                       SettingsSliderTile(
                         label: l10n.novelMargin,
@@ -1728,8 +1745,17 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         divisions: 20,
                         display:
                             '${(_settings.novelBrightness * 100).round()}%',
+                        enabled: !_settings.novelBrightnessFollowSystem,
                         onChanged: (v) =>
                             _update(_settings.copyWith(novelBrightness: v)),
+                      ),
+                      // 跟随系统亮度：开启后滑块仅展示系统亮度，不可单独调节。
+                      SettingsSwitchTile(
+                        title: l10n.readerBrightnessFollowSystem,
+                        subtitle: l10n.readerBrightnessFollowSystemDesc,
+                        value: _settings.novelBrightnessFollowSystem,
+                        onChanged: (v) => _update(_settings.copyWith(
+                            novelBrightnessFollowSystem: v)),
                       ),
                       // 翻页动画（胶囊式快捷选择）
                       Text(l10n.novelPageAnimation,

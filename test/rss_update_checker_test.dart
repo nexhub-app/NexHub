@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexhub/core/comic/models/reader_preferences.dart';
+import 'package:nexhub/core/rss/rss_article_store.dart';
 import 'package:nexhub/core/rss/rss_feed.dart';
 import 'package:nexhub/core/rss/rss_manager.dart';
 import 'package:nexhub/core/rss/rss_update_checker.dart';
@@ -15,7 +16,7 @@ class _StubRssManager extends RssManager {
   Map<String, ParsedFeed> feedResponses = <String, ParsedFeed>{};
 
   @override
-  Future<ParsedFeed> fetchFeed(RssFeed feed) async {
+  Future<ParsedFeed> fetchFeed(RssFeed feed, {bool force = false}) async {
     final parsed = feedResponses[feed.id];
     if (parsed != null) return parsed;
     throw Exception('No stub response for feed ${feed.id}');
@@ -97,6 +98,14 @@ void main() {
 
     setUp(() {
       backend = InMemoryBackend();
+      // 自动已读关键词会写文章库：单例默认走文件后端，测试必须注入内存后端，
+      // 否则 path_provider 在 flutter test 下不可用（鸿蒙账 A10 迁移后新增）。
+      RssArticleStore.instance.useBackendForTest(backend);
+      // 检测收尾会自动抓新文章正文（订阅默认开着「自动抓取全文」）：把文章页
+      // 抓取替身掉，既不碰网络层，用例结束后也不会还有请求在飞。
+      RssArticleStore.instance.usePageFetcherForTest(
+        (_) async => '<html><body><p>正文</p></body></html>',
+      );
       rssManager = _StubRssManager(backend: backend);
     });
 
@@ -359,7 +368,8 @@ void main() {
           _makeParsedFeed(<String>['itemA', 'itemB', 'itemC']);
       await checker.checkAllFeeds();
 
-      expect(checker.newCountFor(feedId), 3);
+      // 未读上限 = 列表长度的一半（防止轮换/全量更新刷屏）：3 条 → 记 2。
+      expect(checker.newCountFor(feedId), 2);
     });
   });
 }

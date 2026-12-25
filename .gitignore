@@ -139,9 +139,12 @@ docs/*
 !docs/user-guide.md
 !docs/user-guide.en.md
 !docs/OHOS_INSTALL_GUIDE.md
+!docs/PLATFORM_SUPPORT.md
+!docs/PLATFORM_SUPPORT.en.md
 !docs/developer-guide.md
 !docs/developer-guide.en.md
 !docs/GITHUB_ISSUE_TEMPLATE.md
+!docs/NEXHUB_VS_LEGADO.md
 # 以下为本地开发笔记，不入库（保留在磁盘，不跟踪）
 docs/ARCHITECTURE_BASELINE.md
 docs/FLUTTER_UPGRADE_PLAN.md

@@ -960,6 +960,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  // 作用域提示：本面板的条目全部写入作品层偏好，不改变全局默认。
+                  SettingsScopeNote(message: l10n.readerScopeHintComic),
                   // 常用置顶：最常改的快捷项（搜索时隐藏，避免与过滤重叠）
                   if (q.isEmpty) _buildCommonCard(l10n),
 
@@ -1126,6 +1128,9 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       'brightness',
                       'contrast',
                       '阅读亮度',
+                      '跟随系统',
+                      '系统亮度',
+                      '自动亮度',
                       '色彩配置',
                       '夜览',
                       '夜览强度',
@@ -1151,6 +1156,18 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       // 图片超分（GPU 实时 shader）：开关自带标题，不再套 _section
                       // （否则「图片超分」会作为小标题与开关标题重复渲染两遍）。
                       _buildUpscale(),
+                      // 跟随系统亮度：开启后忽略阅读亮度，直接使用系统屏幕亮度。
+                      Padding(
+                        padding:
+                            const EdgeInsets.only(bottom: AppTokens.spaceXs),
+                        child: _switchTile(
+                          l10n.readerBrightnessFollowSystem,
+                          _draft.readerBrightnessFollowSystem,
+                          (v) => _update(_draft.copyWith(
+                              readerBrightnessFollowSystem: v)),
+                          subtitle: l10n.readerBrightnessFollowSystemDesc,
+                        ),
+                      ),
                       // 阅读亮度：独立于滤镜，控制系统亮度/黑色遮罩。
                       Padding(
                         padding:
@@ -1163,6 +1180,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                           divisions: 40,
                           displayValue:
                               _draft.readerBrightness.toStringAsFixed(2),
+                          enabled: !_draft.readerBrightnessFollowSystem,
                           onChanged: (v) =>
                               _update(_draft.copyWith(readerBrightness: v)),
                         ),
@@ -1454,6 +1472,9 @@ class _SliderRow extends StatelessWidget {
   final String displayValue;
   final ValueChanged<double> onChanged;
 
+  /// 是否可调；false 时仅展示当前值（如开启「跟随系统亮度」后的亮度滑块）。
+  final bool enabled;
+
   const _SliderRow({
     required this.label,
     required this.value,
@@ -1462,6 +1483,7 @@ class _SliderRow extends StatelessWidget {
     required this.divisions,
     required this.displayValue,
     required this.onChanged,
+    this.enabled = true,
   });
 
   @override
@@ -1474,6 +1496,7 @@ class _SliderRow extends StatelessWidget {
       max: max,
       divisions: divisions,
       display: displayValue,
+      enabled: enabled,
       onChanged: onChanged,
     );
   }

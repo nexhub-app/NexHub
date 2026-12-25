@@ -8,13 +8,20 @@
 // 导出给 Dart（dart:ffi）的符号：
 //   nexhub_qjs_create(bridge, runtime_id) -> handle
 //   nexhub_qjs_evaluate(handle, code, len, &result, &error) -> int32
+//   nexhub_qjs_set_deadline(handle, deadline_unix_ms) -> void
 //   nexhub_qjs_drain_jobs(handle) -> void
 //   nexhub_qjs_dispose(handle) -> void
 //   nexhub_qjs_free_string(str) -> void
 // JS 全局注入 sendMessage(channel, message)：同步调用 Dart 回调并返回其 JSON。
+//
+// 求值截止：`nexhub_qjs_set_deadline` 装的是 JS_SetInterruptHandler 读取的
+// 截止时间（0 = 不限）。QuickJS 在执行到指令边界时回调，超时即抛 interrupt
+// 异常——等价 legado Rhino 的 `ensureActive`（审计 R29-12：规则脚本不能在
+// 主 isolate 永久挂死）。
 
 #include "quickjs/quickjs.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -34,7 +41,26 @@ struct NexhubQjsHandle {
   JSContext *context;
   NexhubQjsBridgeCallback bridge;
   intptr_t runtime_id;
+  // 求值截止时间（Unix 毫秒，0 = 不限）。
+  int64_t deadline_ms;
 };
+
+// 与 Dart 侧 DateTime.millisecondsSinceEpoch 同一时基（墙上时钟）。
+static int64_t nexhub_qjs_now_ms() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch())
+      .count();
+}
+
+// 返回 1 让 QuickJS 中止当前脚本（抛 "interrupted" 异常）。
+static int nexhub_qjs_interrupt_handler(JSRuntime *runtime, void *opaque) {
+  (void)runtime;
+  auto *handle = static_cast<NexhubQjsHandle *>(opaque);
+  if (handle == nullptr || handle->deadline_ms <= 0) {
+    return 0;
+  }
+  return nexhub_qjs_now_ms() > handle->deadline_ms ? 1 : 0;
+}
 
 static char *nexhub_qjs_copy_string(const char *value) {
   if (value == nullptr) {
@@ -112,6 +138,7 @@ NEXHUB_QJS_EXPORT NexhubQjsHandle *nexhub_qjs_create(
       nullptr,
       bridge,
       runtime_id,
+      0,
   };
   if (handle == nullptr || handle->runtime == nullptr) {
     delete handle;
@@ -128,6 +155,8 @@ NEXHUB_QJS_EXPORT NexhubQjsHandle *nexhub_qjs_create(
   }
 
   JS_SetContextOpaque(handle->context, handle);
+  JS_SetInterruptHandler(
+      handle->runtime, nexhub_qjs_interrupt_handler, handle);
   JSValue global = JS_GetGlobalObject(handle->context);
   JS_SetPropertyStr(
       handle->context,
@@ -194,6 +223,14 @@ NEXHUB_QJS_EXPORT int32_t nexhub_qjs_evaluate(NexhubQjsHandle *handle,
   JS_FreeValue(handle->context, value);
   nexhub_qjs_drain_jobs_impl(handle->runtime);
   return 0;
+}
+
+NEXHUB_QJS_EXPORT void nexhub_qjs_set_deadline(NexhubQjsHandle *handle,
+                                              int64_t deadline_ms) {
+  if (handle == nullptr) {
+    return;
+  }
+  handle->deadline_ms = deadline_ms > 0 ? deadline_ms : 0;
 }
 
 NEXHUB_QJS_EXPORT void nexhub_qjs_drain_jobs(NexhubQjsHandle *handle) {

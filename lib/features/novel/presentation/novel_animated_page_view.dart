@@ -485,7 +485,11 @@ class NovelAnimatedPageViewState extends State<NovelAnimatedPageView>
             // （几十行文本 + 手势识别器），每帧调用一次是翻页掉帧主因；
             // 过渡页内容由下方 from/to 缓存复用，动画帧只重排变换/合成层。
             if (!_isCustom || (!_animating && !_dragging)) {
-              return widget.pageBuilder(context, _index);
+              // 静止页单独成层：选区工具条横滑、划词手柄动画只重绘自身，
+              // 否则每帧都要把整页几十行文本重新栅格化（横滑顿挫的主因）。
+              return RepaintBoundary(
+                child: widget.pageBuilder(context, _index),
+              );
             }
 
             final fromIdx = _dragging ? _index : (_fromIndex ?? _index);

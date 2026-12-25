@@ -1,0 +1,135 @@
+[
+  {
+    "html": "<div id='r'><p class='a'>A</p><p class='b'>B<span>x</span></p><p>C</p><ul><li>1</li><li>2</li><li>3</li></ul><div class='e'></div><div class='w'> </div><p lang='zh-CN' data-x='1'>D</p></div>",
+    "cases": [
+      { "sel": "p:containsOwn(B)", "count": 1, "texts": "Bx" },
+      { "sel": "p:containsOwn(x)", "count": 0, "texts": "" },
+      { "sel": "p:matchesOwn(^B$)", "count": 1, "texts": "Bx" },
+      { "sel": "div:empty", "count": 2, "texts": "|" },
+      { "sel": "[data-x=1]", "count": 1, "texts": "D" },
+      { "sel": "[DATA-X]", "count": 1, "texts": "D" },
+      { "sel": "p:not(:has(span))", "count": 3, "texts": "A|C|D" },
+      { "sel": "ul li:eq(1)", "count": 1, "texts": "2" },
+      { "sel": "li:gt(0)", "count": 2, "texts": "2|3" },
+      { "sel": "p:contains(a)", "count": 1, "texts": "A" },
+      { "sel": "[class~=b]", "count": 1, "texts": "Bx" },
+      { "sel": "p:nth-child(2)", "count": 1, "texts": "Bx" },
+      { "sel": "p:nth-child(7)", "count": 1, "texts": "D" },
+      { "sel": "#r > p", "count": 4, "texts": "A|Bx|C|D" },
+      { "sel": "p:last", "count": 1, "texts": "D" },
+      { "sel": "p:has(span) + p", "count": 1, "texts": "C" },
+      { "sel": "p:containsWholeText(B)", "count": 1, "texts": "Bx" }
+    ]
+  },
+  {
+    "html": "<div id='t'><a href='https://e.invalid/x' rel='nofollow noopener' lang='zh-CN'>l</a><span></span></div>",
+    "cases": [
+      { "sel": "[href^=https]", "count": 1, "texts": "l" },
+      { "sel": "[href$='x']", "count": 1, "texts": "l" },
+      { "sel": "[rel~=noopener]", "count": 1, "texts": "l" },
+      { "sel": "[lang|=zh]", "count": 1, "texts": "l" },
+      { "sel": "span:empty", "count": 1, "texts": "" },
+      { "sel": "div:hasText", "count": 1, "texts": "l" }
+    ]
+  },
+  {
+    "html": "<div id='p1' class='box'><p class='t'>第一章 开端</p><p class='t'>第二章 转折</p><p>正文一</p></div><div id='p2'><span>x</span><p>正文二</p></div><ul id='u'><li class='a'>A1</li><li class='b'>B2</li><li class='a'>A3</li><li>only</li></ul><ol><li>1</li><li>2</li></ol><a href='/1' data-k='One'>x1</a><a href='/2' data-k='two'>x2</a><div id='br'>x<br>y</div><div id='mix'><div>a</div>Two</div>",
+    "cases": [
+      { "sel": "div:is(#p1, #p2)", "count": 2, "texts": "第一章 开端 第二章 转折 正文一|x 正文二" },
+      { "sel": "p:is(.t, :contains(正文))", "count": 4, "texts": "第一章 开端|第二章 转折|正文一|正文二" },
+      { "sel": "div:is(:has(span))", "count": 1, "texts": "x 正文二" },
+      { "sel": "p:not(:contains(转折))", "count": 3, "texts": "第一章 开端|正文一|正文二" },
+      { "sel": "#u > li:not(:first-child)", "count": 3, "texts": "B2|A3|only" },
+      { "sel": "#u li:not(.a)", "count": 2, "texts": "B2|only" },
+      { "sel": "p:first-of-type", "count": 2, "texts": "第一章 开端|正文二" },
+      { "sel": "p:last-of-type", "count": 2, "texts": "正文一|正文二" },
+      { "sel": "li:only-of-type", "count": 0, "texts": "" },
+      { "sel": "a[href!=/1]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k=ONE i]", "count": 1, "texts": "x1" },
+      { "sel": "a[data-k*=o i]", "count": 2, "texts": "x1|x2" },
+      { "sel": "a[data-k$=wo]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k$=WO i]", "count": 1, "texts": "x2" },
+      { "sel": "a[data-k$=NE i]", "count": 1, "texts": "x1" },
+      { "sel": "li:nth-child(2 of .a)", "count": 0, "texts": "" },
+      { "sel": "#mix", "count": 1, "texts": "a Two" },
+      { "sel": "#br", "count": 1, "texts": "x y" },
+      { "sel": "#p1", "count": 1, "texts": "第一章 开端 第二章 转折 正文一" }
+    ]
+  },
+  {
+    "html": "<div id='d1'><script>var t = \"alpha42\";</script><p id='dp1'>A</p></div><div id='d2'><p id='dp2'>B</p></div><div id='w1'>前<span>中</span>后<br>尾</div>",
+    "cases": [
+      { "sel": "div:containsData(alpha42)", "count": 1, "texts": "A" },
+      { "sel": "div:containsData(ALPHA42)", "count": 1, "texts": "A" },
+      { "sel": "script:containsData(alpha42)", "count": 1, "texts": "" },
+      { "sel": "p:containsData(alpha42)", "count": 0, "texts": "" },
+      { "sel": "#w1:containsWholeOwnText(前后)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:containsWholeOwnText(中)", "count": 0, "texts": "" },
+      { "sel": "#w1:matchesWholeText(尾$)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:matchesWholeOwnText(^前后[\\s\\S]*尾$)", "count": 1, "texts": "前中后 尾" },
+      { "sel": "#w1:matchesWholeOwnText(^前中)", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<a href='/x/1' data-k='One'>1</a><a href='/ChApTer/2' data-k='two'>2</a><span data-x='a b'>3</span><span data-x='ab'>4</span>",
+    "cases": [
+      { "sel": "[^data-]", "count": 4, "texts": "1|2|3|4" },
+      { "sel": "[^href]", "count": 2, "texts": "1|2" },
+      { "sel": "[^datx]", "count": 0, "texts": "" },
+      { "sel": "a[href~=ChApTer]", "count": 1, "texts": "2" },
+      { "sel": "a[href~=chapter]", "count": 0, "texts": "" },
+      { "sel": "a[href~=/x/]", "count": 1, "texts": "1" },
+      { "sel": "a[href~=\"/x/1\"]", "count": 1, "texts": "1" },
+      { "sel": "span[data-x~=a b]", "count": 1, "texts": "3" },
+      { "sel": "span[data-x~=(]", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<div id='pv'><pre id='pre1'>a\n  b</pre><p id='pp'>x</p></div><div id='po'>前<br>后</div>",
+    "cases": [
+      { "sel": "#pre1", "count": 1, "texts": "a\n  b" },
+      { "sel": "#pre1:containsWholeText(a\n  b)", "count": 1, "texts": "a\n  b" },
+      { "sel": "#pv", "count": 1, "texts": "a\n  b x" },
+      { "sel": "#po", "count": 1, "texts": "前 后" }
+    ]
+  },
+  {
+    "html": "<div id='hd'><h1>一</h1><h3>三</h3><p>正文</p><h7>七</h7></div>",
+    "cases": [
+      { "sel": ":header", "count": 2, "texts": "一|三" },
+      { "sel": "#hd > :header", "count": 2, "texts": "一|三" },
+      { "sel": "p:header", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<div id='f1'><ul><li>A1</li><li>A2</li></ul><ul><li>B1</li><li>B2</li></ul><p>尾</p></div>",
+    "cases": [
+      { "sel": "li:first", "count": 2, "texts": "A1|B1" },
+      { "sel": "li:last", "count": 2, "texts": "A2|B2" },
+      { "sel": "#f1 > :first", "count": 1, "texts": "A1 A2" }
+    ]
+  },
+  {
+    "html": "<div id='c1' data-role='box'><script>var cfg='alpha42';</script><p class='t'>甲</p><p>乙<span>丙</span></p><ul><li>1</li><li>2</li></ul></div><div id='c2'><p class='t'>丁</p></div>",
+    "cases": [
+      { "sel": "div:has(p):containsData(alpha42)", "count": 1, "texts": "甲 乙丙 1 2" },
+      { "sel": "div:containsData(alpha42) > p ", "count": 2, "texts": "甲|乙丙" },
+      { "sel": "p:not(:containsData(alpha42))", "count": 3, "texts": "甲|乙丙|丁" },
+      { "sel": "p:containsWholeOwnText(乙)", "count": 1, "texts": "乙丙" },
+      { "sel": "div[^data-] > p:first-of-type", "count": 1, "texts": "甲" },
+      { "sel": "div:matchesWholeText(乙丙)", "count": 1, "texts": "甲 乙丙 1 2" },
+      { "sel": "li:not(:first-of-type) + li", "count": 0, "texts": "" }
+    ]
+  },
+  {
+    "html": "<div id='ct'><p id='c1'>第一章 开端</p><p id='c2'>正文一</p><p id='c3'>a\u00a0b</p><p id='c4'>甲　乙</p></div>",
+    "cases": [
+      { "sel": "p:contains(第一章  开端)", "count": 1, "texts": "第一章 开端" },
+      { "sel": "p:contains( 正文一 )", "count": 1, "texts": "正文一" },
+      { "sel": "p:containsOwn( 正文一 )", "count": 1, "texts": "正文一" },
+      { "sel": "p:contains(a b)", "count": 1, "texts": "a b" },
+      { "sel": "p:contains(a\u00a0b)", "count": 1, "texts": "a b" },
+      { "sel": "p:contains(甲 乙)", "count": 0, "texts": "" }
+    ]
+  }
+]

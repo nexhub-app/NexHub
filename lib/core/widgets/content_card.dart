@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/plugin_config.dart';
 import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
+import '../utils/utf16_sanitizer.dart';
 import 'app_animations.dart';
 import 'app_cover_image.dart';
 import 'highlight_text.dart';
@@ -47,6 +48,12 @@ class ContentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+    // 渲染层兜底：标题/副标题来自各种持久化与网络入口，若含孤立 UTF-16
+    // 代理项（鸿蒙引擎会抛 `string is not well-formed UTF-16` 并闪退），
+    // 在此统一替换为 U+FFFD，避免卡片 Text 崩溃。
+    final String safeTitle = Utf16Sanitizer.sanitize(title);
+    final String? safeSubtitle =
+        subtitle == null ? null : Utf16Sanitizer.sanitize(subtitle);
     final bool _showProg =
         layout.showProgress && progress != null && progress! > 0;
     final bool _asBar = layout.progressDisplay == ProgressDisplayMode.bar;
@@ -68,7 +75,7 @@ class ContentCard extends StatelessWidget {
                   AppCoverImage(
                     coverUrl: coverUrl,
                     source: source,
-                    title: title,
+                    title: safeTitle,
                     width: width,
                     height: null,
                     heroTag: heroTag,
@@ -99,7 +106,7 @@ class ContentCard extends StatelessWidget {
           const SizedBox(height: AppTokens.spaceXs),
             if (layout.showTitle)
               HighlightText(
-                text: title,
+                text: safeTitle,
                 query: highlightQuery,
                 maxLines: layout.titleMaxLines,
                 overflow: TextOverflow.ellipsis,
@@ -109,7 +116,7 @@ class ContentCard extends StatelessWidget {
               ),
             if (subtitle != null && layout.showAuthor) ...<Widget>[
               const SizedBox(height: AppTokens.spaceXxs),
-              Text(subtitle!,
+              Text(safeSubtitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context)

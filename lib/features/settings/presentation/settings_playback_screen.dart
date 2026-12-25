@@ -10,6 +10,7 @@ import 'package:nexhub/core/navigation/app_page_route.dart';
 import './settings_player_screen.dart';
 import './settings_novel_reader_screen.dart';
 import './settings_comic_reader_screen.dart';
+import './settings_article_reader_screen.dart';
 import './settings_danmaku_display_screen.dart';
 import './settings_watched_threshold_screen.dart';
 import './settings_remember_position_screen.dart';
@@ -68,6 +69,19 @@ class SettingsPlaybackScreen extends StatelessWidget {
                     onTap: () => Navigator.of(context).push(
                       AppPageRoute<void>(
                         builder: (_) => const SettingsComicReaderScreen(),
+                      ),
+                    ),
+                  ),
+                  // 文章（RSS）阅读：与漫画 / 小说阅读设置同级，而不是塞进
+                  // 各自的阅读器设置页里。
+                  SettingsTile(
+                    key: const ValueKey<String>('playback.article'),
+                    icon: Icons.chrome_reader_mode_rounded,
+                    title: l10n.rssArticleReadingSettings,
+                    subtitle: l10n.articleReaderSettingsDesc,
+                    onTap: () => Navigator.of(context).push(
+                      AppPageRoute<void>(
+                        builder: (_) => const SettingsArticleReaderScreen(),
                       ),
                     ),
                   ),

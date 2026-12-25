@@ -8,6 +8,7 @@ import 'package:nexhub/core/download/novel_download_handler.dart';
 import 'package:nexhub/core/novel/novel_export_template.dart';
 import 'package:nexhub/core/services/cloud_sync_service.dart';
 import 'package:nexhub/core/services/novel_export_upload_service.dart';
+import 'package:nexhub/core/services/novel_highlight_sync_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -117,6 +118,94 @@ void main() {
 
       final restored = CloudSyncConfig.fromJson(next.toJson());
       expect(restored.autoUploadNovelExports, isTrue);
+    });
+  });
+
+  group('云同步配置 syncHighlights（备份内容里的「划线笔记」）', () {
+    test('未设置按开启：老用户不因新增勾选项被停用', () {
+      const cfg = CloudSyncConfig();
+      expect(cfg.syncHighlights, isNull);
+      expect(cfg.highlightsSyncEnabled, isTrue);
+      // 旧配置 JSON（无该键）解析后同样按开启。
+      expect(CloudSyncConfig.fromJson(const <String, dynamic>{}).highlightsSyncEnabled,
+          isTrue);
+    });
+
+    test('显式关闭后 JSON 往返保持，copyWith 不丢', () {
+      const off = CloudSyncConfig(syncHighlights: false);
+      expect(off.highlightsSyncEnabled, isFalse);
+      expect(off.copyWith(url: 'https://dav').syncHighlights, isFalse);
+
+      final restored = CloudSyncConfig.fromJson(off.toJson());
+      expect(restored.syncHighlights, isFalse);
+      expect(restored.highlightsSyncEnabled, isFalse);
+
+      final on = CloudSyncConfig.fromJson(
+          const CloudSyncConfig(syncHighlights: true).toJson());
+      expect(on.highlightsSyncEnabled, isTrue);
+    });
+
+    test('关闭后 syncOne 不读密码不联网，直接返回零结果', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'cloud_sync_config_v1',
+        jsonEncode(const CloudSyncConfig(
+          url: 'https://dav.example',
+          username: 'u',
+          syncHighlights: false,
+        ).toJson()),
+      );
+
+      final r = await NovelHighlightSyncService().syncOne('any-novel');
+      expect(r.appliedFromRemote, 0);
+      expect(r.uploaded, isFalse);
+    });
+  });
+
+  group('云同步配置 nextSyncTimestamp（自动同步的到点基准）', () {
+    test('未开启自动同步 / 手动频率 / 从未上传过 → null', () {
+      expect(const CloudSyncConfig().nextSyncTimestamp, isNull);
+      // 开了自动同步但频率还是「手动」：等于不自动。
+      expect(const CloudSyncConfig(autoSync: true).nextSyncTimestamp, isNull);
+      // 从未上传过：没有基准，交给调度器按「立即到点」处理。
+      expect(
+        const CloudSyncConfig(
+          autoSync: true,
+          frequency: SyncFrequency.daily,
+        ).nextSyncTimestamp,
+        isNull,
+      );
+    });
+
+    test('上次上传成功：每天 / 每周各加一个周期', () {
+      const int base = 1700000000000;
+      final CloudSyncConfig daily = CloudSyncConfig(
+        autoSync: true,
+        frequency: SyncFrequency.daily,
+        lastUpload: const SyncStatusEntry(timestamp: base, success: true),
+      );
+      expect(
+        daily.nextSyncTimestamp,
+        base + const Duration(days: 1).inMilliseconds,
+      );
+      expect(
+        daily.copyWith(frequency: SyncFrequency.weekly).nextSyncTimestamp,
+        base + const Duration(days: 7).inMilliseconds,
+      );
+    });
+
+    test('上次上传失败：只加 5 分钟重试间隔，不论频率', () {
+      const int base = 1700000000000;
+      final CloudSyncConfig failed = CloudSyncConfig(
+        autoSync: true,
+        frequency: SyncFrequency.weekly,
+        lastUpload: const SyncStatusEntry(timestamp: base, success: false),
+      );
+      expect(
+        failed.nextSyncTimestamp,
+        base + CloudSyncConfig.kAutoSyncRetryDelay.inMilliseconds,
+      );
     });
   });
 

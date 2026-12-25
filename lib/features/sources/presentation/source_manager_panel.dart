@@ -81,7 +81,8 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
 
     final SourceRepository repo = context.watch<SourceRepository>();
     final List<PluginConfig> sources = repo.all
-        .where((PluginConfig c) => c.type == widget.filterType)
+        .where((PluginConfig c) =>
+            c.type.mediaBucket == widget.filterType.mediaBucket)
         .where((c) => !repo.isAgeBlocked(c))
         .toList();
 
@@ -110,6 +111,10 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
         return l10n.sourceCategoryNovel;
       case SourceType.animeSource:
         return l10n.sourceCategoryMedia;
+      case SourceType.videoSource:
+        return l10n.sourceTypeVideo;
+      case SourceType.audioSource:
+        return l10n.sourceTypeAudio;
       case SourceType.mangaSource:
         return l10n.sourceCategoryComic;
     }
@@ -173,6 +178,10 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
               )
           : null,
       onToggle: (bool value) => repo.setEnabled(s.id, value),
+      enabledExplore: s.enabledExplore,
+      exploreOnLabel: l10n.sourceExploreOn,
+      exploreOffLabel: l10n.sourceExploreOff,
+      onExploreToggle: (bool value) => repo.setEnabledExplore(s.id, value),
       onMirrorSettings: () => Navigator.of(context).push(
         AppPageRoute<void>(builder: (_) => SourceMirrorScreen(source: s)),
       ),
@@ -250,7 +259,8 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
       try {
         final raw = await readSourceText(path);
         // 统一批量解析：支持小说(通用书源格式)源，且一个文件可含多个源。
-        final configs = SourceRepository.parseMixedSources(raw);
+        // 后台 isolate 解析：大文件主线程解析会冻结 UI。
+        final configs = await SourceRepository.parseMixedSourcesAsync(raw);
         if (configs.isEmpty) {
           items.add(_ImportPreviewItem(
             path: path,
@@ -454,14 +464,16 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
     final l10n = AppLocalizations.of(context);
     final repo = context.read<SourceRepository>();
     final total = _selectedPreviewIndices.length;
-    int success = 0;
-    for (final i in _selectedPreviewIndices) {
-      final item = _previewItems[i];
-      if (item.isValid && item.config != null) {
-        repo.addSource(item.config!);
-        success++;
-      }
-    }
+    // 批量入库：整批一次持久化 + 一次通知（逐个 addSource 的写盘/通知
+    // 风暴在大库导入时冻结主线程）。
+    final configs = _selectedPreviewIndices
+        .where((i) => i >= 0 && i < _previewItems.length)
+        .map((i) => _previewItems[i])
+        .where((item) => item.isValid && item.config != null)
+        .map((item) => item.config!)
+        .toList();
+    final success =
+        configs.isEmpty ? 0 : repo.addSources(configs);
     if (!mounted) return;
     setState(() {
       _previewMode = false;

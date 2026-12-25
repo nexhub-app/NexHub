@@ -96,6 +96,14 @@ class ArticleReadingPreferences {
   /// 标题对齐：0=左 / 1=中 / 2=右。
   final int titleAlign;
 
+  /// 切换上一篇 / 下一篇的手势方向：0=左右滑动 / 1=上下滑动。
+  ///
+  /// 纵向时在列表滚到顶 / 底后继续拖动才会切换，避免和正文滚动抢手势。
+  final int navAxis;
+
+  /// 是否用上下滑动切换文章（纵向）。默认左右滑动。
+  bool get verticalNav => navAxis == 1;
+
   /// 自定义字体加载后注册的字族名（与小说阅读器一致的做法）。
   static const String customLoadedFontFamily = 'nexhubCustomArticleFont';
 
@@ -128,6 +136,7 @@ class ArticleReadingPreferences {
     this.titleBold = true,
     this.titleColor,
     this.titleAlign = 0,
+    this.navAxis = 0,
   });
 
   /// 生效的字体族：自定义字体文件已加载 → 注册字族名；否则按 [fontFamilyMode]
@@ -189,6 +198,7 @@ class ArticleReadingPreferences {
     bool? titleBold,
     int? titleColor,
     int? titleAlign,
+    int? navAxis,
   }) =>
       ArticleReadingPreferences(
         fontSize: fontSize ?? this.fontSize,
@@ -219,6 +229,7 @@ class ArticleReadingPreferences {
         titleBold: titleBold ?? this.titleBold,
         titleColor: titleColor ?? this.titleColor,
         titleAlign: titleAlign ?? this.titleAlign,
+        navAxis: navAxis ?? this.navAxis,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -250,6 +261,7 @@ class ArticleReadingPreferences {
         'titleBold': titleBold,
         'titleColor': titleColor,
         'titleAlign': titleAlign,
+        'navAxis': navAxis,
       };
 
   factory ArticleReadingPreferences.fromJson(Map<String, dynamic> json) =>
@@ -283,6 +295,7 @@ class ArticleReadingPreferences {
         titleBold: json['titleBold'] as bool? ?? true,
         titleColor: json['titleColor'] as int?,
         titleAlign: json['titleAlign'] as int? ?? 0,
+        navAxis: json['navAxis'] as int? ?? 0,
       );
 }
 
@@ -374,4 +387,7 @@ class ArticleReadingPreferencesNotifier extends ChangeNotifier {
   void setTitleBold(bool v) => _update(_prefs.copyWith(titleBold: v));
   void setTitleColor(int? c) => _update(_prefs.copyWith(titleColor: c));
   void setTitleAlign(int v) => _update(_prefs.copyWith(titleAlign: v));
+
+  /// 0=左右滑动 / 1=上下滑动。
+  void setNavAxis(int v) => _update(_prefs.copyWith(navAxis: v));
 }

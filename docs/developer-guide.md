@@ -304,6 +304,85 @@ NexHub 的解析能力完全由源 JSON 驱动。一个源是一个 JSON 文件�
 }
 ```
 
+##### 六（续）、段评（ruleReview）
+
+书源可选能力：阅读器里多出「段评」面板（三点菜单入口 + 正文段尾气泡）。声明 `reviewUrl` 与 `contentRule` 后自动出现；未声明不影响阅读链路。
+
+`contentRule` / `avatarRule` / `postTimeRule` 是三条并列的**列表规则**，引擎按序号对齐：第 N 条内容配第 N 个头像、第 N 个时间。某项缺失只留空，条目不会丢。
+
+| 字段 / 键 | 说明 |
+| --- | --- |
+| `reviewUrl` | 段评列表地址，支持 `{{page}}` / `{{paragraph}}` 占位符与 `,{"method":"POST",...}` 选项串。 |
+| `contentRule` | 段评内容（列表规则）。HTML 片段会剥标签、`<br>` 转换行、实体反转义。 |
+| `avatarRule` | 发布者头像（列表规则），相对地址自动补全。 |
+| `postTimeRule` | 发布时间（列表规则），原样展示，不解析格式。 |
+| `reviewQuoteUrl` | 某条段评的回复列表地址。 |
+| `voteUpUrl` / `voteDownUrl` | 点赞 / 点踩地址，声明后才显示对应按钮。 |
+| `postReviewUrl` | 发表段评地址，用户输入经 `{{key}}` 传入。 |
+| `postQuoteUrl` | 回复某条段评地址，`{{key}}` 为回复文本。 |
+| `deleteUrl` | 删除段评地址，声明后才显示删除按钮。 |
+| `paragraphRule` | 段号列表规则（本应用扩展，Legado 无此字段）：把每条段评锚定到具体段落，与内容按序号对齐。取整数（0 起，**正文段落序号**，插图/图标块不计数）；值带文字（如「第 7 段」）时取第一个数字，识别不出则该条按章级处理。 |
+| `voteUpCountRule` / `voteDownCountRule` | 赞数 / 踩数列表规则（本应用扩展）：按序号对齐，取其中首个数字。声明后按钮上显示计数，点过之后按钮高亮。 |
+
+占位符：
+
+| 占位符 | 说明 |
+| --- | --- |
+| `{{page}}` | 列表翻页，面板「加载更多」时递增。 |
+| `{{paragraph}}` | 段落序号（0 起，**只数正文段落**，插图/图标块不算）。从某段打开面板或点段尾气泡时绑定本段；切「全章」时不带。 |
+| `{{chapter.url}}` | 当前章节 URL（JS 表达式，取自 `chapter` 对象）。按章取段评时用它传章节标识，否则换章后段评会串。 |
+| `{{key}}` | 用户输入文本（发帖 / 回复），与搜索关键词同一条编码通道，中文无需自行转义。 |
+| `{{$.字段}}` | 条目上下文：`content` / `avatar` / `postTime` / `paragraph` / `index`。 |
+
+```json
+"ruleReview": {
+  "reviewUrl": "https://api.example.com/comment/list?chapterUrl={{chapter.url}}&page={{page}}",
+  "contentRule": "#commentList .item .text@text",
+  "avatarRule": "#commentList .item img@src",
+  "postTimeRule": "#commentList .item .time@text",
+  "paragraphRule": "#commentList .item@data-p",
+  "voteUpCountRule": "#commentList .item .up@text",
+  "voteDownCountRule": "#commentList .item .down@text",
+  "reviewQuoteUrl": "https://api.example.com/comment/replies?id={{$.index}}",
+  "voteUpUrl": "https://api.example.com/comment/vote?id={{$.index}}&type=up,{\"method\":\"POST\"}",
+  "postQuoteUrl": "https://api.example.com/comment/quote?id={{$.index}},{\"method\":\"POST\",\"body\":\"content={{key}}\"}",
+  "postReviewUrl": "https://api.example.com/comment/add,{\"method\":\"POST\",\"body\":\"chapterUrl={{chapter.url}}&p={{paragraph}}&content={{key}}\"}",
+  "deleteUrl": "https://api.example.com/comment/delete?id={{$.index}},{\"method\":\"POST\"}"
+}
+```
+
+使用要点：
+
+- 段落锚点二选一：① `reviewUrl` 带 `{{paragraph}}`，面板按段请求；② `reviewUrl` 不带，声明 `paragraphRule`，面板拿整章列表后按段过滤。
+- **一定要用 `{{chapter.url}}`（或其它能区分章节的参数）取数**：写死 `chapterId=1` 会导致换章后仍显示上一章的段评与气泡。
+- 正文段尾气泡只对声明了 `paragraphRule` 的源出现（一次章级请求即可算出全章分布）。只按段请求的源没有气泡，入口是「长按段落 → 工具栏『段评』」。
+- 动作地址同样支持 `<js>` / `@js:` 与 URL 选项串，源 header / Cookie / 登录头照常生效。
+- 动作结果判定：响应体非空即视为成功（源站常见 `{"code":0}`），面板随后重新拉取列表。
+
+##### 六（附）、源内嵌图标（正文里的可点击小图）
+
+很多源不声明 `ruleReview`，而是往正文里插一张小图当「段评/话题」入口：
+
+```html
+<img src="data:image/svg+xml;base64,PHN2...,{"style":"TEXT","click":"java.showBrowser('https://site/panel','')"}">
+```
+
+客户端按 URL 尾部的 `,{...}` 选项处理：
+
+| 选项 | 说明 |
+| --- | --- |
+| `style` | `TEXT` / `inline` = 行内小标记（挂在段落末尾，不占整页）；其它或缺失 = 普通插图。 |
+| `click` | 点击时执行的 JS，可用 `java.showBrowser(url, html?, js?)` 打开应用内页面。 |
+| 其它（如 `headers`） | 只从地址里剥离，不参与渲染。 |
+
+行为说明：
+
+- 选项串会从图片地址中剥离后再加载 —— 带 JSON 尾的地址直接下载会失败（表现为裂图）。
+- 图标本体不按图片解码（源的图标多为 SVG，客户端不引入 SVG 渲染），改用内置图标渲染；
+  点击仍执行你的 `click` 脚本，`java.showBrowser` 会把 `html` 加载进应用内浏览器
+  （第 3 个参数 `js` 会拼到 `html` 尾部一起注入）。
+- 局限：注入页里的 `window.java` 桥未提供，页面若依赖它继续取数需自行改为直连接口。
+
 ##### 七、视频解析模块（player / video）
 
 影视源的核心。由 video 路由拿到播放页 HTML，再用选择器 / 脚本 / WebView 抽出真实视频地址（m3u8 / mp4）。
@@ -649,11 +728,11 @@ v0.4.0 起，源还能声明一些「站点级」能力，让 App 在不改引�
 - 抽取方式由 parser.overrides.<端点> 决定：builtin / xpath / jsonpath / css / script / webview / webview-html。
 - 声明式端点用 selectors.<端点> 指定选择器；脚本端点用 overrides.<端点>.script 提供函数。
 
-异步协议 __meta：当端点需要先请求另一个接口才能解析（例如视频先调 API 拿真实地址），脚本返回 { __meta:true, __fetchUrl, __processor }。引擎会先预取 __fetchUrl，再把结果交给 __processor 同步处理。这是沙箱里唯一安全的异步通道。
+异步协议 __meta：当端点需要先请求另一个接口才能解析（例如视频先调 API 拿真实地址），脚本返回 { __meta:true, __fetchUrl, __processor }。引擎会先预取 __fetchUrl，再把结果交给 __processor 同步处理。这是沙箱里唯一安全的异步通道。批量预取用 { __fetchUrls, __fetchConcurrency } 一次抓多条并按输入顺序交回处理器；批量与 __webview 互斥（批量场景按普通 HTTP 抓取）。
 
 常用端点一览：search（搜索）、latest（最新）、explore / category（发现/分类）、detail（详情+目录）、episodes（剧集列表）、video（视频地址）、chapters（漫画话列表）、images（漫画图片）、week（周更表）。具体字段名见各模块小节与「源字段速查」。
 
-路由 body 与可选参数：端点可在 routes 里声明 body（POST/PUT 的请求体）与 headers；路径占位符支持可选写法 {k?}（命中时取该段、未命中则整段省去），便于适配「有时带分类、有时不带」的站点路由。
+路由 body 与可选参数：端点可在 routes 里声明 body（POST/PUT 的请求体）与 headers；路径占位符支持可选写法 {k?}（命中时取该段、未命中则整段省去），便于适配「有时带分类、有时不带」的站点路由。body 与 url 共用同一套占位符规则：{k}、{k?}、数值运算 {page*30-30} 与 {season_id}/{sid}/{avid} 别名都会替换（body 不做 URL 编码），未命中的裸占位符会被清空。
 
 | 字段 / 键 | 说明 |
 | --- | --- |
@@ -1126,6 +1205,7 @@ function __processVideo(json, context){ return json.url; }
 | `mediaHostRewrite` | 可选。媒体域名改写映射 `{"原host": "目标host"}`（精确匹配，大小写不敏感）。封面等媒体 URL 的 host 按映射改写后再加载，适用于「签名 CDN 禁 Referer」「主 CDN 拒直连」等需要切换备用 CDN 的场景。改写后的目标域会纳入源级 ECH 接管范围，封面与页面共用同一条加密通道；图片缓存按源取网络档案（源级代理 / ECH 对图片同样生效）。 |
 | `webviewConfig.adblock / timeoutSeconds` | 可选。WebView 广告拦截开关与超时（默认 true / 20s）。 |
 | `comments` | 可选。评论配置：provider(source/bangumi)、routes(list 必需，replies/post/reply/like/report 可选)、selectors、login(url=WebView 登录页 + checkCookie=Cookie 键名 + checkUrl/loggedInSelector=登录态探测)。 |
+| `selectors.xiaoshuo.ruleReview` | 可选。书源段评规则（Legado `ruleReview`）：reviewUrl / contentRule 决定是否出现阅读器「段评」面板；另支持 avatarRule、postTimeRule、reviewQuoteUrl、voteUpUrl、voteDownUrl、postReviewUrl、postQuoteUrl、deleteUrl、paragraphRule（本应用扩展，段号锚点 + 正文气泡）。详见第六节（续）。 |
 | `network` | 可选。源级网络覆盖：proxy / dns / hosts / sni / ech；缺省继承全局，非法值只告警不阻断启用。（sni 与 ech 均对直连 HTTPS 真实生效） |
 | `announcement` | 可选。源公告：{title, body?, url?, updatedAt?}。 |
 | `webFavorite` | 可选。网络收藏：enabled / title / route / url / addRoute / addUrl / requireLogin；声明后在线浏览显示「网络收藏」Tab。 |
@@ -1203,6 +1283,58 @@ function __processVideo(json, context){ return json.url; }
 3. 想改进引擎 / 阅读器 / 播放器 / 文档，欢迎提交 Issue 与 Pull Request。
 
 > 共创的前提是**合规与尊重版权**：只解析你有权访问、且允许抓取的公开内容；不要将源用于侵犯他人合法权益的场景。
+
+### 4.5.4 书源兼容（Legado 风格规则）
+
+应用提供**通用的**书源兼容层：按源声明识别规则方言，不把任何站点写进引擎。导入时保留 `ruleData` / `jsLib` / 源变量等字段；规则语法对齐 ElementsSingle（下标 / 排除 / 区间 / `tag.` `class.` `id.` `text.` `children.` 前缀，CSS 仅 `@css:` 时使用）、XPath（谓词 / 并集 / 复合）、JSONPath 全集、`textNodes`、`replaceRegex` 多形态、`@js:` 内嵌脚本、`@put` 无括号写法与 `bookUrlPattern`；正则方言（内联标志、`\Q..\E`、占有量词、原子分组）就地翻译。
+
+- **`java.*` 桥**：纯 JS 实现 `Packages` / `JavaImporter`；AES（ECB/CBC + PKCS5/7）、DES/3DES、SHA/HMAC、RSA 常用路径（SPKI/PKCS#8、PKCS#1 v1.5），`queryTTF`/`replaceFont` 还原字体混淆字符。OAEP/EC/CTR/GCM/CFB/OFB 等未支持形态**明确返回空**，不伪造结果。
+- **网络族**：`java.ajax/get/post/head` 接受自定义头与 `followRedirects:false`，返回带 `body/code/statusCode/headers/cookies/url/isSuccessful/raw` 的响应对象；动态参数走确定性重放协议（记录调用 → 宿主求值 → 回填缓存 → 重跑，≤4 轮），settle 上限 16 轮 / 120s。
+- **WebView**：URL 选项 `webView:true` 与 `webJs` 由无头 WebView 取源器渲染后回灌规则解析；登录支持 `loginCheckJs` + `loginUi` 表单 + WebView 登录，cookie 按源落库回放、`domain-match` 收紧。
+- **发现页与类型**：`exploreUrl` 结构化解析 ExploreKind（url/text/button/toggle/select 选项栏，值按源持久化），动态分类支持占位符抓取后重放；`bookSourceType` 0 文本 / 2 漫画（`images`）/ 1 音频 / 4 视频（媒体栏）自动分发。
+- **上下文**：规则上下文改 Zone 传递（`await` 后仍有效、多源并发不串），JS 引擎按源池化（上限 8），删除源时清理该源 cookie / 变量。
+- **文件类书源**：支持下载链接与本地导入；详情页目录按源文件列表展示，可跟随本地阅读进度（书源不需要章节目录时也能用）。
+- **更多求值能力**：RSA 非对称加解密改宿主导出，支持 OAEP 与严格填充语义；新增 AES-GCM；`callBackJs` 事件回调与事件位；章节购买动作 `payAction`；纯 JS `org.jsoup.Jsoup.parse` 与最小 DOM / CSS 选择器；HTTP 412 时从站点根域取会话 Cookie 重试。
+- **媒体形态**：`bookSourceType` 1/4 的音频 / 视频源在阅读器里渲染媒体章节播放卡片，音频源内嵌歌词会交给播放器；文件类源下载后可离线阅读。
+- **段评与内嵌图标**：正文按规则支持段落评论（面板查看 / 加载 / 翻页），正文内嵌图标按规则位置渲染并可打开对应讨论；求值仍走源规则链。
+- **变量与缓存**：源 / 书 / 章节三级 `putVariable(key, null)` 即删除、整段替换先删后加；大变量按阈值分流；`cacheBytes` 提供二进制缓存（`getByteArray` 有符号字节，持久化 meta 带 `b` 字段）。
+- **请求与编码**：支持 PUT / DELETE / PATCH 与二进制请求体；Java charset 别名表覆盖 GBK / GB18030 / Big5 等，未知字符集明确抛错；缓存键纳入 body / charset / webJs / proxy；限流为固定窗口。
+- **jsoup 与 WebView**：`Elements` / `Element` 集合与遍历面、`abs:` 按文档基址解析、兄弟集合不含自身；WebView 支持 POST 预取后再渲染回灌，`loginCheck` 可整体替换响应（含 url / headers）。
+- **字符集与正则**：GB18030 四字节区与补充平面编码；UTF-16 按 BOM / 大端解析、非法序列替换 U+FFFD；正则属性表覆盖扩展汉字区，`(?x)` 注释、`(?u)` 与可空占有量词按 Java 语义处理；未知字符集明确抛错。
+- **请求与响应**：Jsoup 连接链保留任意方法与请求字符集，请求体按 UTF-8 字节限额截断；头名归一、multipart 保真；响应元数据含状态码 / 消息 / 耗时 / 内容类型；`loginCheck` 可整体替换响应；WebView 支持 DOM storage 与混合内容设置。
+- **缓存与绑定**：详情 / 搜索 / 章节缓存按来源隔离；`book` 在无书上下文时为 null；列表与整页回退在求值前播种来源 / URL 变量；`jsLib` 失败不缓存成功状态；登录凭据改存平台安全存储（旧明文自动迁移）。
+- **字符集与签名**：新增 Shift_JIS / EUC-JP / EUC-KR / CP949 编解码与 Java 别名；ECDSA 签名 / 验签（P-256/384/521、secp256k1、prime192v1，PKCS#8 / SEC1 / SPKI，DER）。
+- **jsoup 与 DOM**：文本伪类（`:hasText` / `:containsWholeText` / `:matchText` 等）、HTML5 无分号实体、`html/body` 外壳与游离表格标签；元素写操作（`text` / `tagName` / `removeAttr` / `empty` / `replaceWith` / `wrap` / `unwrap` / `clone`）落到真实节点。
+- **重放与变量**：重放按脚本调用顺序分段结算（ajax / WebView / 交互式），`initUrl` 之前发出的请求保留并先结算，重放期冻结时间锚点；源变量以整段字符串为权威，书级大变量按 10000 字符分流，登录信息 Map 补齐 MutableMap 方法面。
+- **网络与缓存**：`get/post/head` 对 HTTP 错误抛异常；HEAD 探测继承已解析请求身份；Cookie 按 Secure / Path / 过期分层；脚本缓存单源 256 条 / 1MiB 上界。
+- **书源选择器**：jsoup 选择器面补齐 `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`、`[^attrPrefix]` 与 `[attr~=正则]`；`pre` / `textarea` 保留原始空白；`@abs:属性` 按当前阶段基址补全；`:header` 与 `:is(...)`、`[attr=v i]` 等扩展在 CSS 规则与 `@js` 两条路径同口径。
+- **局限**：少量 Java API 未覆盖（约 2.6% 调用 / 3% 源），未支持形态一律降级；`unrar` / `un7z` 仍只解析 zip；WebView 相关路径需真机验证。
+
+#### 书源规则选择器能力速查
+
+书源（Legado 风格）规则里的选择器按 jsoup 语义求值，**CSS 规则与 `@js` 两条路径同口径**（同一条规则写成 `div.item a@href` 和写成脚本里的 `select()` 结果一致）。写源时可以直接用：
+
+| 类别 | 写法 | 说明 |
+| --- | --- | --- |
+| 基础 | `div.item a@href`、`.list li@text`、`#id@html` | 最后一段用 `@` 取值，前面是选择器 |
+| 下标 / 回退 | `.0`、`.-1`、`规则A\|\|规则B` | 下标 0 起；`\|\|` 左边取不到才用右边 |
+| 文本筛选 | `:contains(文字)`、`:containsOwn(文字)` | 不区分大小写；`Own` 只看本元素的直接文本 |
+| 整段文本 | `:containsWholeText(文字)`、`:containsWholeOwnText(文字)` | 不折叠空白，`<br>` 记作换行 |
+| 数据节点 | `:containsData(文字)` | 只看 `script` / `style` 里的数据文本，不看可见文字 |
+| 正则 | `:matches(正则)`、`:matchesOwn`、`:matchesWholeText`、`:matchesWholeOwnText` | 不锚定（相当于 find），要整段匹配自己加 `^…$` |
+| 结构 | `:has(选择器)`（支持 `>` `+` `~` 相对写法）、`:not(选择器)`、`:is(a, b)` | `:not` 的参数可以是复合选择器或伪类（`:not(:contains(广告))`） |
+| 位置 | `:eq(n)` / `:gt(n)` / `:lt(n)`、`:first` / `:last`、`:nth-child(an+b)`、`:nth-last-child`、`:nth-of-type`、`:nth-last-of-type`、`:first-of-type` / `:last-of-type` / `:only-of-type` | `:eq` 是同级元素里的 0 起序号，负数从末尾算；`:first` / `:last` 等价 `:first-child` / `:last-child`（同级第一个 / 最后一个，不是「整批结果取一条」） |
+| 属性 | `[attr]`、`[attr=v]`、`[attr!=v]`、`[attr^=v]`、`[attr$=v]`、`[attr*=v]`、`[attr\|=v]`、`[attr~=正则]`、`[^attr前缀]`、`[attr=v i]` | `!=` 属性缺失也算成立；`~=` 后是**正则**；`[^…]` 是「有以该前缀开头的属性」；`i` 不区分大小写 |
+| 其它 | `:root`、`:empty`、`:hasText`、`:header`（h1~h6） | `:header` 与 `:is(...)`、`[attr=v i]` 是 NexHub 扩展，不要依赖它们的源去跑别的客户端 |
+| 取值后缀 | `@text`、`@ownText`、`@textNodes`、`@html`、`@all`、`@abs:href`、`@任意属性名` | `@abs:` 按当前阶段的请求地址补全相对地址；标题/正文里的 `pre`、`textarea` 保留原始换行 |
+
+几条容易踩的坑：
+
+- `:nth-child(an+b of S)` 与 `:hasOwn(...)` **不支持**：基准实现也没有这两种写法，遇到时返回空，不会用近似写法顶替。
+- `[attr~=v]` 不是 CSS 的「分词整词相等」，而是把 `v` 当正则找子串；正则写错（如 `[href~=(]`）时会退回分词比较，不会整条规则失效。
+- 属性名、类名大小写不敏感；`class.` / `tag.` / `text.` / `id.` / `children.` 前缀可用，CSS 只在 `@css:` 时使用。
+- 规则结果为空时优先怀疑选择器写法，而不是站点改版：不支持的写法一律静默返回空，不会报错。
+- `:contains(...)` 的搜索词会先折叠空白：`(最新  更新)` 与 `( 最新 更新 )` 等价；`&nbsp;` 在文本里也算空格。`pre` / `textarea` 内的原始空白不做折叠。
 
 ## 4.6 测试
 

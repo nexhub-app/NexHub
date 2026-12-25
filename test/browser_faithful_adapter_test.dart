@@ -174,4 +174,107 @@ void main() {
     expect(full, contains('Content-Type: application/x-www-form-urlencoded'));
     expect(full, contains('Content-Length: 11')); // 'keyword=abc'
   });
+
+  test('默认补 Accept-Encoding: gzip, deflate 并解压响应', () async {
+    server = await ServerSocket.bind('127.0.0.1', 0);
+    const original = 'auto-encoding-body';
+    final gz = gzip.encode(utf8.encode(original));
+    serve((head, full) {
+      final headStr = 'HTTP/1.1 200 OK\r\n'
+          'Content-Type: text/plain\r\n'
+          'Content-Encoding: gzip\r\n'
+          'Content-Length: ${gz.length}\r\n'
+          'Connection: close\r\n\r\n';
+      return [...ascii.encode(headStr), ...gz];
+    });
+
+    final resp = await dioFor().get<String>('/auto');
+    expect(resp.data, original);
+    expect(captured.single, contains('Accept-Encoding: gzip, deflate'));
+  });
+
+  test('源显式声明 Accept-Encoding 时不被覆盖且响应保持原文', () async {
+    server = await ServerSocket.bind('127.0.0.1', 0);
+    const original = 'explicit-encoding-body';
+    final gz = gzip.encode(utf8.encode(original));
+    serve((head, full) {
+      final headStr = 'HTTP/1.1 200 OK\r\n'
+          'Content-Type: text/plain\r\n'
+          'Content-Encoding: gzip\r\n'
+          'Content-Length: ${gz.length}\r\n'
+          'Connection: close\r\n\r\n';
+      return [...ascii.encode(headStr), ...gz];
+    });
+
+    final resp = await dioFor().get<List<int>>(
+      '/explicit',
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: {'Accept-Encoding': 'gzip'},
+      ),
+    );
+    expect(resp.data, gz);
+    expect(captured.single, contains('Accept-Encoding: gzip\r\n'));
+    expect(captured.single, isNot(contains('gzip, deflate')));
+  });
+
+  test('Range 请求不自动补 Accept-Encoding', () async {
+    server = await ServerSocket.bind('127.0.0.1', 0);
+    serve((head, full) => rawResponse('abcd'));
+
+    final resp = await dioFor().get<List<int>>(
+      '/range',
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: {'Range': 'bytes=0-3'},
+      ),
+    );
+    expect(resp.statusCode, 200);
+    expect(captured.single, contains('Range: bytes=0-3'));
+    expect(captured.single.toLowerCase(), isNot(contains('accept-encoding')));
+  });
+
+  test('重定向中间跳的 Set-Cookie 进入收集槽并带上跳地址', () async {
+    server = await ServerSocket.bind('127.0.0.1', 0);
+    server.listen((socket) async {
+      final buf = <int>[];
+      await socket.forEach((chunk) {
+        buf.addAll(chunk);
+        final text = latin1.decode(buf, allowInvalid: true);
+        final sep = text.indexOf('\r\n\r\n');
+        if (sep < 0) return;
+        final head = text.substring(0, sep);
+        captured.add(head);
+        final target = head.split('\r\n').first;
+        if (target.startsWith('GET /start')) {
+          const h = 'HTTP/1.1 302 Found\r\n'
+              'Location: /dest\r\n'
+              'Set-Cookie: sid=mid-hop; Path=/\r\n'
+              'Content-Length: 0\r\n'
+              'Connection: close\r\n\r\n';
+          socket.add(ascii.encode(h));
+        } else {
+          final body = utf8.encode('final');
+          final h = 'HTTP/1.1 200 OK\r\n'
+              'Content-Type: text/plain\r\n'
+              'Content-Length: ${body.length}\r\n'
+              'Connection: close\r\n\r\n';
+          socket.add([...ascii.encode(h), ...body]);
+        }
+        socket.flush().then((_) => socket.destroy());
+      });
+    });
+
+    final hops = <Map<String, dynamic>>[];
+    final resp = await dioFor().get<String>(
+      '/start',
+      options: Options(extra: <String, dynamic>{
+        BrowserFaithfulHttpClientAdapter.hopCookiesExtraKey: hops,
+      }),
+    );
+    expect(resp.data, 'final');
+    expect(hops, hasLength(1));
+    expect(hops.single['url'], contains('/start'));
+    expect(hops.single['cookies'], contains('sid=mid-hop; Path=/'));
+  });
 }

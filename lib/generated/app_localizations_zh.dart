@@ -135,6 +135,128 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sortManual => '手动';
 
   @override
+  String get sourceSortCustom => '自定义排序';
+
+  @override
+  String get sourceSortWeight => '按权重';
+
+  @override
+  String get sourceSortUpdated => '按更新时间';
+
+  @override
+  String get sourceSortRespond => '按响应时间';
+
+  @override
+  String get sourceProbe => '检测可用性';
+
+  @override
+  String sourceProbeRunning(int done, int total) {
+    return '检测中 $done/$total';
+  }
+
+  @override
+  String get sourceProbeStop => '停止';
+
+  @override
+  String get sourceProbeChecking => '检测中';
+
+  @override
+  String sourceProbeMs(int ms) {
+    return '${ms}ms';
+  }
+
+  @override
+  String get sourceProbeEmpty => '无结果';
+
+  @override
+  String get sourceProbeFailed => '不可用';
+
+  @override
+  String get sourceProbeReasonTimeout => '超时';
+
+  @override
+  String get sourceProbeReasonVerification => '需源站验证';
+
+  @override
+  String sourceProbeSummary(int ok, int empty, int failed) {
+    return '检测完成：可用 $ok · 无结果 $empty · 失败 $failed';
+  }
+
+  @override
+  String sourceProbeSingleOk(int ms, int count) {
+    return '可用 · ${ms}ms · $count 条结果';
+  }
+
+  @override
+  String get sourceProbeSingleEmpty => '可达，但该关键词没有结果';
+
+  @override
+  String sourceProbeSingleFailed(String reason) {
+    return '不可用：$reason';
+  }
+
+  @override
+  String get sourceProbeDisableFailed => '禁用失败源';
+
+  @override
+  String get sourceProbeNoTarget => '没有可检测的源';
+
+  @override
+  String sourceProbeConfirmBody(int count) {
+    return '将对 $count 个源各发起一次搜索，源多时需要较长时间，期间可随时停止。';
+  }
+
+  @override
+  String get sourceProbeConfirmStart => '开始检测';
+
+  @override
+  String get sourceProbeReportTitle => '检测结果';
+
+  @override
+  String sourceProbeReportSummary(int ok, int empty, int failed) {
+    return '可用 $ok · 无结果 $empty · 不可用 $failed';
+  }
+
+  @override
+  String get sourceProbeGroupOther => '其他错误';
+
+  @override
+  String sourceProbeDisableSelected(int count) {
+    return '禁用选中（$count）';
+  }
+
+  @override
+  String sourceProbeDeleteSelected(int count) {
+    return '删除选中（$count）';
+  }
+
+  @override
+  String sourceProbeDeleteConfirm(int count) {
+    return '确定删除选中的 $count 个源？此操作不可撤销。';
+  }
+
+  @override
+  String sourceProbeDeleteDone(int count) {
+    return '已删除 $count 个源';
+  }
+
+  @override
+  String sourceProbeDisableDone(int count) {
+    return '已禁用 $count 个源';
+  }
+
+  @override
+  String get sourceProbeStopped => '已停止';
+
+  @override
+  String get sourceProbeNoFailure => '本轮没有不可用的源';
+
+  @override
+  String sourceProbeCheckedAt(String time) {
+    return '检测时间：$time';
+  }
+
+  @override
   String get sortDirector => '导演';
 
   @override
@@ -614,6 +736,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deleteRecordAndFile => '删除记录和文件';
 
   @override
+  String get localDeleteRecordOnlyDone => '已移除记录（原文件保留）';
+
+  @override
+  String get localDeleteFileDone => '已删除记录与原文件';
+
+  @override
+  String localDeleteFileFailed(String error) {
+    return '记录已移除，但原文件删除失败：$error';
+  }
+
+  @override
+  String get localDeleteSafManual => '记录已移除；受系统权限限制，原文件需手动删除';
+
+  @override
   String get addSource => '添加源';
 
   @override
@@ -886,6 +1022,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get novelParagraphSpacing => '段距';
+
+  @override
+  String get novelParagraphIndent => '首行缩进';
+
+  @override
+  String get novelParagraphIndentHint => '每段首行缩进两个字符，本地导入的书同样生效';
 
   @override
   String get novelMargin => '边距';
@@ -1207,6 +1349,45 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shareCopied => '已复制到剪贴板';
 
   @override
+  String get sourceCustomButton => '自定义按钮';
+
+  @override
+  String get sourceCopyBookUrl => '复制书籍链接';
+
+  @override
+  String get sourceCopyTocUrl => '复制目录链接';
+
+  @override
+  String get sourceCopyPlayUrl => '复制播放地址';
+
+  @override
+  String get sourceClearCache => '清除缓存';
+
+  @override
+  String get sourceNoCustomButton => '源未提供自定义按钮';
+
+  @override
+  String get sourceWebFilesTitle => '文件列表';
+
+  @override
+  String get sourceWebFileImporting => '正在下载并导入…';
+
+  @override
+  String sourceWebFilesTitleWithCount(int count) {
+    return '文件列表（$count）';
+  }
+
+  @override
+  String sourceWebFileDownloadPrompt(String fileName) {
+    return '「$fileName」尚未下载，下载后可离线阅读。是否立即下载？';
+  }
+
+  @override
+  String sourceWebFileDownloaded(String fileName) {
+    return '已下载：$fileName';
+  }
+
+  @override
   String get browserTitle => '浏览器';
 
   @override
@@ -1282,6 +1463,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get favoriteRemoved => '已取消收藏';
+
+  @override
+  String get favoriteSaveFailed => '收藏保存失败，请重试';
 
   @override
   String get aboutApp => '关于应用';
@@ -1441,6 +1625,40 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get articleReadingSettings => '阅读设置';
+
+  @override
+  String get articleSwipeDirection => '切换文章方式';
+
+  @override
+  String get articleSwipeDirectionDesc => '在文章页滑动切换到上一篇 / 下一篇';
+
+  @override
+  String get articleSwipeHorizontal => '左右滑动';
+
+  @override
+  String get articleSwipeVertical => '上下滑动';
+
+  @override
+  String get articleReaderSettingsDesc => '文章（RSS）排版、配色与切换方式';
+
+  @override
+  String get rssArticleReadingSettings => 'RSS 阅读设置';
+
+  @override
+  String rsshubMigratedSubscriptions(int count) {
+    return '已将 $count 个 RSSHub 订阅切到新实例';
+  }
+
+  @override
+  String rsshubAutoResolved(String url) {
+    return '将按 RSSHub 实例地址订阅：$url';
+  }
+
+  @override
+  String get copyArticleLink => '复制链接';
+
+  @override
+  String get copiedToClipboard => '已复制到剪贴板';
 
   @override
   String get articleFontSize => '字号';
@@ -1835,7 +2053,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get rssNotificationEnabled => '启用更新检测';
 
   @override
-  String get rssNotificationEnabledSubtitle => '前台定期轮询已订阅源';
+  String get rssNotificationEnabledSubtitle => '定时检查已订阅源有没有新内容';
 
   @override
   String get rssUpdateInterval => '检测间隔';
@@ -1958,7 +2176,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get importData => '导入数据';
 
   @override
-  String get importDataDesc => '导入订阅、插件和进度';
+  String get importDataDesc => '导入订阅、插件和进度（JSON / ZIP）';
 
   @override
   String get exportData => '导出数据';
@@ -1977,6 +2195,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get exportPluginsDesc => '导出插件配置';
+
+  @override
+  String get sourceExportScopeTitle => '选择导出范围';
+
+  @override
+  String get sourceExportScopeAll => '全部源';
+
+  @override
+  String get sourceExportScopeEnabled => '仅启用的源';
+
+  @override
+  String get sourceExportScopePick => '选择源';
+
+  @override
+  String get sourceExportScopePickHint => '从导入的源中勾选';
+
+  @override
+  String get sourceExportPickTitle => '选择要导出的源（仅显示导入的源）';
+
+  @override
+  String sourceExportPickConfirm(int count) {
+    return '导出 $count 个源';
+  }
+
+  @override
+  String sourceExportScopeHint(int count) {
+    return '共 $count 个源';
+  }
+
+  @override
+  String get sourceExportEmptyScope => '该范围没有可导出的源';
+
+  @override
+  String get sourceExport => '导出源';
+
+  @override
+  String get sourceExploreOn => '发现页：已开启';
+
+  @override
+  String get sourceExploreOff => '发现页：已关闭';
 
   @override
   String get selectExportFolder => '选择导出文件夹';
@@ -2412,6 +2670,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerStallDetected => '播放卡顿，正在重连…';
 
   @override
+  String get playerLiveBadge => '直播中';
+
+  @override
   String get playerRetry => '重试';
 
   @override
@@ -2523,7 +2784,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerSettingsTitle => '播放器设置';
 
   @override
-  String get playerSettingsDesc => '解码模式、画面比例、播放速度等';
+  String get playerSettingsDesc => '播放器全局默认：解码模式、画面比例、播放速度等';
 
   @override
   String get playerDefaultDecodeMode => '默认解码模式';
@@ -2539,6 +2800,39 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playerDefaultAutoPlay => '默认自动连播';
+
+  @override
+  String get playerAudioGroup => '音频播放';
+
+  @override
+  String get playerAudioGroupDesc => '纯音频播放时的背景样式等默认行为。';
+
+  @override
+  String get audioBackgroundTitle => '背景风格';
+
+  @override
+  String get audioBackgroundCover => '封面取色';
+
+  @override
+  String get audioBackgroundTheme => '应用主题';
+
+  @override
+  String get audioBackgroundSolid => '纯色';
+
+  @override
+  String get audioBackgroundColorTitle => '背景颜色';
+
+  @override
+  String get audioPlayButtonColorTitle => '播放按钮颜色';
+
+  @override
+  String get audioPlayButtonSolidColorTitle => '按钮颜色';
+
+  @override
+  String get audioLyricsEmptyHint => '暂无歌词';
+
+  @override
+  String get audioEpisodesEmptyHint => '暂无列表';
 
   @override
   String get playerSubtitleFontSize => '字幕字体大小';
@@ -2604,6 +2898,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get subtitleShadowColorLabel => '阴影颜色';
 
   @override
+  String get subtitleColors => '颜色';
+
+  @override
   String get subtitlePosition => '位置';
 
   @override
@@ -2633,7 +2930,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get comicReaderSettingsTitle => '漫画阅读器设置';
 
   @override
-  String get comicReaderSettingsDesc => '方向、点击区、滤镜、缩放手势等';
+  String get comicReaderSettingsDesc => '漫画阅读全局默认：方向、点击区、滤镜、缩放手势等';
 
   @override
   String get novelTypographyGroup => '小说排版';
@@ -2819,6 +3116,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourceTypeAnime => '动漫';
 
   @override
+  String get sourceTypeVideo => '视频';
+
+  @override
+  String get sourceTypeAudio => '音频';
+
+  @override
   String get sourceTypeManga => '漫画';
 
   @override
@@ -2869,6 +3172,10 @@ class AppLocalizationsZh extends AppLocalizations {
       'NexHub 小说分页器以独立 Dart 实现借鉴了其 ChapterProvider 分页算法（未复制源码）。上游仓库未附带明确开源许可证，本致谢仅作启发署名。';
 
   @override
+  String get acknowledgementsLegadoMd3 =>
+      '基于 Legado 的 Material Design 3 风格重构分支，其书源解析规则为 NexHub 的源解析提供了参考。以 GPL-3.0 发布（© HapeLee），NexHub 未复制其源码，仅借鉴规则思路独立实现。';
+
+  @override
   String get acknowledgementsMihon =>
       '扩展源架构与漫画阅读器交互为 NexHub 的漫画解析与阅读体验提供了重要参考。以 Apache License 2.0 发布（© Mihon contributors）。';
 
@@ -2889,6 +3196,56 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get acknowledgementsMoreLibs => '其余第三方库见「开源许可」列表。';
+
+  @override
+  String get sponsorSupport => '赞助支持';
+
+  @override
+  String get sponsorSupportDesc => '请作者喝杯咖啡，感谢每一份支持';
+
+  @override
+  String get sponsorGoStar => '去点 Star';
+
+  @override
+  String get sponsorIntroTitle => '赞助说明';
+
+  @override
+  String get sponsorIntro =>
+      'NexHub 永久免费开源，全部功能无差别开放，赞助完全自愿、金额不限、不与任何功能挂钩。每一份赞助都是对开发者持续更新维护的直接支持，感谢每一份心意 🧡';
+
+  @override
+  String get sponsorRoleDeveloper => '开发者';
+
+  @override
+  String get sponsorRoleCollaborator => '协作者';
+
+  @override
+  String get sponsorDevNote => '随缘赞助，金额不限，一分也是心意。';
+
+  @override
+  String get sponsorSaveQr => '保存赞赏码';
+
+  @override
+  String get sponsorSaveHint => '保存后打开微信「扫一扫」→ 相册，选中这张图即可赞赏';
+
+  @override
+  String get sponsorSlotEmpty => '虚位以待';
+
+  @override
+  String get sponsorSlotBody => '协作者赞赏码占位\n后续写作者可在此展示';
+
+  @override
+  String get starPromptTitle => '觉得 NexHub 好用吗？';
+
+  @override
+  String get starPromptBody =>
+      '你已经使用 NexHub 一段时间了。如果它帮到了你，欢迎去 GitHub 点个 Star ⭐ —— 这是给作者最直接的支持，也能让更多人发现这个项目。';
+
+  @override
+  String get starPromptLater => '下次再说';
+
+  @override
+  String get starPromptNever => '不再提醒';
 
   @override
   String get projectRepository => '项目仓库';
@@ -3180,17 +3537,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cloudSyncFeatureSync => '多端同步收藏与进度';
-
-  @override
-  String get enableRecommendedSources => '启用推荐源';
-
-  @override
-  String get enableRecommendedSourcesHint => '一键开启所有可用的推荐源';
-
-  @override
-  String recommendedSourcesEnabled(int count) {
-    return '已启用 $count 个推荐源';
-  }
 
   @override
   String get castToDevice => '投屏到设备';
@@ -3842,6 +4188,27 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchSelectSource => '选择一个源';
 
   @override
+  String get searchSourceVerifyPending => '验证未通过或已取消';
+
+  @override
+  String get searchFailedDetail => '查看详情';
+
+  @override
+  String searchSourcesFailedSummary(int count) {
+    return '$count 个源失败';
+  }
+
+  @override
+  String searchAllSourcesFailed(int count) {
+    return '全部 $count 个源都失败了，这不是「没有结果」';
+  }
+
+  @override
+  String searchSourcesFailedFirst(String reason) {
+    return '首个原因：$reason';
+  }
+
+  @override
   String get searchByWork => '按作品名搜索';
 
   @override
@@ -4188,16 +4555,34 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerResetEpisodeSettingsDone => '已恢复该视频的全局默认设置';
 
   @override
+  String get playerEpisodeScopeHint => '此处的音画参数只对本视频生效；全局默认请到「设置 → 播放器」';
+
+  @override
   String get playerCoreGroup => '播放核心';
+
+  @override
+  String get playerCoreGroupDesc => '默认解码方式、声道、画面比例、超分档位、倍速与自动连播。';
 
   @override
   String get playerSubtitleGroup => '字幕';
 
   @override
+  String get playerSubtitleGroupDesc => '字幕字号、边框、颜色、位置与偏移等默认外观。';
+
+  @override
   String get playerGestureGroup => '手势与控制';
 
   @override
+  String get playerGestureGroupDesc => '屏幕方向、快进倍率、长按倍速与控制栏等默认手势行为。';
+
+  @override
   String get playerScreenshotGroup => '截图';
+
+  @override
+  String get playerScreenshotGroupDesc => '截图保存位置等默认行为。';
+
+  @override
+  String get playerResetConfirm => '确定要将所有播放器设置恢复为默认吗？此操作不可恢复。';
 
   @override
   String get novelDefaultGroupTitle => '小说默认';
@@ -4675,6 +5060,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get unitWordEpisode => '集';
+
+  @override
+  String get unitWordFile => '文件';
 
   @override
   String get prevPage => '上一页';
@@ -5229,6 +5617,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readerBrightnessDesc => '正值写入系统亮度；负值压暗系统亮度并叠加黑色遮罩';
 
   @override
+  String get readerBrightnessFollowSystem => '跟随系统亮度';
+
+  @override
+  String get readerBrightnessFollowSystemDesc => '使用系统屏幕亮度，不单独调节（含自动亮度）';
+
+  @override
   String get readerNightLight => '夜览';
 
   @override
@@ -5606,6 +6000,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playerPip => '画中画';
 
   @override
+  String get playerLyric => '歌词';
+
+  @override
   String get playerCast => '投屏';
 
   @override
@@ -5700,6 +6097,89 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get novelContentEditRestored => '已恢复原文';
+
+  @override
+  String get novelReview => '段评';
+
+  @override
+  String get novelReviewEmpty => '本章还没有段评';
+
+  @override
+  String get novelReviewLoadFailed => '段评加载失败';
+
+  @override
+  String get novelReviewPostHint => '写一条段评…';
+
+  @override
+  String get novelReviewReplyHint => '回复这条段评…';
+
+  @override
+  String get novelReviewSend => '发送';
+
+  @override
+  String get novelReviewReply => '回复';
+
+  @override
+  String get novelReviewVoteUp => '赞';
+
+  @override
+  String get novelReviewVoteDown => '踩';
+
+  @override
+  String get novelReviewDelete => '删除';
+
+  @override
+  String get novelReviewDeleteConfirm => '删除这条段评？';
+
+  @override
+  String get novelReviewPosted => '已发布';
+
+  @override
+  String get novelReviewActionFailed => '操作失败';
+
+  @override
+  String get novelReviewScopeChapter => '全章';
+
+  @override
+  String novelReviewScopeParagraph(int index) {
+    return '第 $index 段';
+  }
+
+  @override
+  String novelReviewBubbleLabel(int count) {
+    return '本段 $count 条段评';
+  }
+
+  @override
+  String novelReviewQuotesExpand(int count) {
+    return '展开全部 $count 条回复';
+  }
+
+  @override
+  String get novelReviewQuotesCollapse => '收起回复';
+
+  @override
+  String get novelReviewInThisParagraph => '本段';
+
+  @override
+  String get novelReviewLoadMore => '加载更多';
+
+  @override
+  String novelReviewQuotes(int count) {
+    return '回复 $count 条';
+  }
+
+  @override
+  String get novelPayChapter => '购买本章';
+
+  @override
+  String get novelPayChapterTitle => '章节付费';
+
+  @override
+  String get novelPayChapterConfirm => '将按书源规则执行购买操作，完成后自动重新加载本章。';
+
+  @override
+  String get novelPayChapterFailed => '购买操作失败';
 
   @override
   String novelSummaryProgress(int read, int total) {
@@ -5833,6 +6313,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get novelSettingsSearch => '搜索设置';
+
+  @override
+  String get novelSettingsScopeHint => '以下设置只对当前这本小说生效；想改全局默认，请到「设置 → 小说阅读器」。';
 
   @override
   String get novelSettingsCommon => '常用';
@@ -6352,6 +6835,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get readerCommonSettings => '常用设置';
+
+  @override
+  String get readerScopeHintComic => '以下设置只对当前这部漫画生效；想改全局默认，请到「设置 → 漫画阅读器」。';
 
   @override
   String get readerGroupPageTapDesc => '调整翻页方式、屏幕方向、点击区域与缩放等基础阅读操作。';
@@ -7198,6 +7684,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourceNetworkOverride => '网络覆盖';
+
+  @override
+  String get sourceGroupAssignTitle => '移动到分组';
+
+  @override
+  String sourceGroupDeleteConfirm(String name) {
+    return '删除分组「$name」？组内源将移回未分组，源本身保留。';
+  }
+
+  @override
+  String sourceGroupCount(int count) {
+    return '$count 个源';
+  }
+
+  @override
+  String sourceGroupShowAll(int count) {
+    return '显示全部 $count 个源';
+  }
 
   @override
   String get sourceNetworkScopeNote =>
@@ -8083,6 +8587,36 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingThemePreviewLabel => '样式预览';
 
   @override
+  String get onboardingDisclaimerTitle => '免责声明';
+
+  @override
+  String get onboardingDisclaimerBody => '请阅读以下要点，勾选确认后即可开始使用。';
+
+  @override
+  String get onboardingDisclaimerPoint1 => '技术演示：本应用不提供、不存储、不中转任何内容，也不内置任何站点源。';
+
+  @override
+  String get onboardingDisclaimerPoint2 =>
+      '源由你负责：所有内容均来自你自行导入的源，其合法性、准确性及版权状况由源提供方与使用者承担。';
+
+  @override
+  String get onboardingDisclaimerPoint3 =>
+      '遵守法规：请遵守所在地法律法规，仅用于个人学习与技术研究，不得用于商业用途或非法传播。';
+
+  @override
+  String get onboardingDisclaimerPoint4 =>
+      '按现状提供：本应用不作任何明示或默示担保，使用或无法使用造成的损失由使用者自行承担。';
+
+  @override
+  String get onboardingDisclaimerPoint5 => '未成年人：请在监护人指导下使用，并避免接触不适宜的内容。';
+
+  @override
+  String get onboardingDisclaimerAgree => '我已阅读并同意上述声明';
+
+  @override
+  String get onboardingDisclaimerRequired => '勾选同意后才能开始使用';
+
+  @override
   String get privacySettingsTitle => '隐私设置';
 
   @override
@@ -8156,6 +8690,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get logCopied => '日志已复制到剪贴板';
+
+  @override
+  String get logExportFile => '导出日志文件';
+
+  @override
+  String get logExportDone => '日志已导出，可通过分享面板发送给开发者';
+
+  @override
+  String get logExportFailed => '导出失败，请重试';
 
   @override
   String get advancedCleanGroup => '数据清理';
@@ -9425,7 +9968,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get rssSystemNotificationSubtitle =>
-      '有新文章时发送系统通知（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）';
+      '有新文章时发系统通知，并显示文章标题；开启后应用未打开时也会按时检查（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）';
 
   @override
   String get articleMargin => '左右边距';
@@ -10339,4 +10882,286 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get novelPurgeRuleChapterEnd => '本章完标记';
+
+  @override
+  String get bookSourceManage => '书源管理';
+
+  @override
+  String get bookSourceTypeText => '文本';
+
+  @override
+  String get bookSourceTypeComic => '漫画';
+
+  @override
+  String get bookSourceTypeAudio => '音频';
+
+  @override
+  String get bookSourceTypeVideo => '视频';
+
+  @override
+  String get bookSourceTypeOther => '其他';
+
+  @override
+  String get bookSourceVarEdit => '源变量';
+
+  @override
+  String get bookSourceVarAdd => '添加变量';
+
+  @override
+  String get bookSourceVarKey => '变量名';
+
+  @override
+  String get bookSourceVarValue => '值';
+
+  @override
+  String get bookSourceVarSaved => '变量已保存';
+
+  @override
+  String get bookSourceDeleteConfirm => '删除该书源？';
+
+  @override
+  String get bookSourceNoExplore => '该源未提供分类/发现页，请使用搜索查找内容';
+
+  @override
+  String get exploreJumpPage => '跳转页码';
+
+  @override
+  String get exploreJumpPageHint => '页码';
+
+  @override
+  String get bookSourceLogin => '书源登录';
+
+  @override
+  String get bookSourceLoginNoForm => '该源登录脚本无需表单输入，直接提交执行';
+
+  @override
+  String get bookSourceLoginSubmit => '登录';
+
+  @override
+  String get bookSourceLoginSubmitted => '登录脚本已执行';
+
+  @override
+  String get bookSourceLoginMissingFunction => '登录脚本未声明 login() 函数';
+
+  @override
+  String bookSourceLoginScriptError(String error) {
+    return '登录脚本执行失败：$error';
+  }
+
+  @override
+  String get mediaChapterAudio => '音频章节';
+
+  @override
+  String get mediaChapterVideo => '视频章节';
+
+  @override
+  String get mediaChapterPlay => '播放';
+
+  @override
+  String get mediaChapterHint => '本章为书源提供的媒体流，点击播放开始收听/观看';
+
+  @override
+  String get verificationCodeTitle => '输入验证码';
+
+  @override
+  String get verificationCodeHint => '请输入图片中的验证码';
+
+  @override
+  String get bookSourceLoginHeader => '登录头';
+
+  @override
+  String get bookSourceLoginHeaderEmpty => '该源尚未写入登录头';
+
+  @override
+  String get bookSourceLoginHeaderCleared => '已清除登录头';
+
+  @override
+  String sourceImportCancelled(String detail) {
+    return '导入已取消：$detail';
+  }
+
+  @override
+  String get sourceImportActionAdded => '新增';
+
+  @override
+  String get sourceImportActionUpdated => '更新';
+
+  @override
+  String get sourceImportActionSkipped => '已存在（跳过）';
+
+  @override
+  String get relatedBooksAuthorFallback => '相关书籍为空时按作者搜索';
+
+  @override
+  String get relatedBooksAuthorFallbackHint =>
+      '详情页没有可用的推荐模块时，用作者名再搜一次，避免「猜你喜欢」整块消失';
+
+  @override
+  String get chapterYieldEveryTitle => '书源解析';
+
+  @override
+  String get chapterYieldEvery => '章节列表分批让出';
+
+  @override
+  String get chapterYieldEveryDesc => '解析目录时每 N 章让出一次界面刷新，避免加载详情页卡顿';
+
+  @override
+  String get chapterYieldEveryHint => '输入 1–1000 的整数';
+
+  @override
+  String get chapterYieldEverySaved => '章节解析让出批量已更新';
+
+  @override
+  String get rssNewContentOne => '1 条新内容';
+
+  @override
+  String rssNewContentMany(int count) {
+    return '$count 条新内容';
+  }
+
+  @override
+  String rssNewContentTitle(int count) {
+    return 'RSS 更新：$count 条新内容';
+  }
+
+  @override
+  String rssNewContentMore(int count) {
+    return '…另有 $count 条';
+  }
+
+  @override
+  String get rssArticleUntitled => '无标题';
+
+  @override
+  String get rssNotificationChannelDesc => 'RSS 订阅源有新内容时通知';
+
+  @override
+  String get rssNotificationHintBackground =>
+      '应用打开时定时检查；退到后台或未打开时，由系统按间隔唤醒检查并发通知（受系统省电策略影响，可能延后）。检测到新条目会在订阅源卡片显示未读数。';
+
+  @override
+  String get rssBackgroundStatus => '后台检测';
+
+  @override
+  String rssBackgroundScheduled(String interval) {
+    return '已交给系统调度，约每 $interval';
+  }
+
+  @override
+  String get rssBackgroundOff => '未启用：需同时打开「系统通知」并至少订阅一个源';
+
+  @override
+  String get rssBackgroundFailed => '登记后台检测失败，点此重试';
+
+  @override
+  String rssBackgroundIntervalRaised(String interval) {
+    return '系统要求间隔不短于 $interval，已按此生效';
+  }
+
+  @override
+  String rssLastCheckAt(String time, int count) {
+    return '上次检测：$time，新增 $count 条';
+  }
+
+  @override
+  String get rssLastCheckNever => '尚未检测过';
+
+  @override
+  String rssIntervalMinutes(int count) {
+    return '$count 分钟';
+  }
+
+  @override
+  String get cloudSyncOptionHighlights => '划线笔记';
+
+  @override
+  String get cloudSyncOptionHighlightsDesc => '逐本与云端合并划线和笔记';
+
+  @override
+  String get localAutoBackup => '自动备份到本地';
+
+  @override
+  String get localAutoBackupDesc => '按设定间隔把全部数据备份到本机，无需联网';
+
+  @override
+  String get localBackupInterval => '备份间隔';
+
+  @override
+  String get localBackupIntervalHour1 => '每 1 小时';
+
+  @override
+  String get localBackupIntervalHours6 => '每 6 小时';
+
+  @override
+  String get localBackupIntervalHours12 => '每 12 小时';
+
+  @override
+  String get localBackupIntervalDay1 => '每天';
+
+  @override
+  String get localBackupIntervalDays3 => '每 3 天';
+
+  @override
+  String get localBackupIntervalWeek1 => '每周';
+
+  @override
+  String get localBackupKeep => '保留份数';
+
+  @override
+  String localBackupKeepValue(int count) {
+    return '$count 份';
+  }
+
+  @override
+  String get localBackupNow => '立即备份';
+
+  @override
+  String get localBackupInProgress => '正在备份…';
+
+  @override
+  String localBackupLastAt(String time, int count) {
+    return '上次备份：$time · $count 项';
+  }
+
+  @override
+  String get localBackupNever => '尚未备份';
+
+  @override
+  String get localBackupLastFailed => '上次备份失败，稍后会自动重试';
+
+  @override
+  String localBackupDone(int count) {
+    return '已备份到本地（$count 项）';
+  }
+
+  @override
+  String get localBackupFailed => '备份失败';
+
+  @override
+  String localBackupLocation(Object path) {
+    return '备份位置：$path';
+  }
+
+  @override
+  String get localBackupHint => '应用运行期间按间隔自动备份，错过的会在下次启动后补做';
+
+  @override
+  String get localBackupRestore => '从本地备份恢复';
+
+  @override
+  String get localBackupRestoreDesc => '从本机的自动备份里选一份恢复';
+
+  @override
+  String localBackupRestoreSummary(int count, String time) {
+    return '$count 份 · 最近 $time';
+  }
+
+  @override
+  String get localBackupRestoreEmpty => '还没有本地备份';
+
+  @override
+  String get localBackupDeleteConfirm => '删除这份本地备份？此操作不可撤销。';
+
+  @override
+  String get localBackupDeleteFailed => '删除备份失败';
 }

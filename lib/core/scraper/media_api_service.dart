@@ -4,20 +4,29 @@
 /// 站点解析能力全部下沉到 Builtin/Script/WebView Resolver 或源内嵌脚本。
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../features/shuyuan/model/source_callback_result.dart';
 import '../models/category_entry.dart';
 import '../models/episode.dart';
+import '../models/explore_kind.dart';
 import '../models/media_item.dart';
 import '../models/novel_block.dart';
+import '../models/related_group.dart';
 import '../models/plugin_config.dart';
+import '../models/source_review.dart';
+import '../models/web_file_item.dart';
+import '../novel/novel_pay_result.dart';
 import '../resolver/builtin_resolver.dart';
 import '../resolver/resolver_registry.dart';
 import '../resolver/script_resolver.dart';
 import '../resolver/webview_resolver.dart';
 import '../services/config_loader.dart';
+import '../utils/app_log.dart';
 import 'collect_api_parser.dart';
 import 'http_fetcher.dart';
 
@@ -36,6 +45,8 @@ class MediaApiService {
     Map<String, String> vars = const {},
     String? extractedUrl,
     String? renderedHtml,
+    String? renderedUrl,
+    Map<String, String>? ruleData,
   }) async {
     // 通用路由覆盖钩子（共创式）：调用方可在 `vars` 里放特殊键 `__route`，
     // 覆盖按 category 推断出的 [apiName]。用途：
@@ -64,7 +75,7 @@ class MediaApiService {
       // 记录渲染来源 URL，使 WebViewHtmlCache 按「源+路由+URL」维度缓存，
       // 避免 show 各筛选条件 / search 各关键词互相串味（复用同一份陈旧 HTML）。
       final base = ConfigLoader.instance.getActiveMirror(source);
-      final renderedUrl = source.resolveRouteUrl(
+      final routeUrl = source.resolveRouteUrl(
         effectiveApi,
         activeBaseUrl: base,
         vars: effectiveVars,
@@ -74,7 +85,11 @@ class MediaApiService {
         effectiveApi,
         renderedHtml,
         vars: effectiveVars,
-        url: renderedUrl,
+        url: routeUrl,
+        // 页面最终地址（验证后）优先于路由模板地址。
+        renderedUrl: renderedUrl,
+        // URL 阶段变量（验证异常回传的快照）：列表规则 `@get` 用。
+        ruleData: ruleData,
       );
       return _asItems(r);
     }
@@ -153,7 +168,9 @@ class MediaApiService {
     final xiaoshuo = source.selectors?['xiaoshuo'];
     if (xiaoshuo is Map) {
       final engineEntries =
-          registry.resolveExploreCategories(source);
+          await registry.resolveExploreCategories(source);
+      AppLog.instance.i('[发现页] 分类列表 源=${source.name}(${source.id}) '
+          '引擎解析=${engineEntries.length} 条');
       if (engineEntries.isNotEmpty) return engineEntries;
       if (xiaoshuo['exploreUrl'] is String) {
         final entries =
@@ -233,6 +250,32 @@ class MediaApiService {
     }
     if (!source.category.dynamicCategories) return const <CategoryEntry>[];
     return _fetchCollectCategories(source);
+  }
+
+  /// 解析某源的发现页完整选项栏（书源专属：url/text/button/toggle/select）。
+  /// 非书源返回空结果，调用方回退普通导航。
+  Future<ExploreKindsResult> resolveExploreKinds(
+    PluginConfig source, {
+    bool refresh = false,
+  }) {
+    return registry.resolveExploreKinds(source, refresh: refresh);
+  }
+
+  /// 持久化发现页选项值（text/toggle/select）。
+  Future<void> setExploreKindValue(
+    PluginConfig source,
+    String title,
+    String value,
+  ) {
+    return registry.setExploreKindValue(source, title, value);
+  }
+
+  /// 执行发现页选项 action（支持 java.* 的 UI/网络族）。
+  Future<ExploreKindActionResult> executeExploreKindAction(
+    PluginConfig source,
+    ExploreKind kind,
+  ) {
+    return registry.executeExploreKindAction(source, kind);
   }
 
   /// 解析某源的首页板块列表（共创式：源自行声明 `homeSections`）。
@@ -502,8 +545,51 @@ class MediaApiService {
         : (source.routes.isEmpty ? 'latest' : source.routes.keys.first);
   }
 
+  /// 关联推荐（分组形态）。
+  ///
+  /// 书源声明了多个 `ruleBookInfo.relatedBooks` 模块时按模块分组返回（组标题
+  /// 来自源），详情页据此分块展示；其他源或解析器没有分组概念时把扁平列表
+  /// 包成单组（标题为空，UI 用默认文案）。
+  Future<List<RelatedGroup>> fetchRelatedGroups(
+    PluginConfig source,
+    String id, {
+    String? routeName,
+  }) async {
+    final route = routeName ??
+        (source.routes.containsKey('recommend')
+            ? 'recommend'
+            : (source.routes.containsKey('related') ? 'related' : null));
+    if (route == null) return const <RelatedGroup>[];
+    final resolver = registry.find(source, route);
+    // 书源 `related`：走「分组」伪路由（模块标题 / key 保留，重放与验证链路
+    // 同一入口）。伪路由不参与源 URL 模板解析；`recommend` 等其他路由仍是
+    // 普通列表，按原路径扁平返回。
+    if (route == 'related' && source.selectors?['xiaoshuo'] is Map) {
+      final raw = await resolver.resolve(
+        source,
+        'relatedModules',
+        vars: <String, String>{'id': id},
+      );
+      if (raw is List) {
+        return <RelatedGroup>[
+          for (final group in raw.whereType<RelatedGroup>())
+            if (group.items.isNotEmpty) group,
+        ];
+      }
+      return const <RelatedGroup>[];
+    }
+    final items = await fetchApiResults(
+      source,
+      route,
+      vars: <String, String>{'id': id},
+    );
+    return items.isEmpty
+        ? const <RelatedGroup>[]
+        : <RelatedGroup>[RelatedGroup(items: items)];
+  }
+
   Future<MediaItem> fetchDetail(PluginConfig source, String id,
-      {String? detailUrl, String? renderedHtml}) async {
+      {String? detailUrl, String? renderedHtml, String? renderedUrl}) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
@@ -513,6 +599,7 @@ class MediaApiService {
           'id': id,
           if (detailUrl != null) 'detailUrl': detailUrl,
         },
+        renderedUrl: renderedUrl,
       );
       return r as MediaItem;
     }
@@ -527,54 +614,88 @@ class MediaApiService {
     return r as MediaItem;
   }
 
+  /// 剧集/分集列表（影视、动漫、音频源）。
+  ///
+  /// [cancelToken]：详情页退出时中断在飞请求（与漫画/小说目录同一套机制）。
+  /// 不传 = 不可取消（后台任务，如下载重试时的目录抓取）。
+  /// [cancelScope]：取消代际所属的会话名，必须与调用方 `begin()/cancel()`
+  /// 用的键一致（否则会拿别的会话的代际做比较，一加载就被判为已取消）。
   Future<List<Episode>> fetchEpisodes(
     PluginConfig source,
     String id, {
     String? title,
     String? detailUrl,
     String? renderedHtml,
+    String? renderedUrl,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
+    void Function(List<Episode>)? onProgress,
   }) async {
+    final Map<String, String> vars = <String, String>{
+      'id': id,
+      if (title != null) 'title': title,
+      if (detailUrl != null) 'detailUrl': detailUrl,
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'episodes',
         renderedHtml,
-        vars: <String, String>{
-          'id': id,
-          if (title != null) 'title': title,
-          if (detailUrl != null) 'detailUrl': detailUrl,
-        },
+        vars: vars,
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
     final r = await registry.find(source, 'episodes').resolve(
           source,
           'episodes',
-          vars: <String, String>{
-            'id': id,
-            if (title != null) 'title': title,
-            if (detailUrl != null) 'detailUrl': detailUrl,
-          },
+          vars: vars,
+          onProgress: onProgress == null
+              ? null
+              : (batch) => onProgress(batch.cast<Episode>()),
         );
     return _asEpisodes(r);
   }
 
   /// 漫画章节列表（复用 Episode 结构承载 id/title/url）。
-  Future<List<Episode>> fetchChapters(PluginConfig source, String id,
-      {String? renderedHtml}) async {
+  ///
+  /// [onProgress]：渐进批次回调。目录是多页（`nextTocUrl` 分页 / 并发多页）
+  /// 时解析器每抓完一页就回传该页增量，详情页据此「先显示部分章节、后台续抓」，
+  /// 不必等整份目录抓完（超长目录用户等不到，退出就变成「抓了一半就断」）。
+  Future<List<Episode>> fetchChapters(
+    PluginConfig source,
+    String id, {
+    String? renderedHtml,
+    String? renderedUrl,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
+    void Function(List<Episode>)? onProgress,
+  }) async {
+    final Map<String, String> vars = <String, String>{
+      'id': id,
+      // 取消令牌：退出详情页时在飞请求可被中断（与小说目录同一套机制）。
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'chapters',
         renderedHtml,
-        vars: <String, String>{'id': id},
+        vars: vars,
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
     final r = await registry.find(source, 'chapters').resolve(
           source,
           'chapters',
-          vars: <String, String>{'id': id},
+          vars: vars,
+          onProgress: onProgress == null
+              ? null
+              : (batch) => onProgress(batch.cast<Episode>()),
         );
     return _asEpisodes(r);
   }
@@ -588,25 +709,38 @@ class MediaApiService {
     PluginConfig source,
     String id, {
     String? renderedHtml,
+    String? renderedUrl,
     void Function(List<Episode>)? onProgress,
+    void Function(bool truncated)? onTruncated,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
   }) async {
     final apiName = source.routes.containsKey('toc') ? 'toc' : 'chapters';
+    // 取消令牌随 vars 传进解析器：解析器据此设取消探针，在飞请求可被中断
+    // （审计 U32）。0/空表示不可取消。
+    final Map<String, String> baseVars = <String, String>{
+      'id': id,
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         apiName,
         renderedHtml,
-        vars: <String, String>{'id': id},
+        vars: baseVars,
+        renderedUrl: renderedUrl,
       );
       return _asEpisodes(r);
     }
     final r = await registry.find(source, apiName).resolve(
           source,
           apiName,
-          vars: <String, String>{'id': id},
+          vars: baseVars,
           onProgress: onProgress == null
               ? null
               : (batch) => onProgress(batch.cast<Episode>()),
+          onTruncated: onTruncated,
         );
     return _asEpisodes(r);
   }
@@ -619,6 +753,7 @@ class MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     // 章节 id 通常为 "mid@cid" 形式（部分源），从中提取数值型 mid/cid；
     // 同时保留原始 chapterId 供源脚本按需回退使用。
@@ -641,25 +776,41 @@ class MediaApiService {
         'images',
         renderedHtml,
         vars: imagesVars,
+        renderedUrl: renderedUrl,
       );
       return _asStrings(r);
     }
-    final r = await registry.find(source, 'images').resolve(
-          source,
-          'images',
-          vars: imagesVars,
-        );
-    return _asStrings(r);
+    // 看门狗：解析链内部各等待已有界（重放预算 + 单请求超时），这里再兜
+    // 一道总超时，保证阅读器即使遇到未预见的阻塞也能退出转圈态。
+    final watch = Stopwatch()..start();
+    AppLog.instance.i('[漫画取图] 请求 源=${source.name} '
+        '主机=${Uri.tryParse(chapterId)?.host ?? ''}');
+    try {
+      final r = await registry.find(source, 'images').resolve(
+            source,
+            'images',
+            vars: imagesVars,
+          ).timeout(const Duration(minutes: 4));
+      final out = _asStrings(r);
+      AppLog.instance.i('[漫画取图] 返回 源=${source.name} '
+          '图=${out.length} 耗时=${watch.elapsedMilliseconds}ms');
+      return out;
+    } on TimeoutException {
+      AppLog.instance.w('[漫画取图] 总超时 源=${source.name} '
+          '耗时=${watch.elapsedMilliseconds}ms');
+      rethrow;
+    }
   }
 
   Future<VideoResult> fetchVideoUrl(PluginConfig source, String episodeUrl,
-      {String? renderedHtml}) async {
+      {String? renderedHtml, String? renderedUrl}) async {
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'video',
         renderedHtml,
         vars: <String, String>{'url': episodeUrl},
+        renderedUrl: renderedUrl,
       );
       return r as VideoResult;
     }
@@ -674,36 +825,363 @@ class MediaApiService {
   /// 小说章节正文（按 `content` 路由解析，返回图文块列表）。
   ///
   /// [novelId] 注入 `{id}`，[chapterUrl] 注入 `{chapter}`/`{url}`。
+  /// [nextChapterUrl] 注入 `{nextChapterUrl}`：正文规则内 JS 可读，书源
+  /// 解析层据此在多页跟随遇到下一章地址时停止（legado 防串章停止点）。
+  /// [durChapterIndex]/[durChapterTitle] 为阅读进度（legado `book` 对象的
+  /// `durChapterIndex`/`durChapterTitle`），规则里可按需读取。
   /// 返回 [List<NovelBlock>]：文本段与插图共存，供阅读器图文混排。
   Future<List<NovelBlock>> fetchNovelContent(
     PluginConfig source, {
     required String novelId,
     required String chapterUrl,
+    String? nextChapterUrl,
     String? renderedHtml,
+    String? renderedUrl,
+    String? chapterTitle,
+    int? durChapterIndex,
+    String? durChapterTitle,
   }) async {
+    final r = await fetchNovelContentDetailed(
+      source,
+      novelId: novelId,
+      chapterUrl: chapterUrl,
+      nextChapterUrl: nextChapterUrl,
+      renderedHtml: renderedHtml,
+      renderedUrl: renderedUrl,
+      chapterTitle: chapterTitle,
+      durChapterIndex: durChapterIndex,
+      durChapterTitle: durChapterTitle,
+    );
+    return r.blocks;
+  }
+
+  /// 同 [fetchNovelContent]，额外返回源 `ruleContent.title` 产生的章节名
+  /// （legado 会把它回写到 BookChapter；null 表示未声明/未命中，
+  /// 调用方沿用目录章节名）。[chapterTitle] 为目录章节名，标题规则
+  /// 剥离图片尾巴为空时回落到它。
+  Future<NovelContentResult> fetchNovelContentDetailed(
+    PluginConfig source, {
+    required String novelId,
+    required String chapterUrl,
+    String? nextChapterUrl,
+    String? renderedHtml,
+    String? renderedUrl,
+    String? chapterTitle,
+    int? durChapterIndex,
+    String? durChapterTitle,
+  }) async {
+    final vars = <String, String>{
+      'id': novelId,
+      'chapter': chapterUrl,
+      'url': chapterUrl,
+      'nextChapterUrl': nextChapterUrl ?? '',
+      'chapterTitle': chapterTitle ?? '',
+      // 未传时不落 vars（解析层保持上一阶段已知进度，对齐 legado 的
+      // 持久 Book 对象；新书/无进度默认 0）。
+      if (durChapterIndex != null) 'durChapterIndex': '$durChapterIndex',
+      if (durChapterTitle != null && durChapterTitle.isNotEmpty)
+        'durChapterTitle': durChapterTitle,
+    };
     if (renderedHtml != null && renderedHtml.isNotEmpty) {
       final r = await _resolveFromRenderedHtml(
         source,
         'content',
         renderedHtml,
-        vars: <String, String>{
-          'id': novelId,
-          'chapter': chapterUrl,
-          'url': chapterUrl,
-        },
+        vars: vars,
+        renderedUrl: renderedUrl,
       );
-      return _asBlocks(r);
+      return _asContentResult(r);
     }
     final r = await registry.find(source, 'content').resolve(
           source,
           'content',
-          vars: <String, String>{
-            'id': novelId,
-            'chapter': chapterUrl,
-            'url': chapterUrl,
-          },
+          vars: vars,
         );
-    return _asBlocks(r);
+    return _asContentResult(r);
+  }
+
+  // ── 段评（书源 `ruleReview`） ──
+
+  /// 段评列表。源未声明 `ruleReview.reviewUrl`/`contentRule` 时返回空列表
+  /// （调用方据此隐藏段评入口）。
+  Future<List<SourceReview>> fetchChapterReviews(
+    PluginConfig source, {
+    required String novelId,
+    required String chapterUrl,
+    String? chapterTitle,
+    int page = 1,
+    int? paragraph,
+  }) async {
+    final vars = <String, String>{
+      'id': novelId,
+      'chapter': chapterUrl,
+      'url': chapterUrl,
+      'chapterTitle': chapterTitle ?? '',
+      'page': '$page',
+      // 段落锚点（0 起）：源模板可用 `{{paragraph}}` 收窄到本段。
+      if (paragraph != null) 'paragraph': '$paragraph',
+    };
+    final r = await registry
+        .find(source, 'reviews')
+        .resolve(source, 'reviews', vars: vars);
+    return r is List ? r.whereType<SourceReview>().toList() : const [];
+  }
+
+  /// 某条段评的回复列表（`ruleReview.reviewQuoteUrl`）。
+  Future<List<SourceReview>> fetchReviewQuotes(
+    PluginConfig source, {
+    required String novelId,
+    required String chapterUrl,
+    required SourceReview target,
+    String? chapterTitle,
+  }) async {
+    final vars = <String, String>{
+      'id': novelId,
+      'chapter': chapterUrl,
+      'url': chapterUrl,
+      'chapterTitle': chapterTitle ?? '',
+      'review': target.content,
+      'reviewContext': jsonEncode(target.context),
+    };
+    final r = await registry
+        .find(source, 'reviewQuotes')
+        .resolve(source, 'reviewQuotes', vars: vars);
+    return r is List ? r.whereType<SourceReview>().toList() : const [];
+  }
+
+  /// 段评动作：[action] ∈ post/quote/voteUp/voteDown/delete。
+  ///
+  /// [text] 是用户输入（发帖/回复），引擎按 `{{key}}` 注入动作 URL；
+  /// [target] 是投票/回复/删除的对象。
+  Future<bool> runReviewAction(
+    PluginConfig source, {
+    required String action,
+    String text = '',
+    SourceReview? target,
+    String novelId = '',
+    String chapterUrl = '',
+    String? chapterTitle,
+    int? paragraph,
+  }) async {
+    final vars = <String, String>{
+      'action': action,
+      'text': text,
+      'id': novelId,
+      'chapter': chapterUrl,
+      'url': chapterUrl,
+      'chapterTitle': chapterTitle ?? '',
+      if (target != null) 'review': target.content,
+      if (target != null) 'reviewContext': jsonEncode(target.context),
+      if (paragraph != null) 'paragraph': '$paragraph',
+    };
+    final r = await registry
+        .find(source, 'reviewAction')
+        .resolve(source, 'reviewAction', vars: vars);
+    return r == true;
+  }
+
+  /// 执行源内嵌脚本（正文行内图标的 `click` 动作）。
+  ///
+  /// [result] 绑定给脚本（图片地址）；脚本里的 `java.showBrowser(url, html)`
+  /// 等宿主动作走书源交互通道落地（打开应用内浏览器）。返回脚本是否执行成功。
+  Future<bool> runSourceScript(
+    PluginConfig source, {
+    required String script,
+    String result = '',
+  }) async {
+    if (script.trim().isEmpty) return false;
+    final r = await registry
+        .find(source, 'scriptAction')
+        .resolve(source, 'scriptAction', vars: <String, String>{
+      'script': script,
+      'result': result,
+    });
+    return r == true;
+  }
+
+  /// 源是否为文件类书源（legado `bookSourceType == 3`）。
+  /// 只读 selectors 判断，不触发解析；供详情页与读按钮切换逻辑使用。
+  bool isWebFileSource(PluginConfig source) {
+    final Object? xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return false;
+    final Object? type = xiaoshuo['bookSourceType'];
+    return type == 3 || type == '3';
+  }
+
+  /// 文件类书源的下载链接列表（legado `ruleBookInfo.downloadUrls`）。
+  ///
+  /// [bookId] 注入 `id`/`bookUrl`；[renderedHtml] 非空时按渲染后 HTML
+  /// 回灌解析（详情页 WebView 验证/交互场景），否则走常规解析链。
+  Future<List<WebFileItem>> fetchWebFiles(
+    PluginConfig source,
+    String bookId, {
+    String? renderedHtml,
+    String? renderedUrl,
+    int? cancelToken,
+    String cancelScope = 'toc_session',
+  }) async {
+    final vars = <String, String>{
+      'id': bookId,
+      'bookUrl': bookId,
+      // 网盘目录同样可能多页/多请求：退出详情页时一并中断。
+      if (cancelToken != null && cancelToken > 0)
+        '__cancelToken': '$cancelScope|$cancelToken',
+    };
+    final dynamic r;
+    if (renderedHtml != null && renderedHtml.isNotEmpty) {
+      r = await _resolveFromRenderedHtml(
+        source,
+        'webFiles',
+        renderedHtml,
+        vars: vars,
+        renderedUrl: renderedUrl,
+      );
+    } else {
+      r = await registry
+          .find(source, 'webFiles')
+          .resolve(source, 'webFiles', vars: vars);
+    }
+    if (r is! List) return const <WebFileItem>[];
+    return <WebFileItem>[
+      for (final e in r)
+        if (e is WebFileItem)
+          e
+        else if (e is Map)
+          WebFileItem.fromJson(Map<String, dynamic>.from(e)),
+    ];
+  }
+
+  /// 下载文件类书源的一个文件，返回原始字节。
+  ///
+  /// [url] 为 `downloadUrls` 求值后的地址（下载时重新求值，短时效
+  /// 签名参数不会失效）；由宿主落盘后走本地书导入流程。
+  Future<Uint8List> downloadWebFile(PluginConfig source, String url) async {
+    final r = await registry
+        .find(source, 'webFileDownload')
+        .resolve(source, 'webFileDownload', vars: <String, String>{'url': url});
+    if (r is Uint8List) return r;
+    throw UnsupportedError('webFileDownload route did not return bytes: $r');
+  }
+
+  /// 流式下载网络文件到 [savePath]（PE202）。
+  ///
+  /// 书源解析器支持流式时由它直接写文件（响应体不进内存，归档/音频这类大文件
+  /// 不再整块驻留）；旧实现或未声明该能力时回退「取字节 + 写盘」，行为不变。
+  /// 调用方负责临时文件与原子发布（见 `_downloadToLocal`）。
+  Future<void> downloadWebFileTo(
+    PluginConfig source,
+    String url,
+    String savePath,
+  ) async {
+    final r = await registry.find(source, 'webFileDownload').resolve(
+          source,
+          'webFileDownload',
+          vars: <String, String>{'url': url, 'savePath': savePath},
+        );
+    if (r == true) return;
+    if (r is Uint8List) {
+      await File(savePath).writeAsBytes(r, flush: true);
+      return;
+    }
+    throw UnsupportedError(
+        'webFileDownload route did not stream or return bytes: $r');
+  }
+
+  /// 源是否声明了章节购买动作（legado `ruleContent.payAction`）。
+  ///
+  /// 只读 selectors 判断，不触发解析；供阅读器决定是否显示「购买本章」。
+  bool canPayNovelChapter(PluginConfig source) {
+    final Object? xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return false;
+    final Object? ruleContent = xiaoshuo['ruleContent'];
+    if (ruleContent is! Map) return false;
+    final Object? payAction = ruleContent['payAction'];
+    return payAction is String && payAction.trim().isNotEmpty;
+  }
+
+  /// 执行书源购买动作（legado `payAction`）。
+  ///
+  /// [chapterUrl] 注入 `chapter`/`url`，[novelId] 注入 `id`/`bookUrl`，
+  /// payAction 脚本可经 `book`/`chapter` 绑定读取当前上下文。返回
+  /// [NovelPayResult]：绝对 URL（打开支付页）或已购买（重载正文）。
+  Future<NovelPayResult> payNovelChapter(
+    PluginConfig source, {
+    required String novelId,
+    required String chapterUrl,
+    String? chapterTitle,
+  }) async {
+    final vars = <String, String>{
+      'id': novelId,
+      'bookUrl': novelId,
+      'chapter': chapterUrl,
+      'url': chapterUrl,
+      'chapterTitle': chapterTitle ?? '',
+    };
+    final r = await registry
+        .find(source, 'pay')
+        .resolve(source, 'pay', vars: vars);
+    if (r is NovelPayResult) return r;
+    throw UnsupportedError('pay route did not return NovelPayResult: $r');
+  }
+
+  /// 源是否启用了事件回调（legado `eventListener` + `ruleContent.callBackJs`）。
+  ///
+  /// 只读 selectors 判断，不触发解析；供详情页/阅读器决定是否把点击与
+  /// 阅读生命周期事件交给源脚本。
+  bool canRunSourceCallback(PluginConfig source) {
+    final Object? xiaoshuo = source.selectors?['xiaoshuo'];
+    if (xiaoshuo is! Map) return false;
+    if (xiaoshuo['eventListener'] != true) return false;
+    final Object? ruleContent = xiaoshuo['ruleContent'];
+    if (ruleContent is! Map) return false;
+    final Object? callBackJs = ruleContent['callBackJs'];
+    return callBackJs is String && callBackJs.trim().isNotEmpty;
+  }
+
+  /// 执行书源事件回调（legado `SourceCallBack.callBackBtn/callBackBook`）。
+  ///
+  /// 返回 [SourceCallbackResult]：`runDefault` 为 true 时调用方执行默认
+  /// 动作（搜索/分享/复制/清缓存等）；`openRequests`/`copiedTexts` 是脚本
+  /// 经 `java.open`/`java.copyText` 请求的界面动作。
+  Future<SourceCallbackResult> runSourceCallback(
+    PluginConfig source,
+    String event, {
+    required String bookUrl,
+    String bookName = '',
+    String? author,
+    String? baseUrl,
+    String? chapterUrl,
+    String? chapterTitle,
+    int? chapterIndex,
+    bool chapterVip = false,
+    bool chapterPay = false,
+    String? result,
+  }) async {
+    // md3 `SourceCallBack`：源未开启事件监听或 callBackJs 为空 → noCall，
+    // 直接执行默认动作（不进入脚本）。此处兜底，调用方忘记门控也不会误跑。
+    if (!canRunSourceCallback(source)) {
+      return const SourceCallbackResult(runDefault: true);
+    }
+    final vars = <String, String>{
+      'event': event,
+      'bookUrl': bookUrl,
+      'bookName': bookName,
+      if (author != null && author.isNotEmpty) 'author': author,
+      if (baseUrl != null && baseUrl.isNotEmpty) 'baseUrl': baseUrl,
+      if (result != null) 'result': result,
+      if (chapterUrl != null && chapterUrl.isNotEmpty) ...<String, String>{
+        'chapterUrl': chapterUrl,
+        'chapterTitle': chapterTitle ?? '',
+        'chapterIndex': '${chapterIndex ?? 0}',
+        'chapterVip': chapterVip ? '1' : '0',
+        'chapterPay': chapterPay ? '1' : '0',
+      },
+    };
+    final r = await registry
+        .find(source, 'callback')
+        .resolve(source, 'callback', vars: vars);
+    if (r is SourceCallbackResult) return r;
+    throw UnsupportedError('callback route did not return SourceCallbackResult: $r');
   }
 
   List<MediaItem> _asItems(dynamic r) {
@@ -716,6 +1194,11 @@ class MediaApiService {
     if (r is List<Episode>) return r;
     if (r is List) return [for (final e in r) if (e is Episode) e];
     return const [];
+  }
+
+  NovelContentResult _asContentResult(dynamic r) {
+    if (r is NovelContentResult) return r;
+    return NovelContentResult(_asBlocks(r));
   }
 
   List<NovelBlock> _asBlocks(dynamic r) {
@@ -765,34 +1248,68 @@ class MediaApiService {
     String renderedHtml, {
     Map<String, String> vars = const {},
     String? url,
-  }) {
+    String? renderedUrl,
+    Map<String, String>? ruleData,
+  }) async {
+    // 渲染页的真实地址（验证/跳转后的最终地址）优先：legado 用 `res.url`
+    // 作列表基址与相对链接的解析基准，路由模板拼出的地址只是请求前地址。
+    final pageUrl = (renderedUrl ?? '').trim().isNotEmpty
+        ? renderedUrl!.trim()
+        : ((url ?? '').trim().isNotEmpty ? url!.trim() : null);
     // 缓存本次验证回灌的渲染 HTML：同 (源, 路由, URL) 后续请求（刷新 / 重新进入 /
     // 切选集）可直接复用，不再反复弹验证页（修复「多个页面需要验证多次」）。
     // 缓存维度为 (source.id, apiName, url)：[url] 非空时不同 URL（如 show 各筛选
     // 条件 / search 各关键词）各自独立缓存；[url] 为 null（detail/episodes 等
     // 逐资源路由未透传）回退「每路由仅缓存一份」的旧行为，向后兼容。
-    WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
+    //
+    // 键必须用**路由模板地址**（`WebViewResolver.resolve` 读取时用的也是它）；
+    // 页面最终地址只走 `__renderedUrl` 给解析器，不能拿来当缓存键，否则
+    // 一旦发生跳转，下一次同路由请求会查不到刚缓存的 HTML。
+    //
+    // 写入时机在解析之后：验证壳 / 懒加载壳同样能被抓回，若解析前无条件写入，
+    // 空壳会长期占住缓存位——刷新与重进详情一直空结果，也不会再弹验证。
+    final Future<dynamic> parsed;
     // 书源（xiaoshuo）回灌：必须用其专属解析器（WebBook 静态分析器）解析渲染后
     // HTML，不能路由到 BuiltinResolver（书源无 selectors 形式规则，否则解析为空）。
     if (source.selectors?['xiaoshuo'] is Map<String, dynamic>) {
-      return registry.resolveRenderedHtml(source, apiName, renderedHtml, vars: vars);
+      // 渲染页的真实地址随 vars 透传：列表类结果里的相对详情链接必须按渲染页
+      // 拼接（legado 用 `res.url` 作列表基址），不能退回源根地址。
+      final renderVars = <String, String>{...vars};
+      if (pageUrl != null && pageUrl.isNotEmpty) {
+        renderVars['__renderedUrl'] = pageUrl;
+      }
+      // URL 阶段变量（验证异常里带出来的 `@put` 快照）：列表规则 `@get` 用。
+      if (ruleData != null && ruleData.isNotEmpty) {
+        renderVars['__ruleData'] = jsonEncode(ruleData);
+      }
+      parsed = registry.resolveRenderedHtml(
+        source,
+        apiName,
+        renderedHtml,
+        vars: renderVars,
+      );
+    } else {
+      // 回灌分流：
+      // - hybrid + script override → [ScriptResolver.resolveFromHtml]（把渲染后
+      // HTML 作为 `raw` 喂给脚本入口）；
+      // - 顶层 `parser.type == 'script'`（非 hybrid 的动漫脚本源）同样必须走脚本解析：这类源 useWebview 触发 WebView 取回
+      // 渲染 HTML 后，若误路由到 [BuiltinResolver]，会因脚本源无可用 selectors
+      // 而解析为空列表（「媒体解析不到内容」的根因之一）。故此处一并覆盖。
+      // - 其余（builtin/xpath/jsonpath/css 等声明式源）→ [BuiltinResolver
+      // .resolveFromHtml] 按 selectors 解析渲染后 HTML。
+      final useScript =
+          source.parser.type == 'script' || _isHybridScriptSource(source, apiName);
+      parsed = useScript
+          ? (scriptResolver ?? ScriptResolver())
+              .resolveFromHtml(source, apiName, renderedHtml, vars: vars)
+          : const BuiltinResolver().resolveFromHtml(source, apiName, renderedHtml,
+              vars: vars, pageUrl: pageUrl);
     }
-    // 回灌分流：
-    // - hybrid + script override → [ScriptResolver.resolveFromHtml]（把渲染后
-    // HTML 作为 `raw` 喂给脚本入口）；
-    // - 顶层 `parser.type == 'script'`（非 hybrid 的动漫脚本源）同样必须走脚本解析：这类源 useWebview 触发 WebView 取回
-    // 渲染 HTML 后，若误路由到 [BuiltinResolver]，会因脚本源无可用 selectors
-    // 而解析为空列表（「媒体解析不到内容」的根因之一）。故此处一并覆盖。
-    // - 其余（builtin/xpath/jsonpath/css 等声明式源）→ [BuiltinResolver
-    // .resolveFromHtml] 按 selectors 解析渲染后 HTML。
-    final useScript =
-        source.parser.type == 'script' || _isHybridScriptSource(source, apiName);
-    if (useScript) {
-      return (scriptResolver ?? ScriptResolver())
-          .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
+    final result = await parsed;
+    if (!isEmptyResolveResult(result)) {
+      WebViewHtmlCache.set(source.id, apiName, renderedHtml, url: url);
     }
-    return const BuiltinResolver()
-        .resolveFromHtml(source, apiName, renderedHtml, vars: vars);
+    return result;
   }
 
   /// 在源路由中找一个 MacCMS 采集列表（`ac=list`/`ac=videolist`）风格的路由名。

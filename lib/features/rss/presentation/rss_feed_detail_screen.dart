@@ -5,6 +5,7 @@
 /// - 点开文章自动标记已读，并后台抓取全文缓存（之后可离线读）。
 /// - 每篇可收藏（星标切换）；已读整条置灰。
 /// - 顶部「全部标为已读」+ 筛选（全部 / 未读 / 收藏）。
+/// - 页面开着时更新检测抓到了新文章，列表自动跟上（`_onUpdateCheckerChanged`）。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../../core/rss/rss_feed.dart';
 import '../../../core/rss/rss_manager.dart';
 import '../../../core/rss/rss_article_store.dart';
+import '../../../core/rss/rss_update_checker.dart';
 import '../../../core/comic/models/reader_preferences.dart'
     show PrefsBackend, SharedPrefsBackend;
 import '../../../core/theme/app_tokens.dart';
@@ -25,6 +27,7 @@ import '../../../core/widgets/app_error_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_refresh_indicator.dart';
 import '../../../core/widgets/app_search_field.dart';
+import '../../../core/widgets/scrolling_title.dart';
 import '../../home/presentation/browse_article_detail_screen.dart';
 import 'rss_article_tiles.dart';
 import '../../../core/widgets/app_glass_bar.dart';
@@ -59,12 +62,54 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   final PrefsBackend _prefsBackend = const SharedPrefsBackend();
   static const String _sortModeKey = 'rss_sort_mode_v1';
 
+  /// 当前订阅的可变副本。
+  ///
+  /// [widget.feed] 是打开页面时传进来的快照，`RssManager.updateFeed` 只改
+  /// manager 里的那一份，这里不自己跟着改的话，「自动抓取全文」等开关点了
+  /// 菜单勾选/图标永远停在旧值（用户看到的就是「勾选状态改不了」）。
+  late RssFeed _feed;
+
+  /// 更新检测器（有则监听：检测到新文章时把列表跟上）。
+  RssUpdateChecker? _checker;
+
   @override
   void initState() {
     super.initState();
+    _feed = widget.feed;
+    _checker = context.read<RssUpdateChecker?>();
+    _checker?.addListener(_onUpdateCheckerChanged);
     _loadListLayout();
     _loadSortMode();
     _loadFeed();
+  }
+
+  /// 更新检测收尾时把列表跟上。
+  ///
+  /// 检测抓到的新条目已经写进本地缓存（它每次都 [RssArticleStore.cacheFeed]），
+  /// 这里直接读出来换上——此前页面开着时来了新文章只有角标在变，列表要等
+  /// 用户下拉刷新才出现，看起来就是「有新内容没自动抓」。
+  ///
+  /// 自己正在加载 / 列表没变时不动作；离线横幅、加载失败的错误态随新列表
+  /// 一并撤掉。
+  void _onUpdateCheckerChanged() {
+    if (_loading) return;
+    final cached = _store.getFeedItems(widget.feed.id);
+    if (cached.isEmpty || _sameItems(cached, _parsed?.items)) return;
+    if (!mounted) return;
+    setState(() {
+      _parsed = ParsedFeed(title: widget.feed.title, items: cached);
+      _offline = false;
+      _error = null;
+    });
+  }
+
+  /// 两份条目列表是否一致（只比地址与标题：同一批条目重抓一遍不算变化）。
+  static bool _sameItems(List<RssItem> a, List<RssItem>? b) {
+    if (b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].url != b[i].url || a[i].title != b[i].title) return false;
+    }
+    return true;
   }
 
   Future<void> _loadSortMode() async {
@@ -98,6 +143,43 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
     await RssListLayoutMode.save(_prefsBackend, mode);
   }
 
+  /// 按源开关：自动抓取原站全文——更新检测发现新文章时在检测后补抓；打开
+  /// 文章时本地还没有正文也会抓，见
+  /// [BrowseArticleDetailScreen.autoFetchFullText]。
+  Future<void> _toggleAutoFetch() async {
+    AppHaptics.selectionClick();
+    final bool next = !_feed.autoFetchFullText;
+    // 先落内存态，菜单勾选立刻跟着变；写库失败也只是没持久化，不影响本次会话。
+    setState(() => _feed = _feed.copyWith(autoFetchFullText: next));
+    await context
+        .read<RssManager>()
+        .updateFeed(_feed.copyWith(autoFetchFullText: next));
+  }
+
+  /// 「更多操作」菜单里的一行（勾选态用对勾占位，保持文字对齐）。
+  PopupMenuItem<String> _menuItem({
+    required String value,
+    required IconData icon,
+    required String label,
+    bool checked = false,
+  }) {
+    return PopupMenuItem<String>(
+      value: value,
+      child: Row(
+        children: <Widget>[
+          if (checked)
+            const Icon(Icons.check_rounded, size: 18)
+          else
+            const SizedBox(width: 18),
+          const SizedBox(width: AppTokens.spaceSm),
+          Icon(icon, size: 18),
+          const SizedBox(width: AppTokens.spaceSm),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
   /// 按文章页地址把相对/协议相对封面地址绝对化（卡片缩略图用）。
   String _absUrl(String raw, String baseUrl) {
     final Uri? base = Uri.tryParse(baseUrl);
@@ -107,12 +189,16 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
 
   @override
   void dispose() {
+    _checker?.removeListener(_onUpdateCheckerChanged);
     _searchCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadFeed() async {
     final manager = context.read<RssManager>();
+    // 抓订阅列表里的最新一份，不用打开页面时的快照 [widget.feed]：这期间改过的
+    // 字段（「自动抓取全文」开关、RSSHub 换实例后的地址……）都要以列表为准。
+    final RssFeed current = manager.feedById(widget.feed.id) ?? _feed;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -131,7 +217,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
       });
     }
     try {
-      final result = await manager.fetchFeed(widget.feed);
+      final result = await manager.fetchFeed(current);
       if (mounted) {
         await _store.cacheFeed(widget.feed.id, result.items);
         setState(() {
@@ -227,13 +313,12 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
             feedId: widget.feed.id,
             contextItems: navItems,
             contextIndex: navIndex,
+            // 自动抓全文交给文章页：本地没有正文时它自己抓，抓到就显示出来
+            // （此前是跳转后在后台抓、结果不回显，新文章第一次打开只有摘要）。
+            autoFetchFullText: _feed.autoFetchFullText,
           ),
         ),
       );
-    }
-    // 后台抓取全文并缓存，下次离线可读（按源开关控制）。
-    if (widget.feed.autoFetchFullText) {
-      _store.fetchFullText(widget.feed.id, item);
     }
   }
 
@@ -270,46 +355,26 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final manager = context.watch<RssManager>();
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.feed.title,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        // 长订阅名缓慢滚动，不再被省略号截断。
+        title: ScrollingTitle(
+          child: Text(widget.feed.title, maxLines: 1),
+        ),
         actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.done_all_rounded),
-            tooltip: l10n.rssMarkAllRead,
-            onPressed: _onMarkAllRead,
-          ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: l10n.retry,
+            visualDensity: VisualDensity.compact,
+            iconSize: 22,
             onPressed: _loadFeed,
-          ),
-          // 按源开关：打开文章时自动抓取原站全文（手动「拉取网站解析」不受限）。
-          IconButton(
-            icon: Icon(
-              Icons.read_more_rounded,
-              color: widget.feed.autoFetchFullText
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant,
-            ),
-            tooltip: l10n.rssAutoFetchFullText,
-            onPressed: () async {
-              AppHaptics.selectionClick();
-              await manager.updateFeed(
-                widget.feed.copyWith(
-                  autoFetchFullText: !widget.feed.autoFetchFullText,
-                ),
-              );
-              if (mounted) setState(() {});
-            },
           ),
           // 列表排序：最新在前 / 最旧在前 / 未读优先。
           PopupMenuButton<int>(
             icon: const Icon(Icons.sort_rounded),
             tooltip: l10n.rssSort,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            iconSize: 22,
             onSelected: _setSortMode,
             itemBuilder: (BuildContext context) => <PopupMenuEntry<int>>[
               for (final e in <MapEntry<int, String>>[
@@ -332,37 +397,60 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
                 ),
             ],
           ),
-          // 订阅列表排版样式：列表 / 卡片 / 紧凑 / 大图。
-          RssListLayoutAction(layout: _listLayout, onSelected: _setListLayout),
+          // 其余收进「更多操作」：全标已读、按源自动抓全文、列表排版。
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            tooltip: l10n.moreActions,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            iconSize: 22,
+            onSelected: (String value) {
+              if (value.startsWith('layout:')) {
+                _setListLayout(int.parse(value.substring('layout:'.length)));
+                return;
+              }
+              switch (value) {
+                case 'markAllRead':
+                  _onMarkAllRead();
+                case 'autoFetch':
+                  _toggleAutoFetch();
+              }
+            },
+            itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
+              _menuItem(
+                value: 'markAllRead',
+                icon: Icons.done_all_rounded,
+                label: l10n.rssMarkAllRead,
+              ),
+              _menuItem(
+                value: 'autoFetch',
+                icon: Icons.read_more_rounded,
+                label: l10n.rssAutoFetchFullText,
+                checked: _feed.autoFetchFullText,
+              ),
+              const PopupMenuDivider(),
+              for (final MapEntry<int, String> e in <MapEntry<int, String>>[
+                MapEntry<int, String>(0, l10n.rssLayoutList),
+                MapEntry<int, String>(1, l10n.rssLayoutCard),
+                MapEntry<int, String>(2, l10n.rssLayoutCompact),
+                MapEntry<int, String>(3, l10n.rssLayoutMagazine),
+              ])
+                _menuItem(
+                  value: 'layout:${e.key}',
+                  icon: const <IconData>[
+                    Icons.list_rounded,
+                    Icons.view_agenda_rounded,
+                    Icons.view_headline_rounded,
+                    Icons.image_rounded,
+                  ][e.key],
+                  label: e.value,
+                  checked: _listLayout == e.key,
+                ),
+            ],
+          ),
         ],
       ),
       body: Column(
         children: <Widget>[
-          _buildFilterBar(context, l10n),
-          // 站内搜索：标题/摘要关键字过滤（仅过滤已加载条目，断网也能搜）。
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              0,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-            ),
-            child: AppSearchField(
-              controller: _searchCtrl,
-              hint: l10n.rssSearchHint,
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _query.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear_rounded, size: 18),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _query = '');
-                      },
-                    )
-                  : null,
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
           if (_offline)
             // 离线横幅淡入上滑弹出，避免突然跳出一条横条。
             Entrance(
@@ -382,9 +470,45 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
                 ),
               ),
             ),
+          // 筛选与站内搜索跟着列表一起滚：小屏上把首屏留给文章，
+          // 需要筛选时往回滚一点就能看到（原先是常驻，占掉两行高度）。
           Expanded(child: _buildBody(context, l10n)),
         ],
       ),
+    );
+  }
+
+  /// 列表头部：筛选项 + 站内搜索框。作为列表第一项随滚动移出屏幕。
+  Widget _buildListHeader(BuildContext context, AppLocalizations l10n) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildFilterBar(context, l10n),
+        // 站内搜索：标题/摘要关键字过滤（仅过滤已加载条目，断网也能搜）。
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            0,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: AppSearchField(
+            controller: _searchCtrl,
+            hint: l10n.rssSearchHint,
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      _searchCtrl.clear();
+                      setState(() => _query = '');
+                    },
+                  )
+                : null,
+            onChanged: (v) => setState(() => _query = v),
+          ),
+        ),
+      ],
     );
   }
 
@@ -426,22 +550,50 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   }
 
   Widget _buildBody(BuildContext context, AppLocalizations l10n) {
+    final Widget header = _buildListHeader(context, l10n);
     if (_loading) {
-      return const Center(child: AppLoadingIndicator());
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 80),
+            child: Center(child: AppLoadingIndicator()),
+          ),
+        ],
+      );
     }
     if (_error != null) {
-      return AppErrorState(
-        message: l10n.loadFailed,
-        onRetry: _loadFeed,
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          Padding(
+            padding: context.pageInset(AppTokens.spaceMd),
+            child: AppErrorState(
+              message: l10n.loadFailed,
+              onRetry: _loadFeed,
+            ),
+          ),
+        ],
       );
     }
     final items = _visibleItems;
     if (items.isEmpty) {
-      return AppEmptyState(
-        icon: Icons.article_rounded,
-        message: _query.trim().isNotEmpty
-            ? l10n.rssSearchNoResult
-            : l10n.emptyRssItems,
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: <Widget>[
+          header,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 64),
+            child: AppEmptyState(
+              icon: Icons.article_rounded,
+              message: _query.trim().isNotEmpty
+                  ? l10n.rssSearchNoResult
+                  : l10n.emptyRssItems,
+            ),
+          ),
+        ],
       );
     }
     final Widget list = AppRefreshIndicator(
@@ -450,21 +602,34 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
         physics: const BouncingScrollPhysics(
           parent: AlwaysScrollableScrollPhysics(),
         ),
-        padding: context.pageInset(AppTokens.spaceMd),
-        itemCount: items.length,
-        separatorBuilder: (_, __) => _listLayout == 0
-            ? const Divider(height: 1)
-            : const SizedBox.shrink(),
+        // 水平内边距移到每条上（见下面 Padding）：头部要通栏，才能随列表
+        // 一起滚出去，不被列表内边距留出两侧空白。
+        padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+        itemCount: items.length + 1,
+        separatorBuilder: (_, int i) => i == 0
+            ? const SizedBox.shrink()
+            : _listLayout == 0
+                ? const Divider(
+                    height: 1,
+                    indent: AppTokens.spaceMd,
+                    endIndent: AppTokens.spaceMd,
+                  )
+                : const SizedBox.shrink(),
         itemBuilder: (context, i) {
-          final item = items[i];
+          if (i == 0) return header;
+          final item = items[i - 1];
+          final int index = i - 1;
           // 首屏逐条交错入场（最多 8 条，避免长列表延迟累积）；
           // onceKey 保证滚动回来不再重播。
-          return Entrance(
-            index: i < 8 ? i : 8,
-            offset: 12,
-            fromScale: 0.98,
-            onceKey: 'rss:${widget.feed.id}:${item.url}',
-            child: _buildItemTile(context, item),
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
+            child: Entrance(
+              index: index < 8 ? index : 8,
+              offset: 12,
+              fromScale: 0.98,
+              onceKey: 'rss:${widget.feed.id}:${item.url}',
+              child: _buildItemTile(context, item),
+            ),
           );
         },
       ),

@@ -4,7 +4,8 @@
 /// 1. WebDAV URL / 用户名 / 密码配置（密码用 secure storage 安全存储）
 /// 2. 测试连接（显示延迟，按颜色分级）
 /// 3. 自动同步开关与频率选择
-/// 4. 同步范围（分类勾选）+ 立即同步（上传选中分类）
+/// 4. 备份内容（一张卡）：数据分类勾选 + 划线笔记 / 小说导出上传两个同步
+///    选项 + 同步状态摘要；立即同步按勾选上传
 /// 5. 从云端恢复：先选「合并 / 覆盖」模式与范围，再拉取恢复
 /// 6. 明确的中文错误提示（按语义码映射）
 library;
@@ -19,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/novel/novel_progress_conflict.dart';
 import '../../../core/novel/novel_highlight_manager.dart';
 import '../../../core/novel/novel_progress_manager.dart';
+import '../../../core/services/auto_sync_scheduler.dart';
 import '../../../core/services/backup_archive.dart';
 import '../../../core/services/cloud_sync_service.dart';
 import '../../../core/services/novel_highlight_sync_service.dart';
@@ -49,11 +51,9 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
   bool _syncing = false;
   bool _pulling = false;
   bool _resolving = false;
-  bool _syncingHighlights = false;
 
-  /// 划线状态卡：本机统计与上次同步结果（进入页面 / 同步后刷新）。
+  /// 「划线笔记」勾选项的副标题：本机统计（进入页面 / 同步后刷新）。
   String _highlightStats = '';
-  String? _highlightLastResult;
   Set<BackupCategory> _selected = <BackupCategory>{
     BackupCategory.source,
     BackupCategory.bookmark,
@@ -73,7 +73,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     unawaited(_refreshHighlightStats());
   }
 
-  /// 刷新划线状态卡的本机统计行。
+  /// 刷新「划线笔记」副标题的本机统计。
   Future<void> _refreshHighlightStats() async {
     try {
       final s = await NovelHighlightManager().statsAll();
@@ -84,48 +84,6 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
       });
     } on Object {
       // 统计失败不阻断页面。
-    }
-  }
-
-  /// 手动全量同步划线笔记：遍历本机有划线的书逐本「拉取合并 + 上传」。
-  Future<void> _syncHighlights(AppLocalizations l10n) async {
-    if (_syncingHighlights) return;
-    setState(() => _syncingHighlights = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final ids = await NovelHighlightManager().allNovelIds();
-      var uploaded = 0;
-      var applied = 0;
-      final service = NovelHighlightSyncService();
-      for (final id in ids) {
-        final r = await service.syncOne(id);
-        if (r.uploaded) uploaded++;
-        applied += r.appliedFromRemote;
-      }
-      if (!mounted) return;
-      setState(() {
-        _highlightLastResult = (uploaded == 0 && applied == 0)
-            ? l10n.highlightsSyncedNone
-            : l10n.highlightsSyncResult(uploaded, applied);
-      });
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            (uploaded == 0 && applied == 0)
-                ? l10n.highlightsSyncedNone
-                : l10n.highlightsSyncResult(uploaded, applied),
-          ),
-        ),
-      );
-      await _refreshHighlightStats();
-    } on Object {
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(l10n.highlightsSyncFailed)),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _syncingHighlights = false);
     }
   }
 
@@ -220,22 +178,40 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     );
   }
 
+  /// 立即同步：上传勾选的数据分类；勾了「划线笔记」时再逐书合并划线 / 笔记
+  /// （整包备份带的是划线盒快照，替代不了逐书合并的多端语义）。
+  /// 数据分类全不选但勾了「划线笔记」时只同步划线。
   Future<void> _syncNow(AppLocalizations l10n) async {
     final service = context.read<CloudSyncService>();
-    if (_selected.isEmpty) {
+    final syncHighlights = service.config.highlightsSyncEnabled;
+    if (_selected.isEmpty && !syncHighlights) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.backupScopeNone)),
       );
       return;
     }
     setState(() => _syncing = true);
-    final ok = await service.syncNow(scope: _selected);
+    final ok =
+        _selected.isEmpty || await service.syncNow(scope: _selected);
+    String? highlightResult;
+    String? highlightError;
+    if (ok && syncHighlights) {
+      try {
+        highlightResult = await _syncHighlights(l10n);
+      } on Object {
+        highlightError = l10n.highlightsSyncFailed;
+      }
+    }
     if (!mounted) return;
     setState(() => _syncing = false);
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
+      final parts = <String>[
+        l10n.cloudSyncSyncSuccess,
+        if (highlightResult != null) highlightResult,
+      ];
       messenger.showSnackBar(
-        SnackBar(content: Text(l10n.cloudSyncSyncSuccess)),
+        SnackBar(content: Text(parts.join(' '))),
       );
     } else {
       messenger.showSnackBar(
@@ -248,6 +224,18 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
         ),
       );
     }
+    if (highlightError != null) {
+      messenger.showSnackBar(SnackBar(content: Text(highlightError)));
+    }
+  }
+
+  /// 逐书合并划线 / 笔记，返回结果文案；并入远端后刷新本机统计。
+  Future<String> _syncHighlights(AppLocalizations l10n) async {
+    final r = await NovelHighlightSyncService().syncAll();
+    unawaited(_refreshHighlightStats());
+    return (r.uploadedBooks == 0 && r.appliedFromRemote == 0)
+        ? l10n.highlightsSyncedNone
+        : l10n.highlightsSyncResult(r.uploadedBooks, r.appliedFromRemote);
   }
 
   /// 手动同步阅读进度。拉取远端 → 逐书裁决：
@@ -379,6 +367,8 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     setState(() => _pulling = false);
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
+      await refreshAfterBackupRestore(context);
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.cloudSyncSyncSuccess)),
       );
@@ -442,6 +432,8 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     setState(() => _pulling = false);
     final messenger = ScaffoldMessenger.of(context);
     if (ok) {
+      await refreshAfterBackupRestore(context);
+      if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.cloudSyncSyncSuccess)),
       );
@@ -462,86 +454,49 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
       GeneralSettingsStore.instance.settings.dateFormat
           .format(DateTime.fromMillisecondsSinceEpoch(ts), withTime: true);
 
-  /// 划线笔记同步状态卡：本机统计 + 上次手动同步结果。
-  Widget _buildHighlightStatusCard(AppLocalizations l10n) {
+  /// 备份内容卡底部的同步状态摘要：上次备份 / 恢复的时间、成功与否、数据
+  /// 条数，以及下次自动同步时间。
+  Widget _buildSyncStatus(CloudSyncConfig config, AppLocalizations l10n) {
     final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        const SizedBox(height: AppTokens.spaceSm),
+        const Divider(height: 1),
+        const SizedBox(height: AppTokens.spaceSm),
+        Row(
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.highlight_alt_rounded,
-                    size: 18, color: theme.colorScheme.primary),
-                const SizedBox(width: AppTokens.spaceSm),
-                Text(l10n.highlightsSyncStatusTitle,
-                    style: theme.textTheme.titleSmall),
-              ],
-            ),
-            const SizedBox(height: AppTokens.spaceSm),
-            Text(
-              _highlightStats.isEmpty ? '—' : _highlightStats,
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: AppTokens.spaceXs),
-            Text(
-              _highlightLastResult ?? l10n.highlightsSyncLastNone,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.hintColor,
-              ),
-            ),
+            Icon(Icons.insights_rounded,
+                size: 18, color: theme.colorScheme.primary),
+            const SizedBox(width: AppTokens.spaceSm),
+            Text(l10n.cloudSyncStatusSection,
+                style: theme.textTheme.titleSmall),
           ],
         ),
-      ),
-    );
-  }
-
-  /// 同步状态明细卡片：展示上次备份 / 恢复的时间、成功与否、数据条数、范围。
-  Widget _buildStatusCard(CloudSyncConfig config, AppLocalizations l10n) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.insights_rounded,
-                    size: 18, color: theme.colorScheme.primary),
-                const SizedBox(width: AppTokens.spaceSm),
-                Text(l10n.cloudSyncStatusSection,
-                    style: theme.textTheme.titleSmall),
-              ],
-            ),
-            const SizedBox(height: AppTokens.spaceSm),
-            _statusRow(
-                l10n, l10n.cloudSyncStatusUpload, config.lastUpload, theme),
-            const SizedBox(height: AppTokens.spaceXs),
-            _statusRow(
-                l10n, l10n.cloudSyncStatusRestore, config.lastRestore, theme),
-            if (config.nextSyncTimestamp != null) ...<Widget>[
-              const SizedBox(height: AppTokens.spaceXs),
-              Row(
-                children: <Widget>[
-                  Icon(Icons.schedule_rounded,
-                      size: 16, color: theme.hintColor),
-                  const SizedBox(width: AppTokens.spaceSm),
-                  Expanded(
-                    child: Text(
-                      l10n.cloudSyncNextSync(
-                          _formatTime(config.nextSyncTimestamp!)),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                ],
+        const SizedBox(height: AppTokens.spaceSm),
+        _statusRow(
+            l10n, l10n.cloudSyncStatusUpload, config.lastUpload, theme),
+        const SizedBox(height: AppTokens.spaceXs),
+        _statusRow(
+            l10n, l10n.cloudSyncStatusRestore, config.lastRestore, theme),
+        if (config.nextSyncTimestamp != null) ...<Widget>[
+          const SizedBox(height: AppTokens.spaceXs),
+          Row(
+            children: <Widget>[
+              Icon(Icons.schedule_rounded,
+                  size: 16, color: theme.hintColor),
+              const SizedBox(width: AppTokens.spaceSm),
+              Expanded(
+                child: Text(
+                  l10n.cloudSyncNextSync(
+                      _formatTime(config.nextSyncTimestamp!)),
+                  style: theme.textTheme.bodySmall,
+                ),
               ),
             ],
-          ],
-        ),
-      ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -662,9 +617,12 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
               onChanged: (v) async {
                 v == true ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
                 await service.updateConfig(
-                  config.copyWith(autoSync: v),
+                  service.config.copyWith(autoSync: v),
                   null,
                 );
+                // 开启后立刻查一次是否到点：从未同步过的马上补上第一份，
+                // 不用等下一个调度 tick（至多一分钟）。
+                if (v) unawaited(AutoSyncScheduler.instance.tickNow());
               },
             ),
           ),
@@ -689,40 +647,51 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
                 ? (Set<SyncFrequency> selection) async {
                     final f = selection.first;
                     await service.updateConfig(
-                      config.copyWith(frequency: f),
+                      service.config.copyWith(frequency: f),
                       null,
                     );
+                    // 频率一变，「下次」的基准跟着变：同样立刻查一次。
+                    unawaited(AutoSyncScheduler.instance.tickNow());
                   }
                 : null,
           ),
           const SizedBox(height: AppTokens.spaceLg),
 
-          // ──：小说导出自动上传 WebDAV ──
-          SettingsTile(
-            key: const ValueKey<String>('cloud.novelAutoUpload'),
-            title: l10n.cloudSyncAutoUploadNovelExports,
-            subtitle: l10n.cloudSyncAutoUploadNovelExportsDesc,
-            trailing: Switch(
-              value: config.autoUploadNovelExports,
-              onChanged: (v) async {
-                v == true ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
-                await service.updateConfig(
-                  config.copyWith(autoUploadNovelExports: v),
-                  null,
-                );
-                if (context.mounted) setState(() {});
-              },
-            ),
-          ),
-          const SizedBox(height: AppTokens.spaceSm),
-
-          // ── 同步范围（分类勾选） ──
+          // ── 备份内容：数据分类 + 同步选项（划线笔记 / 小说导出上传）+
+          //    同步状态摘要，收在同一张卡里 ──
           Card(
             child: Padding(
               padding: const EdgeInsets.all(AppTokens.spaceMd),
               child: BackupCategorySelector(
                 selected: _selected,
                 onChanged: (next) => setState(() => _selected = next),
+                extraOptions: <BackupExtraOption>[
+                  BackupExtraOption(
+                    title: l10n.cloudSyncOptionHighlights,
+                    subtitle: _highlightStats.isEmpty
+                        ? l10n.cloudSyncOptionHighlightsDesc
+                        : _highlightStats,
+                    selected: config.highlightsSyncEnabled,
+                    // 「全选」会连发多个回调：必须基于 service.config 最新值
+                    // 叠加，用 build 时捕获的 config 会把前一个回调的修改盖掉。
+                    onChanged: (v) => service.updateConfig(
+                      service.config.copyWith(syncHighlights: v),
+                      null,
+                    ),
+                  ),
+                  BackupExtraOption(
+                    // 设置搜索「小说导出自动上传」的定位锚点。
+                    tileKey: const ValueKey<String>('cloud.novelAutoUpload'),
+                    title: l10n.cloudSyncAutoUploadNovelExports,
+                    subtitle: l10n.cloudSyncAutoUploadNovelExportsDesc,
+                    selected: config.autoUploadNovelExports,
+                    onChanged: (v) => service.updateConfig(
+                      service.config.copyWith(autoUploadNovelExports: v),
+                      null,
+                    ),
+                  ),
+                ],
+                footer: _buildSyncStatus(config, l10n),
               ),
             ),
           ),
@@ -748,25 +717,6 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
             icon: const Icon(Icons.menu_book_rounded, size: 18),
             label: Text(l10n.novelProgressSyncNow),
           ),
-          const SizedBox(height: AppTokens.spaceSm),
-          // 划线笔记逐书合并同步。
-          OutlinedButton.icon(
-            onPressed:
-                _syncingHighlights ? null : () => _syncHighlights(l10n),
-            icon: _syncingHighlights
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.highlight_alt_rounded, size: 18),
-            label: Text(l10n.highlightsSyncNow),
-          ),
-          const SizedBox(height: AppTokens.spaceMd),
-          _buildStatusCard(config, l10n),
-
-          const SizedBox(height: AppTokens.spaceSm),
-          _buildHighlightStatusCard(l10n),
 
           const SizedBox(height: AppTokens.spaceLg),
           const Divider(),

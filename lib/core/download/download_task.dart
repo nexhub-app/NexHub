@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import '../models/plugin_config.dart';
+import '../utils/utf16_sanitizer.dart';
 
 /// 下载状态机：pending → downloading → completed / failed / paused / cancelled。
 enum DownloadStatus {
@@ -262,7 +263,7 @@ class DownloadTask {
 
   factory DownloadTask.fromJson(Map<String, dynamic> json) => DownloadTask(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         coverUrl: json['coverUrl'] as String?,
         sourceType: SourceType.parse(json['sourceType'] as String?) ??
             SourceType.animeSource,
@@ -270,15 +271,18 @@ class DownloadTask {
         contentId: json['contentId'] as String? ?? '',
         format: DownloadFormat.fromString(json['format'] as String?) ??
             DownloadFormat.video,
-        chapterTitles: (json['chapterTitles'] as List<dynamic>?)
-                ?.map((e) => e as String)
-                .toList() ??
-            const <String>[],
+        chapterTitles: Utf16Sanitizer.sanitizeList(
+            (json['chapterTitles'] as List<dynamic>?)
+                    ?.map((e) => e as String)
+                    .toList() ??
+                const <String>[]),
         totalChapters: json['totalChapters'] as int? ?? 0,
         downloadedChapters: json['downloadedChapters'] as int? ?? 0,
         chapterProgress: (json['chapterProgress'] as num?)?.toDouble() ?? 0.0,
         status: DownloadStatus.fromString(json['status'] as String?),
-        error: json['error'] as String?,
+        error: json['error'] == null
+            ? null
+            : Utf16Sanitizer.sanitize(json['error'] as String?),
         localPath: json['localPath'] as String?,
         chapterFilePaths: (json['chapterFilePaths'] as List<dynamic>?)
                 ?.map((e) => e as String)

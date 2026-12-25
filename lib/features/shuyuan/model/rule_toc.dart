@@ -1,6 +1,8 @@
 /// 目录规则：书源 `ruleToc` 段，定义章节列表的解析规则。
 library;
 
+import 'json_lenient.dart';
+
 class TocRule {
   String? preUpdateJs;
   String? chapterList;
@@ -42,18 +44,18 @@ class TocRule {
 
   factory TocRule.fromJson(Map<String, dynamic> json) {
     return TocRule(
-      preUpdateJs: json['preUpdateJs'] as String?,
-      chapterList: json['chapterList'] as String?,
-      chapterName: json['chapterName'] as String?,
-      chapterUrl: json['chapterUrl'] as String?,
-      formatJs: json['formatJs'] as String?,
-      isVolume: json['isVolume'] as String?,
-      isVip: json['isVip'] as String?,
-      isPay: json['isPay'] as String?,
-      updateTime: json['updateTime'] as String?,
-      nextTocUrl: json['nextTocUrl'] as String?,
-      chapterScope: json['chapterScope'] as String?,
-      excludeSelector: json['excludeSelector'] as String?,
+      preUpdateJs: lenientString(json['preUpdateJs']),
+      chapterList: lenientString(json['chapterList']),
+      chapterName: lenientString(json['chapterName']),
+      chapterUrl: lenientString(json['chapterUrl']),
+      formatJs: lenientString(json['formatJs']),
+      isVolume: lenientString(json['isVolume']),
+      isVip: lenientString(json['isVip']),
+      isPay: lenientString(json['isPay']),
+      updateTime: lenientString(json['updateTime']),
+      nextTocUrl: lenientString(json['nextTocUrl']),
+      chapterScope: lenientString(json['chapterScope']),
+      excludeSelector: lenientString(json['excludeSelector']),
     );
   }
 

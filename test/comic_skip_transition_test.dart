@@ -31,6 +31,7 @@ class _FakeApiServiceSkip extends MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     // 章节相关 URL，便于断言视口内容属于哪一章。

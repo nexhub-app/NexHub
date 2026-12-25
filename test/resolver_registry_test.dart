@@ -130,6 +130,31 @@ void main() {
       );
     });
 
+    test('useWebview + hybrid + 视频路由 -> webview（渲染回灌已放行）', () {
+      final source = build(<String, dynamic>{
+        'id': 'hv', 'name': 'hv', 'type': 'animeSource',
+        'site': {'baseUrl': 'https://x.com'},
+        'useWebview': true,
+        'parser': {
+          'type': 'hybrid',
+          'overrides': {
+            'video': {'type': 'script', 'entrypoints': {'video': 'parseVideo'}},
+          },
+        },
+        'routes': {'latest': {'url': '/l'}, 'video': {'url': '/v'}},
+      });
+      // 视频路由先渲染再回灌（脚本源由 ScriptResolver.resolveFromHtml 消费）
+      expect(
+        ResolverRegistry.instance.effectiveResolverType(source, 'video'),
+        'webview',
+      );
+      // 非视频路由不受影响：仍按声明式直连（hybrid 无 override → builtin）
+      expect(
+        ResolverRegistry.instance.effectiveResolverType(source, 'latest'),
+        'builtin',
+      );
+    });
+
     test('useWebview + css -> webview', () {
       final source = build(<String, dynamic>{
         'id': 'css', 'name': 'css', 'type': 'animeSource',

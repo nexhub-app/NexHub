@@ -1,15 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../models/plugin_config.dart';
 import '../network/dio_image_file_service.dart';
-import '../network/network_config_service.dart';
 import '../theme/app_tokens.dart';
 import '../scraper/http_fetcher.dart';
 import '../local/local_content_manager.dart' show isDocUri;
@@ -51,6 +52,10 @@ class SourceImage extends StatelessWidget {
   /// 避免 ConstrainedBox(minHeight) 在真实图高偏小时残留空白带（割裂感）。
   final VoidCallback? onLoadComplete;
 
+  /// 是否封面图：封面走书源 `coverDecodeJs` 字节解码（legado
+  /// ImageUtils.decode isCover 分支），正文插图不受影响。
+  final bool isCover;
+
   /// 图片自然尺寸回调（一次）：解码完成后回传原始像素宽高。
   /// 条漫阅读器借此缓存「真实图片高度」，未加载项也能用真实高度估算占位
   /// （体验项：占位高 / 纵向平移夹取均基于真实高度，经验值仅兜底）。
@@ -82,6 +87,7 @@ class SourceImage extends StatelessWidget {
     this.onLoadComplete,
     this.onImageInfo,
     this.onImageDecoded,
+    this.isCover = false,
   });
 
   bool get _isHttp =>
@@ -111,12 +117,21 @@ class SourceImage extends StatelessWidget {
         ? siteUa
         : HttpFetcher.instance.userAgentForUrl(url);
     final cookies = site?.cookies;
+    // 书源（规则引擎）源：脚本式 header 在取图期求值（legado 图片请求同样
+    // 走 AnalyzeUrl(src, source)），静态 header 已在适配期映射到
+    // SiteConfig/AntiHotlinking。求值结果含登录 Cookie 覆盖层，故放在
+    // 共享罐 Cookie 之后整体覆盖。
+    final dynamicHeaders =
+        (source != null && source.isShuyuanSource)
+            ? ShuyuanImageHeaderHooks.resolver?.call(source, url)
+            : null;
     final hasFields = (siteHeaders != null && siteHeaders.isNotEmpty) ||
         (ahHeaders != null && ahHeaders.isNotEmpty) ||
         (referer != null && referer.isNotEmpty) ||
         (refererOverride != null && refererOverride.isNotEmpty) ||
         (ua != null && ua.isNotEmpty) ||
-        (cookies != null && cookies.isNotEmpty);
+        (cookies != null && cookies.isNotEmpty) ||
+        (dynamicHeaders != null && dynamicHeaders.isNotEmpty);
     if (!hasFields) return null;
     final Map<String, String> m = <String, String>{};
     if (ahHeaders != null) m.addAll(ahHeaders);
@@ -143,6 +158,11 @@ class SourceImage extends StatelessWidget {
       m['Cookie'] = (existing != null && existing.isNotEmpty)
           ? '$existing; $synced'
           : synced;
+    }
+    if (dynamicHeaders != null) {
+      dynamicHeaders.forEach((k, v) {
+        if (v.isNotEmpty) m[k] = v;
+      });
     }
     // 图片请求头修正：源 site.headers 常带 `Accept: application/json`（用于
     // API），漏到图片请求会让部分 CDN 按「伪装的图片请求」拒绝；改为图片专用
@@ -199,6 +219,7 @@ class SourceImage extends StatelessWidget {
             url: u,
             headers: _buildHeaders(),
             source: source,
+            isCover: isCover,
             cookieVersion: version,
             width: width,
             height: height,
@@ -238,6 +259,7 @@ class _RetryableNetworkImage extends StatefulWidget {
   final String url;
   final Map<String, String>? headers;
   final PluginConfig? source;
+  final bool isCover;
   final double? width;
   final double? height;
   final BoxFit fit;
@@ -254,6 +276,7 @@ class _RetryableNetworkImage extends StatefulWidget {
     required this.url,
     this.headers,
     this.source,
+    this.isCover = false,
     this.width,
     this.height,
     this.fit = BoxFit.cover,
@@ -305,6 +328,41 @@ class _RetryableNetworkImageState extends State<_RetryableNetworkImage> {
   late String _effectiveUrl = widget.url;
   bool _avifFallbackTried = false;
 
+  /// 已逐出过坏缓存的重试代次（[_retryKey]）：一次失败只逐出一回，
+  /// 避免 errorWidget 在 build 期被多次调用时重复打 IO。
+  int? _evictedRetryKey;
+
+  /// 本次下载实际使用的缓存键（与 [CachedNetworkImage.cacheKey] 保持一致）。
+  ///
+  /// 声明正文插图解码的源追加「书/章身份」后缀：同一 URL 在不同书需要不同
+  /// 解密结果时不能共用一份磁盘明文（审计 F29-04）。封面按源拆分缓存目录、
+  /// 且解码脚本的 `book` 恒为 null，不参与隔离。
+  String get _activeCacheKey {
+    final base = _everFailed
+        ? '$_effectiveUrl#v${widget.cookieVersion}'
+        : _effectiveUrl;
+    if (widget.isCover) return base;
+    final identity = imageIdentitySuffix(widget.source);
+    return identity == null ? base : '$base@$identity';
+  }
+
+  /// 加载失败时逐出该 URL 的磁盘缓存，确保「重试」真的重新联网下载。
+  ///
+  /// 与 legado「解码不通过就绝不落盘」对齐：历史版本下载层不校验正文，
+  /// 拦截页/错误页可能被当作图片缓存 30 天，重试永远命中坏文件，图片永久
+  /// 无法加载。逐出后自愈；正常网络失败的条目也一并清掉，重试即重下。
+  void _evictFailedCacheEntry(String cacheKeyAtFailure) {
+    if (_evictedRetryKey == _retryKey) return;
+    _evictedRetryKey = _retryKey;
+    try {
+      NexImageCacheManager.forSource(widget.source, cover: widget.isCover)
+          .removeFile(cacheKeyAtFailure)
+          .ignore();
+    } on Object {
+      // 缓存管理器未初始化（纯单测环境）：忽略。
+    }
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -320,6 +378,7 @@ class _RetryableNetworkImageState extends State<_RetryableNetworkImage> {
       _retryCount = 0;
       _retrying = false;
       _everFailed = false;
+      _evictedRetryKey = null;
     }
   }
 
@@ -383,19 +442,20 @@ class _RetryableNetworkImageState extends State<_RetryableNetworkImage> {
       // 统一走 Dio 网络层下载（NexImageCacheManager）：默认 HttpFileService 的
       // HttpClient 在启动早期创建后终身僵化（代理/DNS 档案加载前直连），代理
       // 环境下「文字正常、图片全挂」即源于此。
-      cacheManager: NexImageCacheManager.forSource(widget.source),
+      cacheManager: NexImageCacheManager.forSource(widget.source,
+          cover: widget.isCover),
       // 仅失败过的图把版本并入缓存键：版本自增 → 新缓存键 → 重取
       // （验证回灌 Cookie 自动刷新失败封面）。成功过的图缓存键恒定，
       // 任何 Cookie 轮换都不再触发已加载图片重下。
-      cacheKey: _everFailed
-          ? '$_effectiveUrl#v${widget.cookieVersion}'
-          : _effectiveUrl,
+      cacheKey: _activeCacheKey,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
       memCacheWidth: widget.decodeCapWidthPx,
       placeholder: (c, u) => widget.placeholder,
       errorWidget: (c, u, e) {
+        final String failedKey = _activeCacheKey; // 翻转 _everFailed 前取生效键
+        _evictFailedCacheEntry(failedKey);
         _everFailed = true;
         _notifyLoaded();
         // avif 图在「不支持该格式的平台」上表现为解码失败：自动降级 .webp 重取。
@@ -667,6 +727,20 @@ class _SafOrLocalImageState extends State<_SafOrLocalImage> {
   }
 }
 
+/// 图片缓存键的「书/章身份」后缀（审计 F29-04）。
+///
+/// 仅当源声明了正文插图解码（`ruleContent.imageDecode`）且当前有书/章身份
+/// 时返回；其余情况返回 null，缓存键保持原样——普通源不受影响，也不会让
+/// 既有缓存整体失效。哈希只为缩短键长，进程间稳定（SHA-1 前 12 位）。
+String? imageIdentitySuffix(PluginConfig? source) {
+  if (source == null) return null;
+  final applies = ShuyuanImageDecodeHooks.contentApplies?.call(source) ?? false;
+  if (!applies) return null;
+  final identity = ShuyuanImageDecodeHooks.identityFor?.call(source);
+  if (identity == null || identity.isEmpty) return null;
+  return sha1.convert(utf8.encode(identity)).toString().substring(0, 12);
+}
+
 /// 解析源图片原始字节（漫画动态效果引擎的渲染输入）。
 ///
 /// 与 [SourceImage] 完全同链路：
@@ -692,46 +766,19 @@ Future<Uint8List?> resolveSourceImageBytes({
         source: source,
         refererOverride: refererOverride,
       );
-      // 1) 磁盘缓存命中即用（不触网）
-      try {
-        final cached =
-            await NexImageCacheManager.forSource(source).getFileFromCache(url);
-        final cachedFile = cached?.file;
-        if (cachedFile != null) return await cachedFile.readAsBytes();
-      } catch (_) {}
-      // 2) 源级网络档案拉字节：与页面请求同路（ECH/mitm/代理/DNS 与源声明一致）。
-      //    封面此前走全局档案直连，源级 ECH/代理源会出现「页面 200、封面 403」
-      //    的割裂（CDN 按 TLS 指纹/通道拒直连）。
-      final net = source != null
-          ? NetworkConfigService.instance.effectiveFor(source)
-          : NetworkConfigService.instance.globalProfile;
-      try {
-        final bytes = await HttpFetcher.instance.getBytes(
-          url,
-          headers: headers,
-          net: net,
-        );
-        if (bytes.isNotEmpty) {
-          // 3) 回填磁盘缓存（下轮 getFileFromCache / getSingleFile 命中）
-          final lower = url.toLowerCase();
-          final ext = lower.contains('.png')
-              ? 'png'
-              : lower.contains('.webp')
-                  ? 'webp'
-                  : lower.contains('.gif')
-                      ? 'gif'
-                      : 'jpg';
-          unawaited(NexImageCacheManager.forSource(source).putFile(
-            url,
-            Uint8List.fromList(bytes),
-            fileExtension: ext,
-          ));
-          return Uint8List.fromList(bytes);
-        }
-      } catch (_) {}
-      // 4) 兜底：缓存管理器原路径（其 FileService 按全局档案发请求）
-      final file = await NexImageCacheManager.forSource(source).getSingleFile(
+      // 统一走图片缓存管理器的 FileService：命中磁盘缓存直接读；未命中时
+      // 它负责「源级网络档案 + 首包探测 + 源声明的字节解码（coverDecodeJs /
+      // ruleContent.imageDecode）+ 只写解码后的明文 + 取消看门狗」。
+      //
+      // 旧实现在这里手工 getBytes 后 putFile：绕过了 sourceDecode，声明
+      // imageDecode 的源会把密文写进与静态图共用的缓存目录，之后静态页
+      // 命中并跳过解密，动态效果与静态图一起坏掉（审计 F29-05）。
+      final identity = imageIdentitySuffix(source);
+      final file =
+          await NexImageCacheManager.forSource(source).getSingleFile(
         url,
+        // 与静态图同键：声明 imageDecode 的源按书/章隔离，其余保持 URL 键。
+        key: identity == null ? null : '$url@$identity',
         headers: headers,
       );
       return await file.readAsBytes();

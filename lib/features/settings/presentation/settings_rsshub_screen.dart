@@ -4,6 +4,8 @@ library;
 import 'package:dio/dio.dart' show Options;
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'package:provider/provider.dart';
+import '../../../core/rss/rss_manager.dart';
 import '../../../core/settings/rsshub_config.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'widgets/settings_widgets.dart';
@@ -59,6 +61,9 @@ class SettingsRssHubScreen extends StatefulWidget {
 class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
   String? _selectedPresetUrl; // 当前选择的预置实例
   String _currentUrl = ''; // 当前生效的实例地址
+
+  /// 已持久化的实例地址：切换时用它判断「换实例了」，进而迁移订阅地址。
+  String _persistedUrl = '';
   final List<String> _customInstances = <String>[]; // 自定义实例列表
   final TextEditingController _newCustomController = TextEditingController();
   final RssHubConfigStore _store = RssHubConfigStore();
@@ -91,6 +96,7 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
             : (_currentUrl.isNotEmpty
                 ? _currentUrl
                 : _kPresetInstances.first.url);
+        _persistedUrl = _currentUrl;
       });
     });
   }
@@ -102,12 +108,29 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
   }
 
   /// 持久化保存当前选择。
+  ///
+  /// 换了实例时，把已经用旧实例地址订阅的 RSSHub 源一起改到新实例上——
+  /// 否则用户切完实例，那些订阅仍然指向旧地址，看起来就是「订阅没跟着切」。
   Future<void> _persist() async {
+    final String previous = _persistedUrl;
+    final String next = _currentUrl;
     await _store.save(RssHubConfig(
-      instanceUrl: _currentUrl,
+      instanceUrl: next,
       useCustom: _selectedPresetUrl == null,
       customInstances: _customInstances,
     ));
+    _persistedUrl = next;
+    if (previous.isEmpty || previous == next || !mounted) return;
+    final int changed = await context
+        .read<RssManager>()
+        .rebaseFeedUrls(oldBase: previous, newBase: next);
+    if (changed == 0 || !mounted) return;
+    final l10n = AppLocalizations.of(context);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(l10n.rsshubMigratedSubscriptions(changed))),
+      );
   }
 
   /// 测试实例连通性（HEAD 请求，5 秒超时），记录延迟毫秒数（项 10）。
@@ -115,6 +138,7 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
   /// 走 [HttpFetcher] 的默认档案 Dio（含全局代理/SNI/DNS/hosts 配置），
   /// 不再用裸 Dio（此前裸 Dio 绕过网络配置，需代理/SNI 的实例测速永远失败）。
   Future<void> _testConnection(String url) async {
+    if (!mounted) return;
     setState(() => _testStatus[url] = 'testing');
     final stopwatch = Stopwatch()..start();
     try {
@@ -133,9 +157,12 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
           response.statusCode! >= 200 &&
           response.statusCode! < 400;
       final latency = stopwatch.elapsedMilliseconds;
+      // 页面可能在测速途中被关掉：不加这层判断会 setState-after-dispose。
+      if (!mounted) return;
       setState(() => _testStatus[url] = success ? latency : false);
     } on Object {
       stopwatch.stop();
+      if (!mounted) return;
       setState(() => _testStatus[url] = false);
     }
   }

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:canvas_danmaku/canvas_danmaku.dart' as cd;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart' show AudioTrack;
 import 'package:nexhub/generated/app_localizations.dart';
@@ -29,6 +30,7 @@ import '../../../core/async_session.dart';
 import '../../../core/history/media_playback_position_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
 import '../../../core/models/episode.dart';
+import '../../../core/models/audio_lyric.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/player/player_controller.dart';
@@ -48,6 +50,7 @@ import '../../../core/resolver/builtin_resolver.dart'
     show clearResolvedVideoCache;
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/services/media_server/media_server_models.dart';
 import '../../../core/services/media_server/media_server_session.dart';
@@ -56,7 +59,10 @@ import '../../../core/stats/reading_session_recorder.dart';
 import '../../../core/stats/stats_models.dart';
 import '../../../core/stats/stats_repository.dart';
 import '../../../core/widgets/web_favorite_action.dart';
+import '../../shuyuan/model/source_callback_result.dart';
+import '../../shuyuan/presentation/shuyuan_callback_host.dart';
 import '../../verification/presentation/webview_verification_screen.dart';
+import 'audio_lyrics_view.dart';
 import '../../../core/settings/danmaku_config.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_log.dart';
@@ -88,6 +94,7 @@ import 'danmaku_source_sheet.dart';
 import 'danmaku_match_sheet.dart';
 import 'subtitle_panel.dart';
 import 'translated_subtitle_overlay.dart';
+import 'audio_cover_art.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 part 'video_player_gestures.dart';
 part 'video_player_lines.dart';
@@ -98,6 +105,8 @@ part 'video_player_info_stats.dart';
 part 'video_player_screenshot.dart';
 part 'video_player_danmaku_input.dart';
 part 'video_player_widgets.dart';
+part 'video_player_lyrics.dart';
+part 'video_player_audio_mode.dart';
 
 /// 发送弹幕时可选择的预设颜色（与主流弹幕站一致）。
 const List<Color> _danmakuPresetColors = <Color>[
@@ -155,6 +164,9 @@ class VideoPlayerScreen extends StatefulWidget {
   /// 详情页 URL（用于收藏时透传，避免历史/收藏详情灰屏）。
   final String? detailUrl;
 
+  /// 书籍作者（书源事件回调的 book.author 字段）。
+  final String? bookAuthor;
+
   /// 是否恢复上次播放位置（默认 true）。
   ///
   /// 由全局「记住播放/阅读位置」开关门控：关闭时打开即从头播放，
@@ -169,6 +181,11 @@ class VideoPlayerScreen extends StatefulWidget {
 
   /// 接续恢复：起播后是否播放（对端暂停状态原样迁移）。
   final bool initialPlaying;
+
+  /// 音频源（legado `bookSourceType == 1`）进入音频模式界面：封面 + 曲目
+  /// 信息替代视频画面，隐藏锁定/截图/画面比例/弹幕/字幕/PiP 等视频专属项。
+  /// 仅影响呈现层，播放内核与后台音频服务不变。
+  final bool isAudio;
 
   /// 媒体服务器播放控制器：非空时为媒体服务器直连播放——
   /// 进度只上报服务器（不写本地历史 box，§2.5）、续播 seek 用服务器进度、
@@ -191,10 +208,12 @@ class VideoPlayerScreen extends StatefulWidget {
     this.directUrl,
     this.directHeaders,
     this.detailUrl,
+    this.bookAuthor,
     this.coverUrl,
     this.restoreProgress = true,
     this.initialPositionMs,
     this.initialPlaying = true,
+    this.isAudio = false,
     this.mediaServerPlayback,
   });
 
@@ -262,6 +281,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// Current playable URL (used for sharing).
   String? _playUrl;
 
+  /// 当前剧集的内嵌歌词（音频源 LRC 解析后的带时间轴行；无歌词为空）。
+  List<AudioLyricLine> _lyricLines = const <AudioLyricLine>[];
+
   /// 自定义截图保存目录（空 = 默认 Documents/screenshots）。
   String? _customScreenshotDir;
 
@@ -290,7 +312,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<void>? _stallSub;
+  /// 直播追回订阅：长暂停恢复 / 持续缓冲时由边缘监控触发，重开回直播
+  /// 边缘（见 [PlayerController.liveRejoinStream]）。
+  StreamSubscription<LiveRejoinReason>? _liveRejoinSub;
   StreamSubscription<String>? _decodeFallbackSub;
+  /// 底层流错误订阅：mpv 端流死亡（连接中断 / 直播流到期）可能既不触发
+  /// completed 也不满足 stall 检测条件（playing=false 时 stall 检测跳过），
+  /// 此前没有任何恢复路径——「断流卡死不恢复」的缺口，统一路由到自动重连。
+  StreamSubscription<String>? _errorSub;
 
   /// 标记 widget 已进入 deactivate/dispose 流程。仅用 [mounted] 不够：
   /// Flutter 在 deactivate() 阶段元素已「失活」但 [mounted] 仍为 true，此时
@@ -327,6 +356,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 自动重连已耗尽：置位后由 UI 展示「视频链接已失效，点击重试」，用户手动触发
   /// 重新解析并重新打开播放器（拿到未过期的新直链）。
   bool _reconnectExhausted = false;
+
+  /// 上次自动重连时刻：成功恢复并稳定播放超过 90s 后重置重试计数，
+  /// 长时间直播观看多次网络抖动不会累积耗尽重连预算（死链场景位置不推进，
+  /// 不会误重置）。
+  DateTime _lastReconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   // ─────────────── 缓存策略降级 / 分级重试 ───────────────
 
@@ -493,6 +527,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _isBuffering = false;
   StreamSubscription<bool>? _bufferingSub;
 
+  /// 连续缓冲看门狗定时器：缓冲持续超阈值（30s）触发自动重连，兜住
+  /// stall 检测覆盖不到的场景（mpv cache-pause 态 / 流死亡进 idle 时
+  /// stall 检测要求 playing=true 可能不满足）。seek 宽限期内不触发，
+  /// 不打断慢速 CDN 的正常重新缓冲。
+  Timer? _bufferingWatchdogTimer;
+
   /// 实时缓冲网速文本（缓冲时显示在转圈下方；null = 不可用）。
   String? _bufferingSpeedText;
 
@@ -593,6 +633,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 当前手势轴（横滑 / 左竖滑 / 右竖滑），锁定后直到 onEnd 才重置。
   _GestureAxis _dragAxis = _GestureAxis.none;
+
+  /// 音频模式三页界面（列表 / 封面 / 歌词）的全局键：控制栏歌词按钮与
+  /// 更多菜单都需要跨页切到歌词页。
+  final GlobalKey<_AudioSurfaceState> _audioSurfaceKey =
+      GlobalKey<_AudioSurfaceState>();
+
+  /// 音频三页当前页码（1 = 封面主页）：底栏只在该页显示。
+  final ValueNotifier<int> _audioPageIndex = ValueNotifier<int>(1);
 
   /// 手势起点系统亮度（0..1），用于左竖滑按 delta 计算新亮度。
   double _dragStartBrightness = 0;
@@ -812,7 +860,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (ah.userAgent != null && ah.userAgent!.isNotEmpty) {
       headers['User-Agent'] = ah.userAgent!;
     }
-    final referer = ah.referer ?? source.site.baseUrl;
+    // Referer 兜底与直连解析同一口径：源当前基址（激活镜像），而非声明主域。
+    final referer = ah.referer ?? ConfigLoader.instance.getActiveMirror(source);
     if (referer != null && referer.isNotEmpty) {
       headers['Referer'] = referer;
     }
@@ -836,6 +885,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     PluginConfig source,
     String episodeUrl, {
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     // 解析进度条（功能3）：仅最外层调用写入进度，递归（renderedHtml 非空）不重复写。
     final isOuter = renderedHtml == null;
@@ -843,12 +893,16 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     try {
       // 0) 脚本型视频路由（hybrid + video override type=='script'）脚本自带
       // 确定性解析（直连抓播放页 + 字符串抽取），无需 WebView 嗅探。
-      // 优先走脚本：省去嗅探最坏 12s 的等待，也避开 Windows 内嵌浏览器
-      // 频繁创建/销毁的崩溃高发区（Lost connection to device）。
+      // 书源视频源（selectors['xiaoshuo']）同样走确定性解析：章节页正文规则
+      // 输出的就是媒体直链（ShuyuanNovelResolver 的 video 路由），嗅探只会
+      // 白等 15s 还可能在内嵌浏览器里因反爬崩页面。优先走脚本：省去嗅探最坏
+      // 12s 的等待，也避开 Windows 内嵌浏览器频繁创建/销毁的崩溃高发区
+      // （Lost connection to device）。
       // 脚本失败（站点改版/网络异常）再落回下方通用嗅探链路，安全网不丢。
       if (isOuter &&
-          source.parser.type == 'hybrid' &&
-          source.parser.overrides?['video']?.type == 'script') {
+          ((source.parser.type == 'hybrid' &&
+                  source.parser.overrides?['video']?.type == 'script') ||
+              source.selectors?['xiaoshuo'] is Map)) {
         if (isOuter) _resolveProgress.value = 0.5;
         try {
           final scriptResult = await service.fetchVideoUrl(source, episodeUrl);
@@ -884,7 +938,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 2) 嗅探未命中 → 回退源声明的手动解析
       try {
         return await service.fetchVideoUrl(source, episodeUrl,
-            renderedHtml: renderedHtml);
+            renderedHtml: renderedHtml, renderedUrl: renderedUrl);
       } on WebViewHtmlRequest catch (e) {
         if (!mounted) rethrow;
         final outcome = await navigateToHtmlCapture(context, request: e);
@@ -894,6 +948,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             source,
             episodeUrl,
             renderedHtml: outcome!.renderedHtml,
+            renderedUrl: outcome.finalUrl,
           );
         }
         if (outcome?.hasExtractedUrl == true && outcome!.extractedUrl != null) {
@@ -915,7 +970,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 将 WebView 抽取 / 嗅探回传的裸直链包装为可播放结果（补齐防盗链头）。
   ///
-  /// 头优先级：源 antiHotlinking 配置（含 site.baseUrl 兜底的 Referer）优先；
+  /// 头优先级：源 antiHotlinking 配置（含当前基址兜底的 Referer）优先；
   /// 仅当配置未产出 Referer 时，才用嗅探捕获时记录的 [WebViewExtractionOutcome.extractedReferer]。
   VideoResult _capturedVideoResult(
       PluginConfig source, WebViewExtractionOutcome outcome) {
@@ -928,7 +983,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 无效甚至致 403（解析站按 Referer 白名单校验分片请求）——改用捕获页面
       // 自身的 Referer，与浏览器在该页直接播放时的请求头一致。
       final urlHost = Uri.tryParse(url)?.host ?? '';
-      final sourceHost = Uri.tryParse(source.site.baseUrl ?? '')?.host ?? '';
+      final sourceHost =
+          Uri.tryParse(ConfigLoader.instance.getActiveMirror(source))?.host ??
+              '';
       final refHost = Uri.tryParse(ref)?.host ?? '';
       final crossHost = urlHost.isNotEmpty &&
           sourceHost.isNotEmpty &&
@@ -945,11 +1002,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
   }
 
-  /// 把剧集 URL 解析为绝对页面地址（相对路径按源 baseUrl 补全；无法补全返回 null）。
+  /// 把剧集 URL 解析为绝对页面地址（相对路径按源当前基址补全；无法补全返回 null）。
+  ///
+  /// 基址必须是激活镜像而非 `site.baseUrl`：镜像切换只记在 [ConfigLoader]，源
+  /// 配置的主域不变——读主域会让切镜像后的嗅探 WebView 仍打开默认镜像。
   String? _absolutePageUrl(PluginConfig source, String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    final base = source.site.baseUrl;
-    if (base == null || base.isEmpty) return null;
+    final base = ConfigLoader.instance.getActiveMirror(source);
+    if (base.isEmpty) return null;
     return Uri.tryParse(base)?.resolve(url).toString();
   }
 
@@ -1136,6 +1196,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       Map<String, String>? playHeaders = video.headers;
       _playUrl = playUrl;
       _playHeaders = playHeaders;
+      _lyricLines = parseAudioLyrics(video.lyric);
 
       // 由解析结果构造播放线路：源提供多线路（video.lines）时使用，
       // 否则以单线路 url 兜底为「线路 1」。播放页「选集 / 线路」面板据此切换。
@@ -1219,18 +1280,42 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _completedSub = _controller.completedStream.listen(_onCompleted);
     // 监听 stall（卡顿）事件：提示并自动重连
     _stallSub = _controller.stallStream.listen((_) => _onStall());
+    // 监听直播追回事件：长暂停恢复 / 持续缓冲 → 重开回直播边缘（mpv 不会
+    // 自动追直播边缘，重开是唯一可靠的回边手段）。
+    _liveRejoinSub = _controller.liveRejoinStream.listen(_onLiveRejoin);
+    // 监听底层流错误：mpv 端流死亡可能既不触发 completed 也不满足 stall
+    // 条件（playing=false 时 stall 检测跳过），统一交由 [_onStreamError]
+    // 延迟确认后自动重连。
+    _errorSub = _controller.player.stream.error.listen((_) => _onStreamError());
     // 监听解码自动降级（花屏 / 硬解失败自愈）：提示并 re-open 生效
     _decodeFallbackSub =
         _controller.decodeFallbackStream.listen(_onDecodeFallback);
-    // 监听缓冲状态：缓冲中显示加载动画（功能2）+ 实时网速。
+    // 监听缓冲状态：缓冲中显示加载动画（功能2）+ 实时网速 + 连续缓冲看门狗。
     _bufferingSub = _controller.bufferingStream.listen((b) {
       if (_disposed || !mounted) return;
       setState(() => _isBuffering = b);
       // 缓冲开始轮询 mpv cache-speed 显示网速，结束停止。
       if (b) {
         _startSpeedProbe();
+        // 连续缓冲看门狗：直播 12s / 点播 30s 仍在缓冲则自动重连。直播
+        // 一次断流若只靠 stall 检测（要求 playing=true 且位置冻结）可能
+        // 漏检，此处兜底；直播缓冲意味着正在落后直播边缘，越落后越
+        // 可能断流（旧分片被服务器移除），早重开早回边缘——而点播重开
+        // 的代价是回跳进度，须给足缓冲时间。
+        _bufferingWatchdogTimer?.cancel();
+        _bufferingWatchdogTimer =
+            Timer(Duration(seconds: _controller.isLive ? 12 : 30), () {
+          if (_disposed || !mounted) return;
+          if (!_isBuffering || _reconnecting || _reconnectExhausted) return;
+          // seek / 重连后的重新缓冲属正常现象，宽限期内不打断。
+          if (_controller.isWithinSeekGrace) return;
+          AppLog.instance.w('[播放看门狗] 连续缓冲超 30s，触发自动重连');
+          unawaited(_reconnect());
+        });
       } else {
         _stopSpeedProbe();
+        _bufferingWatchdogTimer?.cancel();
+        _bufferingWatchdogTimer = null;
       }
     });
     // 播放状态同步：底层播放/暂停时同步 [_isPlaying]，驱动中央大播放按钮、
@@ -1715,6 +1800,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 记录可信的非零进度：open() 重置或缓冲瞬间可能产生 0 位置事件，
     // 不能据此把恢复点清零（避免重连后从头播放）。
     if (position > Duration.zero) _lastGoodPosition = position;
+    // 稳定播放（位置推进且非缓冲）超过 90s 后重置自动重连计数：直播场景
+    // 多次网络抖动不应累积耗尽重连预算；死链位置不推进，不会误重置。
+    if (_reconnectAttempts > 0 && !_isBuffering) {
+      final nowStable = DateTime.now();
+      if (nowStable.difference(_lastReconnectAt) >
+          const Duration(seconds: 90)) {
+        _reconnectAttempts = 0;
+      }
+    }
     if (_duration == Duration.zero) {
       _duration = _controller.duration;
     }
@@ -2122,6 +2216,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 这里先等 `durationStream` 给出非零时长（最多 10 秒），再 seek；随后延迟
   /// 校验实际位置，偏差超过 3 秒说明首次 seek 被吞，补发一次。
   Future<void> _seekWhenReady(Duration target) async {
+    // 直播流无时长语义：跳过一切进度恢复——对直播流 seek 到保存的过时
+    // 时间点会被 mpv 拒绝或打死播放，直接从直播边缘续播。
+    if (_controller.isLive) return;
     if (_controller.duration <= Duration.zero) {
       try {
         await _controller.durationStream
@@ -2129,7 +2226,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             // 按来源分级超时（原固定 10s 对媒体服务器冷启动不够）。
             .timeout(_readyTimeout);
       } on Object {
-        // 超时或流异常：仍尝试 seek 一次，失败也不影响正常播放。
+        // 超时或流异常：直播流（duration 恒 0）放弃恢复，点播仍尝试
+        // seek 一次，失败也不影响正常播放。
+        if (_controller.isLive) return;
       }
     }
     if (_disposed || !mounted) return;
@@ -2402,6 +2501,16 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _onCompleted(bool completed) {
     if (!mounted || _disposed) return;
     if (!completed) return;
+    // 直播流不存在「播完」：媒体结束事件实为断流（mpv end-file），走
+    // 自动重连从直播边缘续播，而不是清进度 / 推进集数 / 连播。
+    if (_controller.isLive) {
+      if (!_reconnecting && !_reconnectExhausted &&
+          !_controller.isWithinSeekGrace) {
+        AppLog.instance.w('[直播] 流结束事件，按断流自动重连');
+        unawaited(_reconnect());
+      }
+      return;
+    }
     if (_isMediaServer) {
       final session = _serverSession;
       if (session != null) {
@@ -2982,6 +3091,66 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     unawaited(_reconnect());
   }
 
+  /// 直播追回处理：重开回直播边缘。
+  ///
+  /// 长暂停恢复直接重开（routine 动作，不走重连预算——预算留给真正的
+  /// 播放失败）；持续缓冲走 [_reconnect] 完整链路（重连预算 + 线路故障
+  /// 切换），它本质是「网络持续跟不上码率」的失败模式，应参与预算与
+  /// 换线升级，避免无声循环重开。
+  void _onLiveRejoin(LiveRejoinReason reason) {
+    if (!mounted || _disposed) return;
+    if (_reconnecting || _reconnectExhausted) return;
+    final url = _playUrl;
+    if (url == null || url.isEmpty) return;
+    switch (reason) {
+      case LiveRejoinReason.longPause:
+        AppLog.instance.i('[直播追回] 长暂停后恢复，重开回直播边缘');
+        _reconnecting = true;
+        unawaited(() async {
+          try {
+            // resumeAt 传 zero：直播重开跳过恢复 seek，从直播边缘续播。
+            await _reopenAndResume(url, _playHeaders, Duration.zero);
+          } on Object {
+            // 重开失败静默，stall / 看门狗 / 错误流接管后续恢复。
+          } finally {
+            _reconnecting = false;
+          }
+        }());
+      case LiveRejoinReason.persistentBuffering:
+        AppLog.instance.w('[直播追回] 持续缓冲（网络跟不上码率），触发重连');
+        unawaited(_reconnect());
+    }
+  }
+  ///
+  /// 瞬态错误（可恢复的 demuxer 抖动 / 单帧失败）下播放会自行恢复，不去
+  /// 动播放器；真正断流时 mpv 进入 idle 态——此前这条路径上没有任何恢复
+  /// 手段（stall 检测要求 playing=true、缓冲看门狗要求 buffering=true，
+  /// idle 态两者皆不满足），表现为「断流后卡死不恢复」。不弹 SnackBar：
+  /// 错误可能成串出现，重连失败由 stall / 看门狗接管提示。
+  void _onStreamError() {
+    if (!mounted || _disposed) return;
+    if (_reconnecting || _reconnectExhausted) return;
+    if (_controller.isWithinSeekGrace) return;
+    unawaited(Future<void>.delayed(const Duration(seconds: 3), () async {
+      if (_disposed || !mounted || _reconnecting || _reconnectExhausted) {
+        return;
+      }
+      if (_controller.isWithinSeekGrace) return;
+      try {
+        final idle = await _controller.backend.getProperty('idle-active');
+     // mpv 字符串格式布尔为 yes/no（media_kit 个别版本回传 true/false），二者
+     // 都认；其余值按瞬态处理，不冒险重连。
+        if (idle != 'yes' && idle != 'true') {
+          return;
+        }
+      } on Object {
+        return; // 属性查询失败（平台不支持）按瞬态处理，不冒险重连。
+      }
+      AppLog.instance.w('[播放错误] 底层流错误进入 idle，触发自动重连');
+      unawaited(_reconnect());
+    }));
+  }
+
   /// 解码自动降级回调（PlayerController 检测到硬解异常后已切换 hwdec）：
   /// 提示用户并 re-open 当前地址——mpv 的 hwdec 属性对已在播的解码器
   /// 不一定即时生效，重新 open 才能确保新解码路径落地。
@@ -3058,6 +3227,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (_reconnecting || _reconnectExhausted || _disposed) return;
     _reconnecting = true;
     _reconnectAttempts++;
+    _lastReconnectAt = DateTime.now();
     try {
       final url = _playUrl;
       final headers = _playHeaders;
@@ -3108,6 +3278,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     Map<String, String>? headers,
     Duration resumeAt,
   ) async {
+    // 直播流重连：open() 会重置直播态，须在 stop() 前捕获。直播流跳过
+    // 恢复 seek——对直播流 seek 到断流前的过时时间戳会打死播放（重连
+    // 必败直至耗尽进错误页），重连后应从直播边缘续播。
+    final bool wasLive = _controller.isLive;
     // 清空可能卡死的播放状态，避免 open() 在异常态下无法重新拉流。
     try {
       await _controller.player.stop();
@@ -3117,14 +3291,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await _controller.open(url, headers: headers);
     // 按来源分级超时等元数据（媒体服务器 30s / 直链 6s / 本地 5s）。
     await _waitUntilReady(_readyTimeout);
-    // 稳健 seek：open 后首帧/分片可能未到位，校验位置，接近 0 则重试。
-    for (var attempt = 0; attempt < 6; attempt++) {
-      await _controller.seek(resumeAt);
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      if (resumeAt <= Duration.zero) break;
-      final cur = _controller.position;
-      if (cur > Duration.zero && cur >= resumeAt - const Duration(seconds: 3)) {
-        break;
+    if (!wasLive) {
+      // 稳健 seek：open 后首帧/分片可能未到位，校验位置，接近 0 则重试。
+      for (var attempt = 0; attempt < 6; attempt++) {
+        await _controller.seek(resumeAt);
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (resumeAt <= Duration.zero) break;
+        final cur = _controller.position;
+        if (cur > Duration.zero &&
+            cur >= resumeAt - const Duration(seconds: 3)) {
+          break;
+        }
       }
     }
     await _controller.play();
@@ -3178,22 +3355,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   ///
   /// open() 之后 m3u8 需要重新拉取 playlist 与首段分片，元数据就绪前 seek 会失效，
   /// 因此重连恢复前先等到 duration 已知（或超时兜底）。
+  ///
+  /// 直播流（duration 恒 0 且位置推进，见 [PlayerController.isLive]）视为
+  /// 已就绪——否则点播的超时重开自愈会对直播流发起无谓的重开，拉长起播。
+  /// 轮询实现（原 durationStream 监听）以便同时感知直播判定完成。
   Future<bool> _waitUntilReady(Duration timeout) async {
     if (_controller.duration > Duration.zero) return true;
-    final completer = Completer<bool>();
-    late final StreamSubscription<Duration> sub;
-    final timer = Timer(timeout, () {
-      if (!completer.isCompleted) completer.complete(false);
-    });
-    sub = _controller.durationStream.listen((d) {
-      if (d > Duration.zero && !completer.isCompleted) {
-        completer.complete(true);
+    if (_controller.isLive) return true;
+    final deadline = DateTime.now().add(timeout);
+    while (!_disposed) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      if (_controller.duration > Duration.zero || _controller.isLive) {
+        return true;
       }
-    });
-    final result = await completer.future;
-    timer.cancel();
-    await sub.cancel();
-    return result;
+      if (DateTime.now().isAfter(deadline)) return false;
+    }
+    return false;
   }
 
   /// 按媒体来源分级的就绪等待超时。
@@ -3266,6 +3443,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// resolve 当前网络 / 设备条件并应用到 mpv demuxer 缓存。
   Future<void> _applyDemuxerCachePolicy() async {
+    // 直播流保持直播缓存配方（小缓存快贴直播边缘），不受网络档位切换覆盖。
+    if (_controller.isLive) return;
     try {
       final bool metered = await _cachePolicyResolver.isMeteredNetwork();
       final bool lowMem = await _cachePolicyResolver.isLowMemoryDevice();
@@ -3321,6 +3500,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       _position = Duration.zero;
       _nextEpisodePreloaded = false;
       _lastPositionSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
+      // 上一集的歌词不属于新集；等解析结果回来再填充。
+      _lyricLines = const <AudioLyricLine>[];
       // 切集重置重连状态：上一集的重连耗尽不应影响本集。
       _reconnectExhausted = false;
       _reconnectAttempts = 0;
@@ -3434,6 +3615,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       Map<String, String>? playHeaders = video.headers;
       _playUrl = playUrl;
       _playHeaders = playHeaders;
+      if (mounted) {
+        setState(() => _lyricLines = parseAudioLyrics(video.lyric));
+      }
       // 切集后刷新线路列表（源提供多线路时直接使用 video.lines）。
       if (video.url.isNotEmpty) {
         _controller.lines = _buildLines(video);
@@ -3548,6 +3732,96 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     return widget.episode.title;
   }
 
+  /// 当前集（md3 回调绑定 BookChapter）。
+  Episode get _currentEpisode {
+    if (widget.episodes != null &&
+        _episodeIndex >= 0 &&
+        _episodeIndex < widget.episodes!.length) {
+      return widget.episodes![_episodeIndex];
+    }
+    return widget.episode;
+  }
+
+  PluginConfig? get _callbackSource {
+    if (widget.sourceId.isEmpty) return null;
+    try {
+      return context.read<SourceRepository>().getById(widget.sourceId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 触发书源事件回调；返回 null = 源未启用回调（调用方执行默认动作）。
+  /// 脚本异常按 md3 语义：只记日志，默认动作不执行。
+  Future<SourceCallbackResult?> _runSourceCallback(
+    String event, {
+    String? result,
+  }) async {
+    final PluginConfig? source = _callbackSource;
+    if (source == null) return null;
+    final MediaApiService api = context.read<MediaApiService>();
+    if (!api.canRunSourceCallback(source)) return null;
+    final Episode ep = _currentEpisode;
+    try {
+      final SourceCallbackResult r = await api.runSourceCallback(
+        source,
+        event,
+        bookUrl: widget.detailUrl ?? widget.itemId,
+        bookName: widget.title,
+        author: widget.bookAuthor,
+        chapterUrl: ep.url,
+        chapterTitle: ep.title,
+        chapterIndex: _episodeIndex,
+        chapterVip: ep.isVip,
+        chapterPay: ep.isPay,
+        result: result,
+      );
+      if (mounted) {
+        await drainShuyuanCallbackEffects(context, source, r);
+      }
+      return r;
+    } on Object catch (e) {
+      AppLog.instance.e('[书源回调] $event 出错: $e');
+      return const SourceCallbackResult(runDefault: false);
+    }
+  }
+
+  /// md3 `CopyPlayUrl`：默认动作复制当前播放直链。
+  Future<void> _copyPlayUrl() async {
+    final String url = _playUrl ?? '';
+    if (url.isEmpty) return;
+    final SourceCallbackResult? r =
+        await _runSourceCallback('clickCopyPlayUrl', result: url);
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).shareCopied)),
+    );
+  }
+
+  /// md3 `CustomButton`：回调未消费时提示（不做静默失败）。
+  Future<void> _runCustomButton() async {
+    final PluginConfig? source = _callbackSource;
+    final MediaApiService api = context.read<MediaApiService>();
+    if (source == null || !api.canRunSourceCallback(source)) {
+      _toastNoCustomButton();
+      return;
+    }
+    final SourceCallbackResult? r =
+        await _runSourceCallback('clickCustomButton');
+    if (r?.runDefault == true && mounted) _toastNoCustomButton();
+  }
+
+  void _toastNoCustomButton() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+          content: Text(AppLocalizations.of(context).sourceNoCustomButton)),
+    );
+  }
+
   /// 保存当前集播放位置到 MediaPlaybackPositionManager。
   /// 退出时保存当前集播放位置到 MediaPlaybackPositionManager。
   /// 媒体服务器：进度双写——本地命名空间落盘 + 服务器上报由调用方处理。
@@ -3587,6 +3861,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void _toggleUi() {
     // PiP 小窗内不响应显隐切换：小窗放不下控制层，弹出即铺满画面。
     if (_inPip) return;
+    // 音频模式控制栏常驻（对齐听书面板），不随点击显隐。
+    if (_audioMode) return;
     // 双击后 600ms 内屏蔽单击，防止双击手势的尾随单击误触显隐控制栏。
     if (DateTime.now().difference(_lastDoubleTapAt) <
         const Duration(milliseconds: 600)) {
@@ -3606,6 +3882,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 暂停后找不到播放键。
   void _scheduleUiHide() {
     _uiHideTimer?.cancel();
+    // 音频模式控制栏不自动隐藏：页面上没有显隐入口，隐藏后无法找回。
+    if (_audioMode) return;
     if (_disposed || !mounted) return;
     // 拖动进度 / 菜单打开期间持有控制栏，不安排自动隐藏。
     if (_panelHoldCount > 0) return;
@@ -3682,7 +3960,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
     // MD3「Toggle」：收藏开关切换 → tick。
     wasFavorite ? AppHaptics.toggleOff() : AppHaptics.toggleOn();
-    await fav.toggleFavorite(item);
+    try {
+      await fav.toggleFavorite(item);
+    } on Object {
+      // 落盘失败（部分 ROM 落盘不可靠）：内存态仍生效，但重启会丢，
+      // 必须让用户知道而不是静默假装成功。
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.favoriteSaveFailed)),
+        );
+      }
+      return;
+    }
     if (mounted) {
       setState(() => _isFav = !wasFavorite);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -3726,6 +4015,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   // ─────────────────────── 键盘快捷键 ───────────────────────
 
   Future<void> _onSeek(Duration position) async {
+    // 直播流（duration 恒 0）不支持 seek：任何 seek 目标对直播都无意义，
+    // 拖动 / 键盘路径已各自守卫，此处兜底防其他调用方误发 seek 打死播放。
+    if (_duration == Duration.zero) return;
     await _controller.seek(position);
     // 弹幕游标拨回目标位置附近（只重放窗口内弹幕），与 tick 用同一时间基准
     // （含 timeOffset），避免 seek 回看时把整条时间轴的弹幕一次性灌进屏幕。
@@ -3870,12 +4162,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     children: speeds
                         .map((s) => ListTile(
                               dense: true,
-                              title: Center(child: Text('${s}x')),
-                              // 选中态统一：primary 色 check（与设置页弹层一致）。
-                              trailing: (s == current)
-                                  ? Icon(Icons.check_rounded,
-                                      color: Theme.of(ctx).colorScheme.primary)
-                                  : null,
+                              // 选中态=主题色强调（不加行内 √，保证居中行对齐一致）。
+                              title: Center(
+                                child: Text(
+                                  '${s}x',
+                                  style: s == current
+                                      ? TextStyle(
+                                          color: Theme.of(ctx)
+                                              .colorScheme
+                                              .primary)
+                                      : null,
+                                ),
+                              ),
                               onTap: () {
                                 unawaited(_controller.setPlaybackSpeed(s));
                                 _playerSettings =
@@ -3916,11 +4214,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               children: <Widget>[
                 ...options.map((s) => ListTile(
                       dense: true,
-                      title: Center(child: Text('${s}x')),
-                      trailing: s == _playerSettings.longPressSpeed
-                          ? Icon(Icons.check_rounded,
-                              color: Theme.of(sheetCtx).colorScheme.primary)
-                          : null,
+                      // 选中态=主题色强调（不加行内 √，保持居中对齐）。
+                      title: Center(
+                        child: Text(
+                          '${s}x',
+                          style: s == _playerSettings.longPressSpeed
+                              ? TextStyle(
+                                  color: Theme.of(sheetCtx)
+                                      .colorScheme
+                                      .primary)
+                              : null,
+                        ),
+                      ),
                       onTap: () => Navigator.pop(sheetCtx, s),
                     )),
                 const SizedBox(height: AppTokens.spaceSm),
@@ -3974,8 +4279,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
+    _liveRejoinSub?.cancel();
     _decodeFallbackSub?.cancel();
+    _errorSub?.cancel();
     _bufferingSub?.cancel();
+    _bufferingWatchdogTimer?.cancel();
     _playingSub?.cancel();
     _playingFalseDebounce?.cancel();
     _pipActionSub?.cancel();
@@ -4039,8 +4347,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
+    _liveRejoinSub?.cancel();
     _decodeFallbackSub?.cancel();
+    _errorSub?.cancel();
     _bufferingSub?.cancel();
+    _bufferingWatchdogTimer?.cancel();
     _playingSub?.cancel();
     _playingFalseDebounce?.cancel();
     _pipActionSub?.cancel();
@@ -4054,6 +4365,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 退出时 PiP 已结束（PiP 模式不会触发 dispose），安全清理。
     unawaited(PipActionsBridge.instance.clearActions());
     _resolveProgress.dispose();
+    _audioPageIndex.dispose();
     unawaited(_castService.disconnect());
     _focusNode.dispose();
     // _controller 可能未创建（如 _init 在创建前就抛异常退出），需判空避免
@@ -4097,9 +4409,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         builder: (BuildContext c, AsyncSnapshot<void> snap) {
           if (snap.connectionState != ConnectionState.done) {
             // 初始化转圈期间叠加解析进度条（功能3），让用户看到"找视频地址"的进度。
+            // 音频模式无画面可看，只保留顶部进度条，不弹全屏加载符号。
             return Stack(
               children: <Widget>[
-                const Center(child: CircularProgressIndicator()),
+                if (!widget.isAudio)
+                  const Center(child: CircularProgressIndicator()),
                 Positioned(
                   top: 0,
                   left: 0,
@@ -4226,63 +4540,73 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               // 视频画面 + 手势系统（双击 中=播放/暂停·左=快退·右=快进 / 左竖滑亮度 / 右竖滑音量 / 横滑 seek 预览）
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                // 功能1：单击显隐控制栏。
-                onTap: _toggleUi,
+                // 功能1：单击显隐控制栏。音频模式控制栏常驻，单击不响应。
+                onTap: _audioMode ? null : _toggleUi,
                 // 桌面 PiP 模式：拖动视频区域任意处 = 移动窗口（窗口已隐藏标题栏，
                 // 这是 PiP 小窗的移动入口）；此时横滑 seek / 竖滑亮度音量停用。
                 onPanStart: _desktopPipActive
                     ? (DragStartDetails _) => _pipDragWindow()
                     : null,
                 // 功能4：长按切自定义倍速，松手恢复（受 longPressSpeedUp 开关控制）。
-                onLongPressStart: (_) => _onLongPressSpeedStart(),
-                onLongPressEnd: (_) => _onLongPressSpeedEnd(),
+                // 音频模式长按无画面反馈，不注册。
+                onLongPressStart:
+                    _audioMode ? null : (_) => _onLongPressSpeedStart(),
+                onLongPressEnd:
+                    _audioMode ? null : (_) => _onLongPressSpeedEnd(),
                 // 双击：左=快退 10s；中=播放/暂停；右=快进 10s（锁定态忽略）。
                 // 连续双击同方向累加（10s→20s→30s，900ms 无后续双击或
                 // 换方向则重置），指示器按累加秒数显示。
-                onDoubleTapDown: (TapDownDetails d) {
-                  if (_controller.isLocked) return;
-                  // 双击跳转 / 暂停：轻震确认已识别为双击。
-                  AppHaptics.light();
-                  final width = context.size?.width ?? 0;
-                  final dx = d.localPosition.dx;
-                  final int direction =
-                      dx < width / 3 ? -1 : (dx > width * 2 / 3 ? 1 : 0);
-                  final now = DateTime.now();
-                  // 900ms 无后续双击或方向变化 → 重置计数；同方向连击 → 累加（上限 3 次）。
-                  if (now.difference(_lastDoubleTapAt) >
-                          const Duration(milliseconds: 900) ||
-                      direction != _doubleTapDirection) {
-                    _doubleTapCount = 1;
-                    _doubleTapDirection = direction;
-                  } else {
-                    _doubleTapCount = (_doubleTapCount + 1).clamp(1, 3);
-                  }
-                  _lastDoubleTapAt = now;
-                  if (direction < 0) {
-                    final seconds = 10 * _doubleTapCount;
-                    unawaited(_seekBy(Duration(seconds: -seconds)));
-                    _showGestureIndicator('-${seconds}s');
-                  } else if (direction > 0) {
-                    final seconds = 10 * _doubleTapCount;
-                    unawaited(_seekBy(Duration(seconds: seconds)));
-                    _showGestureIndicator('+${seconds}s');
-                  } else {
-                    // 中间三分之一：播放/暂停
-                    _togglePlayPause();
-                  }
-                },
-                onVerticalDragStart: _desktopPipActive
+                onDoubleTapDown: _audioMode
+                    ? null
+                    : (TapDownDetails d) {
+                        if (_controller.isLocked) return;
+                        // 双击跳转 / 暂停：轻震确认已识别为双击。
+                        AppHaptics.light();
+                        final width = context.size?.width ?? 0;
+                        final dx = d.localPosition.dx;
+                        final int direction =
+                            dx < width / 3 ? -1 : (dx > width * 2 / 3 ? 1 : 0);
+                        final now = DateTime.now();
+                        // 900ms 无后续双击或方向变化 → 重置计数；同方向连击 → 累加（上限 3 次）。
+                        if (now.difference(_lastDoubleTapAt) >
+                                const Duration(milliseconds: 900) ||
+                            direction != _doubleTapDirection) {
+                          _doubleTapCount = 1;
+                          _doubleTapDirection = direction;
+                        } else {
+                          _doubleTapCount = (_doubleTapCount + 1).clamp(1, 3);
+                        }
+                        _lastDoubleTapAt = now;
+                        if (direction < 0) {
+                          final seconds = 10 * _doubleTapCount;
+                          unawaited(_seekBy(Duration(seconds: -seconds)));
+                          _showGestureIndicator('-${seconds}s');
+                        } else if (direction > 0) {
+                          final seconds = 10 * _doubleTapCount;
+                          unawaited(_seekBy(Duration(seconds: seconds)));
+                          _showGestureIndicator('+${seconds}s');
+                        } else {
+                          // 中间三分之一：播放/暂停
+                          _togglePlayPause();
+                        }
+                      },
+                // 音频模式由三页 PageView / 列表自行消费拖拽：横滑要留给翻页、
+                // 竖滑要留给列表滚动，故不挂速度/亮度/seek 手势。
+                onVerticalDragStart: _desktopPipActive || _audioMode
                     ? null
                     : (DragStartDetails d) {
                         if (_controller.isLocked) return;
                         final width = context.size?.width ?? 1;
-                        _dragAxis = d.localPosition.dx < width / 2
-                            ? _GestureAxis.verticalLeft
-                            : _GestureAxis.verticalRight;
+                        // 音频模式无画面：左半区竖滑不再调屏幕亮度，
+                        // 两半区统一调音量。
+                        _dragAxis =
+                            (!_audioMode && d.localPosition.dx < width / 2)
+                                ? _GestureAxis.verticalLeft
+                                : _GestureAxis.verticalRight;
                         _dragStartBrightness = _brightness;
                         _dragStartVolume = _controller.volume;
                       },
-                onVerticalDragUpdate: _desktopPipActive
+                onVerticalDragUpdate: _desktopPipActive || _audioMode
                     ? null
                     : (DragUpdateDetails d) {
                         if (_controller.isLocked) return;
@@ -4297,12 +4621,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                           unawaited(_setVolume(_dragStartVolume + delta * 100));
                         }
                       },
-                onVerticalDragEnd: _desktopPipActive
+                onVerticalDragEnd: _desktopPipActive || _audioMode
                     ? null
                     : (_) {
                         _dragAxis = _GestureAxis.none;
                       },
-                onHorizontalDragStart: _desktopPipActive
+                onHorizontalDragStart: _desktopPipActive || _audioMode
                     ? null
                     : (DragStartDetails d) {
                         if (_controller.isLocked) return;
@@ -4314,7 +4638,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         _seekDragCancelled = false;
                         _seekDragCancelledFeedback = false;
                       },
-                onHorizontalDragUpdate: _desktopPipActive
+                onHorizontalDragUpdate: _desktopPipActive || _audioMode
                     ? null
                     : (DragUpdateDetails d) {
                         if (_controller.isLocked) return;
@@ -4358,7 +4682,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         _showGestureIndicator(
                             '${_formatDuration(_seekPreview)} / ${_formatDuration(_duration)}');
                       },
-                onHorizontalDragEnd: _desktopPipActive
+                onHorizontalDragEnd: _desktopPipActive || _audioMode
                     ? null
                     : (_) {
                         if (_controller.isLocked) {
@@ -4382,7 +4706,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         _seekDragVerticalDelta = 0;
                       },
                 child: Center(
-                  child: _buildVideoSurface(),
+                  child:
+                      _audioMode ? _buildAudioSurface() : _buildVideoSurface(),
                 ),
               ),
 
@@ -4392,7 +4717,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 child: IgnorePointer(
                   child: DanmakuOverlay(
                     key: _danmakuKey,
-                    enabled: _danmakuOn && !pipMode,
+                    enabled: !_audioMode && _danmakuOn && !pipMode,
                     controller: _danmakuController,
                   ),
                 ),
@@ -4400,7 +4725,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
               // 视频实时翻译字幕覆盖层（PiP 小窗 / 锁定态停用；译文显示于
               // 底部，控制栏可见时抬高避让。整层 IgnorePointer 不影响手势）。
-              if (!pipMode && !_controller.isLocked)
+              if (!pipMode && !_controller.isLocked && !_audioMode)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -4420,7 +4745,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               if (!_controller.isLocked && !pipMode) _buildGestureIndicator(),
 
               // 跳过片头/片尾悬浮按钮（右下角，控制栏显示时抬高避让）。
-              if (!_controller.isLocked && !pipMode && _showSkipOpButton)
+              if (!_controller.isLocked &&
+                  !pipMode &&
+                  !_audioMode &&
+                  _showSkipOpButton)
                 Positioned(
                   right: AppTokens.spaceLg,
                   bottom: _uiVisible ? 96 : 28,
@@ -4429,7 +4757,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       icon: Icons.fast_forward_rounded,
                       onTap: _skipIntro),
                 ),
-              if (!_controller.isLocked && !pipMode && _showSkipEdButton)
+              if (!_controller.isLocked &&
+                  !pipMode &&
+                  !_audioMode &&
+                  _showSkipEdButton)
                 Positioned(
                   right: AppTokens.spaceLg,
                   bottom: _uiVisible ? 96 : 28,
@@ -4440,7 +4771,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 ),
 
               // 功能2：缓冲加载动画（播放中缓冲时显示中央转圈）+ 实时网速。
-              if (_isBuffering && !_controller.isLocked)
+              // 音频模式不显示加载转圈（播放键自身表达状态，对齐 md3）。
+              if (_isBuffering && !_controller.isLocked && !_audioMode)
                 Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -4493,7 +4825,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
               // 左边缘锁定按钮（控制层可见时显示；锁定时仍作为解锁入口）。
               // 纵向与画面正中的播放钮同高（Alignment.center），横向错开不遮挡。
-              if (_uiVisible && !pipMode)
+              if (_uiVisible && !pipMode && !_audioMode)
                 Positioned(
                   left: AppTokens.spaceLg,
                   top: 0,
@@ -4513,8 +4845,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   ),
                 ),
 
-              // 右边缘截图按钮（控制层可见时显示；锁定态 / PiP 小窗隐藏，避免误触）
-              if (_uiVisible && !_controller.isLocked && !pipMode)
+              // 右边缘截图按钮（控制层可见时显示；锁定态 / PiP 小窗 / 音频模式隐藏）
+              if (_uiVisible &&
+                  !_controller.isLocked &&
+                  !pipMode &&
+                  !_audioMode)
                 Positioned(
                   right: AppTokens.spaceLg,
                   top: 0,
@@ -4545,7 +4880,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 // 两侧逐帧按钮（暂停时显示）：固定三槽位 Row，中央按钮恒居
                 // 中间槽位——不能用条件子树切换，否则其 State 被重建、形变
                 // 动画（依赖跨状态保持挂载）会被打断。
-                if (!pipMode)
+                // 音频模式不显示中央播放钮（会压住封面）：底部传输栏与
+                // 双击画面播放/暂停仍是完整控制入口。
+                if (!pipMode && !_audioMode)
                   Align(
                     alignment: Alignment.center,
                     child: Row(
@@ -4680,40 +5017,55 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               icon: Icons.arrow_back_rounded,
               onPressed: () => Navigator.of(context).pop(),
             ),
-            // 滚动媒体名 + 集数（长标题自动横向滚动）
-            Expanded(
-              child: _MarqueeText(
-                text: _episodeTitle,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
+            // 滚动媒体名 + 集数（长标题自动横向滚动）；音频页标题在封面页
+            // 居中展示，顶栏只留返回与更多。
+            if (!_audioMode)
+              Expanded(
+                child: _MarqueeText(
+                  text: _episodeTitle,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              )
+            else
+              const Spacer(),
+            // 音频模式歌词入口（底栏已取消工具行，入口收进顶栏；
+            // 歌词页常显，无歌词时页内显示空态提示）。
+            if (_audioMode)
+              topBarBtn(
+                key: const Key('player_audio_lyrics'),
+                icon: Icons.lyrics_rounded,
+                tooltip: l10n.playerLyric,
+                onPressed: () =>
+                    _audioSurfaceKey.currentState?.showLyricsPage(),
+              ),
+            // 投屏 / 字幕为视频专属，音频模式隐藏
+            if (!_audioMode)
+              topBarBtn(
+                key: const Key('player_cast'),
+                icon: Icons.cast_rounded,
+                color: _isCasting ? Colors.amber : Colors.white,
+                tooltip: l10n.playerCast,
+                onPressed: () => _showCastSheet(l10n),
+              ),
+            if (!_audioMode)
+              topBarBtn(
+                key: const Key('player_subtitle'),
+                icon: _controller.subtitleVisible
+                    ? Icons.subtitles_rounded
+                    : Icons.subtitles_rounded,
+                tooltip: l10n.playerSubtitle,
+                onPressed: () => SubtitlePanel.show(
+                  context,
+                  controller: _controller,
+                  defaults: _playerSettings,
+                  translator: _subtitleTranslator,
+                  videoPath: _playUrl,
                 ),
               ),
-            ),
-            // 投屏（鸿蒙经原生 @ohos.net.mdns 发现，见 cast_service.dart）
-            topBarBtn(
-              key: const Key('player_cast'),
-              icon: Icons.cast_rounded,
-              color: _isCasting ? Colors.amber : Colors.white,
-              tooltip: l10n.playerCast,
-              onPressed: () => _showCastSheet(l10n),
-            ),
-            // 字幕
-            topBarBtn(
-              key: const Key('player_subtitle'),
-              icon: _controller.subtitleVisible
-                  ? Icons.subtitles_rounded
-                  : Icons.subtitles_rounded,
-              tooltip: l10n.playerSubtitle,
-              onPressed: () => SubtitlePanel.show(
-                context,
-                controller: _controller,
-                defaults: _playerSettings,
-                translator: _subtitleTranslator,
-                videoPath: _playUrl,
-              ),
-            ),
             // 收藏按钮（顶栏收藏，仅 favoriteType 提供时显示）
             if (widget.favoriteType != null)
               topBarBtn(
@@ -4739,6 +5091,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   Widget _buildBottomBar(AppLocalizations l10n) {
+    // 音频模式使用独立底栏（大播放键 / 刻度进度条 / 工具行），
+    // 不复用视频底栏的时间两端布局与拖拽预览。
+    if (_audioMode) return _buildAudioBottomBar(l10n);
     final hasPrev = widget.episodes != null && _episodeIndex > 0;
     final hasNext =
         widget.episodes != null && _episodeIndex < widget.episodes!.length - 1;
@@ -4830,7 +5185,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final List<Widget> utilityButtons = <Widget>[
       speedButton,
       aspectButton,
-      // 手动旋转：自动判定失误时的兜底（仅手机端；桌面窗口自由缩放无需旋转）。
+      // 手动旋转：自动判定失误时的兜底（仅手机端）。
       if (showRotate)
         _ControlButton(
           key: const Key('player_rotate'),
@@ -4950,30 +5305,55 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               },
             ),
             // 进度条独占一行，时间分别放在进度条两端。
-            Row(
-              children: <Widget>[
-                Text(
-                  _formatDuration(_position),
-                  style: timeStyle,
+            // 直播流（duration 恒 0）无时长语义：进度条与时间只会误导
+            // （拖动必然打死流），整行替换为直播徽标。
+            if (_controller.isLive)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.error,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    Text(
+                      AppLocalizations.of(context).playerLiveBadge,
+                      style: timeStyle,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: AppTokens.spaceSm),
-                Expanded(
-                  child: SeekBar(
-                    position: _position,
-                    duration: _duration,
-                    onSeek: _onSeek,
-                    // 拖动期间持有控制栏，防止自动隐藏打断拖拽。
-                    onDragStart: _acquirePanelHold,
-                    onDragEnd: _releasePanelHold,
+              )
+            else
+              Row(
+                children: <Widget>[
+                  Text(
+                    _formatDuration(_position),
+                    style: timeStyle,
                   ),
-                ),
-                const SizedBox(width: AppTokens.spaceSm),
-                Text(
-                  _formatDuration(_duration),
-                  style: durationStyle,
-                ),
-              ],
-            ),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  Expanded(
+                    child: SeekBar(
+                      position: _position,
+                      duration: _duration,
+                      onSeek: _onSeek,
+                      // 拖动期间持有控制栏，防止自动隐藏打断拖拽。
+                      onDragStart: _acquirePanelHold,
+                      onDragEnd: _releasePanelHold,
+                    ),
+                  ),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  Text(
+                    _formatDuration(_duration),
+                    style: durationStyle,
+                  ),
+                ],
+              ),
             controlsRow,
           ],
         ),

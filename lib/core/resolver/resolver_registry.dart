@@ -7,7 +7,9 @@
 library;
 
 import '../models/category_entry.dart';
+import '../models/explore_kind.dart';
 import '../models/plugin_config.dart';
+import '../utils/app_log.dart';
 import 'builtin_resolver.dart';
 import 'script_resolver.dart';
 import 'source_resolver.dart';
@@ -68,6 +70,19 @@ class ResolverRegistry {
     // 不进此分支，改走下方 builtin（直连 HTTP 抓服务端渲染 HTML）。
     if (source.useWebview &&
         _declarativeTypes.contains(source.parser.type) &&
+        isVideoRoute) {
+      return 'webview';
+    }
+    // 优先级 1.5：脚本源 / hybrid 源 + useWebview + 视频路由 → 'webview'。
+    // 这类源的播放页常把真实地址藏在页面 JS 里，直连只能拿到壳；先渲染再回灌
+    // 由 [WebViewResolver] 分流——脚本型源把渲染 HTML 当 `raw` 交给脚本入口
+    // （[ScriptResolver.resolveFromHtml]），声明式路由仍按选择器解析。脚本若
+    // 压根不消费回灌 HTML（自己 `ctx.http` 抓 JSON），渲染结果为空时回退脚本
+    // 自抓，不会因为启用这条分支把原本能播的源改成空结果。
+    // 非视频路由不进此分支（列表/详情/选集仍直连或脚本自抓），避免反爬页上
+    // 内嵌浏览器崩溃、反复弹验证。
+    if (source.useWebview &&
+        (source.parser.type == 'script' || source.parser.type == 'hybrid') &&
         isVideoRoute) {
       return 'webview';
     }
@@ -140,15 +155,89 @@ class ResolverRegistry {
   /// 导致这类源「分类页没有任何 Tab」。
   ///
   /// 引擎未注册（测试环境）或解析失败时返回空列表，由调用方回退静态解析。
-  List<CategoryEntry> resolveExploreCategories(PluginConfig source) {
+  ///
+  /// 异步：动态分类脚本可发 `java.ajax`，需要宿主一轮或多轮抓取后重放，
+  /// 才能在脚本里拿到真实响应（legado `evalJS` 的阻塞 ajax 等效）。
+  Future<List<CategoryEntry>> resolveExploreCategories(
+    PluginConfig source,
+  ) async {
     if (_isShuyuanSource(source)) {
       try {
-        return _shuyuanResolver.resolveExploreCategories(source);
-      } on Object {
+        return await _shuyuanResolver.resolveExploreCategories(source);
+      } on Object catch (e) {
+        // 静默兜底会把「分类脚本炸了」伪装成「这个源没有分类」：发现页空白、
+        // 运行日志里还什么都没有。错误必须留一条。
+        AppLog.instance
+            .e('[书源发现] 分类列表解析失败 源=${source.name}(${source.id}): $e');
         return const <CategoryEntry>[];
       }
     }
     return const <CategoryEntry>[];
+  }
+
+  /// 解析书源发现页的完整选项栏（分类 / 输入框 / 按钮 / 开关 / 下拉）。
+  ///
+  /// 非书源返回空结果（调用方回退普通导航）；书源解析失败时 [error] 非空。
+  Future<ExploreKindsResult> resolveExploreKinds(
+    PluginConfig source, {
+    bool refresh = false,
+  }) async {
+    if (!_isShuyuanSource(source)) {
+      return const ExploreKindsResult();
+    }
+    try {
+      return await _shuyuanResolver
+          .resolveExploreKinds(source, refresh: refresh);
+    } on Object catch (e) {
+      // 发现页只显示一行 error，运行日志里必须留下完整错误（含源名），
+      // 否则脚本类失败（ReferenceError 等）无从排查。
+      AppLog.instance
+          .e('[书源发现] 选项栏解析失败 源=${source.name}(${source.id}): $e');
+      return ExploreKindsResult(error: '$e');
+    }
+  }
+
+  /// 在源作用域执行一段 JS（源内嵌页面桥接用）。
+  ///
+  /// 源可以在正文里放内嵌图标（`<img src="...,{click:'...'}">`），点击后
+  /// `java.showBrowser(url, html, preloadJs)` 打开自带的 HTML 页面；页面里的
+  /// `window.qmRun` / `window.fqRun` / `run` 需要回到源 JS 作用域取数（legado
+  /// `WebJsExtensions.run` 等价）。只有书源引擎能提供同一份作用域（jsLib 已
+  /// 执行、`java`/`source` 已绑定、`java.ajax` 走确定性重放），故经本接口分派。
+  ///
+  /// 非书源或执行失败返回空串（页面侧按「无数据」处理，不抛给 WebView）。
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) async {
+    if (!_isShuyuanSource(source)) return '';
+    try {
+      return await _shuyuanResolver.evalSourceScript(source, jsCode);
+    } on Object catch (e) {
+      // 桥接失败只记日志：页面自己会显示「加载失败」，不能把异常抛回
+      // WebView 的 handler（会变成未捕获的 Promise rejection）。
+      AppLog.instance.w('[源页面桥接] 执行失败: $e');
+      return '';
+    }
+  }
+
+  /// 持久化发现页选项栏的单个值（text/toggle/select）。
+  Future<void> setExploreKindValue(
+    PluginConfig source,
+    String title,
+    String value,
+  ) {
+    if (!_isShuyuanSource(source)) return Future<void>.value();
+    return _shuyuanResolver.setExploreKindValue(source, title, value);
+  }
+
+  /// 执行发现页选项的 action 脚本（java.ajax/webView 走确定性重放）。
+  Future<ExploreKindActionResult> executeExploreKindAction(
+    PluginConfig source,
+    ExploreKind kind,
+  ) {
+    if (!_isShuyuanSource(source)) {
+      return Future<ExploreKindActionResult>.value(
+          const ExploreKindActionResult());
+    }
+    return _shuyuanResolver.executeExploreKindAction(source, kind);
   }
 }
 
@@ -157,8 +246,41 @@ class ResolverRegistry {
 final _LazyShuyuanResolver _shuyuanResolver = _LazyShuyuanResolver();
 
 class _LazyShuyuanResolver
-    implements SourceResolver, RenderedHtmlCapable, ExploreCategoriesCapable {
-  RenderedHtmlCapable? _inner;
+    implements
+        SourceResolver,
+        RenderedHtmlCapable,
+        ExploreCategoriesCapable,
+        ExploreKindsCapable,
+        SourceScriptEvalCapable {
+  SourceResolver? _inner;
+  RenderedHtmlCapable? _rendered;
+
+  /// 取（必要时创建）书源解析器；顺手记下它是否实现了渲染回灌能力。
+  ///
+  /// 工厂只保证 [SourceResolver]：把结果强转成 [RenderedHtmlCapable] 会在注入
+  /// 只实现基础契约的解析器时首次解析即抛类型错误，且 `_inner` 保持 null 导致
+  /// 每次重试都失败。故按能力分开持有，缺失时由调用方给出明确错误。
+  SourceResolver _ensureInner() {
+    final existing = _inner;
+    if (existing != null) return existing;
+    final created = _createShuyuanResolver();
+    _inner = created;
+    if (created is RenderedHtmlCapable) {
+      _rendered = created as RenderedHtmlCapable;
+    }
+    return created;
+  }
+
+  /// 源内嵌页面桥接转发（`window.qmRun` / `window.fqRun` / `run`）。
+  @override
+  Future<String> evalSourceScript(PluginConfig source, String jsCode) {
+    final inner = _ensureInner();
+    if (inner is SourceScriptEvalCapable) {
+      return (inner as SourceScriptEvalCapable)
+          .evalSourceScript(source, jsCode);
+    }
+    return Future<String>.value('');
+  }
 
   @override
   Future<dynamic> resolve(
@@ -166,10 +288,12 @@ class _LazyShuyuanResolver
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) {
-    _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
-    return (_inner! as SourceResolver)
-        .resolve(source, apiName, vars: vars, onProgress: onProgress);
+    return _ensureInner().resolve(source, apiName,
+        vars: vars,
+        onProgress: onProgress,
+        onTruncated: onTruncated);
   }
 
   /// 渲染后 HTML 回灌转发：委托真正的书源解析器（[ShuyuanNovelResolver]）解析，
@@ -181,19 +305,66 @@ class _LazyShuyuanResolver
     String html, {
     Map<String, String> vars = const {},
   }) {
-    _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
-    return _inner!.resolveRenderedHtml(source, apiName, html, vars: vars);
+    _ensureInner();
+    final rendered = _rendered;
+    if (rendered == null) {
+      throw UnsupportedError(
+        '书源解析器未实现 RenderedHtmlCapable，无法回灌渲染 HTML（apiName=$apiName）',
+      );
+    }
+    return rendered.resolveRenderedHtml(source, apiName, html, vars: vars);
   }
 
   /// 发现分类解析转发：委托书源引擎完整解析（含动态分类）。
   @override
-  List<CategoryEntry> resolveExploreCategories(PluginConfig source) {
-    final inner = _inner ??= _createShuyuanResolver() as RenderedHtmlCapable;
+  Future<List<CategoryEntry>> resolveExploreCategories(PluginConfig source) {
+    final inner = _ensureInner();
     if (inner is ExploreCategoriesCapable) {
       return (inner as ExploreCategoriesCapable)
           .resolveExploreCategories(source);
     }
-    return const <CategoryEntry>[];
+    return Future<List<CategoryEntry>>.value(const <CategoryEntry>[]);
+  }
+
+  @override
+  Future<ExploreKindsResult> resolveExploreKinds(
+    PluginConfig source, {
+    bool refresh = false,
+  }) {
+    final inner = _ensureInner();
+    if (inner is ExploreKindsCapable) {
+      return (inner as ExploreKindsCapable)
+          .resolveExploreKinds(source, refresh: refresh);
+    }
+    return Future<ExploreKindsResult>.value(const ExploreKindsResult());
+  }
+
+  @override
+  Future<void> setExploreKindValue(
+    PluginConfig source,
+    String title,
+    String value,
+  ) {
+    final inner = _ensureInner();
+    if (inner is ExploreKindsCapable) {
+      return (inner as ExploreKindsCapable)
+          .setExploreKindValue(source, title, value);
+    }
+    return Future<void>.value();
+  }
+
+  @override
+  Future<ExploreKindActionResult> executeExploreKindAction(
+    PluginConfig source,
+    ExploreKind kind,
+  ) {
+    final inner = _ensureInner();
+    if (inner is ExploreKindsCapable) {
+      return (inner as ExploreKindsCapable)
+          .executeExploreKindAction(source, kind);
+    }
+    return Future<ExploreKindActionResult>.value(
+        const ExploreKindActionResult());
   }
 
   SourceResolver _createShuyuanResolver() {
@@ -255,5 +426,38 @@ abstract class RenderedHtmlCapable {
 /// （[ResolverRegistry.resolveExploreCategories]）无需反向依赖 feature 层
 /// 即可获取分类列表。
 abstract class ExploreCategoriesCapable {
-  List<CategoryEntry> resolveExploreCategories(PluginConfig source);
+  /// 动态分类（`<js>`）可能依赖 `java.ajax` 等宿主能力，故为异步；静态
+  /// 声明（文本 / JSON）实现可直接返回已完成 Future。
+  Future<List<CategoryEntry>> resolveExploreCategories(PluginConfig source);
+}
+
+/// 发现页选项栏能力：解析完整选项、持久化选项值、执行选项 action。
+abstract class ExploreKindsCapable {
+  Future<ExploreKindsResult> resolveExploreKinds(
+    PluginConfig source, {
+    bool refresh = false,
+  });
+
+  Future<void> setExploreKindValue(
+    PluginConfig source,
+    String title,
+    String value,
+  );
+
+  Future<ExploreKindActionResult> executeExploreKindAction(
+    PluginConfig source,
+    ExploreKind kind,
+  );
+}
+
+/// 源作用域 JS 求值能力（源内嵌页面桥接）。
+///
+/// 书源的正文可以带内嵌图标（`<img src="...,{click:'...'}">`），点击后用
+/// `java.showBrowser(url, html, preloadJs)` 打开自带的 HTML 页面。页面里的
+/// `window.qmRun` / `window.fqRun` / `run` 必须回到**同一个源 JS 作用域**
+/// 执行（jsLib 已加载、`java`/`source` 已绑定、`java.ajax` 走确定性重放），
+/// 才能取到评论数据；legado 对应 `WebJsExtensions.run`。
+abstract class SourceScriptEvalCapable {
+  /// 返回脚本结果的字符串形式（页面侧按 JSON 解析）。
+  Future<String> evalSourceScript(PluginConfig source, String jsCode);
 }

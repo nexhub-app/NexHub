@@ -12,8 +12,11 @@
 /// 便于连接调试器时在终端一并查看。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
+import '../debug/pre_crash_log.dart';
 import '../settings/advanced_settings.dart';
 
 /// 运行日志缓冲（单例）。
@@ -27,6 +30,12 @@ class AppLog {
 
   final List<String> _entries = <String>[];
   final List<String> _timestamps = <String>[];
+
+  /// 自启动以来累计写入的条数（崩溃前镜像节流用；环形丢弃不影响）。
+  int _totalAdded = 0;
+
+  /// 自启动以来累计写入的条数。
+  int get totalAdded => _totalAdded;
 
   /// 作用域日志捕获缓冲：非 null 时，[ _add ] 会同步写入此缓冲，
   /// 用于书源诊断面板「单步规则调试」——在某一诊断步骤前后 start/stop，
@@ -44,6 +53,17 @@ class AppLog {
 
   bool get isEmpty => _entries.isEmpty;
 
+  /// 最近 [limit] 条日志（时间正序，带时间戳），供崩溃日志内嵌与镜像落盘。
+  List<String> recent({int limit = 120}) {
+    final int count = _entries.length;
+    final int start = count > limit ? count - limit : 0;
+    final List<String> out = <String>[];
+    for (int i = start; i < count; i++) {
+      out.add('${_timestamps[i]}  ${_entries[i]}');
+    }
+    return out;
+  }
+
   /// 详细日志开关：控制「调试级」记录（网络请求/响应等）。
   bool get detailedEnabled => AdvancedSettingsStore.instance.detailedLogging;
 
@@ -60,12 +80,22 @@ class AppLog {
         '${now.second.toString().padLeft(2, '0')}';
     _timestamps.add(ts);
     _entries.add('[$level] $msg');
+    _totalAdded++;
     if (_scopeCapture != null) {
       _scopeCapture!.write('[$level] $msg\n');
     }
     if (_entries.length > _maxEntries) {
       _entries.removeAt(0);
       _timestamps.removeAt(0);
+    }
+    // 崩溃前日志镜像：原生崩溃 / 进程被杀时异常处理器来不及执行，
+    // 只能靠这里的持续落盘保住最后一刻的现场。节流判断在构造快照前，
+    // 避免每条日志都拼 400 行字符串。
+    if (PreCrashLog.shouldWrite(_totalAdded)) {
+      PreCrashLog.noteSnapshot(
+        recent(limit: PreCrashLog.maxLines),
+        totalAdded: _totalAdded,
+      );
     }
   }
 
@@ -119,5 +149,7 @@ class AppLog {
   void clear() {
     _entries.clear();
     _timestamps.clear();
+    // 同步清掉本次运行镜像，避免清空后的下一次崩溃又带出旧日志。
+    unawaited(PreCrashLog.clearCurrent());
   }
 }

@@ -48,6 +48,7 @@ import './settings_update_screen.dart';
 import './settings_cloud_sync_screen.dart';
 import './settings_bangumi_screen.dart';
 import './media_server_manage_screen.dart';
+import './settings_article_reader_screen.dart';
 import './settings_rss_notifications_screen.dart';
 import './settings_rsshub_screen.dart';
 import '../../rss/presentation/rss_feed_list_screen.dart';
@@ -1672,6 +1673,12 @@ class SettingsScreen extends StatelessWidget {
         builder: (_) => const SettingsImportExportScreen(),
       ),
       _SettingEntry(
+        icon: Icons.backup_rounded,
+        title: l10n.localAutoBackup,
+        keywords: const <String>['自动备份', '本地备份', '备份间隔'],
+        builder: (_) => const SettingsImportExportScreen(),
+      ),
+      _SettingEntry(
         icon: Icons.extension_rounded,
         title: l10n.exportPlugins,
         keywords: const <String>['导出插件', '插件', '备份源', '源备份'],
@@ -1775,6 +1782,22 @@ class SettingsScreen extends StatelessWidget {
           '已收藏文章'
         ],
         builder: (_) => const RssFavoritesScreen(),
+      ),
+      _SettingEntry(
+        icon: Icons.chrome_reader_mode_rounded,
+        title: l10n.rssArticleReadingSettings,
+        desc: l10n.articleSwipeDirectionDesc,
+        keywords: const <String>[
+          '文章',
+          '阅读设置',
+          'rss 阅读设置',
+          'rss阅读',
+          '文章阅读设置',
+          '切换文章',
+          '左右滑动',
+          '上下滑动'
+        ],
+        builder: (_) => const SettingsArticleReaderScreen(),
       ),
       _SettingEntry(
         icon: Icons.notifications_rounded,

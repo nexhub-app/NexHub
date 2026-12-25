@@ -27,6 +27,8 @@ import '../../core/locale/locale_controller.dart';
 import '../../core/models/hive_adapters.dart';
 import '../../core/network/network_config_service.dart';
 import '../../core/network/source_network_override_store.dart';
+import '../../core/services/source_group_store.dart';
+import '../../core/services/source_probe_store.dart';
 import '../../core/novel/novel_toc_store.dart';
 import '../../core/utils/app_log.dart';
 import '../../core/resolver/resolver_registry.dart';
@@ -36,6 +38,7 @@ import '../../core/history/media_watched_manager.dart';
 import '../../core/history/media_playback_position_manager.dart';
 import '../../core/scraper/media_api_service.dart';
 import '../../core/services/bangumi/bangumi_auth.dart';
+import '../../core/services/github_star_prompt.dart';
 import '../../core/services/bangumi/bangumi_client.dart';
 import '../../core/services/bangumi/bangumi_ech_proxy.dart';
 import '../../core/services/bangumi/bangumi_proxy_config.dart';
@@ -48,6 +51,7 @@ import '../../core/services/cloud_sync_service.dart';
 import '../../core/services/source_library_bookmarks.dart';
 import '../../core/services/source_library_subscription.dart';
 import '../../core/settings/general_settings.dart';
+import '../../core/settings/advanced_settings.dart';
 import '../../core/storage/cache_auto_clean.dart';
 import '../../core/storage/platform_path_compat.dart';
 import '../../core/storage/storage_boxes.dart';
@@ -61,6 +65,10 @@ import '../../core/theme/system_wallpaper_color.dart';
 import '../../core/update/update_manager.dart';
 import '../../core/update/update_settings.dart';
 import '../shuyuan/presentation/shuyuan_novel_resolver.dart';
+import '../shuyuan/analyze/image_decoder.dart';
+import '../shuyuan/analyze/image_request_headers.dart';
+import '../shuyuan/analyze/source_context.dart';
+import '../shuyuan/web_book/book_chapter_list.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_tokens.dart';
 
@@ -210,6 +218,14 @@ class _SplashScreenState extends State<SplashScreen> {
     // 注入书源解析器（ShuyuanNovelResolver），避免 core 反向依赖 feature 层。
     // 必须在 registry 被使用前注册；ShuyuanNovelResolver 内部自建 WebBook/XiaoshuoHttp。
     registerShuyuanResolver(ShuyuanNovelResolver.new);
+    // 书源图片/媒体请求头钩子：legado 对图片与页面共用 AnalyzeUrl(src, source)，
+    // 脚本式 header 与登录 Cookie 覆盖层只能在取图期求值。钩子同步调用，
+    // 覆盖层需在启动期预读进内存。
+    ShuyuanImageHeaders.register();
+    // 书源封面字节解码（coverDecodeJs）：封面下载完成后按源规则解码原始
+    // 字节再交给缓存层（legado ImageUtils.decode isCover 分支）。
+    ShuyuanImageDecoder.register();
+    await ShuyuanSourceContext.warmCookieCache();
     final mediaService = MediaApiService(registry);
 
     // Download base path: 优先用用户配置的路径；未配置（空串或旧版
@@ -307,6 +323,9 @@ class _SplashScreenState extends State<SplashScreen> {
     await favoritesManager.init();
     final historyManager = HistoryManager();
     await historyManager.init();
+    // Star 提醒老用户凭证：存量安装的历史记录证明「上线前就在用」，
+    // 喂给提醒服务做一次性授档（更新后首次进主页即弹，不必重攒 1 小时）。
+    GithubStarPrompt.instance.noteVeteranData(historyManager.hasAnyEntries);
     final rssManager = RssManager();
     await rssManager.init();
     final rssUpdateChecker = RssUpdateChecker(rssManager: rssManager);
@@ -361,6 +380,10 @@ class _SplashScreenState extends State<SplashScreen> {
     mediaServerAuth.startHealthCheck();
     // 通用设置（启动界面 / 日期格式 / 年龄限制）需在首页构建前就绪。
     await GeneralSettingsStore.instance.load();
+    // 高级设置：书源章节解析分批让出批量需在首章节目录解析前就绪
+    // （设置页修改时同样会即时覆盖 BookChapterList.chapterYieldEvery）。
+    final advancedSettings = await AdvancedSettingsStore.instance.load();
+    BookChapterList.chapterYieldEvery = advancedSettings.chapterYieldEvery;
     // 年龄限制开关注入源仓库：开启时成人分级源不参与任何内容入口。
     sourceRepo.setAgeRestrictionEnabled(
       GeneralSettingsStore.instance.settings.ageRestrictionEnabled,
@@ -540,6 +563,12 @@ class _SplashScreenState extends State<SplashScreen> {
               ),
               ChangeNotifierProvider<SourceAuthManager>(
                 create: (_) => SourceAuthManager(),
+              ),
+              ChangeNotifierProvider<SourceGroupStore>(
+                create: (_) => SourceGroupStore()..load(),
+              ),
+              ChangeNotifierProvider<SourceProbeStore>(
+                create: (_) => SourceProbeStore()..load(),
               ),
               ChangeNotifierProvider<SourceLibraryBookmarks>(
                 create: (_) => SourceLibraryBookmarks()..load(),

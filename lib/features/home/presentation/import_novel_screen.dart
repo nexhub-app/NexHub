@@ -19,7 +19,11 @@ import '../../../core/local/ohos_folder_import_hint.dart';
 import '../../../core/local/import_permission.dart';
 import '../../../core/local/local_content_manager.dart';
 import '../../../core/local/archive_extractor.dart'
-    show extractNovelFilesFromArchive, isNovelArchiveFile;
+    show
+        NovelArchiveExtraction,
+        cleanupNovelArchiveExtraction,
+        extractNovelFilesFromArchive,
+        isNovelArchiveFile;
 import '../../../core/local/portable_book_parser.dart'
     show isPortableBookFile;
 import '../../../core/local/local_novel_parser.dart';
@@ -76,30 +80,52 @@ class _ImportNovelScreenState extends State<ImportNovelScreen> {
         // Android 走 FileType.any，选中文件是 content:// URI，无文件扩展名，
         // 直接按 path 分类会失败（"无法打开 TXT" 根因）。改按显示名 f.name
         // （含 .txt/.epub 扩展名）分类，path 作为兜底。
-        final kind = classifyByPath(f.name) ?? classifyByPath(f.path!);
+        final kind = classifyLocalFile(name: f.name, path: f.path);
         // 便携文档（Mobi/PDF 文本层）：按小说入库，打开时由阅读器解析。
         final bool isPortable = isPortableBookFile(f.path!) ||
             isPortableBookFile(f.name);
         // 压缩包批量导入：解压归档内 txt/epub 逐本入库（持久目录，
         // 文件名解析书名/作者）。非小说归档（无 txt/epub 条目）报错跳过。
-        if (kind != LocalMediaKind.text &&
-            !isPortable &&
-            isNovelArchiveFile(f.path!)) {
+        // 归档判定与解压都要照顾 content://：URI 常无扩展名（按显示名判），
+        // 归档库只认真实路径（先落缓存再解压，见 N29-14）。
+        final bool isArchive = isNovelArchiveFile(f.name) ||
+            isNovelArchiveFile(f.path!);
+        if (kind != LocalMediaKind.text && !isPortable && isArchive) {
           try {
-            final extracted = await extractNovelFilesFromArchive(f.path!);
+            final String archivePath = isDocUri(f.path!)
+                ? await resolveSafUri(f.path!)
+                : f.path!;
+            final NovelArchiveExtraction extraction =
+                await extractNovelFilesFromArchive(archivePath);
             archiveCount++;
-            for (final path in extracted) {
-              final parsed =
-                  LocalNovelParser.analyzeNameAuthor(p.basename(path));
-              await context.read<LocalContentManager>().add(LocalContentEntry(
-                    id: path,
-                    title: parsed.name,
-                    path: path,
-                    kind: LocalMediaKind.text,
-                    addedAt: DateTime.now().millisecondsSinceEpoch,
-                    author: parsed.author,
-                  ));
-              importedCount++;
+            // 整批入库；中途失败时回收未登记的产物（已登记的条目仍指向
+            // 自己的文件，靠 registeredPathsUnder 保留）。
+            try {
+              for (final item in extraction.entries) {
+                // 展示名与书名解析都按归档内相对路径（PE206）：不同子目录的
+                // 同名文件不再在书架里撞名，也保留来源归档身份供重导识别。
+                final parsed =
+                    LocalNovelParser.analyzeNameAuthor(item.displayName);
+                await context.read<LocalContentManager>().add(LocalContentEntry(
+                      id: item.path,
+                      title: parsed.name,
+                      path: item.path,
+                      kind: LocalMediaKind.text,
+                      addedAt: DateTime.now().millisecondsSinceEpoch,
+                      author: parsed.author,
+                      archivePath: archivePath,
+                      archiveEntryPath: item.entryPath,
+                    ));
+                importedCount++;
+              }
+            } on Object {
+              await cleanupNovelArchiveExtraction(
+                extraction,
+                keep: context
+                    .read<LocalContentManager>()
+                    .registeredPathsUnder(extraction.dir),
+              );
+              rethrow;
             }
           } on Object catch (e) {
             if (!mounted) continue;

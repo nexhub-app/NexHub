@@ -71,6 +71,14 @@
             "resource": "$profile:form_config"
           }
         ]
+      },
+      // RSS 后台检测：系统延迟任务（workScheduler）的托管扩展。应用没打开时
+      // 由系统按间隔唤醒，执行一次检测并发通知；不导出给其他应用。
+      {
+        "name": "RssWorkSchedulerAbility",
+        "srcEntry": "./ets/rssbackground/RssWorkSchedulerAbility.ets",
+        "type": "workScheduler",
+        "exported": false
       }
     ],
     "requestPermissions": [

@@ -1,13 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:provider/provider.dart';
 
-import '../../../core/local/local_content_manager.dart';
 import '../../../core/local/local_content_actions.dart';
 import '../../../core/models/bookshelf_filter.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
-import '../../../core/services/source_repository.dart';
 import '../../../core/widgets/bookshelf_content.dart';
 import '../../../core/widgets/library_shell.dart';
 import '../../../core/widgets/module_source_search_screen.dart';
@@ -81,55 +78,39 @@ class NovelHomeScreen extends StatelessWidget {
           ),
         ),
         onItemTap: (MediaItem item) async {
-          // 修复（小说段）：本地导入/下载的小说优先走本地阅读，不跳在线详情页。
-          final extra = item.extra;
-          final localPath = extra == null ? null : extra['localPath'] as String?;
-          final localKind = extra == null ? null : extra['localKind'] as String?;
-          final filePaths =
-              extra == null ? null : extra['filePaths'] as List<String>?;
-          // B 阶段：聚合文件夹（多文件=多章），复用统一路由进入阅读器（目录/上下章可用）。
-          if (filePaths != null && filePaths.isNotEmpty) {
-            final kind = parseLocalMediaKind(localKind);
-            if (kind != null) {
-              openLocalAggregatedEntry(
-                context,
-                id: item.id,
-                title: item.title,
-                kind: kind,
-                filePaths: filePaths,
-              );
-              return;
-            }
-          }
-          // 已下载小说：作品文件夹即内容，直接扫描文件夹（与导入目录同一套扫描），
-          // 逐章 .txt / 整本 epub 都能解析全部内容、可切换章节；也覆盖本地单文件导入。
-          if (localPath != null && localPath.isNotEmpty && localKind == 'text') {
-            await openDownloadedWorkFolder(
-              context,
-              id: item.id,
-              title: item.title,
-              sourceId: item.sourceId ?? '',
-              coverUrl: item.coverUrl,
-              workDir: localPath,
-              kind: LocalMediaKind.text,
-            );
-            return;
-          }
-          AppNavigator.openContentDetail(context, item: item);
+          // 本地导入/下载的小说优先走本地阅读；其余条目走在线详情页。
+          // 统一交给 [openSearchResultEntry]（按 localPath/filePaths/isLocal 分流，
+          // 本地路径缺失时按 id 回本地库找条目）。旧实现在 extra 为空时直接
+          // openContentDetail，导致旧历史记录点开必然「内容已过期 /
+          // item missing source id」。
+          await openSearchResultEntry(
+            context,
+            item: item,
+            onOnline: (it, tag) =>
+                AppNavigator.openContentDetail(context, item: it, heroTag: tag),
+          );
         },
       ),
       onlineBody: OnlineSourceBrowserScreen(
         sourceType: SourceType.novelSource,
         onAddSource: navigateToCollectApiImport,
-        onEnableRecommended:
-            () => context.read<SourceRepository>().enableRecommendedSources(),
         onSourceTap: (PluginConfig source) => Navigator.of(context).push(
           AppPageRoute<void>(
             builder: (_) => NovelOnlineListScreen(
               initialSource: source,
               onAddSource: navigateToCollectApiImport,
-              onEnableRecommended:
-                  () => context.read<SourceRepository>().enableRecommendedSources(),
+            ),
+          ),
+        ),
+        onCategoryTap:
+            (PluginConfig source, String categoryUrl, String title) =>
+                Navigator.of(context).push(
+          AppPageRoute<void>(
+            builder: (_) => NovelOnlineListScreen(
+              initialSource: source,
+              initialCategoryUrl: categoryUrl,
+              initialCategoryTitle: title,
+              onAddSource: navigateToCollectApiImport,
             ),
           ),
         ),

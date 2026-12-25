@@ -7,7 +7,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:io' show Directory, File, FileSystemException;
+import 'dart:io' show Directory, File, FileSystemEntityType, FileSystemException;
 
 import 'package:media_kit/media_kit.dart';
 
@@ -98,6 +98,55 @@ LocalMediaKind? classifyByPath(String path) {
   return null;
 }
 
+/// 按 MIME 推断本地媒体类型（仅在扩展名缺失/未知时兜底）。
+///
+/// 典型场景：Android 系统 provider 给的 `DISPLAY_NAME` 不带扩展名，URI 本身也
+/// 没有后缀——只有 MIME 还能判出 txt/epub/图片/视频，否则整批导入报「格式不支持」。
+LocalMediaKind? classifyByMime(String? mimeType) {
+  final mime = (mimeType ?? '').toLowerCase().trim();
+  if (mime.isEmpty) return null;
+  if (mime.startsWith('image/')) return LocalMediaKind.images;
+  if (mime == 'application/pdf') return LocalMediaKind.pdf;
+  if (mime == 'application/zip' ||
+      mime == 'application/x-zip-compressed' ||
+      mime == 'application/x-tar' ||
+      mime.contains('comicbook') ||
+      mime.contains('rar') ||
+      mime.contains('7z')) {
+    return LocalMediaKind.images;
+  }
+  if (mime.startsWith('text/') ||
+      mime == 'application/epub+zip' ||
+      mime == 'application/x-mobipocket-ebook' ||
+      mime == 'application/vnd.amazon.ebook') {
+    return LocalMediaKind.text;
+  }
+  if (mime.startsWith('video/')) return LocalMediaKind.video;
+  return null;
+}
+
+/// 统一判型入口（审计 N29-14）：显示名优先 → path 兜底 → MIME 兜底。
+///
+/// 三处入口（小说 / 统一内容 / 媒体）都走这里，避免各写一套：
+/// - 显示名带扩展名（普通文件选择、SAF 的 DISPLAY_NAME）→ 直接命中；
+/// - 显示名没有扩展名、但 path/URI 带 → 用 path；
+/// - 两者都没有（部分系统 provider 的 content:// 文档）→ 用 MIME。
+LocalMediaKind? classifyLocalFile({
+  String? name,
+  String? path,
+  String? mimeType,
+}) {
+  if (name != null && name.isNotEmpty) {
+    final byName = classifyByPath(name);
+    if (byName != null) return byName;
+  }
+  if (path != null && path.isNotEmpty) {
+    final byPath = classifyByPath(path);
+    if (byPath != null) return byPath;
+  }
+  return classifyByMime(mimeType);
+}
+
 /// 判断路径是否为 Android SAF URI（content://）。
 ///
 /// 安卓分区存储下，文件夹导入应统一走 [pickFolderPath]（内部 `saf.pickDirectory`）
@@ -118,6 +167,16 @@ Future<String?> Function(String, LocalMediaKind)? _safCoverResolver;
 
 void registerSafCoverResolver(Future<String?> Function(String, LocalMediaKind) fn) {
   _safCoverResolver = fn;
+}
+
+/// 文档 URI（SAF / 鸿蒙公共目录）删除注入（由 saf_bridge 注册）。
+///
+/// 返回 true 表示底层文档已删除；false / 未注入表示当前环境删不了，调用方
+/// 需要向用户明示「记录已移除、文件需手动删除」（审计 X27）。
+Future<bool> Function(String path)? _docUriDeleteHandler;
+
+void registerDocUriDeleteHandler(Future<bool> Function(String path) fn) {
+  _docUriDeleteHandler = fn;
 }
 
 /// 本次会话内生成视频封面失败过的路径，避免 [computeLocalCover] 回填时
@@ -520,6 +579,33 @@ class LocalContentEntry {
   /// 常见命名），EPUB 元数据优先。解析不出为 null。
   final String? author;
 
+  /// 下载来源：文件类书源下载的条目回填源 ID / 详情页内容 ID（书籍 URL），
+  /// 详情页据此把本地书与在线书籍对上号（文件列表标记「已下载」）。
+  /// 手动导入的条目为 null。
+  final String? originSourceId;
+  final String? originContentId;
+
+  /// 下载来源：该书源文件列表里对应文件的 URL，用于区分同书多文件。
+  final String? originFileUrl;
+
+  /// 来源归档身份（审计 PE206）：归档下载 URL / 本地路径 / SAF URI。
+  /// 单文件导入为 null。与 [archiveEntryPath] 一起构成「同一本书」的身份，
+  /// 归档更新换目录后重导仍认得出是同一本。
+  final String? archivePath;
+
+  /// 归档内相对路径（如 `卷二/第03章.txt`）：同归档不同子目录的同名条目靠它区分。
+  final String? archiveEntryPath;
+
+  /// 是否来自归档解压（类型位，供删除/重导/清理逻辑区分单文件与归档条目）。
+  bool get fromArchive =>
+      archivePath != null && archivePath!.isNotEmpty && archiveEntryPath != null;
+
+  /// 导入时的文件大小与修改时间（毫秒）。用于「同路径重导入」判断文件内容
+  /// 是否变过（审计 X13）：仅路径相同不代表内容相同，重导入后封面/字数等
+  /// 派生数据要按新文件重算。旧记录没有这两个字段，视为未知。
+  final int? sizeBytes;
+  final int? modifiedAt;
+
   const LocalContentEntry({
     required this.id,
     required this.title,
@@ -529,6 +615,13 @@ class LocalContentEntry {
     this.coverUrl,
     this.filePaths,
     this.author,
+    this.originSourceId,
+    this.originContentId,
+    this.originFileUrl,
+    this.sizeBytes,
+    this.modifiedAt,
+    this.archivePath,
+    this.archiveEntryPath,
   });
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -540,6 +633,13 @@ class LocalContentEntry {
         'coverUrl': coverUrl,
         'filePaths': filePaths,
         'author': author,
+        'originSourceId': originSourceId,
+        'originContentId': originContentId,
+        'originFileUrl': originFileUrl,
+        'sizeBytes': sizeBytes,
+        'modifiedAt': modifiedAt,
+        'archivePath': archivePath,
+        'archiveEntryPath': archiveEntryPath,
       };
 
   factory LocalContentEntry.fromJson(Map<String, dynamic> json) => LocalContentEntry(
@@ -553,6 +653,13 @@ class LocalContentEntry {
             ?.map((e) => e as String)
             .toList(),
         author: json['author'] as String?,
+        originSourceId: json['originSourceId'] as String?,
+        originContentId: json['originContentId'] as String?,
+        originFileUrl: json['originFileUrl'] as String?,
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt(),
+        modifiedAt: (json['modifiedAt'] as num?)?.toInt(),
+        archivePath: json['archivePath'] as String?,
+        archiveEntryPath: json['archiveEntryPath'] as String?,
       );
 
   /// 浅拷贝并覆盖部分字段（用于重命名等）。
@@ -565,6 +672,13 @@ class LocalContentEntry {
     String? coverUrl,
     List<String>? filePaths,
     String? author,
+    String? originSourceId,
+    String? originContentId,
+    String? originFileUrl,
+    int? sizeBytes,
+    int? modifiedAt,
+    String? archivePath,
+    String? archiveEntryPath,
   }) =>
       LocalContentEntry(
         id: id ?? this.id,
@@ -575,7 +689,42 @@ class LocalContentEntry {
         coverUrl: coverUrl ?? this.coverUrl,
         filePaths: filePaths ?? this.filePaths,
         author: author ?? this.author,
+        originSourceId: originSourceId ?? this.originSourceId,
+        originContentId: originContentId ?? this.originContentId,
+        originFileUrl: originFileUrl ?? this.originFileUrl,
+        sizeBytes: sizeBytes ?? this.sizeBytes,
+        modifiedAt: modifiedAt ?? this.modifiedAt,
+        archivePath: archivePath ?? this.archivePath,
+        archiveEntryPath: archiveEntryPath ?? this.archiveEntryPath,
       );
+}
+
+/// 本地条目删除结果（区分「只删记录」与「原文件是否真的删掉」）。
+enum LocalDeleteStatus {
+  /// 只移除了记录，原文件未动（用户选择「仅删除记录」）。
+  recordOnly,
+
+  /// 记录与原文件都删掉了。
+  fileDeleted,
+
+  /// 记录已移除，但原文件删除失败（需向用户明示，不能伪装成功）。
+  fileDeleteFailed,
+
+  /// 文档 URI（SAF/鸿蒙公共目录）在当前环境无法删除，只能提示手动处理。
+  fileDeleteUnsupported,
+}
+
+class LocalDeleteResult {
+  const LocalDeleteResult(this.status, {this.error});
+
+  final LocalDeleteStatus status;
+
+  /// 删除失败时的底层错误（用于提示/日志）。
+  final Object? error;
+
+  bool get fileDeleted =>
+      status == LocalDeleteStatus.fileDeleted ||
+      status == LocalDeleteStatus.recordOnly;
 }
 
 /// 本地导入历史管理（SharedPreferences 持久化）。
@@ -591,6 +740,15 @@ class LocalContentManager extends ChangeNotifier {
 
   /// 倒序的导入历史（最新在前）。
   List<LocalContentEntry> get items => List.unmodifiable(_items);
+
+  /// [dir] 目录下已被登记为本地内容的文件路径。
+  ///
+  /// 清理归档解压产物时用它作为「保留集」：同一归档被重复导入时，上一次
+  /// 选中并登记的文件仍指向这个目录，不能因为本次没选就删掉。
+  Set<String> registeredPathsUnder(String dir) => <String>{
+        for (final entry in _items)
+          if (entry.path.startsWith(dir)) entry.path,
+      };
 
   /// 加载持久化数据。
   Future<void> init() async {
@@ -641,16 +799,9 @@ class LocalContentManager extends ChangeNotifier {
       }
       final cover = await computeLocalCover(e.path, e.kind);
       if (cover == null) continue;
-      _items[i] = LocalContentEntry(
-        id: e.id,
-        title: e.title,
-        path: e.path,
-        kind: e.kind,
-        addedAt: e.addedAt,
-        coverUrl: cover,
-        // 补封面时保留聚合文件列表，避免把「一本书/一部漫画」降级成单文件。
-        filePaths: e.filePaths,
-      );
+      // 补封面时保留聚合文件列表，避免把「一本书/一部漫画」降级成单文件；
+      // copyWith 同时保留作者与下载来源绑定字段。
+      _items[i] = e.copyWith(coverUrl: cover);
       dirty = true;
     }
     if (dirty) {
@@ -664,8 +815,31 @@ class LocalContentManager extends ChangeNotifier {
   /// 若条目未带封面，自动计算并落盘缓存封面（取第一张图片），见
   /// [computeLocalCover]。旧版本持久化记录无 `coverUrl` 字段时同样在
   /// 重新导入时补全。
+  /// 读取真实文件的 (大小, 修改时间毫秒)；文档 URI / 不存在时返回 (null, null)。
+  ///
+  /// SAF（content://）与鸿蒙公共目录（ohosdoc://）不能用 dart:io 直接 stat，
+  /// 这里按「未知」处理——不能因为读不到就判定内容变了。
+  static Future<(int?, int?)> _statOf(String path) async {
+    if (isDocUri(path)) return (null, null);
+    try {
+      final stat = await File(path).stat();
+      if (stat.type == FileSystemEntityType.notFound) return (null, null);
+      return (stat.size, stat.modified.millisecondsSinceEpoch);
+    } on Object {
+      return (null, null);
+    }
+  }
+
   Future<void> add(LocalContentEntry entry) async {
-    final existingIndex = _items.indexWhere((e) => e.path == entry.path);
+    // 身份匹配（审计 PE206）：路径相同即为同一条；归档条目还要认「同一归档的
+    // 同一条目」——归档内容更新后会落到新目录（目录名带版本后缀），路径变了
+    // 但书还是那本，必须更新而不是新增一条重复书。
+    final existingIndex = _items.indexWhere((e) =>
+        e.path == entry.path ||
+        (entry.fromArchive &&
+            e.archivePath != null &&
+            e.archivePath == entry.archivePath &&
+            e.archiveEntryPath == entry.archiveEntryPath));
     if (existingIndex >= 0) {
       // 已存在同路径：不重复添加，但若旧记录缺封面（图片类）或缺聚合文件列表
       // （早期版本 add 丢弃 filePaths 的历史缺陷），借这次重新导入补全，兑现
@@ -676,35 +850,84 @@ class LocalContentManager extends ChangeNotifier {
       final bool needCover = existing.coverUrl == null &&
           (existing.kind == LocalMediaKind.images ||
               existing.kind == LocalMediaKind.video);
-      if (needFilePaths || needCover) {
-        final String? coverUrl = existing.coverUrl ??
-            await computeLocalCover(existing.path, existing.kind);
-        _items[existingIndex] = LocalContentEntry(
-          id: existing.id,
+      // 旧版本下载的文件没有来源绑定：同一文件经文件列表重新下载时补绑，
+      // 详情页才能把它标记为「已下载」。
+      final bool needOrigin = entry.originFileUrl != null &&
+          (existing.originFileUrl != entry.originFileUrl ||
+              existing.originContentId != entry.originContentId ||
+              existing.originSourceId != entry.originSourceId);
+      // 同路径重导入的内容变化（审计 X13）：路径相同不等于文件相同——
+      // 换了一份同名文件、或书源重新下载覆盖后，大小/修改时间会变。
+      // 拿不到 stat（SAF/鸿蒙文档 URI）时视为未知，不据此判定变化。
+      final (int?, int?) currentStat = await _statOf(entry.path);
+      final bool contentChanged = currentStat.$1 != null &&
+          existing.sizeBytes != null &&
+          (currentStat.$1 != existing.sizeBytes ||
+              currentStat.$2 != existing.modifiedAt);
+      final bool metaChanged = entry.kind != existing.kind ||
+          (entry.title.isNotEmpty && entry.title != existing.title) ||
+          (entry.author != null &&
+              entry.author!.isNotEmpty &&
+              entry.author != existing.author);
+      // 换目录也算一次变化：文件位置变了，标题/封面/入库时间都要跟着刷新。
+      final bool relocated = _items[existingIndex].path != entry.path;
+      final bool changed = contentChanged || metaChanged || relocated;
+      if (needFilePaths || needCover || needOrigin || changed) {
+        // 内容变了（或类型变了）→ 封面必须重算，不能沿用旧缓存；
+        // 只是补绑来源则保留已有封面，避免无谓重算。
+        final String? coverUrl = (contentChanged || entry.kind != existing.kind)
+            ? await computeLocalCover(entry.path, entry.kind)
+            : (existing.coverUrl ??
+                await computeLocalCover(existing.path, existing.kind));
+        _items[existingIndex] = existing.copyWith(
+          // id 保持稳定：它是阅读进度、书签、阅读器设置的键。归档换目录时
+          // 只换 path，进度与缓存继续跟着这本走（不再产生「换了新文件，
+          // 进度丢一半」的半迁移状态）。
+          path: relocated ? entry.path : null,
           title: entry.title.isEmpty ? existing.title : entry.title,
-          path: existing.path,
           kind: entry.kind,
-          addedAt: existing.addedAt,
+          // 内容/元信息变化视作一次新的导入：刷新入库时间，书架按时间排序
+          // 才能把「刚换过的文件」排到前面。
+          addedAt: changed ? DateTime.now().millisecondsSinceEpoch : null,
           coverUrl: coverUrl,
           filePaths: needFilePaths ? entry.filePaths : existing.filePaths,
+          author: entry.author ?? existing.author,
+          originSourceId:
+              needOrigin ? entry.originSourceId : existing.originSourceId,
+          originContentId:
+              needOrigin ? entry.originContentId : existing.originContentId,
+          originFileUrl: needOrigin ? entry.originFileUrl : existing.originFileUrl,
+          sizeBytes: currentStat.$1 ?? entry.sizeBytes ?? existing.sizeBytes,
+          modifiedAt: currentStat.$2 ?? entry.modifiedAt ?? existing.modifiedAt,
+          archivePath: entry.archivePath ?? existing.archivePath,
+          archiveEntryPath: entry.archiveEntryPath ?? existing.archiveEntryPath,
         );
         await _persist();
         notifyListeners();
+        // 归档更新换了目录：旧解压产物已无人引用，删掉避免目录无限堆积。
+        if (relocated &&
+            !isDocUri(existing.path) &&
+            !_items.any((e) => e.path == existing.path)) {
+          try {
+            await File(existing.path).delete();
+          } on Object {
+            // 删除失败只影响磁盘占用，不影响记录已指向新文件。
+          }
+        }
       }
       return;
     }
     final String? coverUrl = entry.coverUrl ??
         await computeLocalCover(entry.path, entry.kind);
-    final covered = LocalContentEntry(
-      id: entry.id,
-      title: entry.title,
-      path: entry.path,
-      kind: entry.kind,
-      addedAt: entry.addedAt,
+    // 记下入库时的大小/修改时间，供下次同路径重导入判断内容是否变过（X13）。
+    final (int?, int?) stat = await _statOf(entry.path);
+    // copyWith 保留作者与下载来源绑定字段：聚合导入（文件夹=一本书/一部
+    // 漫画）的 filePaths 也必须保留，否则打开时被当作单文件，SAF 目录 URI
+    // 会报「该路径是一个文件夹」。
+    final covered = entry.copyWith(
       coverUrl: coverUrl,
-      // 聚合导入（文件夹=一本书/一部漫画）必须保留子文件列表，否则打开时
-      // 被当作单文件，SAF 目录 URI 会报「该路径是一个文件夹」。
-      filePaths: entry.filePaths,
+      sizeBytes: stat.$1,
+      modifiedAt: stat.$2,
     );
     _items.insert(0, covered);
     await _persist();
@@ -726,34 +949,63 @@ class LocalContentManager extends ChangeNotifier {
   ///
   /// [deleteFile] 为 true 时同时删除磁盘上的文件 / 目录（Android SAF 的
   /// `content://` 路径无法用 dart:io 删除，自动跳过仅删记录）。
-  Future<void> remove(String id, {bool deleteFile = false}) async {
+  /// 删除本地条目：只移除记录，或连同磁盘文件（整个文件夹）一起删。
+  ///
+  /// 返回值区分四种结果（审计 X27）：旧实现返回 void 并把 SAF / 删除失败
+  /// 全部静默吞掉，UI 无法告出「记录没了但文件还在」，用户以为已删干净。
+  Future<LocalDeleteResult> remove(String id, {bool deleteFile = false}) async {
     final entry = _items.cast<LocalContentEntry?>().firstWhere(
           (e) => e?.id == id,
           orElse: () => null,
         );
     _items.removeWhere((e) => e.id == id);
+    var result = const LocalDeleteResult(LocalDeleteStatus.recordOnly);
     if (deleteFile && entry != null) {
-      await _deleteFileAt(entry.path);
+      result = await _deleteFileAt(entry.path);
     }
     await _persist();
     notifyListeners();
+    return result;
   }
 
-  /// 删除磁盘上的本地文件 / 目录；SAF 路径或删除失败均静默忽略（记录已移除）。
-  Future<void> _deleteFileAt(String path) async {
-    if (isAndroidSafUri(path)) return;
+  /// 删除磁盘上的本地文件 / 目录，并把结果如实回给调用方。
+  ///
+  /// - dart:io 路径：文件不存在视为已删除（幂等），异常归为失败；
+  /// - `content://` / `ohosdoc://`：交给 [registerDocUriDeleteHandler] 注入的
+  ///   文档 API；未注入或返回 false 时报「不支持」，不再当作成功。
+  Future<LocalDeleteResult> _deleteFileAt(String path) async {
+    if (isDocUri(path)) {
+      final handler = _docUriDeleteHandler;
+      if (handler == null) {
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleteUnsupported);
+      }
+      try {
+        final ok = await handler(path);
+        return ok
+            ? const LocalDeleteResult(LocalDeleteStatus.fileDeleted)
+            : const LocalDeleteResult(
+                LocalDeleteStatus.fileDeleteUnsupported,
+                error: '文档删除未完成',
+              );
+      } on Object catch (e) {
+        return LocalDeleteResult(LocalDeleteStatus.fileDeleteFailed, error: e);
+      }
+    }
     try {
       final f = File(path);
       if (await f.exists()) {
         await f.delete();
-        return;
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
       }
       final d = Directory(path);
       if (await d.exists()) {
         await d.delete(recursive: true);
+        return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
       }
-    } on Object {
-      // 删除失败不影响记录移除结果。
+      // 文件已不存在：目标状态已达成。
+      return const LocalDeleteResult(LocalDeleteStatus.fileDeleted);
+    } on Object catch (e) {
+      return LocalDeleteResult(LocalDeleteStatus.fileDeleteFailed, error: e);
     }
   }
 

@@ -164,6 +164,37 @@ void main() {
       expect(item.coverUrl, 'http://x/cover.jpg');
       expect(item.description, isNotEmpty);
     });
+
+    test('detail 回灌：传渲染页地址时用它兜底 detailUrl', () async {
+      final source = _source(<String, dynamic>{
+        'detail': <String, dynamic>{'title': '//h1/text()'},
+      });
+      const html = '<html><body><h1>某番剧</h1></body></html>';
+      final r = await const BuiltinResolver().resolveFromHtml(
+        source,
+        'detail',
+        html,
+        pageUrl: 'https://www.example.com/detail/42.html',
+      );
+      expect(
+        (r as MediaItem).detailUrl,
+        'https://www.example.com/detail/42.html',
+      );
+    });
+
+    test('detail 回灌：没有渲染页地址时 detailUrl 保持为空（旧行为）', () async {
+      final source = _source(<String, dynamic>{
+        'detail': <String, dynamic>{'title': '//h1/text()'},
+      });
+      const html = '<html><body><h1>某番剧</h1></body></html>';
+      final r = await const BuiltinResolver().resolveFromHtml(
+        source,
+        'detail',
+        html,
+      );
+      // 不能拿源主域顶替，否则「打开原站」会指到首页
+      expect((r as MediaItem).detailUrl, isNull);
+    });
   });
 
   group('BuiltinResolver - mixed @attr comma selectors & empty-card filter',

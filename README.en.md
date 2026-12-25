@@ -30,9 +30,9 @@ All-in-one media aggregator (Anime / Manga / Novel / Video) — an open-source r
 
 </div>
 
-> Latest release: **v3.6.0 (stable)**. The previous release is **v3.5.0** (stable — wide-screen split view, plus encrypted-channel and source-parsing hardening). The project is under continuous development. Contributions and ideas are welcome via Pull Requests / issues. See [RELEASE_NOTES](./RELEASE_NOTES.md) for the full changelog.
+> Latest release: **v4.0.0-beta.9 (pre-release beta)**. The previous stable release is **v3.6.0** (seamless novel reading and video-driven orientation). This beta is built from the not-yet-merged source-compatibility branch and focuses on local auto-backup, RSS auto-fetch full text, novel first-line indent, and a large batch of source-parsing alignments.
 >
-> 📱 **HarmonyOS / OpenHarmony is officially supported**: fully usable on arm64 devices; an unsigned iOS build is also provided. See [Platform Support](#2-platform-support) below.
+> 📱 **HarmonyOS / OpenHarmony is officially supported**: fully usable on arm64 devices; an unsigned iOS build is also provided. See [Platform Support & HarmonyOS Notes](./docs/PLATFORM_SUPPORT.en.md).
 >
 > 💬 **QQ dev group**: [1132306726](https://qm.qq.com/q/KQ9T6Zh7EG) (tap the number to join).
 
@@ -47,6 +47,7 @@ NexHub is a cross-platform media aggregator built with [Flutter](https://flutter
 | 📖 [Core Features](docs/features.en.md) | Source-as-Plugin, readers / player, Bangumi sync, network config, and other highlights |
 | 🧭 [User Guide](docs/user-guide.en.md) | Install, import sources, daily usage, FAQ |
 | 🛠️ [Developer Guide (incl. Source Authoring)](docs/developer-guide.en.md) | Environment setup, project structure, tiered source-authoring tutorial (Basic / Intermediate / Advanced), field reference, full examples |
+| 📱 [Platform Support & HarmonyOS Notes](docs/PLATFORM_SUPPORT.en.md) | Per-platform status, HarmonyOS capabilities / platform differences, install & signing guide |
 | 📜 [Release Notes](RELEASE_NOTES.md) | Full changelog per version (Chinese) |
 | 🤝 [Contributing](CONTRIBUTING.en.md) · [Code of Conduct](CODE_OF_CONDUCT.en.md) | How to take part, hard rules, pre-PR checklist |
 | 🔒 [Security Policy](SECURITY.en.md) | Private vulnerability reporting, supported versions, hardening tips |
@@ -72,46 +73,9 @@ Benefits of this design:
 
 ## 2. Platform Support
 
-### Platform status
+NexHub runs on **Android / iOS / Windows / macOS / Linux / HarmonyOS (OpenHarmony)** — installers for all platforms are available on the Releases page (the HarmonyOS and iOS builds are unsigned; sign and sideload them yourself).
 
-| Platform | Status | How to get it |
-| --- | --- | --- |
-| Android | ✅ Fully supported | APK from the Releases page |
-| Windows | ✅ Fully supported | zip / installer from the Releases page |
-| Linux | ✅ Fully supported | tar.gz / deb / AppImage from the Releases page |
-| macOS | ✅ Fully supported | zip / dmg from the Releases page |
-| iOS | ✅ Supported (unsigned IPA) | IPA from the Releases page (self-sign & sideload) |
-| **HarmonyOS / OpenHarmony (arm64 device)** | ✅ Fully supported | Unsigned HAP from the Releases page (sign it yourself and sideload) |
-
-### 📱 HarmonyOS notes
-
-The HarmonyOS (HarmonyOS / OpenHarmony, arm64 device) build is officially supported. Just like the Android / desktop builds, it is a **full "Source-as-Plugin" client**.
-
-**Available on HarmonyOS**:
-
-- Full source parsing & reading chain (including JS-scripted sources, native QuickJS bridge);
-- Video playback (libmpv engine, same lineage as Android: playback speed / audio tracks / subtitles / anti-leech headers) with on-screen danmaku;
-- Picture-in-picture (system floating window with control panel), system notifications, saving images into the system gallery (system confirmation dialog, permission-free), clipboard image paste;
-- Offline TTS reading for novels (system CoreSpeechKit engine with speech rate / sleep timer / background playback) and self-hosted online HTTP TTS;
-- Volume-key page turning in the reader (native key channel, long-press to repeat);
-- Screen casting (native mDNS discovery), Material You dynamic color (live wallpaper-seed following), ECH acceleration (engine bundled in the HAP);
-- Local persistence for favorites / download tasks / history (standalone file storage — survives force-kill);
-- Bangumi login & sync (authorization completed in an in-app WebView);
-- In-app updates (opens the browser on the Releases page for the new HAP).
-
-**Installation**: sideloading on HarmonyOS requires signing on the device itself. Two paths: (1) install the QSStore installer app, then install and update NexHub from within it (recommended — the computer is only needed once, to sign the installer); (2) download `NexHub-ohos-arm64-unsigned.hap` from the Releases page and sign it with a desktop tool (Auto-Installer / HoKit) or DevEco Studio before installing. Release artifacts are consistently unsigned; signing is left to the user. Full steps, update notes and troubleshooting: [HarmonyOS install & update guide](./docs/OHOS_INSTALL_GUIDE.md).
-
-### HarmonyOS: remaining platform differences
-
-| Feature | Status on HarmonyOS | Workaround / notes |
-| --- | --- | --- |
-| Local folder import | Directory picking unavailable | Use "import files" to pick files one by one |
-| Custom download directory / custom screenshot directory | System Downloads folder supported | Phones cannot pick arbitrary folders; choose between the app-private folder and system Downloads (`Download/<bundleName>`, visible in Files) |
-| Plugin export / backup export | No directory picker | Saved through the system "Save as" / share sheet |
-| Podcast background notification | Unavailable | In-app playback unaffected |
-| Emulator (x64) | Video playback and ECH unsupported | Playback and ECH engines ship arm64-only artifacts; x64 debug builds bundle QuickJS / WebView native libs |
-
-> These differences keep converging as system capabilities and upstream ports progress; fixes are noted in future release notes.
+For per-platform status, HarmonyOS capabilities and the remaining platform-difference list, and install & signing steps, see **[Platform Support & HarmonyOS Notes](./docs/PLATFORM_SUPPORT.en.md)**.
 
 ---
 
@@ -169,6 +133,7 @@ NexHub's vitality comes from community-maintained "sources." Everyone is welcome
 NexHub would not exist without the following projects and communities:
 
 - [Legado](https://github.com/gedoor/legado) (and its various forks): the "book source" rule system provided core inspiration for NexHub's "Source-as-Plugin" parsing and co-creation philosophy (especially the declarative / scripted approach for novel sources). NexHub's novel paginator independently implements a pagination algorithm inspired by Legado's `ChapterProvider` without copying its source code; the upstream Legado repository does not carry an explicit open-source license, so this acknowledgment is for inspiration only and implies no license grant.
+- [Legado with MD3](https://github.com/HapeLee/legado-with-MD3): a Material Design 3 restyle of Legado whose book-source parsing rules informed NexHub's source parsing. Released under GPL-3.0 (© HapeLee); NexHub copied no source code and implemented independently from the rule designs. This credit is inspiration attribution only and implies no license grant or derivative relationship.
 - [Mihon](https://github.com/mihonapp/mihon) (a Tachiyomi derivative, and its various forks): the extension-source architecture and manga-reader interactions provided important references for NexHub's manga parsing and reading experience. Mihon is released under the Apache License 2.0 (© Mihon contributors).
 - [RSSHub](https://github.com/DIYgod/RSSHub): its RSS aggregation capability provides the service foundation for NexHub's subscription feature. RSSHub is released under AGPL-3.0 (© DIYgod); NexHub only calls its instances as a client and does not modify or redistribute its source.
 - [wenyi](https://github.com/BigDawnGhost/wenyi): its novel AI-translation pipeline design (context enrichment, terminology loop, evidence-driven review and refined drafting) informed the deep optimization of NexHub's built-in novel translation. wenyi is released under the MIT License (© BigDawnGhost); NexHub copied no source code and implemented independently from its design ideas.
@@ -187,7 +152,27 @@ NexHub would not exist without the following projects and communities:
 
 ---
 
-## 6. Open-source License
+## 6. Contributors & Star History
+
+Thanks to everyone who makes NexHub better (the list below is generated live from GitHub — PRs and Issues are always welcome):
+
+<a href="https://github.com/nexhub-app/NexHub/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=nexhub-app/NexHub" alt="NexHub contributors" />
+</a>
+
+### ⭐ Star History
+
+<a href="https://star-history.com/#nexhub-app/NexHub&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=nexhub-app/NexHub&type=Date" />
+  </picture>
+</a>
+
+---
+
+## 7. Open-source License
 
 This project is open-sourced under the **Apache License 2.0 (Apache-2.0)** — see the [LICENSE](LICENSE) file and the [NOTICE](NOTICE) third-party attribution file in the repository root.
 

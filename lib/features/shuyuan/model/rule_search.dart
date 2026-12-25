@@ -1,6 +1,8 @@
 /// 搜索规则：书源 `ruleSearch` 段，定义搜索结果列表的解析规则。
 library;
 
+import 'json_lenient.dart';
+
 class SearchRule {
   String? bookList;
   String? bookName;
@@ -9,6 +11,11 @@ class SearchRule {
   String? bookCoverUrl;
   String? bookKind;
   String? bookLastChapter;
+  String? bookIntro;
+  String? bookWordCount;
+
+  /// legado `BookListRule.updateTime`：列表页书籍的更新时间。
+  String? updateTime;
   String? checkKeyWord;
 
   SearchRule({
@@ -19,27 +26,33 @@ class SearchRule {
     this.bookCoverUrl,
     this.bookKind,
     this.bookLastChapter,
+    this.bookIntro,
+    this.bookWordCount,
+    this.updateTime,
     this.checkKeyWord,
   });
 
   factory SearchRule.fromJson(Map<String, dynamic> json) {
-    // legado 原文键名（name/author/coverUrl/kind/lastChapter）与内部命名
-    // （bookName/bookAuthor/bookCoverUrl/bookKind/bookLastChapter）兼容：
-    // 优先采用 legado 原名，缺失时回退内部名，保证两类书源都能正确解析。
+    // legado 原文键名（name/author/coverUrl/kind/lastChapter/intro/
+    // wordCount）与内部命名兼容：优先采用 legado 原名，缺失时回退内部名，
+    // 保证两类书源都能正确解析。
     String? pick(String legado, String internal) {
-      final v = json[legado] as String?;
+      final v = lenientString(json[legado]);
       if (v != null && v.isNotEmpty) return v;
       return json[internal] as String?;
     }
     return SearchRule(
-      bookList: json['bookList'] as String?,
+      bookList: lenientString(json['bookList']),
       bookName: pick('name', 'bookName'),
       bookAuthor: pick('author', 'bookAuthor'),
-      bookUrl: json['bookUrl'] as String?,
+      bookUrl: lenientString(json['bookUrl']),
       bookCoverUrl: pick('coverUrl', 'bookCoverUrl'),
       bookKind: pick('kind', 'bookKind'),
       bookLastChapter: pick('lastChapter', 'bookLastChapter'),
-      checkKeyWord: json['checkKeyWord'] as String?,
+      bookIntro: pick('intro', 'bookIntro'),
+      bookWordCount: pick('wordCount', 'bookWordCount'),
+      updateTime: lenientString(json['updateTime']),
+      checkKeyWord: lenientString(json['checkKeyWord']),
     );
   }
 
@@ -51,6 +64,9 @@ class SearchRule {
         if (bookCoverUrl != null) 'bookCoverUrl': bookCoverUrl,
         if (bookKind != null) 'bookKind': bookKind,
         if (bookLastChapter != null) 'bookLastChapter': bookLastChapter,
+        if (bookIntro != null) 'bookIntro': bookIntro,
+        if (bookWordCount != null) 'bookWordCount': bookWordCount,
+        if (updateTime != null) 'updateTime': updateTime,
         if (checkKeyWord != null) 'checkKeyWord': checkKeyWord,
       };
 }

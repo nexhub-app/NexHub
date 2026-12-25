@@ -23,6 +23,7 @@ import 'app_loading_indicator.dart';
 import 'app_search_field.dart';
 import 'detail_list_filter.dart';
 import '../utils/app_haptics.dart';
+import '../utils/utf16_sanitizer.dart';
 
 /// 章节列表区。支持搜索过滤 + 筛选/排序/显示组合 + 可选的线路分组。
 class ChapterListSection extends StatefulWidget {
@@ -859,11 +860,13 @@ class _ChapterListSectionState extends State<ChapterListSection> {
       final bool hasProgress =
           widget.getPosition != null && widget.getPosition!(i) > 0;
 
-      // 显示序号前缀
-      String titleText = ep.title;
+      // 显示序号前缀（渲染层兜底：章节标题来自书源数据，旧缓存/非常规入口
+      // 可能带孤立代理项，直接进 Text 会在鸿蒙引擎抛 UTF-16 异常）。
+      final String cleanTitle = Utf16Sanitizer.sanitize(ep.title);
+      String titleText = cleanTitle;
       if (display.number) {
         final numStr = ep.number != null ? '${ep.number}' : '${i + 1}';
-        titleText = '$numStr. ${ep.title}';
+        titleText = '$numStr. $cleanTitle';
       }
 
       // 副标题：来源标题（可选）+ 每章更新时间（需求6）
@@ -875,9 +878,9 @@ class _ChapterListSectionState extends State<ChapterListSection> {
       if (effectiveDate != null) {
         subtitleParts.add(_formatChapterDate(effectiveDate));
       }
-      final String? subtitle =
-          subtitleParts.isEmpty ? null : subtitleParts.join(' · ');
-
+      final String? subtitle = subtitleParts.isEmpty
+          ? null
+          : Utf16Sanitizer.sanitize(subtitleParts.join(' · '));
       final bool hasSwipeActions = widget.onDownloadChapter != null ||
           widget.onToggleBookmark != null ||
           widget.onToggleRead != null;

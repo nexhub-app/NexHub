@@ -2,6 +2,8 @@
 /// 同一结构承载播放地址与所属播放线路。
 library;
 
+import '../utils/utf16_sanitizer.dart';
+
 class Episode {
   final String id;
   final String title;
@@ -27,6 +29,12 @@ class Episode {
   /// 章节/剧集序号（用于"显示序号"和"按序号排序"）。
   final int? number;
 
+  /// 书源章节是否为 VIP 章节（legado BookChapter.isVip）。
+  final bool isVip;
+
+  /// 书源章节是否已购买（legado BookChapter.isPay）。
+  final bool isPay;
+
   const Episode({
     required this.id,
     required this.title,
@@ -38,6 +46,8 @@ class Episode {
     this.danmakuUrl,
     this.updatedAt,
     this.number,
+    this.isVip = false,
+    this.isPay = false,
   });
 
   /// 复制并覆盖部分字段（弹幕自动匹配时用于生成带 ID 的新实例）。
@@ -52,6 +62,8 @@ class Episode {
     String? danmakuUrl,
     DateTime? updatedAt,
     int? number,
+    bool? isVip,
+    bool? isPay,
   }) =>
       Episode(
         id: id ?? this.id,
@@ -64,13 +76,19 @@ class Episode {
         danmakuUrl: danmakuUrl ?? this.danmakuUrl,
         updatedAt: updatedAt ?? this.updatedAt,
         number: number ?? this.number,
+        isVip: isVip ?? this.isVip,
+        isPay: isPay ?? this.isPay,
       );
 
   factory Episode.fromJson(Map<String, dynamic> json) => Episode(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        // 旧缓存可能存有带孤立代理项的标题（书源数据历史残留），反序列化时
+        // 净化，避免详情页章节列表等 Text 渲染直接抛 UTF-16 异常。
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         url: json['url'] as String? ?? '',
-        lineName: json['lineName'] as String?,
+        lineName: json['lineName'] == null
+            ? null
+            : Utf16Sanitizer.sanitize(json['lineName'] as String?),
         dandanplayEpisodeId: (json['dandanplayEpisodeId'] as num?)?.toInt(),
         bilibiliCid: (json['bilibiliCid'] as num?)?.toInt(),
         bangumiId: (json['bangumiId'] as num?)?.toInt(),
@@ -79,6 +97,8 @@ class Episode {
             ? DateTime.tryParse(json['updatedAt'] as String)
             : null,
         number: (json['number'] as num?)?.toInt(),
+        isVip: json['isVip'] as bool? ?? false,
+        isPay: json['isPay'] as bool? ?? false,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -93,6 +113,8 @@ class Episode {
         if (updatedAt != null)
           'updatedAt': updatedAt!.toIso8601String(),
         if (number != null) 'number': number,
+        if (isVip) 'isVip': isVip,
+        if (isPay) 'isPay': isPay,
       };
 
   @override
@@ -145,11 +167,16 @@ class VideoResult {
   /// 由解析器在源提供多地址时填充（共创式：不针对单个源写死）。
   final List<VideoLine> lines;
 
+  /// 内嵌歌词（LRC 文本）。音频源在正文 `subContent` 里产出，解析层随
+  /// 直链一并回传；播放器据此呈现带时间轴的歌词。非音频/无歌词为 null。
+  final String? lyric;
+
   const VideoResult({
     required this.url,
     this.type,
     this.headers,
     this.lines = const <VideoLine>[],
+    this.lyric,
   });
 
   factory VideoResult.fromJson(Map<String, dynamic> json) => VideoResult(
@@ -162,6 +189,7 @@ class VideoResult {
                 ?.map((e) => VideoLine.fromJson(e as Map<String, dynamic>))
                 .toList() ??
             const <VideoLine>[],
+        lyric: json['lyric'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -170,5 +198,6 @@ class VideoResult {
         if (headers != null) 'headers': headers,
         if (lines.isNotEmpty)
           'lines': lines.map((l) => l.toJson()).toList(),
+        if (lyric != null) 'lyric': lyric,
       };
 }

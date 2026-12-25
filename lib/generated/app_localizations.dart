@@ -350,6 +350,198 @@ abstract class AppLocalizations {
   /// **'Manual'**
   String get sortManual;
 
+  /// No description provided for @sourceSortCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom order'**
+  String get sourceSortCustom;
+
+  /// No description provided for @sourceSortWeight.
+  ///
+  /// In en, this message translates to:
+  /// **'By weight'**
+  String get sourceSortWeight;
+
+  /// No description provided for @sourceSortUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'By update time'**
+  String get sourceSortUpdated;
+
+  /// No description provided for @sourceSortRespond.
+  ///
+  /// In en, this message translates to:
+  /// **'By response time'**
+  String get sourceSortRespond;
+
+  /// Menu item / button tooltip: probe whether a source responds and returns results
+  ///
+  /// In en, this message translates to:
+  /// **'Check availability'**
+  String get sourceProbe;
+
+  /// Progress text while probing sources
+  ///
+  /// In en, this message translates to:
+  /// **'Checking {done}/{total}'**
+  String sourceProbeRunning(int done, int total);
+
+  /// Stop button label for the running source probe
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get sourceProbeStop;
+
+  /// Badge text for a source currently being probed
+  ///
+  /// In en, this message translates to:
+  /// **'Checking'**
+  String get sourceProbeChecking;
+
+  /// Latency badge for a healthy source
+  ///
+  /// In en, this message translates to:
+  /// **'{ms}ms'**
+  String sourceProbeMs(int ms);
+
+  /// Badge text: source reachable but search returned nothing
+  ///
+  /// In en, this message translates to:
+  /// **'No results'**
+  String get sourceProbeEmpty;
+
+  /// Badge text: source probe failed
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get sourceProbeFailed;
+
+  /// Probe failure reason: request timed out
+  ///
+  /// In en, this message translates to:
+  /// **'Timed out'**
+  String get sourceProbeReasonTimeout;
+
+  /// Probe failure reason: source site requires captcha/login verification
+  ///
+  /// In en, this message translates to:
+  /// **'Source site needs verification'**
+  String get sourceProbeReasonVerification;
+
+  /// Summary toast after a batch source probe
+  ///
+  /// In en, this message translates to:
+  /// **'Check finished: available {ok} · no results {empty} · failed {failed}'**
+  String sourceProbeSummary(int ok, int empty, int failed);
+
+  /// Toast after probing a single source successfully
+  ///
+  /// In en, this message translates to:
+  /// **'Available · {ms}ms · {count} results'**
+  String sourceProbeSingleOk(int ms, int count);
+
+  /// Toast after probing a single source with empty results
+  ///
+  /// In en, this message translates to:
+  /// **'Reachable, but this keyword returned nothing'**
+  String get sourceProbeSingleEmpty;
+
+  /// Toast after probing a single source that failed
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable: {reason}'**
+  String sourceProbeSingleFailed(String reason);
+
+  /// SnackBar action: disable all sources that failed the probe
+  ///
+  /// In en, this message translates to:
+  /// **'Disable failed sources'**
+  String get sourceProbeDisableFailed;
+
+  /// Toast when there is nothing to probe (empty list)
+  ///
+  /// In en, this message translates to:
+  /// **'No source to check'**
+  String get sourceProbeNoTarget;
+
+  /// Confirmation body before probing a large batch of sources
+  ///
+  /// In en, this message translates to:
+  /// **'One search request will be sent to each of the {count} sources. It may take a while; you can stop at any time.'**
+  String sourceProbeConfirmBody(int count);
+
+  /// Confirmation dialog action: start probing sources
+  ///
+  /// In en, this message translates to:
+  /// **'Start'**
+  String get sourceProbeConfirmStart;
+
+  /// Title of the probe failure report sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Check results'**
+  String get sourceProbeReportTitle;
+
+  /// Summary line at the top of the probe report sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Available {ok} · no results {empty} · unavailable {failed}'**
+  String sourceProbeReportSummary(int ok, int empty, int failed);
+
+  /// Group label for probe failures whose reason has no dedicated label
+  ///
+  /// In en, this message translates to:
+  /// **'Other errors'**
+  String get sourceProbeGroupOther;
+
+  /// Report sheet action: disable the selected failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'Disable selected ({count})'**
+  String sourceProbeDisableSelected(int count);
+
+  /// Report sheet action: delete the selected failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'Delete selected ({count})'**
+  String sourceProbeDeleteSelected(int count);
+
+  /// Confirmation before deleting probed-failed sources in bulk
+  ///
+  /// In en, this message translates to:
+  /// **'Delete the {count} selected sources? This cannot be undone.'**
+  String sourceProbeDeleteConfirm(int count);
+
+  /// Toast after deleting probed-failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources deleted'**
+  String sourceProbeDeleteDone(int count);
+
+  /// Toast after disabling probed-failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources disabled'**
+  String sourceProbeDisableDone(int count);
+
+  /// Marker shown in the probe report when the user stopped the run early
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped'**
+  String get sourceProbeStopped;
+
+  /// Empty state of the probe report when no source failed
+  ///
+  /// In en, this message translates to:
+  /// **'No unavailable source in this run'**
+  String get sourceProbeNoFailure;
+
+  /// Tooltip line showing when a source was last probed
+  ///
+  /// In en, this message translates to:
+  /// **'Last checked: {time}'**
+  String sourceProbeCheckedAt(String time);
+
   /// No description provided for @sortDirector.
   ///
   /// In en, this message translates to:
@@ -1280,6 +1472,30 @@ abstract class AppLocalizations {
   /// **'Delete record and files'**
   String get deleteRecordAndFile;
 
+  /// No description provided for @localDeleteRecordOnlyDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed (file kept)'**
+  String get localDeleteRecordOnlyDone;
+
+  /// No description provided for @localDeleteFileDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Record and file deleted'**
+  String get localDeleteFileDone;
+
+  /// No description provided for @localDeleteFileFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed, but deleting the file failed: {error}'**
+  String localDeleteFileFailed(String error);
+
+  /// No description provided for @localDeleteSafManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Record removed; the file must be deleted manually due to system restrictions'**
+  String get localDeleteSafManual;
+
   /// No description provided for @addSource.
   ///
   /// In en, this message translates to:
@@ -1807,6 +2023,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Paragraph spacing'**
   String get novelParagraphSpacing;
+
+  /// Novel: indent the first line of every paragraph
+  ///
+  /// In en, this message translates to:
+  /// **'First-line indent'**
+  String get novelParagraphIndent;
+
+  /// Novel: paragraph first-line indent hint
+  ///
+  /// In en, this message translates to:
+  /// **'Indent the first line of each paragraph by two characters; applies to imported books too'**
+  String get novelParagraphIndentHint;
 
   /// Novel margin
   ///
@@ -2432,6 +2660,72 @@ abstract class AppLocalizations {
   /// **'Copied to clipboard'**
   String get shareCopied;
 
+  /// No description provided for @sourceCustomButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom button'**
+  String get sourceCustomButton;
+
+  /// No description provided for @sourceCopyBookUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy book link'**
+  String get sourceCopyBookUrl;
+
+  /// No description provided for @sourceCopyTocUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy table-of-contents link'**
+  String get sourceCopyTocUrl;
+
+  /// No description provided for @sourceCopyPlayUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy playback link'**
+  String get sourceCopyPlayUrl;
+
+  /// No description provided for @sourceClearCache.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear cache'**
+  String get sourceClearCache;
+
+  /// No description provided for @sourceNoCustomButton.
+  ///
+  /// In en, this message translates to:
+  /// **'The source did not handle the custom button'**
+  String get sourceNoCustomButton;
+
+  /// Bottom sheet title listing downloadable files of a file-type book source
+  ///
+  /// In en, this message translates to:
+  /// **'Files'**
+  String get sourceWebFilesTitle;
+
+  /// Progress label while downloading and importing a file-type book source file
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading and importing…'**
+  String get sourceWebFileImporting;
+
+  /// Chapter tab label for a file-type book source, with the file count
+  ///
+  /// In en, this message translates to:
+  /// **'Files ({count})'**
+  String sourceWebFilesTitleWithCount(int count);
+
+  /// Confirmation dialog before downloading a file-type book source file from the detail page
+  ///
+  /// In en, this message translates to:
+  /// **'{fileName} hasn\'t been downloaded yet. Download it now to read offline?'**
+  String sourceWebFileDownloadPrompt(String fileName);
+
+  /// SnackBar shown after a file-type book source file has been downloaded and imported
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded: {fileName}'**
+  String sourceWebFileDownloaded(String fileName);
+
   /// No description provided for @browserTitle.
   ///
   /// In en, this message translates to:
@@ -2581,6 +2875,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removed from favorites'**
   String get favoriteRemoved;
+
+  /// No description provided for @favoriteSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to save favorite. Please try again.'**
+  String get favoriteSaveFailed;
 
   /// No description provided for @aboutApp.
   ///
@@ -2899,6 +3199,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reading Settings'**
   String get articleReadingSettings;
+
+  /// No description provided for @articleSwipeDirection.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch articles by'**
+  String get articleSwipeDirection;
+
+  /// No description provided for @articleSwipeDirectionDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe to switch to the previous / next article'**
+  String get articleSwipeDirectionDesc;
+
+  /// No description provided for @articleSwipeHorizontal.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe left/right'**
+  String get articleSwipeHorizontal;
+
+  /// No description provided for @articleSwipeVertical.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe up/down'**
+  String get articleSwipeVertical;
+
+  /// No description provided for @articleReaderSettingsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Article (RSS) typography, colors and switching'**
+  String get articleReaderSettingsDesc;
+
+  /// No description provided for @rssArticleReadingSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'RSS reading settings'**
+  String get rssArticleReadingSettings;
+
+  /// No description provided for @rsshubMigratedSubscriptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Moved {count} RSSHub subscription(s) to the new instance'**
+  String rsshubMigratedSubscriptions(int count);
+
+  /// No description provided for @rsshubAutoResolved.
+  ///
+  /// In en, this message translates to:
+  /// **'Will subscribe via your RSSHub instance: {url}'**
+  String rsshubAutoResolved(String url);
+
+  /// No description provided for @copyArticleLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get copyArticleLink;
+
+  /// No description provided for @copiedToClipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied to clipboard'**
+  String get copiedToClipboard;
 
   /// No description provided for @articleFontSize.
   ///
@@ -3635,7 +3995,7 @@ abstract class AppLocalizations {
   /// No description provided for @rssNotificationEnabledSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Poll subscriptions periodically while in foreground'**
+  /// **'Periodically check subscribed feeds for new content'**
   String get rssNotificationEnabledSubtitle;
 
   /// No description provided for @rssUpdateInterval.
@@ -3869,7 +4229,7 @@ abstract class AppLocalizations {
   /// No description provided for @importDataDesc.
   ///
   /// In en, this message translates to:
-  /// **'Import subscriptions, plugins and progress'**
+  /// **'Import subscriptions, plugins and progress (JSON / ZIP)'**
   String get importDataDesc;
 
   /// No description provided for @exportData.
@@ -3907,6 +4267,78 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Export plugin configurations'**
   String get exportPluginsDesc;
+
+  /// No description provided for @sourceExportScopeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose export scope'**
+  String get sourceExportScopeTitle;
+
+  /// No description provided for @sourceExportScopeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All sources'**
+  String get sourceExportScopeAll;
+
+  /// No description provided for @sourceExportScopeEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled sources only'**
+  String get sourceExportScopeEnabled;
+
+  /// No description provided for @sourceExportScopePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick sources'**
+  String get sourceExportScopePick;
+
+  /// No description provided for @sourceExportScopePickHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check from your imported sources'**
+  String get sourceExportScopePickHint;
+
+  /// No description provided for @sourceExportPickTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose sources to export (imported only)'**
+  String get sourceExportPickTitle;
+
+  /// Confirm button in the source export picker
+  ///
+  /// In en, this message translates to:
+  /// **'Export {count, plural, =1{1 source} other{{count} sources}}'**
+  String sourceExportPickConfirm(int count);
+
+  /// Source count under an export scope option
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source} other{{count} sources}}'**
+  String sourceExportScopeHint(int count);
+
+  /// No description provided for @sourceExportEmptyScope.
+  ///
+  /// In en, this message translates to:
+  /// **'No sources in this scope'**
+  String get sourceExportEmptyScope;
+
+  /// No description provided for @sourceExport.
+  ///
+  /// In en, this message translates to:
+  /// **'Export sources'**
+  String get sourceExport;
+
+  /// No description provided for @sourceExploreOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover: on'**
+  String get sourceExploreOn;
+
+  /// No description provided for @sourceExploreOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover: off'**
+  String get sourceExploreOff;
 
   /// No description provided for @selectExportFolder.
   ///
@@ -4742,6 +5174,12 @@ abstract class AppLocalizations {
   /// **'Playback stalled, reconnecting…'**
   String get playerStallDetected;
 
+  /// No description provided for @playerLiveBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'LIVE'**
+  String get playerLiveBadge;
+
   /// No description provided for @playerRetry.
   ///
   /// In en, this message translates to:
@@ -4967,7 +5405,7 @@ abstract class AppLocalizations {
   /// Player settings description
   ///
   /// In en, this message translates to:
-  /// **'Decode mode, aspect ratio, playback speed, etc.'**
+  /// **'Global player defaults: decode mode, aspect ratio, playback speed, etc.'**
   String get playerSettingsDesc;
 
   /// Default decode mode
@@ -4999,6 +5437,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Default Auto-play Next'**
   String get playerDefaultAutoPlay;
+
+  /// Audio playback settings group
+  ///
+  /// In en, this message translates to:
+  /// **'Audio Playback'**
+  String get playerAudioGroup;
+
+  /// No description provided for @playerAudioGroupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Background style for audio-only playback.'**
+  String get playerAudioGroupDesc;
+
+  /// Audio mode background style
+  ///
+  /// In en, this message translates to:
+  /// **'Background Style'**
+  String get audioBackgroundTitle;
+
+  /// Audio background from cover colors
+  ///
+  /// In en, this message translates to:
+  /// **'Cover Colors'**
+  String get audioBackgroundCover;
+
+  /// Audio background from app theme
+  ///
+  /// In en, this message translates to:
+  /// **'App Theme'**
+  String get audioBackgroundTheme;
+
+  /// Audio background solid color
+  ///
+  /// In en, this message translates to:
+  /// **'Solid Color'**
+  String get audioBackgroundSolid;
+
+  /// Audio background custom color
+  ///
+  /// In en, this message translates to:
+  /// **'Background Color'**
+  String get audioBackgroundColorTitle;
+
+  /// Audio play/pause button color style
+  ///
+  /// In en, this message translates to:
+  /// **'Play Button Color'**
+  String get audioPlayButtonColorTitle;
+
+  /// Audio play/pause button custom solid color
+  ///
+  /// In en, this message translates to:
+  /// **'Button Color'**
+  String get audioPlayButtonSolidColorTitle;
+
+  /// Hint on the audio lyrics page when no lyrics
+  ///
+  /// In en, this message translates to:
+  /// **'No lyrics yet'**
+  String get audioLyricsEmptyHint;
+
+  /// Hint on the audio episode list page when empty
+  ///
+  /// In en, this message translates to:
+  /// **'No episodes yet'**
+  String get audioEpisodesEmptyHint;
 
   /// Subtitle font size
   ///
@@ -5126,6 +5630,12 @@ abstract class AppLocalizations {
   /// **'Shadow Color'**
   String get subtitleShadowColorLabel;
 
+  /// No description provided for @subtitleColors.
+  ///
+  /// In en, this message translates to:
+  /// **'Colors'**
+  String get subtitleColors;
+
   /// No description provided for @subtitlePosition.
   ///
   /// In en, this message translates to:
@@ -5183,7 +5693,7 @@ abstract class AppLocalizations {
   /// Comic reader default settings description
   ///
   /// In en, this message translates to:
-  /// **'Direction, tap zone, filter, zoom & gesture'**
+  /// **'Global comic reader defaults: direction, tap zone, filter, zoom & gesture'**
   String get comicReaderSettingsDesc;
 
   /// Novel default: typography
@@ -5546,6 +6056,18 @@ abstract class AppLocalizations {
   /// **'Anime'**
   String get sourceTypeAnime;
 
+  /// No description provided for @sourceTypeVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get sourceTypeVideo;
+
+  /// No description provided for @sourceTypeAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get sourceTypeAudio;
+
   /// No description provided for @sourceTypeManga.
   ///
   /// In en, this message translates to:
@@ -5636,6 +6158,12 @@ abstract class AppLocalizations {
   /// **'NexHub\'s novel paginator re-implements its ChapterProvider pagination algorithm as an independent Dart implementation (no source copied). The upstream repo ships no explicit open-source license; this credit is inspiration attribution only.'**
   String get acknowledgementsLegado;
 
+  /// No description provided for @acknowledgementsLegadoMd3.
+  ///
+  /// In en, this message translates to:
+  /// **'A Material Design 3 restyle of Legado whose book-source parsing rules informed NexHub\'s source parsing. Released under GPL-3.0 (© HapeLee); NexHub copied no source code and implemented independently from the rule designs.'**
+  String get acknowledgementsLegadoMd3;
+
   /// No description provided for @acknowledgementsMihon.
   ///
   /// In en, this message translates to:
@@ -5671,6 +6199,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Other third-party libraries are listed under \"Open source licenses\".'**
   String get acknowledgementsMoreLibs;
+
+  /// No description provided for @sponsorSupport.
+  ///
+  /// In en, this message translates to:
+  /// **'Sponsor'**
+  String get sponsorSupport;
+
+  /// No description provided for @sponsorSupportDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Buy the author a coffee — every bit helps'**
+  String get sponsorSupportDesc;
+
+  /// No description provided for @sponsorGoStar.
+  ///
+  /// In en, this message translates to:
+  /// **'Star on GitHub'**
+  String get sponsorGoStar;
+
+  /// No description provided for @sponsorIntroTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'About sponsorship'**
+  String get sponsorIntroTitle;
+
+  /// No description provided for @sponsorIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'NexHub is free and open source forever, with every feature open to everyone. Sponsoring is entirely voluntary — any amount counts, and nothing is ever gated. Every donation directly supports the developer\'s ongoing work. Thank you 🧡'**
+  String get sponsorIntro;
+
+  /// No description provided for @sponsorRoleDeveloper.
+  ///
+  /// In en, this message translates to:
+  /// **'Developer'**
+  String get sponsorRoleDeveloper;
+
+  /// No description provided for @sponsorRoleCollaborator.
+  ///
+  /// In en, this message translates to:
+  /// **'Collaborator'**
+  String get sponsorRoleCollaborator;
+
+  /// No description provided for @sponsorDevNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Tips are voluntary — any amount counts.'**
+  String get sponsorDevNote;
+
+  /// No description provided for @sponsorSaveQr.
+  ///
+  /// In en, this message translates to:
+  /// **'Save QR code'**
+  String get sponsorSaveQr;
+
+  /// No description provided for @sponsorSaveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'After saving, open WeChat\'s Scan → Album and pick this image to tip'**
+  String get sponsorSaveHint;
+
+  /// No description provided for @sponsorSlotEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Open slot'**
+  String get sponsorSlotEmpty;
+
+  /// No description provided for @sponsorSlotBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Reserved for collaborators\nFuture authors can show their QR here'**
+  String get sponsorSlotBody;
+
+  /// No description provided for @starPromptTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enjoying NexHub?'**
+  String get starPromptTitle;
+
+  /// No description provided for @starPromptBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You\'ve been using NexHub for a while now. If it has been helpful, a Star on GitHub ⭐ is the most direct way to support the author and help others discover the project.'**
+  String get starPromptBody;
+
+  /// No description provided for @starPromptLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Maybe later'**
+  String get starPromptLater;
+
+  /// No description provided for @starPromptNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t remind me'**
+  String get starPromptNever;
 
   /// No description provided for @projectRepository.
   ///
@@ -6229,24 +6853,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sync favorites and progress across devices'**
   String get cloudSyncFeatureSync;
-
-  /// No description provided for @enableRecommendedSources.
-  ///
-  /// In en, this message translates to:
-  /// **'Enable Recommended Sources'**
-  String get enableRecommendedSources;
-
-  /// No description provided for @enableRecommendedSourcesHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Enable all available recommended sources at once'**
-  String get enableRecommendedSourcesHint;
-
-  /// Toast after enabling recommended sources
-  ///
-  /// In en, this message translates to:
-  /// **'Enabled {count} recommended sources'**
-  String recommendedSourcesEnabled(int count);
 
   /// No description provided for @castToDevice.
   ///
@@ -7490,6 +8096,36 @@ abstract class AppLocalizations {
   /// **'Select a source'**
   String get searchSelectSource;
 
+  /// No description provided for @searchSourceVerifyPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification not passed or dismissed'**
+  String get searchSourceVerifyPending;
+
+  /// No description provided for @searchFailedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'View details'**
+  String get searchFailedDetail;
+
+  /// Inline banner when some sources failed during a search
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source failed} other{{count} sources failed}}'**
+  String searchSourcesFailedSummary(int count);
+
+  /// Empty state title when every selected source failed
+  ///
+  /// In en, this message translates to:
+  /// **'All {count} sources failed — this is not an empty result'**
+  String searchAllSourcesFailed(int count);
+
+  /// First diagnostic reason among failed sources
+  ///
+  /// In en, this message translates to:
+  /// **'First error: {reason}'**
+  String searchSourcesFailedFirst(String reason);
+
   /// No description provided for @searchByWork.
   ///
   /// In en, this message translates to:
@@ -8132,11 +8768,23 @@ abstract class AppLocalizations {
   /// **'Restored this video to global defaults'**
   String get playerResetEpisodeSettingsDone;
 
+  /// No description provided for @playerEpisodeScopeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio/video changes here apply to this video only; global defaults are in Settings → Player'**
+  String get playerEpisodeScopeHint;
+
   /// Player settings group: core playback
   ///
   /// In en, this message translates to:
   /// **'Playback Core'**
   String get playerCoreGroup;
+
+  /// No description provided for @playerCoreGroupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Default decode mode, audio channel, aspect ratio, upscale shader, speed and auto-play.'**
+  String get playerCoreGroupDesc;
 
   /// Player settings group: subtitle
   ///
@@ -8144,17 +8792,41 @@ abstract class AppLocalizations {
   /// **'Subtitle'**
   String get playerSubtitleGroup;
 
+  /// No description provided for @playerSubtitleGroupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle font size, border, colors, position and offset defaults.'**
+  String get playerSubtitleGroupDesc;
+
   /// Player settings group: gesture and control
   ///
   /// In en, this message translates to:
   /// **'Gesture & Control'**
   String get playerGestureGroup;
 
+  /// No description provided for @playerGestureGroupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen orientation, seek multiplier, long-press speed-up and control bar defaults.'**
+  String get playerGestureGroupDesc;
+
   /// Player settings group: screenshot
   ///
   /// In en, this message translates to:
   /// **'Screenshot'**
   String get playerScreenshotGroup;
+
+  /// No description provided for @playerScreenshotGroupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Where screenshots are saved.'**
+  String get playerScreenshotGroupDesc;
+
+  /// No description provided for @playerResetConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset all player settings to default? This cannot be undone.'**
+  String get playerResetConfirm;
 
   /// No description provided for @novelDefaultGroupTitle.
   ///
@@ -9037,6 +9709,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'episode'**
   String get unitWordEpisode;
+
+  /// No description provided for @unitWordFile.
+  ///
+  /// In en, this message translates to:
+  /// **'file'**
+  String get unitWordFile;
 
   /// No description provided for @prevPage.
   ///
@@ -10124,6 +10802,18 @@ abstract class AppLocalizations {
   /// **'Positive writes to system brightness; negative dims system brightness and overlays a black mask'**
   String get readerBrightnessDesc;
 
+  /// No description provided for @readerBrightnessFollowSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow system brightness'**
+  String get readerBrightnessFollowSystem;
+
+  /// No description provided for @readerBrightnessFollowSystemDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the system screen brightness directly instead of a separate setting'**
+  String get readerBrightnessFollowSystemDesc;
+
   /// No description provided for @readerNightLight.
   ///
   /// In en, this message translates to:
@@ -10844,6 +11534,12 @@ abstract class AppLocalizations {
   /// **'Picture in picture'**
   String get playerPip;
 
+  /// No description provided for @playerLyric.
+  ///
+  /// In en, this message translates to:
+  /// **'Lyrics'**
+  String get playerLyric;
+
   /// No description provided for @playerCast.
   ///
   /// In en, this message translates to:
@@ -11029,6 +11725,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Original content restored'**
   String get novelContentEditRestored;
+
+  /// No description provided for @novelReview.
+  ///
+  /// In en, this message translates to:
+  /// **'Paragraph comments'**
+  String get novelReview;
+
+  /// No description provided for @novelReviewEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No paragraph comments on this chapter yet'**
+  String get novelReviewEmpty;
+
+  /// No description provided for @novelReviewLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load paragraph comments'**
+  String get novelReviewLoadFailed;
+
+  /// No description provided for @novelReviewPostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a paragraph comment…'**
+  String get novelReviewPostHint;
+
+  /// No description provided for @novelReviewReplyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply to this comment…'**
+  String get novelReviewReplyHint;
+
+  /// No description provided for @novelReviewSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send'**
+  String get novelReviewSend;
+
+  /// No description provided for @novelReviewReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get novelReviewReply;
+
+  /// No description provided for @novelReviewVoteUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Like'**
+  String get novelReviewVoteUp;
+
+  /// No description provided for @novelReviewVoteDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Dislike'**
+  String get novelReviewVoteDown;
+
+  /// No description provided for @novelReviewDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get novelReviewDelete;
+
+  /// No description provided for @novelReviewDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this comment?'**
+  String get novelReviewDeleteConfirm;
+
+  /// No description provided for @novelReviewPosted.
+  ///
+  /// In en, this message translates to:
+  /// **'Posted'**
+  String get novelReviewPosted;
+
+  /// No description provided for @novelReviewActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Action failed'**
+  String get novelReviewActionFailed;
+
+  /// No description provided for @novelReviewScopeChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Whole chapter'**
+  String get novelReviewScopeChapter;
+
+  /// No description provided for @novelReviewScopeParagraph.
+  ///
+  /// In en, this message translates to:
+  /// **'Paragraph {index}'**
+  String novelReviewScopeParagraph(int index);
+
+  /// No description provided for @novelReviewBubbleLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} paragraph comments'**
+  String novelReviewBubbleLabel(int count);
+
+  /// No description provided for @novelReviewQuotesExpand.
+  ///
+  /// In en, this message translates to:
+  /// **'Show all {count} replies'**
+  String novelReviewQuotesExpand(int count);
+
+  /// No description provided for @novelReviewQuotesCollapse.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse replies'**
+  String get novelReviewQuotesCollapse;
+
+  /// No description provided for @novelReviewInThisParagraph.
+  ///
+  /// In en, this message translates to:
+  /// **'This paragraph'**
+  String get novelReviewInThisParagraph;
+
+  /// No description provided for @novelReviewLoadMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
+  String get novelReviewLoadMore;
+
+  /// No description provided for @novelReviewQuotes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} replies'**
+  String novelReviewQuotes(int count);
+
+  /// No description provided for @novelPayChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Buy chapter'**
+  String get novelPayChapter;
+
+  /// No description provided for @novelPayChapterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter purchase'**
+  String get novelPayChapterTitle;
+
+  /// No description provided for @novelPayChapterConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Run the source\'s purchase action? The chapter will reload when it finishes.'**
+  String get novelPayChapterConfirm;
+
+  /// No description provided for @novelPayChapterFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Purchase action failed'**
+  String get novelPayChapterFailed;
 
   /// No description provided for @novelSummaryProgress.
   ///
@@ -11251,6 +12097,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search settings'**
   String get novelSettingsSearch;
+
+  /// No description provided for @novelSettingsScopeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'These settings apply to this novel only. For global defaults, go to Settings → Novel Reader.'**
+  String get novelSettingsScopeHint;
 
   /// No description provided for @novelSettingsCommon.
   ///
@@ -12283,6 +13135,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Common'**
   String get readerCommonSettings;
+
+  /// No description provided for @readerScopeHintComic.
+  ///
+  /// In en, this message translates to:
+  /// **'These settings apply to this comic only. For global defaults, go to Settings → Comic Reader.'**
+  String get readerScopeHintComic;
 
   /// No description provided for @readerGroupPageTapDesc.
   ///
@@ -13891,6 +14749,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Network override'**
   String get sourceNetworkOverride;
+
+  /// No description provided for @sourceGroupAssignTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Move to group'**
+  String get sourceGroupAssignTitle;
+
+  /// Confirmation before deleting a source group
+  ///
+  /// In en, this message translates to:
+  /// **'Delete group \"{name}\"? Its sources will move back to ungrouped; the sources themselves are kept.'**
+  String sourceGroupDeleteConfirm(String name);
+
+  /// Number of sources inside a group
+  ///
+  /// In en, this message translates to:
+  /// **'{count} sources'**
+  String sourceGroupCount(int count);
+
+  /// Button to reveal the remaining sources in an oversized group card
+  ///
+  /// In en, this message translates to:
+  /// **'Show all {count} sources'**
+  String sourceGroupShowAll(int count);
 
   /// No description provided for @sourceNetworkScopeNote.
   ///
@@ -15524,6 +16406,60 @@ abstract class AppLocalizations {
   /// **'Style preview'**
   String get onboardingThemePreviewLabel;
 
+  /// No description provided for @onboardingDisclaimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Disclaimer'**
+  String get onboardingDisclaimerTitle;
+
+  /// No description provided for @onboardingDisclaimerBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Please read the key points below, then check the box to start using the app.'**
+  String get onboardingDisclaimerBody;
+
+  /// No description provided for @onboardingDisclaimerPoint1.
+  ///
+  /// In en, this message translates to:
+  /// **'Technical demo: this app does not provide, store, or relay any content, and ships no site sources.'**
+  String get onboardingDisclaimerPoint1;
+
+  /// No description provided for @onboardingDisclaimerPoint2.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources are your responsibility: all content comes from sources you import; legality, accuracy, and copyright status rest with the source provider and the user.'**
+  String get onboardingDisclaimerPoint2;
+
+  /// No description provided for @onboardingDisclaimerPoint3.
+  ///
+  /// In en, this message translates to:
+  /// **'Comply with the law: follow the laws of your jurisdiction, use the app only for personal study and technical research, and never for commercial use or illegal distribution.'**
+  String get onboardingDisclaimerPoint3;
+
+  /// No description provided for @onboardingDisclaimerPoint4.
+  ///
+  /// In en, this message translates to:
+  /// **'Provided as is: the app makes no express or implied warranty; any loss from using or being unable to use it is borne by the user.'**
+  String get onboardingDisclaimerPoint4;
+
+  /// No description provided for @onboardingDisclaimerPoint5.
+  ///
+  /// In en, this message translates to:
+  /// **'Minors: use the app under guardian supervision and avoid inappropriate content.'**
+  String get onboardingDisclaimerPoint5;
+
+  /// No description provided for @onboardingDisclaimerAgree.
+  ///
+  /// In en, this message translates to:
+  /// **'I have read and agree to the statement above'**
+  String get onboardingDisclaimerAgree;
+
+  /// No description provided for @onboardingDisclaimerRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the box to start using the app'**
+  String get onboardingDisclaimerRequired;
+
   /// Privacy settings page title
   ///
   /// In en, this message translates to:
@@ -15673,6 +16609,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Log copied to clipboard'**
   String get logCopied;
+
+  /// Crash/runtime log export button: pack as a file and share or save
+  ///
+  /// In en, this message translates to:
+  /// **'Export log file'**
+  String get logExportFile;
+
+  /// Log export done toast
+  ///
+  /// In en, this message translates to:
+  /// **'Log exported. Send it to the developer via the share sheet'**
+  String get logExportDone;
+
+  /// Log export failure toast
+  ///
+  /// In en, this message translates to:
+  /// **'Export failed. Please try again'**
+  String get logExportFailed;
 
   /// Advanced page data cleanup group title
   ///
@@ -18042,7 +18996,7 @@ abstract class AppLocalizations {
   /// RSS update notification setting: subtitle noting platform support
   ///
   /// In en, this message translates to:
-  /// **'Send OS notification on new articles (Android/iOS/Linux/macOS)'**
+  /// **'Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)'**
   String get rssSystemNotificationSubtitle;
 
   /// No description provided for @articleMargin.
@@ -19742,6 +20696,510 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Chapter-end marker'**
   String get novelPurgeRuleChapterEnd;
+
+  /// No description provided for @bookSourceManage.
+  ///
+  /// In en, this message translates to:
+  /// **'Book Sources'**
+  String get bookSourceManage;
+
+  /// No description provided for @bookSourceTypeText.
+  ///
+  /// In en, this message translates to:
+  /// **'Text'**
+  String get bookSourceTypeText;
+
+  /// No description provided for @bookSourceTypeComic.
+  ///
+  /// In en, this message translates to:
+  /// **'Comic'**
+  String get bookSourceTypeComic;
+
+  /// No description provided for @bookSourceTypeAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get bookSourceTypeAudio;
+
+  /// No description provided for @bookSourceTypeVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get bookSourceTypeVideo;
+
+  /// No description provided for @bookSourceTypeOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Other'**
+  String get bookSourceTypeOther;
+
+  /// No description provided for @bookSourceVarEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Variables'**
+  String get bookSourceVarEdit;
+
+  /// No description provided for @bookSourceVarAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Add variable'**
+  String get bookSourceVarAdd;
+
+  /// No description provided for @bookSourceVarKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Key'**
+  String get bookSourceVarKey;
+
+  /// No description provided for @bookSourceVarValue.
+  ///
+  /// In en, this message translates to:
+  /// **'Value'**
+  String get bookSourceVarValue;
+
+  /// No description provided for @bookSourceVarSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Variables saved'**
+  String get bookSourceVarSaved;
+
+  /// No description provided for @bookSourceDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this book source?'**
+  String get bookSourceDeleteConfirm;
+
+  /// No description provided for @bookSourceNoExplore.
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no explore page or categories. Use search instead.'**
+  String get bookSourceNoExplore;
+
+  /// No description provided for @exploreJumpPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to page'**
+  String get exploreJumpPage;
+
+  /// No description provided for @exploreJumpPageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Page number'**
+  String get exploreJumpPageHint;
+
+  /// No description provided for @bookSourceLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Source Login'**
+  String get bookSourceLogin;
+
+  /// No description provided for @bookSourceLoginNoForm.
+  ///
+  /// In en, this message translates to:
+  /// **'This login script takes no form fields. Submit to run it.'**
+  String get bookSourceLoginNoForm;
+
+  /// No description provided for @bookSourceLoginSubmit.
+  ///
+  /// In en, this message translates to:
+  /// **'Login'**
+  String get bookSourceLoginSubmit;
+
+  /// No description provided for @bookSourceLoginSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Login script executed'**
+  String get bookSourceLoginSubmitted;
+
+  /// No description provided for @bookSourceLoginMissingFunction.
+  ///
+  /// In en, this message translates to:
+  /// **'Login script does not declare a login() function'**
+  String get bookSourceLoginMissingFunction;
+
+  /// No description provided for @bookSourceLoginScriptError.
+  ///
+  /// In en, this message translates to:
+  /// **'Login script failed: {error}'**
+  String bookSourceLoginScriptError(String error);
+
+  /// No description provided for @mediaChapterAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio chapter'**
+  String get mediaChapterAudio;
+
+  /// No description provided for @mediaChapterVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video chapter'**
+  String get mediaChapterVideo;
+
+  /// No description provided for @mediaChapterPlay.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get mediaChapterPlay;
+
+  /// No description provided for @mediaChapterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This chapter is a media stream from the source. Tap play to start playback.'**
+  String get mediaChapterHint;
+
+  /// No description provided for @verificationCodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter verification code'**
+  String get verificationCodeTitle;
+
+  /// No description provided for @verificationCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the code shown in the image'**
+  String get verificationCodeHint;
+
+  /// No description provided for @bookSourceLoginHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'Login headers'**
+  String get bookSourceLoginHeader;
+
+  /// No description provided for @bookSourceLoginHeaderEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'This source has no login headers'**
+  String get bookSourceLoginHeaderEmpty;
+
+  /// No description provided for @bookSourceLoginHeaderCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Login headers cleared'**
+  String get bookSourceLoginHeaderCleared;
+
+  /// No description provided for @sourceImportCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Import cancelled: {detail}'**
+  String sourceImportCancelled(String detail);
+
+  /// No description provided for @sourceImportActionAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'New'**
+  String get sourceImportActionAdded;
+
+  /// No description provided for @sourceImportActionUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get sourceImportActionUpdated;
+
+  /// No description provided for @sourceImportActionSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Exists (skipped)'**
+  String get sourceImportActionSkipped;
+
+  /// No description provided for @relatedBooksAuthorFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by author when no related books'**
+  String get relatedBooksAuthorFallback;
+
+  /// No description provided for @relatedBooksAuthorFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'When the detail page has no related modules, search by the author once so the recommendation block does not disappear'**
+  String get relatedBooksAuthorFallbackHint;
+
+  /// No description provided for @chapterYieldEveryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Source parsing'**
+  String get chapterYieldEveryTitle;
+
+  /// No description provided for @chapterYieldEvery.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter list yield batch'**
+  String get chapterYieldEvery;
+
+  /// No description provided for @chapterYieldEveryDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Yield once every N chapters while parsing the chapter list to avoid detail-page freezes'**
+  String get chapterYieldEveryDesc;
+
+  /// No description provided for @chapterYieldEveryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an integer from 1 to 1000'**
+  String get chapterYieldEveryHint;
+
+  /// No description provided for @chapterYieldEverySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Chapter parse yield batch updated'**
+  String get chapterYieldEverySaved;
+
+  /// Summary text of an RSS update notification when there is exactly one new item
+  ///
+  /// In en, this message translates to:
+  /// **'1 new item'**
+  String get rssNewContentOne;
+
+  /// No description provided for @rssNewContentMany.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} new items'**
+  String rssNewContentMany(int count);
+
+  /// No description provided for @rssNewContentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'RSS updates: {count} new items'**
+  String rssNewContentTitle(int count);
+
+  /// No description provided for @rssNewContentMore.
+  ///
+  /// In en, this message translates to:
+  /// **'…and {count} more'**
+  String rssNewContentMore(int count);
+
+  /// No description provided for @rssArticleUntitled.
+  ///
+  /// In en, this message translates to:
+  /// **'Untitled'**
+  String get rssArticleUntitled;
+
+  /// No description provided for @rssNotificationChannelDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Notify when subscribed feeds publish new content'**
+  String get rssNotificationChannelDesc;
+
+  /// No description provided for @rssNotificationHintBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.'**
+  String get rssNotificationHintBackground;
+
+  /// No description provided for @rssBackgroundStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Background check'**
+  String get rssBackgroundStatus;
+
+  /// No description provided for @rssBackgroundScheduled.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled with the system, about every {interval}'**
+  String rssBackgroundScheduled(String interval);
+
+  /// No description provided for @rssBackgroundOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off: turn on “System notification” and subscribe to at least one feed'**
+  String get rssBackgroundOff;
+
+  /// No description provided for @rssBackgroundFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t schedule — tap to retry'**
+  String get rssBackgroundFailed;
+
+  /// No description provided for @rssBackgroundIntervalRaised.
+  ///
+  /// In en, this message translates to:
+  /// **'The system requires an interval of at least {interval}; that is now in effect'**
+  String rssBackgroundIntervalRaised(String interval);
+
+  /// No description provided for @rssLastCheckAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Last check: {time}, {count} new'**
+  String rssLastCheckAt(String time, int count);
+
+  /// No description provided for @rssLastCheckNever.
+  ///
+  /// In en, this message translates to:
+  /// **'Not checked yet'**
+  String get rssLastCheckNever;
+
+  /// No description provided for @rssIntervalMinutes.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} minutes'**
+  String rssIntervalMinutes(int count);
+
+  /// Checkable highlights-and-notes option in the backup content list on the cloud sync screen
+  ///
+  /// In en, this message translates to:
+  /// **'Highlights & notes'**
+  String get cloudSyncOptionHighlights;
+
+  /// No description provided for @cloudSyncOptionHighlightsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Merge highlights and notes with the cloud, book by book'**
+  String get cloudSyncOptionHighlightsDesc;
+
+  /// No description provided for @localAutoBackup.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-backup to this device'**
+  String get localAutoBackup;
+
+  /// No description provided for @localAutoBackupDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Back up all data to this device at a set interval, no network needed'**
+  String get localAutoBackupDesc;
+
+  /// No description provided for @localBackupInterval.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup interval'**
+  String get localBackupInterval;
+
+  /// No description provided for @localBackupIntervalHour1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every hour'**
+  String get localBackupIntervalHour1;
+
+  /// No description provided for @localBackupIntervalHours6.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 6 hours'**
+  String get localBackupIntervalHours6;
+
+  /// No description provided for @localBackupIntervalHours12.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 12 hours'**
+  String get localBackupIntervalHours12;
+
+  /// No description provided for @localBackupIntervalDay1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every day'**
+  String get localBackupIntervalDay1;
+
+  /// No description provided for @localBackupIntervalDays3.
+  ///
+  /// In en, this message translates to:
+  /// **'Every 3 days'**
+  String get localBackupIntervalDays3;
+
+  /// No description provided for @localBackupIntervalWeek1.
+  ///
+  /// In en, this message translates to:
+  /// **'Every week'**
+  String get localBackupIntervalWeek1;
+
+  /// No description provided for @localBackupKeep.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups to keep'**
+  String get localBackupKeep;
+
+  /// No description provided for @localBackupKeepValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} backups'**
+  String localBackupKeepValue(int count);
+
+  /// No description provided for @localBackupNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Back up now'**
+  String get localBackupNow;
+
+  /// No description provided for @localBackupInProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Backing up…'**
+  String get localBackupInProgress;
+
+  /// No description provided for @localBackupLastAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Last backup: {time} · {count} items'**
+  String localBackupLastAt(String time, int count);
+
+  /// No description provided for @localBackupNever.
+  ///
+  /// In en, this message translates to:
+  /// **'No backup yet'**
+  String get localBackupNever;
+
+  /// No description provided for @localBackupLastFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Last backup failed; it will retry automatically'**
+  String get localBackupLastFailed;
+
+  /// No description provided for @localBackupDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Backed up to this device ({count} items)'**
+  String localBackupDone(int count);
+
+  /// No description provided for @localBackupFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup failed'**
+  String get localBackupFailed;
+
+  /// No description provided for @localBackupLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved to: {path}'**
+  String localBackupLocation(Object path);
+
+  /// No description provided for @localBackupHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Backups run at the interval while the app is open; a missed one is made up at the next launch'**
+  String get localBackupHint;
+
+  /// No description provided for @localBackupRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore from local backup'**
+  String get localBackupRestore;
+
+  /// No description provided for @localBackupRestoreDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick one of the auto-backups on this device to restore'**
+  String get localBackupRestoreDesc;
+
+  /// No description provided for @localBackupRestoreSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} backups · latest {time}'**
+  String localBackupRestoreSummary(int count, String time);
+
+  /// No description provided for @localBackupRestoreEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No local backups yet'**
+  String get localBackupRestoreEmpty;
+
+  /// No description provided for @localBackupDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this local backup? This can\'t be undone.'**
+  String get localBackupDeleteConfirm;
+
+  /// No description provided for @localBackupDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to delete the backup'**
+  String get localBackupDeleteFailed;
 }
 
 class _AppLocalizationsDelegate

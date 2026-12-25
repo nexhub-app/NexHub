@@ -26,6 +26,7 @@ import '../../../core/comic/models/reader_preferences.dart'
     show ReaderTapZoneLayout, TapZoneInvert;
 import '../../../core/comic/image_favorite_manager.dart';
 import '../../../core/novel/novel_replace_rule.dart' show NovelReplaceRuleSet;
+import '../../../core/novel/novel_image_style.dart' show NovelImageStyle;
 import '../../../core/novel/novel_replace_rule_store.dart'
     show NovelReplaceRuleStore;
 import '../../../core/novel/novel_highlight_rule.dart'
@@ -38,7 +39,10 @@ import '../../../core/history/history_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
 import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
+import '../../../features/player/presentation/video_player_screen.dart';
+import '../../../core/navigation/app_page_route.dart';
 import '../../../core/models/novel_block.dart';
+import '../../../core/models/source_review.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/utils/volume_key_listener.dart';
 import '../../../core/platform/platform_service.dart';
@@ -50,11 +54,19 @@ import '../../../core/novel/novel_progress_conflict.dart';
 import '../../../core/novel/novel_progress_manager.dart';
 import '../../../core/novel/novel_tts_progress_store.dart';
 import '../../../core/novel/novel_reader_preferences.dart';
+import '../../../core/novel/novel_paragraph_indent.dart';
+import '../../../core/novel/reader_config_bridge.dart';
 import '../../../core/novel/novel_tts_router.dart' show NovelTtsSystemSlots;
 import '../../../core/novel/novel_pre_download_preferences.dart';
 import '../../../core/novel/novel_pre_downloader.dart';
+import '../../../core/novel/novel_pay_action.dart' show confirmAndRunNovelPay;
+import '../../../core/novel/novel_pay_result.dart'
+    show NovelPayOutcome, NovelPayResult;
 import '../../../core/services/novel_highlight_sync_service.dart';
 import 'novel_selection_ai_dialog.dart';
+import 'novel_review_sheet.dart';
+import 'novel_review_bubble.dart';
+import 'novel_inline_action_glyph.dart';
 import '../../../core/reader/tap_zone_resolver.dart';
 import '../../../core/reader/reading_queue_store.dart';
 import '../../../core/widgets/reading_queue_sheet.dart'
@@ -64,7 +76,11 @@ import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/scraper/media_api_service.dart';
 import '../../../core/scraper/verification_detector.dart';
 import '../../../core/services/novel_progress_sync_service.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/services/source_repository.dart';
+import '../../shuyuan/model/source_callback_result.dart';
+import '../../shuyuan/presentation/shuyuan_callback_host.dart';
+import '../../shuyuan/web_book/book_review.dart';
 import '../../../core/async_session.dart';
 import '../../../core/player/audio_playback_service.dart';
 import '../../../core/stats/reading_session_recorder.dart';
@@ -115,6 +131,8 @@ import '../../../core/ai/translation_options_store.dart';
 import '../../../core/novel/novel_prescan_manager.dart';
 import '../../settings/presentation/settings_ai_screen.dart';
 import '../../settings/presentation/translation_glossary_screen.dart';
+import '../../settings/presentation/widgets/settings_widgets.dart'
+    show SettingsScopeNote;
 // 内容编辑：正文编辑持久化管理器（Hive `novel_content_edits`）。
 
 /// 小说阅读器（Phase 4 — Task 19/20）。
@@ -155,6 +173,9 @@ class NovelReaderScreen extends StatefulWidget {
   /// 详情页 URL（用于收藏时透传，避免历史/收藏详情灰屏）。
   final String? detailUrl;
 
+  /// 书籍作者（书源事件回调的 book.author 字段）。
+  final String? bookAuthor;
+
   /// 封面 URL（用于收藏时透传，避免收藏书架缺封面）。
   final String? coverUrl;
 
@@ -178,6 +199,7 @@ class NovelReaderScreen extends StatefulWidget {
     this.localEpubPath,
     this.localChapterPaths,
     this.detailUrl,
+    this.bookAuthor,
     this.coverUrl,
     this.restoreProgress = true,
     this.initialPage,
@@ -404,6 +426,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   late NovelReaderPreferences _prefs;
   int _chapterIndex = 0;
 
+  /// 已触发过 saveRead 的章节（md3：换章 / 首次落页才回调，翻页不重复）。
+  int? _saveReadChapterIndex;
+
   /// 本地加载代次守卫：快速翻章 / 初始与切换并发时，丢弃过期结果，
   /// 避免较慢的初始解析覆盖已切换的章节（表现为「切换章还是同一章」）。
   final AsyncSession _loadSession = AsyncSession();
@@ -428,11 +453,29 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 当前书籍的净化规则（全局一套，惰性加载，在 [_loadChapter] 中填充）。
   NovelReplaceRuleSet? _replaceRuleSet;
 
+  /// 媒体章节（legado bookSourceType=1/4）：正文即媒体直链，渲染播放卡片。
+  bool _isMediaChapter = false;
+  String? _mediaUrl;
+  String? _mediaKind;
+
   /// 本书是否启用净化（阅读器内可单独关闭，默认开启）。
   bool _replaceBookEnabled = true;
 
   /// 当前书籍的高亮规则（惰性加载，在 [_loadChapter] 中填充）。
   NovelHighlightRuleSet? _highlightRuleSet;
+
+  /// 段评段落锚点计数（正文块下标 → 条数）：段尾气泡的数据源。
+  /// 只有声明了 `ruleReview.paragraphRule` 的书源才会填充（其余源没有
+  /// 段落归属信息，气泡无从画起，仍走「长按 → 段评」入口）。
+  Map<int, int> _reviewCounts = const <int, int>{};
+
+  /// 段评计数按章节缓存（章节 URL → 段落序号 → 条数）。
+  ///
+  /// 滚动模式会在章节间来回「settle」并重载正文，此前每次重载都重新拉一次
+  /// 段评（一次来回就是十几个请求）；缓存后同章只取一次，面板操作才强制刷新。
+  final Map<String, Map<int, int>> _reviewCountsByChapter =
+      <String, Map<int, int>>{};
+
 
   /// 内容编辑：正文编辑持久化管理器 + 「当前章是否被编辑过」标记
   /// （控制菜单「内容编辑 / 恢复原文」入口与已编辑角标）。
@@ -445,7 +488,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 章节里错位：朗读高亮 / 点段落跳读 / 自动定位全都指到错误的段落。
   /// 现在保持同长（空串不参与分句），索引即正文块索引，各处比对一致。
   List<String> get _paragraphTexts => <String>[
-        for (final b in _paragraphs) b is NovelTextBlock ? b.text : '',
+        // 朗读 / 翻译不吃段首缩进空格：缩进只服务排版，交给 TTS 会被当作
+        // 句首停顿，也会让译文对照里每段多两个空格。
+        for (final b in _paragraphs)
+          b is NovelTextBlock ? stripNovelParagraphIndent(b.text) : '',
       ];
   NovelPaginationResult? _pagination;
 
@@ -475,6 +521,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   /// 双页模式两页间的中缝宽度（逻辑像素）。
   static const double _kTwoPageGutter = 16;
+
+  /// 选区工具条单按钮宽度（逻辑像素）：56 让 360dp 窄屏首屏能露出 6 个按钮，
+  /// 段评（排在「复制」之后）无需横滑即可看见。
+  static const double _kSelToolbarItemWidth = 56;
 
   /// 计算整本页码文案：
   /// - 全部章节数已知 → `第 X 页 / 共 Y 页`（精确校准）；
@@ -582,15 +632,84 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   bool get _isAggregatedLocal =>
       widget.localChapterPaths != null && widget.localChapterPaths!.isNotEmpty;
 
+  /// 写历史时带的「本地标记」（在线模式返回 null）。
+  ///
+  /// 历史条目只存 id/标题；不带本地路径信息时，从「历史」点回来会被当成在线
+  /// 条目去请求详情页 → 报「内容已过期」。这里按当前打开的本地形态记录，
+  /// 由 `openSearchResultEntry` 用同一形态重新打开。
+  Map<String, dynamic>? get _localHistoryExtra {
+    final List<String>? paths = widget.localChapterPaths;
+    if (paths != null && paths.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'filePaths': paths,
+      };
+    }
+    final String? txt = widget.localTextPath;
+    if (txt != null && txt.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'localPath': txt,
+      };
+    }
+    final String? epub = widget.localEpubPath;
+    if (epub != null && epub.isNotEmpty) {
+      return <String, dynamic>{
+        'isLocal': true,
+        'localKind': 'text',
+        'localPath': epub,
+      };
+    }
+    return null;
+  }
+
+  /// 源 `ruleContent.title` 产生的章节名（legado 回写 BookChapter.title）。
+  /// 按目录下标覆盖显示；未命中的章节保持目录名。
+  final Map<int, String> _contentChapterTitles = <int, String>{};
+
+  /// [_contentChapterTitles] 叠加后的章节列表缓存（失效时重建）。
+  List<Episode>? _chaptersWithContentTitles;
+
+  /// 记录正文标题规则结果（null/空串 = 未命中，保持目录名）。
+  void _recordContentTitle(int index, String? title) {
+    if (title == null || title.isEmpty) return;
+    if (_contentChapterTitles[index] == title) return;
+    _contentChapterTitles[index] = title;
+    _chaptersWithContentTitles = null;
+  }
+
   /// 实际可用的章节列表：聚合本地用构建后的展开目录（EPUB 拆成多章），
   /// 单 EPUB 用解析出的章节，其余用传入的 [widget.chapters]。
+  /// 正文标题规则命中的章节以规则结果覆盖目录名（legado 同语义）。
   List<Episode> get _effectiveChapters {
+    final List<Episode> base;
     if (_isAggregatedLocal && _expandedChapters != null) {
-      return _expandedChapters!;
+      base = _expandedChapters!;
+    } else {
+      base = widget.chapters.isNotEmpty
+          ? widget.chapters
+          : (_parsedChapterEpisodes ?? const <Episode>[]);
     }
-    return widget.chapters.isNotEmpty
-        ? widget.chapters
-        : (_parsedChapterEpisodes ?? const <Episode>[]);
+    if (_contentChapterTitles.isEmpty) return base;
+    final cached = _chaptersWithContentTitles;
+    if (cached != null && cached.length == base.length) return cached;
+    final overlaid = <Episode>[
+      for (var i = 0; i < base.length; i++)
+        _contentChapterTitles[i] != null
+            ? base[i].copyWith(title: _contentChapterTitles[i])
+            : base[i],
+    ];
+    _chaptersWithContentTitles = overlaid;
+    return overlaid;
+  }
+
+  /// 当前章显示名（正文规则里 `book.durChapterTitle` 的数据源）。
+  String get _currentChapterTitle {
+    final chs = _effectiveChapters;
+    if (chs.isEmpty) return '';
+    return chs[_chapterIndex.clamp(0, chs.length - 1)].title;
   }
 
   ScrollController? _scrollController;
@@ -640,10 +759,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   // ─────────────────────── 亮度手势 ───────────────────────
   double _brightness = 0.5;
+  bool _brightnessFollowSystem = false;
   double? _brightnessDragStart;
   double _brightnessDragDelta = 0;
   bool _showBrightnessIndicator = false;
   StreamSubscription<double>? _brightnessSub;
+  StreamSubscription<double>? _systemBrightnessSub;
   bool _brightnessChangedByUs = false;
 
   // ─────────────────────── 下滑切书签手势 ───────────────────────
@@ -729,6 +850,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   /// 已触发过预下载的章节索引（每章只触发一次）。
   int _preDownloadTriggeredFor = -1;
+
+  /// 本会话内购买成功的章节 id（购买入口随即隐藏；服务端目录在下次
+  /// 进入阅读器时会回传 isPay）。
+  final Set<String> _paidChapterIds = <String>{};
 
   /// 本地读完自动接续在线（无缝）：防重入标志。
   bool _localToOnlineTriggered = false;
@@ -869,17 +994,38 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _initBrightness() async {
     try {
       final defaults = await ReaderDefaultSettingsStore().load();
-      _brightness = defaults.novelBrightness.clamp(0.0, 1.0);
-      await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      _brightnessFollowSystem = defaults.novelBrightnessFollowSystem;
+      if (_brightnessFollowSystem) {
+        // 跟随系统：不写应用级亮度，清除覆盖后直接使用系统亮度。
+        await _brightnessPlugin.resetApplicationScreenBrightness();
+        _brightness = (await _brightnessPlugin.system).clamp(0.0, 1.0);
+      } else {
+        _brightness = defaults.novelBrightness.clamp(0.0, 1.0);
+        await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      }
     } on Object {
       _brightness = 0.5;
     }
+    if (!mounted) return;
     _brightnessSub = _brightnessPlugin.onApplicationScreenBrightnessChanged.listen(
       (double value) {
-        if (!_brightnessChangedByUs && mounted) {
+        if (!_brightnessFollowSystem &&
+            !_brightnessChangedByUs &&
+            mounted) {
           setState(() => _brightness = value);
         }
         _brightnessChangedByUs = false;
+      },
+      onError: (Object _) {},
+    );
+    // 跟随系统期间由系统亮度流驱动展示值（应用亮度流在重置后也会回落到系统，
+    // 但旧版插件/部分平台只有系统流能实时反映系统控制中心调节）。
+    _systemBrightnessSub =
+        _brightnessPlugin.onSystemScreenBrightnessChanged.listen(
+      (double value) {
+        if (_brightnessFollowSystem && mounted) {
+          setState(() => _brightness = value.clamp(0.0, 1.0));
+        }
       },
       onError: (Object _) {},
     );
@@ -902,6 +1048,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
     // 音量键翻页：偏好加载完成后按需挂载原生拦截。
     unawaited(_syncVolumeKey());
+    // 阅读偏好同步给书源引擎（java.getReadBookConfig/getThemeConfig）。
+    _syncShuyuanReaderConfig();
     // 预下载配置加载（静态方法内部 try/catch，失败回落默认）。
     _preDownloadPrefs = await NovelPreDownloadPreferences.load();
     // 重新注册自定义字体文件（正文 / 标题），否则重启后字体不生效。
@@ -1506,7 +1654,18 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     );
     // MD3「Toggle」：收藏开关切换 → tick。
     wasFavorite ? AppHaptics.toggleOff() : AppHaptics.toggleOn();
-    await fav.toggleFavorite(item);
+    try {
+      await fav.toggleFavorite(item);
+    } on Object {
+      // 落盘失败（部分 ROM 落盘不可靠）：内存态仍生效，但重启会丢，
+      // 必须让用户知道而不是静默假装成功。
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.favoriteSaveFailed)),
+        );
+      }
+      return;
+    }
     if (mounted) {
       setState(() => _isFav = !wasFavorite);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1568,6 +1727,250 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 重载当前章节（三点菜单入口）。
   Future<void> _reloadChapter() async {
     await _loadChapter(_chapterIndex);
+  }
+
+  /// 本章可走书源付费（legado `ReaderChapterInput.isPayable`）：在线书 +
+  /// 源声明 payAction + 章节 isVip 且未购买（含本会话已购买）。
+  bool get _currentChapterPayable {
+    if (_isLocalMode) return false;
+    if (_chapterIndex < 0 || _chapterIndex >= widget.chapters.length) {
+      return false;
+    }
+    final Episode chapter = widget.chapters[_chapterIndex];
+    if (!chapter.isVip || chapter.isPay) return false;
+    if (_paidChapterIds.contains(chapter.id)) return false;
+    final PluginConfig? source = _source;
+    if (source == null) return false;
+    return _service.canPayNovelChapter(source);
+  }
+
+  /// 购买本章（legado payAction）：确认后执行源规则；已购则清正文缓存
+  /// 并重载本章（源站返回 VIP 正文），返回支付 URL 时打开内置浏览器。
+  Future<void> _payCurrentChapter() async {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    if (_chapterIndex < 0 || _chapterIndex >= widget.chapters.length) return;
+    final Episode chapter = widget.chapters[_chapterIndex];
+    final NovelPayResult? result = await confirmAndRunNovelPay(
+      context,
+      service: _service,
+      source: source,
+      novelId: widget.novelId,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+    );
+    if (result == null || !mounted) return;
+    if (result.outcome != NovelPayOutcome.refreshed) return;
+    _paidChapterIds.add(chapter.id);
+    await _preDownloader.dropChapter(widget.novelId, chapter.id);
+    if (!mounted) return;
+    setState(() {});
+    await _loadChapter(_chapterIndex, restorePage: _currentPage);
+  }
+
+  /// 正文块下标 ↔ 段落序号（文本块序号）映射（缓存）。
+  ///
+  /// **段落序号**（0 起，跳过插图/图标块）是段评锚点的唯一口径：与分页行的
+  /// `NovelLine.paragraphIndex`、朗读进度、`{{paragraph}}` 全一致，也是源作者
+  /// 直觉里的「第几段」。滚动模式按块下标渲染，才需要这层映射。
+  List<int> _textOrdinalToBlock = const <int>[];
+  List<NovelBlock>? _textOrdinalSource;
+
+  List<int> get _textOrdinals {
+    if (identical(_textOrdinalSource, _paragraphs)) return _textOrdinalToBlock;
+    _textOrdinalSource = _paragraphs;
+    _textOrdinalToBlock = <int>[
+      for (var i = 0; i < _paragraphs.length; i++)
+        if (_paragraphs[i] is NovelTextBlock) i,
+    ];
+    return _textOrdinalToBlock;
+  }
+
+  /// 块下标 → 段落序号（非文本块返回 null）。
+  ///
+  /// 滚动模式的列表下标是**块下标**（含插图/图标块），而段评锚点、气泡计数、
+  /// 分页行的 `paragraphIndex` 都是**段落序号**。点气泡必须换算，否则一段
+  /// 插图就会让「第 N 段」整体错位（表现为点气泡看到别的段、部分段评不显示）。
+  int? _textOrdinalOfBlock(int blockIndex) {
+    final int at = _textOrdinals.indexOf(blockIndex);
+    return at < 0 ? null : at;
+  }
+
+  /// 段落序号 → 块下标（越界回落到入参自身）。
+  int _blockIndexForTextOrdinal(int ordinal) {
+    final List<int> list = _textOrdinals;
+    if (ordinal >= 0 && ordinal < list.length) return list[ordinal];
+    return ordinal;
+  }
+
+  /// 段评计数：段落序号 → 条数（滚动模式按块下标查，故另建一份块下标表）。
+  Map<int, int> get _reviewCountsByBlock {
+    if (_reviewCounts.isEmpty) return const <int, int>{};
+    final out = <int, int>{};
+    _reviewCounts.forEach((ordinal, count) {
+      final int block = _blockIndexForTextOrdinal(ordinal);
+      if (_paragraphs[block.clamp(0, _paragraphs.length - 1)] is NovelTextBlock) {
+        out[block] = count;
+      }
+    });
+    return out;
+  }
+
+  /// 源内嵌图标：段落序号 → 图标块（挂在**前一个**文本段的段尾）。
+  Map<int, NovelImageBlock> _inlineGlyphCache = const <int, NovelImageBlock>{};
+  List<NovelBlock>? _inlineGlyphSource;
+
+  Map<int, NovelImageBlock> get _inlineGlyphByTextOrdinal {
+    if (identical(_inlineGlyphSource, _paragraphs)) return _inlineGlyphCache;
+    _inlineGlyphSource = _paragraphs;
+    final out = <int, NovelImageBlock>{};
+    var ordinal = -1;
+    for (var i = 0; i < _paragraphs.length; i++) {
+      final NovelBlock b = _paragraphs[i];
+      if (b is NovelTextBlock) {
+        ordinal++;
+        continue;
+      }
+      // 内联 SVG 即使没有 click 也占一个段尾位置：图标照样显示，点击为空。
+      if (b is NovelImageBlock &&
+          (b.isInlineAction || b.isSvgIcon) &&
+          ordinal >= 0 &&
+          !out.containsKey(ordinal)) {
+        out[ordinal] = b;
+      }
+    }
+    return _inlineGlyphCache = out;
+  }
+
+  /// 滚动模式用：块下标 → 图标（由段落序号表换算）。
+  Map<int, NovelImageBlock> get _inlineGlyphByBlock {
+    final Map<int, NovelImageBlock> src = _inlineGlyphByTextOrdinal;
+    if (src.isEmpty) return const <int, NovelImageBlock>{};
+    final out = <int, NovelImageBlock>{};
+    src.forEach((ordinal, glyph) => out[_blockIndexForTextOrdinal(ordinal)] = glyph);
+    return out;
+  }
+
+  /// 执行源内嵌图标的 `click` 脚本（在源上下文里跑，`java.showBrowser`
+  /// 等宿主动作由交互层落地）。
+  Future<void> _runInlineAction(NovelImageBlock block) async {
+    final PluginConfig? source = _source;
+    final String? script = block.clickScript;
+    if (source == null || script == null || script.trim().isEmpty) return;
+    final MediaApiService api = context.read<MediaApiService>();
+    final bool ok = await api.runSourceScript(
+      source,
+      script: script,
+      result: block.url,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).failed)),
+      );
+    }
+  }
+
+  /// 段评气泡是否可用：源声明了 `paragraphRule`（能给出段落归属）才画。
+  bool get _reviewBubblesEnabled {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return false;
+    return shuyuanReviewRule(source)?.hasParagraphAnchor ?? false;
+  }
+
+  /// 拉取本章段评并按段落计数（段尾气泡）。
+  ///
+  /// 只在源声明 `paragraphRule` 时执行：一次章级请求换全章气泡分布；
+  /// 同一章不重复请求（`force` 用于面板操作后刷新）。
+  Future<void> _loadReviewCounts({bool force = false, Episode? target}) async {
+    final PluginConfig? source = _source;
+    if (!_reviewBubblesEnabled) {
+      if (_reviewCounts.isNotEmpty) {
+        setState(() => _reviewCounts = const <int, int>{});
+      }
+      return;
+    }
+    final List<Episode> chs = _effectiveChapters;
+    if (_chapterIndex < 0 || _chapterIndex >= chs.length) return;
+    // 滚动模式会预取相邻章并各自调一次；用「正在加载的章」而不是当前主导章，
+    // 否则预取第 2 章时会去拉第 1 章的段评（表现为「第二章显示第一章段评」）。
+    final Episode chapter = target ?? chs[_chapterIndex];
+    final String key = chapter.url;
+    if (!force) {
+      final Map<int, int>? cached = _reviewCountsByChapter[key];
+      if (cached != null) {
+        final List<Episode> now = _effectiveChapters;
+        final bool isCurrent = _chapterIndex >= 0 &&
+            _chapterIndex < now.length &&
+            now[_chapterIndex].url == key;
+        if (isCurrent && !identical(_reviewCounts, cached) && mounted) {
+          setState(() => _reviewCounts = cached);
+        }
+        return;
+      }
+    }
+    try {
+      final MediaApiService api = context.read<MediaApiService>();
+      final List<SourceReview> reviews = await api.fetchChapterReviews(
+        source!,
+        novelId: widget.novelId,
+        chapterUrl: chapter.url,
+        chapterTitle: chapter.title,
+      );
+      if (!mounted) return;
+      final Map<int, int> counts = BookReview.countByParagraph(reviews);
+      AppLog.instance.i('[段评] 本章段评 ${reviews.length} 条，'
+          '气泡分布=$counts 章节=${chapter.url}');
+      _reviewCountsByChapter[key] = counts;
+      // 期间切了章：只写缓存，不改当前显示。
+      final List<Episode> now = _effectiveChapters;
+      final bool sameChapter = _chapterIndex >= 0 &&
+          _chapterIndex < now.length &&
+          now[_chapterIndex].url == key;
+      if (!sameChapter) return;
+      setState(() => _reviewCounts = counts);
+    } catch (e) {
+      // 气泡是附加能力：拉取失败只记日志，不影响正文与「长按 → 段评」。
+      AppLog.instance.w('[段评] 气泡计数拉取失败: $e');
+    }
+  }
+
+  /// 打开某一段的段评面板（气泡点击），关闭后刷新气泡计数。
+  Future<void> _openReviewForParagraph(int paragraph) async {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    final List<Episode> chs = _effectiveChapters;
+    if (_chapterIndex < 0 || _chapterIndex >= chs.length) return;
+    final Episode chapter = chs[_chapterIndex];
+    await showNovelReviewSheet(
+      context,
+      source: source,
+      novelId: widget.novelId,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+      paragraph: paragraph,
+      // 点段尾气泡：默认只看这一段（对齐 legado 点该段段评图标的行为）；
+      // 顶部 chip 可切「全章」。
+      scopeToParagraph: true,
+    );
+    if (!mounted) return;
+    await _loadReviewCounts(force: true);
+  }
+
+  /// 段评面板（三点菜单入口，源声明 `ruleReview` 时可见）。
+  Future<void> _showReviewSheet() async {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    if (_chapterIndex < 0 || _chapterIndex >= widget.chapters.length) return;
+    final Episode chapter = widget.chapters[_chapterIndex];
+    await showNovelReviewSheet(
+      context,
+      source: source,
+      novelId: widget.novelId,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+    );
+    if (!mounted) return;
+    await _loadReviewCounts(force: true);
   }
 
   /// 切换 TTS 朗读（三点菜单入口）。
@@ -2283,6 +2686,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _autoPageTimer?.cancel();
     _scrollController?.dispose();
     _brightnessSub?.cancel();
+    _systemBrightnessSub?.cancel();
     // 异步方法，异常在后续微任务抛出，同步 try/catch 抓不到；用 .catchError 兜底，
     // 避免「Uncaught zone error」在 release 下升级为进程崩溃。
     _brightnessPlugin.resetApplicationScreenBrightness().catchError((Object _) {});
@@ -2676,9 +3080,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 段落翻译：双语对照面板（缓存优先展示，可整章翻译并持久化）。
   Future<void> _showTranslationSheet() async {
     final paragraphs = <String>[
+      // 与朗读同理：送去翻译 / 对照展示的是纯正文，不带排版缩进空格。
       for (final b in _paragraphs)
         if (b is NovelTextBlock && !b.isHeading && b.text.trim().isNotEmpty)
-          b.text,
+          stripNovelParagraphIndent(b.text),
     ];
     final chapter = widget.chapters[_chapterIndex];
     // 目标语言取自翻译配置页（NovelSummarySettings）。
@@ -2757,6 +3162,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         for (final c in widget.chapters)
           if (data.summaryFor(c.id) == null) c,
       ];
+      // 章 id → 下一章地址：预扫描抓正文同样需要停止点，避免串章。
+      final nextUrlById = <String, String>{};
+      for (var i = 0; i + 1 < widget.chapters.length; i++) {
+        nextUrlById[widget.chapters[i].id] = widget.chapters[i + 1].url;
+      }
       for (var i = 0;
           i < pending.length;
           i += NovelPrescanService.chaptersPerBatch) {
@@ -2766,7 +3176,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         final batch = pending.sublist(i, end);
         final inputs = <PrescanChapterInput>[];
         for (final c in batch) {
-          final head = await _loadChapterHead(c, source);
+          final head = await _loadChapterHead(
+            c,
+            source,
+            nextChapterUrl: nextUrlById[c.id],
+          );
           inputs.add(
               PrescanChapterInput(chapterId: c.id, title: c.title, head: head));
         }
@@ -2829,7 +3243,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   }
 
   /// 取一章开头片段（优先预下载缓存，失败返回空串——摘要退化为仅依据章节名）。
-  Future<String> _loadChapterHead(Episode chapter, PluginConfig source) async {
+  ///
+  /// [nextChapterUrl] 为正文多页跟随的停止点（下一章地址），缺省 null。
+  Future<String> _loadChapterHead(Episode chapter, PluginConfig source,
+      {String? nextChapterUrl}) async {
     try {
       final List<NovelBlock>? cached =
           await _preDownloader.cached(widget.novelId, chapter.id);
@@ -2838,6 +3255,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             source,
             novelId: widget.novelId,
             chapterUrl: chapter.url,
+            nextChapterUrl: nextChapterUrl,
           );
       final buf = StringBuffer();
       for (final b in blocks) {
@@ -3010,6 +3428,80 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     await _loadChapter(_chapterIndex, restorePage: _currentPage);
   }
 
+  /// 阅读器书源事件（md3 `callBackBook`）：
+  /// - `startRead`：每次章节正文加载完成；
+  /// - `saveRead`：首次落页 / 换章（翻页不重复）。
+  /// 原生源与未开启事件监听的源不产生任何调用。
+  void _notifyReadCallbacks(int index) {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    final MediaApiService api = context.read<MediaApiService>();
+    if (!api.canRunSourceCallback(source)) return;
+    final Episode? chapter =
+        index >= 0 && index < widget.chapters.length
+            ? widget.chapters[index]
+            : null;
+    Future<void> run(String event) async {
+      try {
+        final SourceCallbackResult r = await api.runSourceCallback(
+          source,
+          event,
+          bookUrl: widget.novelId,
+          bookName: widget.title,
+          author: widget.bookAuthor,
+          chapterUrl: chapter?.url,
+          chapterTitle: chapter?.title,
+          chapterIndex: index,
+          chapterVip: chapter?.isVip ?? false,
+          chapterPay: chapter?.isPay ?? false,
+        );
+        if (mounted) {
+          await drainShuyuanCallbackEffects(context, source, r);
+        }
+      } on Object catch (e) {
+        AppLog.instance.e('[书源回调] $event 出错: $e');
+      }
+    }
+
+    unawaited(run('startRead'));
+    if (_saveReadChapterIndex != index) {
+      _saveReadChapterIndex = index;
+      unawaited(run('saveRead'));
+    }
+  }
+
+  Future<void> _runReaderCustomButton({required bool longPress}) async {
+    final PluginConfig? source = _source;
+    if (source == null || _isLocalMode) return;
+    final MediaApiService api = context.read<MediaApiService>();
+    if (!api.canRunSourceCallback(source)) return;
+    final int index = _chapterIndex;
+    final Episode? chapter =
+        index >= 0 && index < widget.chapters.length
+            ? widget.chapters[index]
+            : null;
+    try {
+      final SourceCallbackResult r = await api.runSourceCallback(
+        source,
+        longPress ? 'longClickCustomButton' : 'clickCustomButton',
+        bookUrl: widget.novelId,
+        bookName: widget.title,
+        author: widget.bookAuthor,
+        chapterUrl: chapter?.url,
+        chapterTitle: chapter?.title,
+        chapterIndex: index,
+        chapterVip: chapter?.isVip ?? false,
+        chapterPay: chapter?.isPay ?? false,
+      );
+      if (mounted) {
+        await drainShuyuanCallbackEffects(context, source, r);
+      }
+    } on Object catch (e) {
+      // md3 阅读器自定义按钮：脚本异常只记日志（无默认动作/无提示）。
+      AppLog.instance.e('[书源回调] clickCustomButton 出错: $e');
+    }
+  }
+
   Future<void> _loadChapter(int index,
       {int restorePage = 0, bool keepTts = false}) async {
     // 防并发：章节加载期间忽略新的切章请求（快速连按上一页/下一页时）。
@@ -3029,6 +3521,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       if (source == null)
         throw Exception('source not found: ${widget.sourceId}');
       final chapter = widget.chapters[index];
+      // 下一章地址：作为正文多页跟随的停止点（legado nextChapterUrl），
+      // 避免末页的「下一章」链接被当成同章分页继续抓取。
+      final nextChapterUrl = index + 1 < widget.chapters.length
+          ? widget.chapters[index + 1].url
+          : null;
       final List<NovelBlock> paragraphs;
       // 命中预下载缓存（离线/已预取章节）则跳过网络抓取，直接渲染。
       final List<NovelBlock>? cached =
@@ -3036,11 +3533,21 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       if (cached != null) {
         paragraphs = cached;
       } else {
-        paragraphs = await _service.fetchNovelContent(
+        final NovelContentResult fetched =
+            await _service.fetchNovelContentDetailed(
           source,
           novelId: widget.novelId,
           chapterUrl: chapter.url,
+          nextChapterUrl: nextChapterUrl,
+          // 目录章节名：标题规则剥图后为空时回落到它（legado BookChapter）。
+          chapterTitle: chapter.title,
+          // 阅读进度：规则里 book.durChapterIndex/durChapterTitle 可读。
+          durChapterIndex: _chapterIndex,
+          durChapterTitle: _currentChapterTitle,
         );
+        paragraphs = fetched.blocks;
+        // 标题规则结果覆盖显示名（legado 回写 BookChapter.title）。
+        _recordContentTitle(index, fetched.title);
       }
       if (!mounted) {
         _chapterLoading = false;
@@ -3057,11 +3564,24 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       setState(() {
         _rawParagraphs = effective;
         _paragraphs = _applyConvert(effective);
+        // 换章：当前章计数从缓存取（未命中则先清空，帧后异步补取）。
+        _reviewCounts =
+            _reviewCountsByChapter[chapter.url] ?? const <int, int>{};
+        // 媒体章节检测（legado type=1/4）：正文为媒体直链块时切播放卡片，
+        // 跳过分页控制器（无文本可分页）。
+        final mediaBlock = _paragraphs.whereType<NovelMediaBlock>().firstOrNull;
+        _mediaUrl = mediaBlock?.url.trim();
+        _mediaKind = mediaBlock?.kind;
+        _isMediaChapter = (_mediaUrl?.isNotEmpty ?? false);
         _loading = false;
         _error = null;
         _verificationError = null;
         _contentVersion++;
       });
+      _notifyReadCallbacks(index);
+      if (_isMediaChapter) return;
+      // 段评气泡计数：帧后异步取，正文先渲染（失败不影响阅读）。
+      unawaited(_loadReviewCounts(target: chapter));
       _setupControllers(restorePage: restorePage);
       // 章节加载完成、分页就绪后检查一次预下载（单页章 / 直达章末场景，
       // 不依赖用户翻页也能触发；postFrame 等 LayoutBuilder 算出分页）。
@@ -3130,6 +3650,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _loadChapterWithRenderedHtml(
     int index,
     String renderedHtml, {
+    String? renderedUrl,
     int restorePage = 0,
   }) async {
     if (_chapterLoading) return;
@@ -3144,12 +3665,23 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         throw Exception('chapter index out of range: $index');
       }
       final chapter = widget.chapters[index];
-      final paragraphs = await _service.fetchNovelContent(
+      final nextChapterUrl = index + 1 < widget.chapters.length
+          ? widget.chapters[index + 1].url
+          : null;
+      final NovelContentResult fetched =
+          await _service.fetchNovelContentDetailed(
         source,
         novelId: widget.novelId,
         chapterUrl: chapter.url,
+        nextChapterUrl: nextChapterUrl,
         renderedHtml: renderedHtml,
+        renderedUrl: renderedUrl,
+        chapterTitle: chapter.title,
+        durChapterIndex: _chapterIndex,
+        durChapterTitle: _currentChapterTitle,
       );
+      final paragraphs = fetched.blocks;
+      _recordContentTitle(index, fetched.title);
       if (!mounted) {
         _chapterLoading = false;
         return;
@@ -3232,11 +3764,28 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
     // 2. 应用繁简转换。
     final mode = ChineseConvertMode.fromString(_prefs.chineseConvert);
-    if (mode == ChineseConvertMode.none) return replaced;
-    return [
-      for (final b in replaced)
-        if (b is NovelTextBlock)
-          NovelTextBlock(convertChinese(b.text, mode))
+    final List<NovelBlock> converted = mode == ChineseConvertMode.none
+        ? replaced
+        : <NovelBlock>[
+            for (final b in replaced)
+              if (b is NovelTextBlock)
+                // 标题标志必须带过去：早期实现漏传导致开启繁简转换后
+                // 章节标题块退化成普通正文。
+                NovelTextBlock(
+                  convertChinese(b.text, mode),
+                  isHeading: b.isHeading,
+                )
+              else
+                b,
+          ];
+    // 3. 段首缩进（解析层不再硬编码全角空格，见
+    // [applyNovelParagraphIndent]）：本地导入与在线书源统一在此生效，
+    // 分页测量与滚动渲染共用同一份文本，开关才能整体对齐。
+    final bool indent = _prefs.paragraphIndent;
+    return <NovelBlock>[
+      for (final b in converted)
+        if (b is NovelTextBlock && !b.isHeading)
+          NovelTextBlock(applyNovelParagraphIndent(b.text, enabled: indent))
         else
           b,
     ];
@@ -3534,7 +4083,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       final List<NovelBlock> effective =
           await _applyContentEditOverride(chs[next].id, blocks);
       if (!mounted) return;
-      final String title = chs[next].title;
+      // 取覆盖后的章节名（正文标题规则结果可能已在抓取时记录）。
+      final String title = _effectiveChapters[next].title;
       setState(() {
         _scrollSegments.add(
           _NovelScrollSegment(
@@ -3582,11 +4132,19 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final List<NovelBlock>? cached =
         await _preDownloader.cached(widget.novelId, ep.id);
     if (cached != null) return cached;
-    return _service.fetchNovelContent(
+    final nextChapterUrl = index + 1 < chs.length ? chs[index + 1].url : null;
+    final NovelContentResult fetched =
+        await _service.fetchNovelContentDetailed(
       source,
       novelId: widget.novelId,
       chapterUrl: ep.url,
+      nextChapterUrl: nextChapterUrl,
+      chapterTitle: ep.title,
+      durChapterIndex: _chapterIndex,
+      durChapterTitle: _currentChapterTitle,
     );
+    _recordContentTitle(index, fetched.title);
+    return fetched.blocks;
   }
 
   /// 本地模式取指定章节的正文块（纯内存切片）。
@@ -4029,11 +4587,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _selectionController.setPersistedHighlights(list);
   }
 
-  /// 选区工具条：复制 / 整段 / 划线色板 / 问AI / 分享。
+  /// 选区工具条：复制 / 段评 / 整段 / 划线 / 下划线 / 批注 / 翻译 / 问AI / 分享。
   ///
-  /// 宽屏放得下时按钮等宽均分；窄屏改横向滑动（固定按钮宽 + 回弹物理，
-  /// 滑动有「灵动」回弹手感）。Material 铺满到屏幕底（SafeArea 在其内），
-  /// 避免系统导航栏区域露出未着色的空白条。
+  /// 宽屏放得下时按钮等宽均分；窄屏改横向滑动（固定按钮宽 + 钳位物理）。
+  /// 横滑只重绘工具条自身：条内内容单独成层（见 [_SelectionToolbarStrip]），
+  /// 页体也已各自成层，滑动时不再连带栅格化整页文本。
   Widget _buildSelectionToolbar() {
     final l10n = AppLocalizations.of(context);
     final cs = Theme.of(context).colorScheme;
@@ -4043,6 +4601,16 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         label: l10n.selectionCopy,
         onPressed: _selCopy,
       ),
+      // 段评（段落锚点）：选区起点所在段 → 打开只看本段的段评面板。
+      // 仅对声明了 ruleReview 的书源出现，其它源工具栏保持不变。
+      // 排在「复制」之后：窄屏首屏只看得到前几个按钮，旧位置（第 6 个）
+      // 需要横滑才露出，等同于「没有段评入口」。
+      if (_source != null && shuyuanHasReviewRule(_source!))
+        _selToolbarButton(
+          icon: Icons.forum_outlined,
+          label: l10n.novelReview,
+          onPressed: _selReview,
+        ),
       _selToolbarButton(
         icon: Icons.subject_rounded,
         label: l10n.selectionParagraph,
@@ -4094,7 +4662,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             builder: (context, constraints) {
               // 全部按钮按固定宽排开的总宽 ≤ 可用宽 → 等宽均分；否则滑动。
               final canFit = constraints.maxWidth >=
-                  buttons.length * 64.0 + hPad * 2;
+                  buttons.length * _kSelToolbarItemWidth + hPad * 2;
               if (canFit) {
                 return Padding(
                   padding: const EdgeInsets.symmetric(
@@ -4108,26 +4676,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                   ),
                 );
               }
-              return ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  // 鼠标/触控笔也可拖动滑动（默认仅触摸），回弹物理带灵动手感。
-                  dragDevices: const <PointerDeviceKind>{
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.stylus,
-                    PointerDeviceKind.trackpad,
-                  },
-                  physics: const BouncingScrollPhysics(),
+              return _SelectionToolbarStrip(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: hPad,
+                  vertical: AppTokens.spaceXs,
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: hPad,
-                    vertical: AppTokens.spaceXs,
-                  ),
-                  child: Row(children: buttons),
-                ),
+                children: buttons,
               );
             },
           ),
@@ -4356,7 +4910,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final cs = Theme.of(context).colorScheme;
     // 固定宽度：横向滑动工具条下不再互相挤压（窄屏超出部分可滑动）。
     return SizedBox(
-      width: 64,
+      width: _kSelToolbarItemWidth,
       child: TextButton(
         onPressed: onPressed,
         style: TextButton.styleFrom(
@@ -4392,6 +4946,58 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(AppLocalizations.of(context).selectionCopied)),
     );
+  }
+
+  /// 选区块 → 段评面板（段落锚点，0 起；无法定位时为章级）。
+  Future<void> _selReview() async {
+    final PluginConfig? source = _source;
+    final int? paragraph = _paragraphIndexForSelection();
+    _selectionController.clearSelection();
+    setState(() {
+      _showSelectionToolbar = false;
+      _uiVisible = true; // 恢复控制面板
+    });
+    if (source == null || _isLocalMode) return;
+    final chs = _effectiveChapters;
+    if (_chapterIndex < 0 || _chapterIndex >= chs.length) return;
+    final Episode chapter = chs[_chapterIndex];
+    await showNovelReviewSheet(
+      context,
+      source: source,
+      novelId: widget.novelId,
+      chapterUrl: chapter.url,
+      chapterTitle: chapter.title,
+      paragraph: paragraph,
+      // 长按某段进面板：默认只看这一段（与点气泡一致），可切「全章」。
+      scopeToParagraph: paragraph != null,
+    );
+    if (!mounted) return;
+    await _loadReviewCounts(force: true);
+  }
+
+  /// 选区起点所在的**段落序号**（0 起，跳过插图/图标块）。
+  ///
+  /// 与分页行 `NovelLine.paragraphIndex`、朗读进度同口径；段评锚点与源模板
+  /// `{{paragraph}}` 都用这个数 —— 也就是源作者眼里的「第几段」。
+  int? _paragraphIndexForSelection() {
+    final int? global = _selectionController.selectionStart ??
+        _selectionController.selectionAnchor;
+    if (global == null) return null;
+    // 分页模式：行自带段落序号（文本块序号，插图块不计）。
+    final int? paged = _selectionController.paragraphIndexAt(global);
+    if (paged != null) return paged;
+    // 滚动模式：按文本块长度累加定位，再换算成段落序号。
+    var offset = 0;
+    var ordinal = 0;
+    for (var i = 0; i < _paragraphs.length; i++) {
+      final NovelBlock b = _paragraphs[i];
+      if (b is! NovelTextBlock) continue;
+      final int len = b.text.length;
+      if (global >= offset && global < offset + len) return ordinal;
+      offset += len;
+      ordinal++;
+    }
+    return null;
   }
 
   /// 划词翻译：把当前选中文本交给小说翻译管线（术语表/风格与整章翻译
@@ -4780,6 +5386,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         sourceType: SourceType.novelSource,
         coverUrl: widget.coverUrl,
         detailUrl: widget.detailUrl,
+        // 本地模式：把本地路径/形态记进历史，否则从历史点开会被当成在线条目
+        // 去请求详情页，报「内容已过期」。
+        extra: _localHistoryExtra,
       );
       unawaited(history.addHistory(
         item,
@@ -5149,9 +5758,29 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _prefs = next;
   }
 
+  /// 当前阅读偏好 → 书源引擎（`java.getReadBookConfig/getThemeConfig`）。
+  /// 源按阅读背景/字号生成配图、字体参数时拿到的就是用户此刻的设置。
+  void _syncShuyuanReaderConfig() {
+    if (!mounted) return;
+    Color? accent;
+    var appIsDark = false;
+    try {
+      accent = Theme.of(context).colorScheme.primary;
+      appIsDark = Theme.of(context).brightness == Brightness.dark;
+    } catch (_) {}
+    ReaderConfigBridge.updateFromPrefs(
+      _prefs,
+      appIsDark: appIsDark,
+      accent: accent,
+    );
+  }
+
   Future<void> _onPrefsChanged(NovelReaderPreferences next) async {
     final animationChanged = next.pageAnimation != _prefs.pageAnimation;
     final convertChanged = next.chineseConvert != _prefs.chineseConvert;
+    // 首行缩进在正文文本层面生效（_applyConvert 末尾），切换后要重新铺一遍
+    // _paragraphs，否则已加载的章节要退出重进才看得到效果。
+    final indentChanged = next.paragraphIndent != _prefs.paragraphIndent;
     final autoPageChanged = next.autoPageInterval != _prefs.autoPageInterval;
     final volumeKeyChanged = next.volumeKeyPageTurn != _prefs.volumeKeyPageTurn;
     // 章末自动接续开关切换：关掉后要把已经拼进列表的后续章段收回，
@@ -5161,6 +5790,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // 记录本次真正改动的字段为「本书单独设置」，未动过的字段继续跟随总设置。
     _overrideKeys.addAll(novelPrefsChangedKeys(_prefs, next));
     _prefs = next;
+    _syncShuyuanReaderConfig();
     if (volumeKeyChanged) {
       // 音量键开关即时生效。
       unawaited(_syncVolumeKey());
@@ -5169,7 +5799,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // _contentVersion，但会影响分页高度，必须靠 _prefsVersion 触发重新分页）。
     _prefsVersion++;
     await _store.save(widget.novelId, next, overrideKeys: _overrideKeys);
-    if (convertChanged && _rawParagraphs.isNotEmpty) {
+    if ((convertChanged || indentChanged) && _rawParagraphs.isNotEmpty) {
       _refreshConvert();
     } else if (animationChanged && _paragraphs.isNotEmpty) {
       _contentVersion++;
@@ -5311,13 +5941,59 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   }
 
   Future<void> _setBrightness(double value) async {
+    final bool leavingFollow = _brightnessFollowSystem;
     _brightness = value;
     _brightnessChangedByUs = true;
+    if (leavingFollow) _brightnessFollowSystem = false;
     if (mounted) setState(() {});
     try {
       await _brightnessPlugin.setApplicationScreenBrightness(value);
     } on Object {
       // 部分平台可能不支持亮度调节，静默忽略。
+    }
+    // 手动调亮度即退出「跟随系统」，并记住这次手动值。
+    if (leavingFollow) {
+      unawaited(_persistBrightnessFollowSystem(false, brightness: value));
+    }
+  }
+
+  /// 切换「跟随系统亮度」：开启时清除应用级覆盖并读取系统亮度，
+  /// 关闭时按当前亮度写回应用级亮度；结果写入全局默认设置。
+  Future<void> _setBrightnessFollowSystem(bool follow) async {
+    if (_brightnessFollowSystem == follow) return;
+    _brightnessFollowSystem = follow;
+    try {
+      if (follow) {
+        await _brightnessPlugin.resetApplicationScreenBrightness();
+        _brightness = (await _brightnessPlugin.system).clamp(0.0, 1.0);
+      } else {
+        _brightnessChangedByUs = true;
+        await _brightnessPlugin.setApplicationScreenBrightness(_brightness);
+      }
+    } on Object {
+      // 平台不支持亮度调节：仅保留开关状态。
+    }
+    if (mounted) setState(() {});
+    unawaited(_persistBrightnessFollowSystem(
+      follow,
+      brightness: follow ? null : _brightness,
+    ));
+  }
+
+  /// 持久化「跟随系统亮度」开关；[brightness] 非空时同时保存手动亮度。
+  Future<void> _persistBrightnessFollowSystem(
+    bool follow, {
+    double? brightness,
+  }) async {
+    try {
+      final store = ReaderDefaultSettingsStore();
+      final defaults = await store.load();
+      await store.save(defaults.copyWith(
+        novelBrightnessFollowSystem: follow,
+        novelBrightness: brightness,
+      ));
+    } on Object {
+      // 持久化失败不影响当前会话。
     }
   }
 
@@ -5529,12 +6205,78 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   // ─────────────────────── 构建 ───────────────────────
 
+  /// 媒体章节脚手架（legado type=1/4）：标题 + 播放卡片，点击拉起
+  /// 播放器 directUrl 直链模式（音频/视频同屏，mpv 解码自适应）。
+  Widget _buildMediaChapterScaffold(BuildContext context, AppLocalizations l10n) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = _prefs.resolveBackgroundColor(isDark);
+    final chapters = _effectiveChapters;
+    final title = chapters.isNotEmpty
+        ? chapters[_chapterIndex.clamp(0, chapters.length - 1)].title
+        : '';
+    final isAudio = _mediaKind == 'audio';
+    return Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            Icon(
+              isAudio ? Icons.headphones_rounded : Icons.movie_rounded,
+              size: 72,
+              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.6),
+            ),
+            const SizedBox(height: AppTokens.spaceLg),
+            Text(
+              isAudio ? l10n.mediaChapterAudio : l10n.mediaChapterVideo,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: AppTokens.spaceXl),
+            FilledButton.icon(
+              onPressed: _mediaUrl == null || _mediaUrl!.isEmpty
+                  ? null
+                  : () => Navigator.of(context).push(
+                        AppPageRoute<void>(
+                          builder: (_) => VideoPlayerScreen(
+                            title: title,
+                            episode: Episode(id: title, title: title, url: _mediaUrl ?? ''),
+                            sourceId: widget.sourceId,
+                            itemId: widget.novelId,
+                            directUrl: _mediaUrl,
+                            isAudio: isAudio,
+                          ),
+                        ),
+                      ),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: Text(l10n.mediaChapterPlay),
+            ),
+            const SizedBox(height: AppTokens.spaceMd),
+            Text(
+              l10n.mediaChapterHint,
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = _prefs.resolveBackgroundColor(isDark);
     final textColor = _prefs.resolveTextColor(bg);
     final l10n = AppLocalizations.of(context);
+
+    // 媒体章节（legado bookSourceType=1/4）：正文即媒体直链，渲染播放
+    // 卡片而非分页阅读（点击拉起播放器 directUrl 模式）。
+    if (_isMediaChapter) {
+      return _buildMediaChapterScaffold(context, l10n);
+    }
 
     // TTS 状态变化时重建 Stack：TTS 激活时底部栏内嵌朗读控件（避免重叠）。
     return Scaffold(
@@ -5743,6 +6485,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             await _loadChapterWithRenderedHtml(
               _chapterIndex,
               outcome!.renderedHtml!,
+              renderedUrl: outcome.finalUrl,
               restorePage: _currentPage,
             );
           },
@@ -5930,6 +6673,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                       ttsActive: _tts.state != NovelTtsState.stopped,
                       searchKeyword: _searchKeyword,
                       searchRegex: _searchRegex,
+                      reviewCounts: _reviewCounts,
+                      onReviewTap: _openReviewForParagraph,
+                      inlineGlyphs: _inlineGlyphByTextOrdinal,
+                      onInlineTap: _runInlineAction,
                       onParagraphTap: _onParagraphTapped,
                       onImageTap: (url, src) =>
                           _showImageViewer(url, src ?? _source),
@@ -6114,6 +6861,18 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             // banner 模式铺满整行（按源 style 或全宽，高度自适应）；
             // card 模式按正文宽 72% 卡片式缩列 + [scrollImageAlign] 水平对齐。
             if (block is NovelImageBlock) {
+              // 行内可点击图标已挂到前一段段尾（见 _inlineGlyphByBlock）；
+              // 内联 SVG 同样跳过（解不了，渲染只会是破图）。
+              if (block.isInlineAction || block.isSvgIcon) {
+                return const SizedBox.shrink();
+              }
+              // 源 `ruleContent.imageStyle`：`display:none` 直接不渲染（占位图 /
+              // 统计像素），宽度 / 高度上限在 banner 模式生效。
+              final NovelImageStyle imageStyle =
+                  NovelImageStyle.parse(block.style);
+              if (imageStyle.hidden) {
+                return const SizedBox.shrink();
+              }
               final double bodyW =
                   MediaQuery.of(ctx).size.width - _prefs.margin * 2;
               // banner 模式自适应完整显示（按图片真实宽高比撑高，
@@ -6121,18 +6880,23 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
               // [scrollImageAlign] 水平对齐。两种模式均不再裁切。
               final bool card =
                   _prefs.scrollImageMode == NovelScrollImageMode.card;
+              // 卡片宽度由用户设置决定，源样式不覆盖；banner 模式按源
+              // `width` / `max-width` 收窄（不超过正文宽）。
+              final double imageW =
+                  card ? bodyW * 0.72 : imageStyle.resolveWidth(bodyW);
               final Widget image = card
                   ? SourceImage(
                       url: block.url,
                       source: block.source ?? _source,
-                      width: bodyW * 0.72,
+                      width: imageW,
                       fit: BoxFit.fitWidth,
                       radius: 8,
                     )
                   : _AdaptiveScrollImage(
                       url: block.url,
                       source: block.source ?? _source,
-                      width: bodyW,
+                      width: imageW,
+                      style: imageStyle,
                     );
               final Widget aligned = card
                   ? Align(
@@ -6168,12 +6932,58 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                     height: 1.5,
                   )
                 : baseStyle;
-            final Widget bodyText = _buildHighlightedBodyText(
-              text,
-              baseStyle,
-              headingStyle,
-              isHeading,
-            );
+            final int reviewCount =
+                (isActive && !isHeading && _reviewCounts.isNotEmpty)
+                    ? (_reviewCountsByBlock[idx] ?? 0)
+                    : 0;
+            // 段尾挂件：源内嵌图标优先（自带上限/点击动作），否则内置段评计数气泡。
+            final NovelImageBlock? inlineGlyph =
+                isActive ? _inlineGlyphByBlock[idx] : null;
+            final Widget? badge = inlineGlyph != null
+                ? NovelInlineActionGlyph(
+                    onTap: (inlineGlyph.clickScript?.trim().isEmpty ?? true)
+                        ? null
+                        : () => _runInlineAction(inlineGlyph),
+                  )
+                : (reviewCount > 0
+                    ? NovelReviewBubble(
+                        count: reviewCount,
+                        onTap: () => _openReviewForParagraph(
+                            _textOrdinalOfBlock(idx) ?? idx),
+                      )
+                    : null);
+            Widget buildBody() => _buildHighlightedBodyText(
+                  text,
+                  baseStyle,
+                  headingStyle,
+                  isHeading,
+                );
+            // 挂件用 Stack 覆盖在段落右下角：**不进入文本流**，也就不会被
+            // 折行推到下一行（滚动模式此前的「气泡单独一行」根因）。
+            // 段落右侧留出挂件宽度，避免盖住最后的文字。
+            final Widget bodyText = badge == null
+                ? buildBody()
+                : LayoutBuilder(
+                    builder: (BuildContext ctx, BoxConstraints c) {
+                      final double maxW = c.maxWidth;
+                      final double textEndX = _lastLineEndX(
+                        text,
+                        isHeading ? headingStyle : baseStyle,
+                        maxW,
+                        Directionality.of(ctx),
+                        MediaQuery.textScalerOf(ctx),
+                      );
+                      final double left =
+                          (textEndX + 4).clamp(0.0, (maxW - 18).clamp(0.0, maxW));
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: <Widget>[
+                          buildBody(),
+                          Positioned(left: left, bottom: 0, child: badge),
+                        ],
+                      );
+                    },
+                  );
             // 滚动模式选区：非 TTS 态文本块包长按手势，复用与分页同源的
             // 章节全局字符偏移坐标系（[NovelSelectionController.setBlocks]）。
             // 块为整段多行文本，Phase 4 长按直接选整块（精确折行 x 命中留待后续），
@@ -6254,6 +7064,29 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         ),
       ),
     );
+  }
+
+  /// 段落**最后一行文字**的右端 x 坐标（用于把气泡贴在文字末尾，而不是
+  /// 段落右下角）。没有挂件的段落不会走这里；一次 TextPainter 布局的开销
+  /// 只落在「本段有段评」的少数段落上。
+  double _lastLineEndX(
+    String text,
+    TextStyle style,
+    double maxWidth,
+    TextDirection dir,
+    TextScaler scaler,
+  ) {
+    if (text.isEmpty || maxWidth <= 0) return 0;
+    final TextPainter tp = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: dir,
+      textScaler: scaler,
+      maxLines: null,
+    )..layout(maxWidth: maxWidth);
+    final List<LineMetrics> lines = tp.computeLineMetrics();
+    final double width = lines.isEmpty ? tp.width : lines.last.width;
+    tp.dispose();
+    return width;
   }
 
   /// 构建正文文本（带搜索关键词高亮；正则模式按表达式匹配）。
@@ -6377,11 +7210,14 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         ? null
         : barChapters[_chapterIndex.clamp(0, barChapters.length - 1)];
     final String? chapterUrl = chapter?.url;
+    // 相对章节地址补源当前基址（激活镜像，与抓取同一口径）。
+    final String base =
+        _source == null ? '' : ConfigLoader.instance.getActiveMirror(_source!);
     final String? absoluteChapterUrl =
         (chapterUrl != null && chapterUrl.isNotEmpty)
-            ? (_source != null && _source!.site.baseUrl.isNotEmpty
-                ? _source!.site.baseUrl + chapterUrl
-                : chapterUrl)
+            ? (chapterUrl.startsWith('http') || base.isEmpty
+                ? chapterUrl
+                : base + chapterUrl)
             : null;
     // 渐变背景容器铺到屏幕最顶端（含状态栏 / 刘海区），SafeArea 只包住 Row 内容
     // 负责避让安全区（与漫画阅读器 _buildTopBar 同款修法）。
@@ -6464,6 +7300,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                         absoluteChapterUrl,
                       );
                     }
+                  case 'payChapter':
+                    _payCurrentChapter();
+                  case 'reviews':
+                    _showReviewSheet();
+                  case 'sourceCustomButton':
+                    _runReaderCustomButton(longPress: false);
                   case 'bookmarkList':
                     _showBookmarkList();
                   case 'summary':
@@ -6525,6 +7367,46 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                       dense: true,
                     ),
                   ),
+                  // 书源付费章节入口（legado payAction 可购买时显示）。
+                  if (_currentChapterPayable)
+                    PopupMenuItem<String>(
+                      value: 'payChapter',
+                      child: ListTile(
+                        leading: const Icon(Icons.paid_rounded),
+                        title: Text(l10n.novelPayChapter),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                    ),
+                  // 段评（legado ruleReview）：源声明了段评列表才显示。
+                  if (_source != null && shuyuanHasReviewRule(_source!))
+                    PopupMenuItem<String>(
+                      value: 'reviews',
+                      child: ListTile(
+                        leading: const Icon(Icons.forum_outlined),
+                        title: Text(l10n.novelReview),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                      ),
+                    ),
+                  // 书源自定义按钮（legado customButton）；长按触发 longClickCustomButton。
+                  if (_source != null && shuyuanHasCustomButton(_source!))
+                    PopupMenuItem<String>(
+                      value: 'sourceCustomButton',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onLongPress: () {
+                          Navigator.of(ctx).pop();
+                          _runReaderCustomButton(longPress: true);
+                        },
+                        child: ListTile(
+                          leading: const Icon(Icons.extension_rounded),
+                          title: Text(l10n.sourceCustomButton),
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                        ),
+                      ),
+                    ),
                   const PopupMenuDivider(),
                 ],
                 // 待读队列：加入队列 / 打开队列（非本地模式才显示）。
@@ -7135,6 +8017,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _prefsVersion++;
     _contentVersion++;
     if (_paragraphs.isNotEmpty) {
+      // 首行缩进 / 繁简转换属于正文文本级处理，跟着全局默认一起回到初始态
+      // 后必须重铺一遍正文块，否则要退出重进才看到变化。
+      _refreshConvert();
       _setupControllers(restorePage: _currentPage);
     }
     if (mounted) {
@@ -7900,9 +8785,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       child: _NovelInlineSettings(
         prefs: _prefs,
         brightness: _brightness,
+        brightnessFollowSystem: _brightnessFollowSystem,
         onChanged: _onPrefsChanged,
         onPreview: _onPrefsPreview,
         onBrightnessChanged: _setBrightness,
+        onBrightnessFollowSystemChanged: _setBrightnessFollowSystem,
         onClose: _toggleInlineSettings,
         onCache: _isLocalMode ? null : _showCacheChaptersDialog,
         onResetBook: _resetBookPrefs,
@@ -8720,6 +9607,19 @@ class _NovelPageWidget extends StatelessWidget {
   /// （由阅读器状态基于会话分页缓存计算；null/空串表示不可用）。
   final String Function(int page)? bookPageLabel;
 
+  /// 段评段落锚点计数（正文块下标 → 条数）：段末行右侧画气泡。
+  final Map<int, int> reviewCounts;
+
+  /// 气泡点击：打开只看该段的段评面板。
+  final void Function(int paragraphIndex)? onReviewTap;
+
+  /// 源内嵌图标（`<img src="url,{style:'text',click:...}">`）：段落块下标 → 图标块。
+  /// 分页层已排除它们，这里按段末行挂浮层。
+  final Map<int, NovelImageBlock> inlineGlyphs;
+
+  /// 内嵌图标点击：执行源 `click` 脚本。
+  final void Function(NovelImageBlock block)? onInlineTap;
+
   const _NovelPageWidget({
     required this.lines,
     this.onImageTap,
@@ -8741,6 +9641,10 @@ class _NovelPageWidget extends StatelessWidget {
     required this.footerCenter,
     required this.headerFooterColor,
     required this.headerFooterMargin,
+    this.reviewCounts = const <int, int>{},
+    this.onReviewTap,
+    this.inlineGlyphs = const <int, NovelImageBlock>{},
+    this.onInlineTap,
     this.ttsCurrentIndex = -1,
     this.ttsActive = false,
     this.searchKeyword,
@@ -8854,7 +9758,7 @@ class _NovelPageWidget extends StatelessWidget {
 
   /// 构建单行文本（按行渲染）：搜索高亮 + TTS 高亮 + 点击跳转。
   ///
-  /// 每行已是适配宽度的视觉行，首行自带 `　　` 缩进；段距由上层在
+  /// 每行已是适配宽度的视觉行，首行按阅读设置带首行缩进；段距由上层在
   /// [isLastLine] 后统一添加，这里只负责单行的文字与高亮。
   Widget _buildLine(
     BuildContext context,
@@ -8960,6 +9864,35 @@ class _NovelPageWidget extends StatelessWidget {
     return content;
   }
 
+  /// 段末行 → 叠加段评气泡（不改行宽/行高：气泡是浮层，分页测量已在上游
+  /// 完成，这里只做视觉标记，避免「气泡一出现正文重排」）。
+  Widget _lineWithTrailing(
+    NovelLine line,
+    Widget child,
+    double imgW,
+    TextStyle style,
+    Widget trailing,
+  ) {
+    final double fs = style.fontSize ?? prefs.fontSize;
+    final double endX = line.charLefts.isNotEmpty
+        ? line.charLefts.last + fs
+        : (line.text.length * fs);
+    final double maxLeft = imgW > 24 ? imgW - 24 : 0;
+    final double left = (endX + 6).clamp(0.0, maxLeft);
+    // 撑满正文列宽：气泡按行末 x 定位，行宽不足时夹到右边界，避免被
+    // 页面裁剪（末行通常较短，只有行满时才会贴边）。
+    return SizedBox(
+      width: imgW > 0 ? imgW : null,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          child,
+          Positioned(left: left, top: 2, child: trailing),
+        ],
+      ),
+    );
+  }
+
   /// 把本页所有行构建为 Widget 列表（含文本行的长按选区手势与插图渲染）。
   ///
   /// 文本行在非 TTS 态下包裹长按选区手势（长按=选区，短按仍由外层翻页手势
@@ -8976,13 +9909,50 @@ class _NovelPageWidget extends StatelessWidget {
     for (var li = 0; li < lines.length; li++) {
       final item = lines[li];
       if (item is NovelTextLineItem) {
-        final Widget line = _buildLine(
+        Widget line = _buildLine(
           context,
           item.line,
           item.line.isHeading ? headingStyle : textStyle,
           lineIndexInPage: li,
           targetWidth: imgW,
         );
+        // 段尾浮层：源内嵌图标优先（它自带上限/点击动作），否则画内置段评气泡。
+        final TextStyle lineStyle =
+            item.line.isHeading ? headingStyle : textStyle;
+        final NovelImageBlock? glyph = (item.line.isLastLine &&
+                !item.line.isHeading)
+            ? inlineGlyphs[item.line.paragraphIndex]
+            : null;
+        final int reviewCount = (glyph == null &&
+                item.line.isLastLine &&
+                !item.line.isHeading &&
+                reviewCounts.isNotEmpty)
+            ? (reviewCounts[item.line.paragraphIndex] ?? 0)
+            : 0;
+        if (glyph != null) {
+          line = _lineWithTrailing(
+            item.line,
+            line,
+            imgW,
+            lineStyle,
+            NovelInlineActionGlyph(
+              onTap: onInlineTap == null ? null : () => onInlineTap!(glyph),
+            ),
+          );
+        } else if (reviewCount > 0) {
+          line = _lineWithTrailing(
+            item.line,
+            line,
+            imgW,
+            lineStyle,
+            NovelReviewBubble(
+              count: reviewCount,
+              onTap: onReviewTap == null
+                  ? null
+                  : () => onReviewTap!(item.line.paragraphIndex),
+            ),
+          );
+        }
         final Widget wrapped = !ttsActive
             ? _StableLongPressDetector(
                 onLongPressStart: (d) => _onSelLongPressStart(li, d),
@@ -8996,6 +9966,10 @@ class _NovelPageWidget extends StatelessWidget {
           result.add(SizedBox(height: prefs.paragraphSpacing));
         }
       } else if (item is NovelImageItem) {
+        // 源 `imageStyle: display:none`（占位图 / 统计像素）不占翻页版面。
+        if (NovelImageStyle.parse(item.image.style).hidden) {
+          continue;
+        }
         // 翻页模式插图独占一页：占满可用高度居中显示。点按即打开大图查看器
         // （与滚动模式一致）；长按同样可打开，二者不冲突（长按不会触发 onTap）。
         result.add(
@@ -9373,6 +10347,9 @@ const List<String> _kNovelSecColorTerms = <String>[
   '自定义背景色',
   '跟随背景',
   '自动配色',
+  '跟随系统',
+  '系统亮度',
+  '自动亮度',
   '标题色',
 ];
 const List<String> _kNovelSecTextTerms = <String>[
@@ -9384,6 +10361,9 @@ const List<String> _kNovelSecTextTerms = <String>[
   '字体大小',
   '行高',
   '段落',
+  '缩进',
+  '首行缩进',
+  '缩进两字',
 ];
 const List<String> _kNovelSecFontTerms = <String>[
   '粗体',
@@ -9562,9 +10542,11 @@ const List<String> _kNovelSecAiTerms = <String>[
 class _NovelInlineSettings extends StatelessWidget {
   final NovelReaderPreferences prefs;
   final double brightness;
+  final bool brightnessFollowSystem;
   final ValueChanged<NovelReaderPreferences> onChanged;
   final ValueChanged<NovelReaderPreferences>? onPreview;
   final ValueChanged<double> onBrightnessChanged;
+  final ValueChanged<bool> onBrightnessFollowSystemChanged;
   final VoidCallback onClose;
   final VoidCallback? onCache;
   final VoidCallback? onResetBook;
@@ -9594,9 +10576,11 @@ class _NovelInlineSettings extends StatelessWidget {
   const _NovelInlineSettings({
     required this.prefs,
     required this.brightness,
+    required this.brightnessFollowSystem,
     required this.onChanged,
     this.onPreview,
     required this.onBrightnessChanged,
+    required this.onBrightnessFollowSystemChanged,
     required this.onClose,
     this.onCache,
     this.onResetBook,
@@ -9688,6 +10672,8 @@ class _NovelInlineSettings extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  // 作用域提示：本面板的条目全部写入当前作品的偏好，不改全局默认。
+                  SettingsScopeNote(message: l10n.novelSettingsScopeHint),
                   // 常用置顶：最常改的快捷项（搜索时隐藏，避免与过滤重叠）
                   if (searchController.text.trim().isEmpty)
                     _buildCommonCard(context, l10n),
@@ -9707,8 +10693,10 @@ class _NovelInlineSettings extends StatelessWidget {
                         min: 0.0,
                         max: 1.0,
                         divisions: 20,
+                        enabled: !brightnessFollowSystem,
                         onChanged: onBrightnessChanged,
                       ),
+                      _buildBrightnessFollowSwitch(context, l10n),
                       const SizedBox(height: AppTokens.spaceMd),
                       // 夜间模式跟随策略（项 6）：三选一
                       _buildThemeFollowSelector(
@@ -9973,6 +10961,20 @@ class _NovelInlineSettings extends StatelessWidget {
                             ?.call(prefs.copyWith(paragraphSpacing: v)),
                         onChangeEnd: (v) =>
                             onChanged(prefs.copyWith(paragraphSpacing: v)),
+                      ),
+                      // 首行缩进：每段首行缩进两个字符。缩进在渲染层统一应用，
+                      // 本地导入的书与在线书源同一个开关，关掉即全文顶格。
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(l10n.novelParagraphIndent),
+                        subtitle: Text(l10n.novelParagraphIndentHint),
+                        value: prefs.paragraphIndent,
+                        onChanged: (v) {
+                          v == true
+                              ? AppHaptics.toggleOn()
+                              : AppHaptics.toggleOff();
+                          onChanged(prefs.copyWith(paragraphIndent: v));
+                        },
                       ),
                       _SliderRow(
                         label: l10n.novelMargin,
@@ -11273,8 +12275,10 @@ class _NovelInlineSettings extends StatelessWidget {
                 min: 0.0,
                 max: 1.0,
                 divisions: 20,
+                enabled: !brightnessFollowSystem,
                 onChanged: onBrightnessChanged,
               ),
+              _buildBrightnessFollowSwitch(context, l10n),
               const SizedBox(height: AppTokens.spaceSm),
               Text(l10n.readerBackground, style: theme.textTheme.bodyMedium),
               const SizedBox(height: AppTokens.spaceXs),
@@ -11343,6 +12347,21 @@ class _NovelInlineSettings extends StatelessWidget {
   Color _swatchColor(Color c) {
     if (prefs.themeFollow != NovelThemeFollow.alwaysDark) return c;
     return Color.lerp(c, Colors.black, ReaderTokens.nightDarkenFactor) ?? c;
+  }
+
+  /// 跟随系统亮度开关：开启后亮度滑块仅展示系统亮度、不可手动调节。
+  Widget _buildBrightnessFollowSwitch(
+      BuildContext context, AppLocalizations l10n) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(l10n.readerBrightnessFollowSystem),
+      subtitle: Text(l10n.readerBrightnessFollowSystemDesc),
+      value: brightnessFollowSystem,
+      onChanged: (v) {
+        v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+        onBrightnessFollowSystemChanged(v);
+      },
+    );
   }
 
   /// 夜间模式跟随策略三选一（项 6）：跟随应用 / 始终夜间 / 始终日间。
@@ -11733,6 +12752,9 @@ class _SliderRow extends StatefulWidget {
   final ValueChanged<double> onChanged;
   final ValueChanged<double>? onChangeEnd;
 
+  /// 是否可调；false 时仅展示当前值（如开启「跟随系统亮度」后的亮度滑块）。
+  final bool enabled;
+
   const _SliderRow({
     required this.label,
     required this.value,
@@ -11742,6 +12764,7 @@ class _SliderRow extends StatefulWidget {
     this.unit,
     required this.onChanged,
     this.onChangeEnd,
+    this.enabled = true,
   });
 
   @override
@@ -11755,6 +12778,8 @@ class _SliderRowState extends State<_SliderRow> {
   @override
   Widget build(BuildContext context) {
     final double v = _dragValue ?? widget.value;
+    final theme = Theme.of(context);
+    final bool enabled = widget.enabled;
     // 视觉与设置设计系统的 SettingsSliderTile 对齐：标签在上一行、
     // 当前值 primary 加粗右对齐、滑块全宽；拖动本地值/松手提交逻辑保留。
     return Padding(
@@ -11770,7 +12795,9 @@ class _SliderRowState extends State<_SliderRow> {
               Expanded(
                 child: Text(
                   widget.label,
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: enabled ? null : theme.disabledColor,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -11780,9 +12807,11 @@ class _SliderRowState extends State<_SliderRow> {
                 widget.unit != null
                     ? '${v.toStringAsFixed(v < 10 ? 1 : 0)}${widget.unit}'
                     : v.toStringAsFixed(1),
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: enabled
+                      ? theme.colorScheme.primary
+                      : theme.disabledColor,
+                ),
               ),
             ],
           ),
@@ -11791,15 +12820,19 @@ class _SliderRowState extends State<_SliderRow> {
             min: widget.min,
             max: widget.max,
             divisions: widget.divisions,
-            onChangeStart: (_) => AppHaptics.light(),
-            onChanged: (nv) {
-              setState(() => _dragValue = nv);
-              widget.onChanged(nv);
-            },
-            onChangeEnd: (nv) {
-              setState(() => _dragValue = null);
-              widget.onChangeEnd?.call(nv);
-            },
+            onChangeStart: enabled ? (_) => AppHaptics.light() : null,
+            onChanged: enabled
+                ? (nv) {
+                    setState(() => _dragValue = nv);
+                    widget.onChanged(nv);
+                  }
+                : null,
+            onChangeEnd: enabled
+                ? (nv) {
+                    setState(() => _dragValue = null);
+                    widget.onChangeEnd?.call(nv);
+                  }
+                : null,
           ),
         ],
       ),
@@ -11815,10 +12848,14 @@ class _AdaptiveScrollImage extends StatefulWidget {
   final PluginConfig? source;
   final double width;
 
+  /// 源 `imageStyle` 的受限解析结果（`max-height` 在此截断显示高度）。
+  final NovelImageStyle style;
+
   const _AdaptiveScrollImage({
     required this.url,
     required this.source,
     required this.width,
+    this.style = NovelImageStyle.empty,
   });
 
   @override
@@ -11830,14 +12867,17 @@ class _AdaptiveScrollImageState extends State<_AdaptiveScrollImage> {
 
   @override
   Widget build(BuildContext context) {
-    final double h =
+    final double base =
         _ratio != null ? widget.width * _ratio! : widget.width * 0.5;
+    // `max-height` 只截断显示高度（fitWidth 会被压扁），源里常见于超长截图。
+    final double h = widget.style.clampHeight(base);
     return SourceImage(
       url: widget.url,
       source: widget.source,
       width: widget.width,
       height: h,
-      fit: BoxFit.fitWidth,
+      // 有 `max-height` 时按高度收口（contain 保比例，宁可两侧留白也不裁切）。
+      fit: widget.style.maxHeightPx != null ? BoxFit.contain : BoxFit.fitWidth,
       radius: 8,
       decodeCapWidthPx: 1600,
       onImageInfo: (double w, double imgH) {
@@ -13330,6 +14370,66 @@ class _NovelContentEditDialogState extends State<_NovelContentEditDialog> {
           child: Text(l10n.confirm),
         ),
       ],
+    );
+  }
+}
+
+/// 选区工具条的窄屏横滑条。
+///
+/// 独立持有 [ScrollController]：父级 setState（选区变化 / 工具条显隐 / 时钟
+/// 刷新）重建时滚动位置不丢；内容再包一层 [RepaintBoundary]，横滑重绘不外溢
+/// 到正文，越界指示器关闭（逐帧拉伸整条按钮的 saveLayer 是横滑顿挫的来源）。
+class _SelectionToolbarStrip extends StatefulWidget {
+  const _SelectionToolbarStrip({
+    required this.children,
+    required this.padding,
+  });
+
+  final List<Widget> children;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<_SelectionToolbarStrip> createState() => _SelectionToolbarStripState();
+}
+
+class _SelectionToolbarStripState extends State<_SelectionToolbarStrip> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 重绘隔离必须包在**滚动视图外层**：包在里面只能隔离 Row 内部，
+    // 滚动偏移仍会弄脏父级 Material（阴影 + 裁剪 + 背景）同层重绘，
+    // 那正是拖动时整屏掉帧的来源。
+    return RepaintBoundary(
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(
+          // 鼠标/触控笔也可拖动滑动（默认仅触摸）。
+          dragDevices: const <PointerDeviceKind>{
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.stylus,
+            PointerDeviceKind.trackpad,
+          },
+          // 工具条是贴底的一行固定高度按钮：滚动条无意义，越界拉伸更只是
+          // 额外一层 saveLayer 变换（每帧重绘整条文字），一律关掉。
+          scrollbars: false,
+          overscroll: false,
+        ),
+        child: SingleChildScrollView(
+          controller: _controller,
+          scrollDirection: Axis.horizontal,
+          // 钳位物理：不产生越界位移，松手即停，不再有回弹二次重排。
+          physics: const ClampingScrollPhysics(),
+          padding: widget.padding,
+          child: Row(children: widget.children),
+        ),
+      ),
     );
   }
 }

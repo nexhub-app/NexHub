@@ -20,17 +20,23 @@ import '../../../core/download/download_task.dart';
 import '../../../core/local/local_content_manager.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
+import '../../../core/platform/platform_service.dart';
 import '../../../core/scraper/media_api_service.dart';
+import '../../../core/scraper/search_paging.dart';
+import '../../../core/scraper/search_result_merger.dart';
 import '../../../core/scraper/verification_navigator.dart';
 import '../../../core/services/config_loader.dart';
 import '../../../core/settings/layout_settings.dart';
+import '../../../core/utils/concurrency_limiter.dart';
 import '../../../core/widgets/layout_picker_button.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/source_failure_report.dart';
 import '../../features/media_server/media_server_search_section.dart';
+import '../../features/shuyuan/analyze/load_cancel.dart';
 import '../../../core/comic/comic_progress_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
 import '../../../core/novel/novel_chinese_converter.dart';
@@ -83,8 +89,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 网络源搜索进行中：结果逐源到达即插入列表，全部源落定后置 false。
   bool _loading = false;
   List<MediaItem> _results = const <MediaItem>[];
-  /// 已展示结果的 id 集合：逐源追加/翻页合并时按 id 去重。
-  final Set<String> _resultIds = <String>{};
+  /// 本轮搜索的跨页/跨源合并器（新搜索重建；负责去重、优先级排序与上限）。
+  SearchResultMerger? _merger;
+  /// 本地内容结果的来源标记（合并器里恒排最前）。
+  static const String _localOriginId = '__local__';
   /// 源勾选条滚动控制器，桌面端滚轮/拖动可横滚。
   final ScrollController _sourceScrollController = ScrollController();
   /// 详情页预勾选源 chip 的 key，供 [Scrollable.ensureVisible] 定位。
@@ -112,6 +120,19 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   bool _loadingMore = false;
   /// 搜索代际：每次新搜索递增；过期搜索的迟到结果按代际丢弃，防止串台。
   int _searchGen = 0;
+
+  /// 本轮搜索的协作取消令牌（审计 U32）：换关键词/退出页面时取消在飞请求，
+  /// 不再让旧关键词继续打源站。
+  int _cancelToken = 0;
+  /// 本轮搜索的并发闸门：勾选的源可能几十个，一次性全量并发会同时拉起几十套
+  /// JS 运行时 / WebView，CPU 与内存瞬时打满导致界面卡顿。闸门把同时在检索的
+  /// 源压到 [_sourceConcurrency]，其余排队，结果仍逐源到达即显示。
+  ConcurrencyLimiter? _searchLimiter;
+  /// 结果刷新节流定时器：多个源几乎同时落定时合并成一次重排 + 一次重建，
+  /// 避免「每来一个源就全表排序 + 整列表重建」的抖动。
+  Timer? _resultsFlushTimer;
+  /// 结果刷新节流间隔（约 8 次/秒，肉眼仍觉是逐源即时出现）。
+  static const Duration _resultsFlushInterval = Duration(milliseconds: 120);
   /// 小说模块繁简转换：按全局阅读偏好的转换方向，仅作用于
   /// 搜索结果的标题/作者展示与本地匹配归一，不改写入库/收藏的原始数据。
   ChineseConvertMode _novelConvertMode = ChineseConvertMode.none;
@@ -120,6 +141,13 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   String? _networkKeyword;
   /// 验证弹窗串行链：并发多源搜索同时命中验证时排队逐个处理，避免弹窗叠加。
   Future<void> _verificationChain = Future<void>.value();
+
+  /// 本次搜索中失败的源（按到达顺序；名称与原因分开存，详情弹层需要）。
+  ///
+  /// 单个源失败一直是静默跳过；但全部源都失败时列表也是空的，界面上就和
+  /// 「真的没有这本书」完全一样。留痕后空态与结果页都能说明「是源挂了」，
+  /// 点开提示条还能看到每个源的完整原因。
+  final List<SourceFailure> _failedSources = <SourceFailure>[];
 
   @override
   void initState() {
@@ -194,10 +222,39 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
 
   @override
   void dispose() {
+    // 退出搜索页：取消所有在飞请求（代际 +1，探针立刻返回 true）。
+    ShuyuanLoadCancel.cancel('search_session');
     LayoutSettingsStore.instance.removeListener(_onLayoutStoreChanged);
+    _cancelResultsFlush();
     _controller.dispose();
     _sourceScrollController.dispose();
     super.dispose();
+  }
+
+  /// 同时检索的源数量上限：移动端（含鸿蒙手机）4 路，桌面 6 路。
+  ///
+  /// 脚本源每次检索都要新建一套 JS 运行时，声明式源可能触发 WebView，单源
+  /// 解析本身就吃 CPU；并行度过高收益有限（瓶颈常在网络与引擎初始化），
+  /// 却会直接把界面拖卡。
+  int get _sourceConcurrency => PlatformService.instance.isMobile ? 4 : 6;
+
+  /// 预约一次结果刷新：节流窗口内多次调用只触发一次重排 + 重建。
+  void _scheduleResultsFlush() {
+    if (!mounted) return;
+    if (_resultsFlushTimer != null) return;
+    _resultsFlushTimer = Timer(_resultsFlushInterval, () {
+      _resultsFlushTimer = null;
+      if (!mounted) return;
+      final merger = _merger;
+      if (merger == null) return;
+      setState(() => _results = merger.ordered());
+    });
+  }
+
+  /// 取消防抖中的刷新（新搜索/清空/落定时立即刷新，避免迟到刷新覆盖新状态）。
+  void _cancelResultsFlush() {
+    _resultsFlushTimer?.cancel();
+    _resultsFlushTimer = null;
   }
 
   /// 按入口初始化源勾选集（只执行一次）：
@@ -218,19 +275,22 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     _checkedSourceIds
       ..clear()
       ..addAll(sources.map((s) => s.id));
-    _mediaServerChecked = widget.sourceType == SourceType.animeSource;
+    _mediaServerChecked = widget.sourceType.isMediaFamily;
   }
 
   Future<void> _doSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
+      _cancelResultsFlush();
+      _searchLimiter = null;
       if (mounted) {
         setState(() {
           _results = const <MediaItem>[];
-          _resultIds.clear();
+          _merger = null;
           _loading = false;
           _needSource = false;
           _sourcesWithMore.clear();
+          _failedSources.clear();
         });
       }
       return;
@@ -242,13 +302,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final checked =
         sources.where((s) => _checkedSourceIds.contains(s.id)).toList();
     final bool mediaServerActive =
-        widget.sourceType == SourceType.animeSource && _mediaServerChecked;
+        widget.sourceType.isMediaFamily && _mediaServerChecked;
     // 一个源都没勾选（且媒体服务器未勾选）：提示先勾选，不发起请求。
     if (checked.isEmpty && !mediaServerActive) {
+      _cancelResultsFlush();
+      _searchLimiter = null;
       if (mounted) {
         setState(() {
           _results = const <MediaItem>[];
-          _resultIds.clear();
+          _merger = null;
           _loading = false;
           _needSource = true;
           _sourcesWithMore.clear();
@@ -257,6 +319,11 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       return;
     }
     final int gen = ++_searchGen;
+    // 新一轮搜索：代际 +1 会顺带取消上一轮还在飞的请求。
+    _cancelToken = ShuyuanLoadCancel.begin('search_session');
+    // 本轮并发闸门与节流刷新都重置：旧代际的排队任务/待刷新一律作废。
+    _cancelResultsFlush();
+    _searchLimiter = ConcurrencyLimiter(_sourceConcurrency);
     // 本地内容（导入 + 已下载）即时匹配，先入列表；网络结果由各源
     // 并发检索、先完成先并入（_runSourceSearch）。
     final localResults = _searchLocalContent(trimmed);
@@ -264,12 +331,20 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _loading = checked.isNotEmpty;
       _needSource = false;
       _page = 1;
+      // 新一轮搜索要清掉上一轮的追加态：旧实现在这里漏了 _loadingMore，
+      // 若上一轮「加载更多」还在飞（随后因代际不符被丢弃），标记永久为真，
+      // 本轮再也不会触发翻页。
+      _loadingMore = false;
       _networkKeyword = null;
       _sourcesWithMore.clear();
-      _results = List<MediaItem>.of(localResults);
-      _resultIds
-        ..clear()
-        ..addAll(localResults.map((e) => e.id));
+      _failedSources.clear();
+      // 上一轮的进度缓存按 id 键控，跨轮会残留无效项，直接清掉。
+      _progressFutures.clear();
+      // 新搜索重建合并器：本地内容先入本地桶（置顶），网络结果随后并入。
+      // 带上当前字段筛选，让「按谁搜就先排谁」的加权生效。
+      _merger = SearchResultMerger(keyword: trimmed, field: _searchField)
+        ..addAll(localResults, originId: _localOriginId, local: true);
+      _results = _merger!.ordered();
     });
     if (checked.isEmpty) return;
     // 简繁兜底仅在勾选单个源时启用（与原单源搜索口径一致）。
@@ -285,28 +360,67 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         ),
     ]);
     if (!mounted || gen != _searchGen) return;
-    setState(() => _loading = false);
+    // 全部源落定：取消待刷新，立即用最终顺序刷一次，进度条同步收起。
+    _cancelResultsFlush();
+    final merger = _merger;
+    setState(() {
+      _loading = false;
+      if (merger != null) _results = merger.ordered();
+    });
   }
 
   /// 单个源的一次检索（第 [page] 页）：完成后立即把结果并入列表并刷新，
   /// 实现多源结果「逐源同步展示」而非全部搜完才显示。返回本次新增条数。
   ///
   /// 过期搜索（代际不符）的结果直接丢弃，不污染当前列表。
+  ///
+  /// 实际执行前先过并发闸门（见 [_searchLimiter]）：闸门实例在此处快照，
+  /// 即使期间换了搜索（闸门被替换），本次任务仍释放到自己的闸门，不串账。
   Future<int> _runSourceSearch(
     PluginConfig source,
     String keyword,
     int gen, {
     required int page,
     bool cnFallback = false,
+  }) {
+    final ConcurrencyLimiter? gate = _searchLimiter;
+    if (gate == null) {
+      return _fetchAndMergeSource(
+        source,
+        keyword,
+        gen,
+        page: page,
+        cnFallback: cnFallback,
+      );
+    }
+    return gate.run(() => _fetchAndMergeSource(
+          source,
+          keyword,
+          gen,
+          page: page,
+          cnFallback: cnFallback,
+        ));
+  }
+
+  /// 单源检索执行体（已获并发名额）：取数 → 简繁兜底 → 并入合并器 → 预约刷新。
+  Future<int> _fetchAndMergeSource(
+    PluginConfig source,
+    String keyword,
+    int gen, {
+    required int page,
+    bool cnFallback = false,
   }) async {
+    // 等名额期间可能已经换了搜索：轮到自己时先校验代际，过期任务直接退出，
+    // 不再白占一个名额去发无用的请求。
+    if (!mounted || gen != _searchGen) return 0;
     try {
-      List<MediaItem> items = await _fetchSourcePage(source, keyword, page);
+      List<MediaItem> items = await _fetchSourcePage(source, keyword, page, gen: gen);
       // 简繁兜底：单源首搜为空时，用简↔繁互转关键词再试一次；命中则后续
       // 翻页沿用转换后关键词（_networkKeyword），避免翻页与首搜错位。
       if (cnFallback && page == 1 && items.isEmpty) {
         final alt = _alternativeChineseKeyword(keyword);
         if (alt != null && alt != keyword) {
-          final retried = await _fetchSourcePage(source, alt, page);
+          final retried = await _fetchSourcePage(source, alt, page, gen: gen);
           if (retried.isNotEmpty) {
             items = retried;
             if (gen == _searchGen) _networkKeyword = alt;
@@ -314,35 +428,58 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         }
       }
       if (!mounted || gen != _searchGen) return 0;
-      int added = 0;
-      setState(() {
-        if (page == 1) {
-          if (items.isNotEmpty && _sourcePaged(source)) {
-            _sourcesWithMore.add(source.id);
-          }
-        } else if (items.isEmpty) {
-          _sourcesWithMore.remove(source.id);
+      final merger = _merger;
+      if (merger == null) return 0;
+      // 合并器负责跨页/跨源去重与优先级排序；返回的 fresh 只含真正新增的条目。
+      final fresh = merger.addAll(
+        items,
+        originId: source.id,
+        originName: source.name,
+      );
+      // 翻页能力标记不参与界面绘制，就地改字段即可，不必为它重建整页。
+      if (page == 1) {
+        if (items.isNotEmpty && _sourcePaged(source)) {
+          _sourcesWithMore.add(source.id);
         }
-        final fresh =
-            items.where((it) => !_resultIds.contains(it.id)).toList();
-        added = fresh.length;
-        _resultIds.addAll(fresh.map((e) => e.id));
-        _results = <MediaItem>[..._results, ...fresh];
-      });
-      return added;
-    } catch (_) {
-      // 单个源失败不影响其他源。
+      } else if (items.isEmpty || fresh.isEmpty) {
+        // 空页或「非空但全是重复项」：该源后续页只会重复，视为已到底
+        // （否则触底会反复拉同一页）。
+        _sourcesWithMore.remove(source.id);
+      }
+      // 触达 1000 条上限后不再翻页（基准 `resultLimitReached` → hasMore=false）。
+      if (merger.limitReached) _sourcesWithMore.clear();
+      // 结果刷新走节流：多个源同一时刻落定时合并成一次重排 + 一次重建，
+      // 避免「每来一个源就全表排序 + 整列表重建」造成的掉帧。
+      _scheduleResultsFlush();
+      return fresh.length;
+    } on Object catch (e) {
+      // 单个源失败不影响其他源，但要留痕：全部源都失败时如果仍显示
+      // 「没有找到结果」，用户会误判成「这个源搜不到这本书」。
+      _recordFailure(source, e, gen);
       return 0;
     }
   }
 
-  /// 该源的搜索路由 URL 是否声明了 `{page}` 占位符。
-  /// 只有声明了的源才参与「加载更多」，避免对无分页源重复拉同一页。
-  bool _sourcePaged(PluginConfig source) => source.routes.entries.any(
-        (r) =>
-            r.key.toLowerCase().contains('search') &&
-            r.value.url.contains('{page}'),
-      );
+  /// 记录一个失败源（同源只记首条原因；过期搜索按代际丢弃）。
+  ///
+  /// 失败清单只驱动顶部提示条，同样走节流刷新：多源集中失败（如断网）时
+  /// 不会每失败一个就重建整页一次。
+  void _recordFailure(PluginConfig source, Object error, int gen) {
+    if (!mounted || gen != _searchGen) return;
+    if (_failedSources.any((f) => f.id == source.id)) return;
+    _failedSources.add(
+      SourceFailure(
+        id: source.id,
+        name: source.name,
+        reason: shortErrorMessage(error),
+      ),
+    );
+    _scheduleResultsFlush();
+  }
+
+  /// 该源是否支持搜索翻页（判定规则见 [sourceSupportsSearchPaging]）。
+  bool _sourcePaged(PluginConfig source) =>
+      sourceSupportsSearchPaging(source);
 
   /// 滚动触底追加下一页：仍可能有下一页的源并发拉取，结果逐源并入。
   Future<void> _loadMore() async {
@@ -365,11 +502,20 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       for (final source in targets)
         _runSourceSearch(source, keyword, gen, page: next),
     ]);
-    if (!mounted || gen != _searchGen) return;
+    if (!mounted) return;
+    if (gen != _searchGen) {
+      // 期间换了搜索词：结果已被代际丢弃，追加态必须复位，否则本轮
+      // 永远停在「加载中」。
+      setState(() => _loadingMore = false);
+      return;
+    }
     setState(() {
       _loadingMore = false;
       // 各源第 next 页都为空（无新增）→ 停止翻页；否则记录页码继续。
       if (counts.fold<int>(0, (a, b) => a + b) > 0) _page = next;
+      // 追加结果已并入合并器，这里同步刷新一次最终顺序。
+      final merger = _merger;
+      if (merger != null) _results = merger.ordered();
     });
   }
 
@@ -392,13 +538,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   Future<List<MediaItem>> _fetchSourcePage(
     PluginConfig source,
     String keyword,
-    int page,
-  ) async {
+    int page, {
+    required int gen,
+  }) async {
     // 翻页请求：未声明 {page} 的源第 2 页起跳过（重复拉第 1 页毫无意义）。
     if (page > 1 && !_sourcePaged(source)) return const <MediaItem>[];
     final mediaService = context.read<MediaApiService>();
     String? extractedUrl = widget.extractedUrl;
     String? renderedHtml;
+    String? renderedUrl;
     // 字段路由选择：选了字段时，按候选路由名依次探测该源声明了哪个源端字段
     // 路由（同时兼容两套命名：searchByAuthor / authorSearch 等，方便社区源自由
     // 命名而无需改应用）。命中则走源端字段检索（服务端已按字段过滤，直接采用）；
@@ -454,18 +602,23 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         vars: <String, String>{
           'keyword': keyword,
           'page': '$page',
+          // 特殊键（非占位符）：解析器据此设取消探针，见 load_cancel.dart。
+          '__cancelToken': 'search_session|$_cancelToken',
         },
       );
       return narrow(items);
     } catch (e) {
       if (!VerificationNavigator.isVerificationError(e)) {
-        // 单个源失败不影响其他源。
-        return const <MediaItem>[];
+        // 单源失败上抛：由 [_runSourceSearch] 统一留痕并跳过。在这里吞掉
+        // 会让「全部源失败」伪装成「没有结果」——用户会误判源搜不到这本书。
+        rethrow;
       }
       if (!mounted) return const <MediaItem>[];
       // 验证异常：跳验证后重试该源（验证弹窗经串行链排队，避免并发多源
       // 同时命中验证时弹窗叠加）。
       List<MediaItem> retryItems = const <MediaItem>[];
+      // URL 阶段变量快照（搜索 URL 里 `@put` 的签名参数）：回灌列表规则 `@get` 用。
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final bool handled = await _serializeVerification<bool>(() {
         return VerificationNavigator.handleVerificationAndRetry(
           context,
@@ -476,6 +629,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
               routeKey,
               extractedUrl: extractedUrl,
               renderedHtml: renderedHtml,
+              renderedUrl: renderedUrl,
+              ruleData: retryRuleData,
               vars: <String, String>{
                 'keyword': keyword,
                 'page': '$page',
@@ -486,9 +641,18 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           verifyHandler: handleVerificationRequest,
           onExtracted: (url) => extractedUrl = url,
           onRenderedHtml: (html) => renderedHtml = html,
+          onRenderedUrl: (url) => renderedUrl = url,
         );
       });
-      // 验证未通过：该源无结果，不影响其他源。
+      // 验证未通过：该源无结果，但同样留痕——要让用户看到「没验证」，
+      // 而不是当成真空结果。
+      if (!handled && mounted) {
+        _recordFailure(
+          source,
+          AppLocalizations.of(context).searchSourceVerifyPending,
+          gen,
+        );
+      }
       return handled ? retryItems : const <MediaItem>[];
     }
   }
@@ -611,7 +775,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       switch (type) {
         SourceType.mangaSource => [LocalMediaKind.images, LocalMediaKind.pdf],
         SourceType.novelSource => [LocalMediaKind.text],
-        SourceType.animeSource => [LocalMediaKind.video],
+        SourceType.animeSource ||
+        SourceType.videoSource ||
+        SourceType.audioSource =>
+          [LocalMediaKind.video],
       };
 
   /// 下载格式 → 本地媒体 kind（null 表示该格式无本地阅读路径）。
@@ -671,7 +838,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final sourceRepo = context.read<SourceRepository>();
     final sources = sourceRepo.byType(widget.sourceType);
     _ensureSelectionInit(sources);
-    final bool hasMediaServer = widget.sourceType == SourceType.animeSource;
+    final bool hasMediaServer = widget.sourceType.isMediaFamily;
     final int itemCount = sources.length + 1 + (hasMediaServer ? 1 : 0);
 
     return Padding(
@@ -786,7 +953,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
             _checkedSourceIds
               ..clear()
               ..addAll(sources.map((s) => s.id));
-            if (widget.sourceType == SourceType.animeSource) {
+            if (widget.sourceType.isMediaFamily) {
               _mediaServerChecked = true;
             }
           }
@@ -843,6 +1010,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           (l10n.searchFieldWork, 'title'),
         ];
       case SourceType.animeSource:
+      case SourceType.videoSource:
+      case SourceType.audioSource:
         return <(String, String?)>[
           ...base,
           (l10n.searchFieldDirector, 'director'),
@@ -851,6 +1020,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         ];
     }
   }
+
+  /// 部分源失败时的顶部提示条：结果照常展示，只提醒「还有源没搜成」；
+  /// 点开可查看每个失败源的完整原因（与发现页共用同一组件）。
+  Widget _buildFailedSourcesBar(BuildContext context, AppLocalizations l10n) =>
+      SourceFailureBar(failures: _failedSources);
+
+  /// 失败源详情弹层：逐源列出完整原因（可长按选择复制）。
+  void _showFailedSourcesSheet() =>
+      showSourceFailureSheet(context, List<SourceFailure>.of(_failedSources));
 
   Widget _buildResults(BuildContext context, AppLocalizations l10n) {
     if (_needSource) {
@@ -861,10 +1039,23 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     Widget mainBody;
     if (_results.isEmpty) {
       // 搜索中且尚无任何结果 → 全屏加载；全部源落定仍为空 → 空态。
-      mainBody = _loading
-          ? const Center(child: AppLoadingIndicator())
-          : AppEmptyState(
-              icon: Icons.search_rounded, message: l10n.emptySearch);
+      if (_loading) {
+        mainBody = const Center(child: AppLoadingIndicator());
+      } else if (_failedSources.isEmpty) {
+        mainBody = AppEmptyState(
+            icon: Icons.search_rounded, message: l10n.emptySearch);
+      } else {
+        // 全部源都失败：不能显示「没有找到结果」，否则故障会被当成真空结果。
+        mainBody = AppEmptyState(
+          icon: Icons.cloud_off_rounded,
+          message: '${l10n.searchAllSourcesFailed(_failedSources.length)}\n'
+              '${l10n.searchSourcesFailedFirst(_failedSources.first.summary)}',
+          actionLabel: l10n.retry,
+          onAction: () => _doSearch(_controller.text),
+          secondaryActionLabel: l10n.searchFailedDetail,
+          onSecondaryAction: _showFailedSourcesSheet,
+        );
+      }
     } else {
       // 结果逐源到达即插入列表；仍有源在搜/翻页追加时底部细进度条提示。
       mainBody = NotificationListener<ScrollNotification>(
@@ -880,6 +1071,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         },
         child: Column(
           children: <Widget>[
+            if (_failedSources.isNotEmpty)
+              _buildFailedSourcesBar(context, l10n),
             Expanded(child: _grid ? _buildGrid(context) : _buildList(context)),
             if (_loading || _loadingMore)
               const LinearProgressIndicator(minHeight: 2),
@@ -1058,7 +1251,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 已读章节占比；未缓存总章数时以极小进度标记「已开始」。
   Future<double?> _computeProgress(MediaItem item) async {
     final SourceType? type = item.sourceType;
-    if (type == SourceType.animeSource) {
+    if (type?.isMediaFamily == true) {
       try {
         final watchedMgr = context.read<MediaWatchedManager>();
         final watched = watchedMgr.watchedCount(item.id);

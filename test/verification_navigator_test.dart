@@ -69,6 +69,38 @@ void main() {
     });
   });
 
+  group('VerificationNavigator.urlVariablesOf', () {
+    test('带快照的验证异常返回快照；无快照返回空', () {
+      const withVars = VerificationRequiredException(
+        url: 'https://example.com/search',
+        urlVariables: <String, String>{'sign': 'abc'},
+      );
+      expect(VerificationNavigator.urlVariablesOf(withVars),
+          <String, String>{'sign': 'abc'});
+      expect(
+        VerificationNavigator.urlVariablesOf(
+          const VerificationRequiredException(url: 'https://example.com'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('回灌请求携带的 ruleData 同样可读', () {
+      const request = WebViewHtmlRequest(
+        sourceId: 's1',
+        apiName: 'search',
+        url: 'https://example.com/search?k=x',
+        ruleData: <String, String>{'sign': 'xyz'},
+      );
+      expect(VerificationNavigator.urlVariablesOf(request),
+          <String, String>{'sign': 'xyz'});
+    });
+
+    test('非验证异常返回空', () {
+      expect(VerificationNavigator.urlVariablesOf(StateError('x')), isEmpty);
+    });
+  });
+
   group('VerificationNavigator.handleVerificationAndRetry', () {
     testWidgets(
         'returns false for non-verification error without invoking handler or retry',
@@ -83,7 +115,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async {
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async {
           verifyCalls++;
           return true;
         },
@@ -123,7 +155,7 @@ void main() {
           () async {
             retryCalls++;
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: Duration.zero,
         ),
       );
@@ -145,7 +177,7 @@ void main() {
           () async {
             throw Exception('retry boom');
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: Duration.zero,
           onErrorText: (text) {
             capturedError = text;
@@ -169,7 +201,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => false,
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => false,
         backoff: Duration.zero,
       );
 
@@ -190,7 +222,7 @@ void main() {
         () async {
           retryCalls++;
         },
-        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async {
+        verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async {
           throw StateError('verify failed');
         },
         backoff: Duration.zero,
@@ -219,7 +251,7 @@ void main() {
           () async {
             retryCalls++;
           },
-          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml}) async => true,
+          verifyHandler: (ctx, err, {onExtracted, onRenderedHtml, onRenderedUrl}) async => true,
           backoff: const Duration(milliseconds: 200),
         ),
       );

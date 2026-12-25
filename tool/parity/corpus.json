@@ -1,0 +1,82 @@
+[
+  {
+    "id": "entities-named",
+    "html": "<div id='c'>&nbsp;&copy;&Alpha;&alpha;&apos;</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "entities-numeric",
+    "html": "<div id='c'>&#65;&#x42;&#160;&#x4e2d;</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "entities-no-semicolon",
+    "html": "<div id='c'>a&amp b&lt c &#65 d</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "entities-unknown",
+    "html": "<div id='c'>&foo; &amp;amp; &nbsp;</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "attr-case",
+    "html": "<div id='c' TITLE='T' Data-X='1'><span class='a b'>s</span></div>",
+    "selectors": ["#c", "[title]", "[TITLE]", "[data-x]", "[DATA-X='1']", "[class~=b]", "span.a"]
+  },
+  {
+    "id": "attr-ops",
+    "html": "<div id='c'><a href='https://e.invalid/p?q=1' rel='nofollow noopener' lang='zh-CN'>l</a></div>",
+    "selectors": ["[href^=https]", "[href$='q=1']", "[href*=e.invalid]", "[rel~=noopener]", "[lang|=zh]", "[rel~=nofollow]"]
+  },
+  {
+    "id": "attr-missing",
+    "html": "<div id='c'><p class=''>a</p><p>b</p></div>",
+    "selectors": ["[class='']", "[class]", "p:not([class])"]
+  },
+  {
+    "id": "stray-td",
+    "html": "<table><tr><td>a</td></tr></table><td>stray</td>",
+    "selectors": ["td", "tr", "table"]
+  },
+  {
+    "id": "table-fragment",
+    "html": "<td>x</td>",
+    "selectors": ["td", "body"]
+  },
+  {
+    "id": "li-autoclose",
+    "html": "<ul><li>a<li>b</ul>",
+    "selectors": ["li", "ul > li"]
+  },
+  {
+    "id": "p-implicit-close",
+    "html": "<div><p>a<p>b</div>",
+    "selectors": ["p", "div > p"]
+  },
+  {
+    "id": "unclosed",
+    "html": "<div><span>a<div>b</div>",
+    "selectors": ["div", "span", "div div"]
+  },
+  {
+    "id": "br-text",
+    "html": "<div id='c'>a<br>b</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "script-style",
+    "html": "<div id='c'>a<script>var x=1;</script><style>.a{}</style>b</div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "whitespace",
+    "html": "<div id='c'>  a \n\n  b\t c  </div>",
+    "selectors": ["#c"]
+  },
+  {
+    "id": "nested-entities",
+    "html": "<div id='c'>&lt;b&gt;not bold&lt;/b&gt;</div>",
+    "selectors": ["#c"]
+  }
+]

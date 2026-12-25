@@ -225,6 +225,9 @@ class ReaderDefaultSettings {
   /// 漫画：系统亮度：-1.0~1.0，0=不干预；正值写系统、负值遮罩。
   final double comicReaderBrightness;
 
+  /// 漫画：跟随系统亮度（开启后忽略 [comicReaderBrightness]，直接使用系统亮度）。
+  final bool comicReaderBrightnessFollowSystem;
+
   /// 漫画：夜览暖色盖层（亮度双轨扩展）：独立开关 + 暖色不透明度（0.1–0.85）。
   final bool comicNightLightEnabled;
   final double comicNightLightOpacity;
@@ -266,6 +269,9 @@ class ReaderDefaultSettings {
 
   // ── 小说补充 v2（与 NovelReaderPreferences 对齐）──
   final double novelBrightness;
+
+  /// 小说：跟随系统亮度（开启后忽略 [novelBrightness]，直接使用系统亮度）。
+  final bool novelBrightnessFollowSystem;
   final int? novelCustomBgColor;
   final int? novelCustomTextColor;
   final int? novelEmphasisColor;
@@ -331,6 +337,9 @@ class ReaderDefaultSettings {
   final bool novelScrollWheelInverted;
 
   // ── 小说补充 v3（排版增强，与 NovelReaderPreferences 对齐）──
+  /// 首行缩进默认值（映射到 NovelReaderPreferences.paragraphIndent）。
+  final bool novelParagraphIndent;
+
   /// 加粗字重滑块（100–900，仅加粗开启时生效）。
   final int novelFontWeightValue;
 
@@ -430,6 +439,7 @@ class ReaderDefaultSettings {
     this.comicClockBatteryOpacity = 0.8,
     this.comicClockBatteryFontSize = 12.0,
     this.comicReaderBrightness = 0.0,
+    this.comicReaderBrightnessFollowSystem = false,
     this.comicNightLightEnabled = false,
     this.comicNightLightOpacity = 0.4,
     this.comicColorProfile = ReaderColorProfile.none,
@@ -452,6 +462,7 @@ class ReaderDefaultSettings {
     this.novelTapZoneInvert = TapZoneInvert.none,
     this.novelPageAnimation = NovelPageAnimation.slide,
     this.novelBrightness = 0.5,
+    this.novelBrightnessFollowSystem = false,
     this.novelCustomBgColor,
     this.novelCustomTextColor,
     this.novelEmphasisColor,
@@ -504,6 +515,7 @@ class ReaderDefaultSettings {
     this.novelTtsSleepTimer = 0,
     this.novelScrollWheelInverted = false,
     // 排版增强
+    this.novelParagraphIndent = true,
     this.novelFontWeightValue = 700,
     this.novelTextAlignMode = 'start',
     this.novelLineBreakMode = 'standard',
@@ -575,6 +587,7 @@ class ReaderDefaultSettings {
     double? comicClockBatteryOpacity,
     double? comicClockBatteryFontSize,
     double? comicReaderBrightness,
+    bool? comicReaderBrightnessFollowSystem,
     bool? comicNightLightEnabled,
     double? comicNightLightOpacity,
     ReaderColorProfile? comicColorProfile,
@@ -597,6 +610,7 @@ class ReaderDefaultSettings {
     TapZoneInvert? novelTapZoneInvert,
     NovelPageAnimation? novelPageAnimation,
     double? novelBrightness,
+    bool? novelBrightnessFollowSystem,
     int? novelCustomBgColor,
     int? novelCustomTextColor,
     int? novelEmphasisColor,
@@ -649,6 +663,7 @@ class ReaderDefaultSettings {
     int? novelTtsSleepTimer,
     bool? novelScrollWheelInverted,
     // 排版增强
+    bool? novelParagraphIndent,
     int? novelFontWeightValue,
     String? novelTextAlignMode,
     String? novelLineBreakMode,
@@ -746,6 +761,9 @@ class ReaderDefaultSettings {
             comicClockBatteryFontSize ?? this.comicClockBatteryFontSize,
         comicReaderBrightness:
             comicReaderBrightness ?? this.comicReaderBrightness,
+        comicReaderBrightnessFollowSystem:
+            comicReaderBrightnessFollowSystem ??
+                this.comicReaderBrightnessFollowSystem,
         comicNightLightEnabled:
             comicNightLightEnabled ?? this.comicNightLightEnabled,
         comicNightLightOpacity:
@@ -786,6 +804,8 @@ class ReaderDefaultSettings {
             novelTapZoneInvert ?? this.novelTapZoneInvert,
         novelPageAnimation: novelPageAnimation ?? this.novelPageAnimation,
         novelBrightness: novelBrightness ?? this.novelBrightness,
+        novelBrightnessFollowSystem:
+            novelBrightnessFollowSystem ?? this.novelBrightnessFollowSystem,
         novelCustomBgColor: novelCustomBgColor ?? this.novelCustomBgColor,
         novelCustomTextColor: novelCustomTextColor ?? this.novelCustomTextColor,
         novelEmphasisColor: novelEmphasisColor ?? this.novelEmphasisColor,
@@ -859,6 +879,7 @@ class ReaderDefaultSettings {
         novelScrollWheelInverted:
             novelScrollWheelInverted ?? this.novelScrollWheelInverted,
     // 排版增强
+    novelParagraphIndent: novelParagraphIndent ?? this.novelParagraphIndent,
     novelFontWeightValue: novelFontWeightValue ?? this.novelFontWeightValue,
     novelTextAlignMode: novelTextAlignMode ?? this.novelTextAlignMode,
     novelLineBreakMode: novelLineBreakMode ?? this.novelLineBreakMode,
@@ -944,6 +965,8 @@ class ReaderDefaultSettings {
         'comicClockBatteryOpacity': comicClockBatteryOpacity,
         'comicClockBatteryFontSize': comicClockBatteryFontSize,
         'comicReaderBrightness': comicReaderBrightness,
+        'comicReaderBrightnessFollowSystem':
+            comicReaderBrightnessFollowSystem,
         'comicNightLightEnabled': comicNightLightEnabled,
         'comicNightLightOpacity': comicNightLightOpacity,
         'comicColorProfile': comicColorProfile.name,
@@ -968,6 +991,7 @@ class ReaderDefaultSettings {
         'novelTapZoneInvert': novelTapZoneInvert.name,
         'novelPageAnimation': novelPageAnimation.name,
         'novelBrightness': novelBrightness,
+        'novelBrightnessFollowSystem': novelBrightnessFollowSystem,
         if (novelCustomBgColor != null) 'novelCustomBgColor': novelCustomBgColor,
         if (novelCustomTextColor != null) 'novelCustomTextColor': novelCustomTextColor,
         if (novelEmphasisColor != null) 'novelEmphasisColor': novelEmphasisColor,
@@ -1020,7 +1044,7 @@ class ReaderDefaultSettings {
         'novelTtsSleepTimer': novelTtsSleepTimer,
         'novelScrollWheelInverted': novelScrollWheelInverted,
         // 排版增强
-        // 排版增强
+        'novelParagraphIndent': novelParagraphIndent,
         'novelFontWeightValue': novelFontWeightValue,
         'novelTextAlignMode': novelTextAlignMode,
         'novelLineBreakMode': novelLineBreakMode,
@@ -1221,6 +1245,8 @@ class ReaderDefaultSettings {
       comicReaderBrightness:
           ((json['comicReaderBrightness'] as num?)?.toDouble() ?? 0.0)
               .clamp(-1.0, 1.0),
+      comicReaderBrightnessFollowSystem:
+          json['comicReaderBrightnessFollowSystem'] as bool? ?? false,
       comicNightLightEnabled:
           json['comicNightLightEnabled'] as bool? ?? false,
       comicNightLightOpacity:
@@ -1264,6 +1290,8 @@ class ReaderDefaultSettings {
       novelPageAnimation: novelAnim,
       novelBrightness:
           (json['novelBrightness'] as num?)?.toDouble() ?? 0.5,
+      novelBrightnessFollowSystem:
+          json['novelBrightnessFollowSystem'] as bool? ?? false,
       novelCustomBgColor: json['novelCustomBgColor'] as int?,
       novelCustomTextColor: json['novelCustomTextColor'] as int?,
       novelEmphasisColor: json['novelEmphasisColor'] as int?,
@@ -1352,6 +1380,7 @@ class ReaderDefaultSettings {
       novelScrollWheelInverted:
           json['novelScrollWheelInverted'] as bool? ?? false,
       // 排版增强
+      novelParagraphIndent: json['novelParagraphIndent'] as bool? ?? true,
       novelFontWeightValue:
           ((json['novelFontWeightValue'] as num?)?.toInt() ?? 700)
               .clamp(100, 900),
@@ -1469,6 +1498,7 @@ class ReaderDefaultSettings {
       clockBatteryOpacity: comicClockBatteryOpacity,
       clockBatteryFontSize: comicClockBatteryFontSize,
       readerBrightness: comicReaderBrightness,
+      readerBrightnessFollowSystem: comicReaderBrightnessFollowSystem,
       nightLightEnabled: comicNightLightEnabled,
       nightLightOpacity: comicNightLightOpacity,
       colorProfile: comicColorProfile,
@@ -1584,6 +1614,7 @@ class ReaderDefaultSettings {
       ttsSleepTimer: novelTtsSleepTimer,
       scrollWheelInverted: novelScrollWheelInverted,
       // 排版增强
+      paragraphIndent: novelParagraphIndent,
       fontWeightValue: novelFontWeightValue,
       textAlignMode: NovelTextAlignMode.values.firstWhere(
         (e) => e.name == novelTextAlignMode,

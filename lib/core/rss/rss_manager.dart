@@ -13,16 +13,27 @@ import 'package:flutter/foundation.dart';
 
 import '../comic/models/reader_preferences.dart';
 import '../models/plugin_config.dart';
+import '../storage/file_prefs_backend.dart';
+import '../storage/legacy_prefs_migration.dart';
 import '../network/network_config_service.dart';
 import '../scraper/http_fetcher.dart';
 import 'rss_article_store.dart';
 import 'rss_feed.dart';
 import 'rss_parser.dart';
 
+/// 订阅源抓取函数的形态：`(地址, 请求头) → HttpFetcher.fetchBytes 风格的结果映射`
+/// （`status` / `headers` / `bytes`）。生产走 [HttpFetcher]，测试可替换。
+typedef FeedBytesFetcher = Future<Map<String, dynamic>> Function(
+  String url,
+  Map<String, String>? headers,
+);
+
 /// RSS 订阅管理器——全应用单例（Provider 注入）。
 class RssManager extends ChangeNotifier {
   RssManager({PrefsBackend? backend})
-      : _backend = backend ?? const SharedPrefsBackend();
+      // 订阅列表与分组注册表是整包重写的大值：与收藏 / 下载 / 历史同方案存
+      // 独立 JSON 文件（鸿蒙缺陷账 A10 的剩余两项，2026-12-14 迁移）。
+      : _backend = backend ?? FilePrefsBackend();
 
   final PrefsBackend _backend;
   static const String _key = 'rss_feeds_v1';
@@ -45,6 +56,14 @@ class RssManager extends ChangeNotifier {
   List<RssFeed> feedsFor(SourceType? type) {
     if (type == null) return feeds;
     return List.unmodifiable(_feeds.where((f) => f.moduleType == type));
+  }
+
+  /// 按 id 取订阅列表里的最新一份；列表里没有这个订阅时为 null。
+  RssFeed? feedById(String id) {
+    for (final RssFeed f in _feeds) {
+      if (f.id == id) return f;
+    }
+    return null;
   }
 
   /// 未绑定模块的订阅源（浏览页全局 RSS）。
@@ -86,7 +105,11 @@ class RssManager extends ChangeNotifier {
 
   /// 初始化：加载持久化数据（订阅源 + 独立分组注册表）。
   Future<void> init() async {
-    final raw = await _backend.get(_key);
+    final raw = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _key,
+      tag: 'RSS 订阅',
+    );
     if (raw != null) {
       try {
         final list = jsonDecode(raw) as List<dynamic>;
@@ -98,7 +121,11 @@ class RssManager extends ChangeNotifier {
         // 损坏数据忽略
       }
     }
-    final rawGroups = await _backend.get(_keyGroups);
+    final rawGroups = await migrateLegacyPrefsValue(
+      backend: _backend,
+      key: _keyGroups,
+      tag: 'RSS 分组',
+    );
     if (rawGroups != null) {
       try {
         final list = jsonDecode(rawGroups) as List<dynamic>;
@@ -110,6 +137,13 @@ class RssManager extends ChangeNotifier {
       }
     }
     notifyListeners();
+  }
+
+  /// 备份导入 / 云端恢复后重载（先清空再读，确保备份为空时也清掉旧订阅）。
+  Future<void> reload() async {
+    _feeds.clear();
+    _standaloneGroups.clear();
+    await init();
   }
 
   /// 添加订阅源。
@@ -159,7 +193,11 @@ class RssManager extends ChangeNotifier {
 
     final feed = RssFeed(
       id: id,
-      title: title ?? url,
+      // 标题缺省 / 等于整条地址时，先用地址里能看懂的那一段兜底：抓取失败
+      // （RSSHub 实例不可达等）也不会在列表里显示一长串 URL。
+      title: (title != null && title.trim().isNotEmpty && title.trim() != url)
+          ? title.trim()
+          : guessTitleFromUrl(url),
       url: url,
       description: description,
       moduleType: moduleType,
@@ -250,8 +288,81 @@ class RssManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 新建分组（写入独立注册表，**允许是空分组**）。
+  /// 切换 RSSHub 实例后改写订阅地址：以 [oldBase] 开头的订阅改指向 [newBase]。
   ///
+  /// 只改 `url`，[RssFeed.id] 保持不变——id 是检测状态 / 文章缓存 / 收藏的键
+  /// （`rss_feed_states_v1` 等），换 id 会让这些数据全部对不上。条件请求的
+  /// 校验值一并清空：新实例的 ETag 与旧实例无关，继续带会一直 304。
+  ///
+  /// 返回改写的订阅条数。
+  /// 从订阅地址猜一个可读标题（抓取失败时的兜底）。
+  ///
+  /// RSSHub 路由 `…/18comic/search/photos/all/性转` 会得到「性转」，比整条 URL
+  /// 好看；普通 feed 地址能去掉 `.xml/.rss` 之类的尾巴。
+  static String guessTitleFromUrl(String url) {
+    final String trimmed = url.trim();
+    final Uri? uri = Uri.tryParse(trimmed);
+    if (uri == null) return trimmed;
+    final List<String> segs =
+        uri.pathSegments.where((String s) => s.isNotEmpty).toList();
+    String raw = segs.isEmpty ? uri.host : segs.last;
+    if (raw.isEmpty) return trimmed;
+    raw = raw.replaceFirst(
+      RegExp(r'\.(xml|rss|atom|json|opml)$', caseSensitive: false),
+      '',
+    );
+    String decoded = raw;
+    try {
+      decoded = Uri.decodeComponent(raw);
+    } on Object {
+      // 解码失败用原串。
+    }
+    final String out = decoded.trim();
+    if (out.isEmpty) return trimmed;
+    return out.length > 60 ? '${out.substring(0, 60)}…' : out;
+  }
+
+  Future<int> rebaseFeedUrls({
+    required String oldBase,
+    required String newBase,
+  }) async {    final String from = _normalizeBase(oldBase);
+    final String to = _normalizeBase(newBase);
+    if (from.isEmpty || to.isEmpty || from == to) return 0;
+    final String prefix = '$from/';
+    int changed = 0;
+    for (var i = 0; i < _feeds.length; i++) {
+      final RssFeed f = _feeds[i];
+      if (!f.url.startsWith(prefix)) continue;
+      _feeds[i] = RssFeed(
+        id: f.id,
+        title: f.title,
+        url: '$to${f.url.substring(from.length)}',
+        description: f.description,
+        siteUrl: f.siteUrl,
+        iconUrl: f.iconUrl,
+        etag: null,
+        lastModified: null,
+        moduleType: f.moduleType,
+        groups: f.groups,
+        addedAt: f.addedAt,
+        autoFetchFullText: f.autoFetchFullText,
+      );
+      changed++;
+    }
+    if (changed == 0) return 0;
+    try {
+      await _persist();
+    } on Object {
+      // 持久化失败不影响内存态，下次启动可能仍是旧地址，不阻断本次使用。
+    }
+    notifyListeners();
+    return changed;
+  }
+
+  static String _normalizeBase(String base) =>
+      base.trim().replaceAll(RegExp(r'/+$'), '');
+
+  /// 新建分组（写入独立注册表，**允许是空分组**）。  ///
   /// 返回是否真的新建：重名或空名返回 false，不产生重复项。
   /// 分组从此不依赖「必须挂到某个订阅上才存在」——可以先建空壳，之后再把
   /// 订阅勾选进去（此前只能在订阅项里顺带命名，管理页「新建」点了没反应）。
@@ -322,6 +433,25 @@ class RssManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 抓订阅源内容的实现：默认经 [HttpFetcher]（带全局网络档案）。
+  FeedBytesFetcher _fetchFeedBytes = _fetchFeedBytesViaHttp;
+
+  static Future<Map<String, dynamic>> _fetchFeedBytesViaHttp(
+    String url,
+    Map<String, String>? headers,
+  ) =>
+      HttpFetcher.instance.fetchBytes(
+        url,
+        headers: headers,
+        net: NetworkConfigService.instance.globalProfile,
+      );
+
+  /// 测试注入订阅源抓取实现（不碰网络层）。
+  @visibleForTesting
+  void useFeedFetcherForTest(FeedBytesFetcher fetcher) {
+    _fetchFeedBytes = fetcher;
+  }
+
   /// 抓取并解析订阅源内容。
   ///
   /// [net] 显式传全局网络档案，使代理/SNI/DNS/hosts 对 RSS 生效（铁律）。
@@ -331,37 +461,42 @@ class RssManager extends ChangeNotifier {
   /// 条件 GET（-1）：若本订阅已缓存 [etag]/[lastModified]，则带上
   /// `If-None-Match`/`If-Modified-Since`；服务端返回 304 时直接复用本地缓存条目，
   /// 省去重复下载。响应头里的 `ETag`/`Last-Modified` 会回写进订阅并持久化。
+  ///
+  /// 抓取与回写都以**订阅列表里的最新一份**为准（按 [RssFeed.id] 取，[feed]
+  /// 只是它的定位）：调用方手里常是打开页面时的旧快照，拿它回写会把这期间改过
+  /// 的字段（「自动抓取全文」开关、标题、分组……）一并冲回旧值。
   Future<ParsedFeed> fetchFeed(RssFeed feed, {bool force = false}) async {
+    final RssFeed current = feedById(feed.id) ?? feed;
     final headers = <String, String>{};
     if (!force) {
-      if (feed.etag != null && feed.etag!.isNotEmpty) {
-        headers['If-None-Match'] = feed.etag!;
+      if (current.etag != null && current.etag!.isNotEmpty) {
+        headers['If-None-Match'] = current.etag!;
       }
-      if (feed.lastModified != null && feed.lastModified!.isNotEmpty) {
-        headers['If-Modified-Since'] = feed.lastModified!;
+      if (current.lastModified != null && current.lastModified!.isNotEmpty) {
+        headers['If-Modified-Since'] = current.lastModified!;
       }
     }
 
-    final resp = await HttpFetcher.instance.fetchBytes(
-      feed.url,
-      headers: headers.isEmpty ? null : headers,
-      net: NetworkConfigService.instance.globalProfile,
+    final resp = await _fetchFeedBytes(
+      current.url,
+      headers.isEmpty ? null : headers,
     );
 
     // 304 Not Modified：复用本地缓存条目（离线/省流量）。
     if (resp['status'] == 304) {
       await RssArticleStore.instance.init();
-      final cached = RssArticleStore.instance.getFeedItems(feed.id);
+      final cached = RssArticleStore.instance.getFeedItems(current.id);
       if (cached.isNotEmpty) {
-        dev.log('[RssManager] fetchFeed 304 命中缓存 id=${feed.id} '
+        dev.log('[RssManager] fetchFeed 304 命中缓存 id=${current.id} '
             '(${cached.length} 条)');
-        return ParsedFeed(title: feed.title, items: cached);
+        return ParsedFeed(title: current.title, items: cached);
       }
       // 极端情况：服务端说没变但本地缓存为空（缓存被清），清除校验值下次整取。
-      if (feed.etag != null || feed.lastModified != null) {
-        await updateFeed(feed.copyWith(etag: null, lastModified: null));
+      // 不清的话每次都还是 304 → 永远拿不到条目。
+      if (current.etag != null || current.lastModified != null) {
+        await updateFeed(_withoutValidators(current));
       }
-      return ParsedFeed(title: feed.title, items: const <RssItem>[]);
+      return ParsedFeed(title: current.title, items: const <RssItem>[]);
     }
 
     // 按 feed 声明的字符集解码原始字节（非 UTF-8 feed 不乱码），
@@ -385,10 +520,27 @@ class RssManager extends ChangeNotifier {
       }
     }
     if (newEtag != null || newLastModified != null) {
-      await updateFeed(feed.copyWith(etag: newEtag, lastModified: newLastModified));
+      await updateFeed(
+        current.copyWith(etag: newEtag, lastModified: newLastModified),
+      );
     }
     return parsed;
   }
+
+  /// 清空条件请求校验值的副本。[RssFeed.copyWith] 用 `??` 合并字段，传 null
+  /// 清不掉，只能整份重建。
+  static RssFeed _withoutValidators(RssFeed f) => RssFeed(
+        id: f.id,
+        title: f.title,
+        url: f.url,
+        description: f.description,
+        siteUrl: f.siteUrl,
+        iconUrl: f.iconUrl,
+        moduleType: f.moduleType,
+        groups: f.groups,
+        addedAt: f.addedAt,
+        autoFetchFullText: f.autoFetchFullText,
+      );
 
   /// 抓取并尝试自动发现 feed 元信息（标题/描述/站点地址）。
   Future<ParsedFeed> discoverFeed(String url) async {
@@ -409,14 +561,16 @@ class RssManager extends ChangeNotifier {
   Future<void> discoverAndUpdate(RssFeed feed) async {
     try {
       final parsed = _normalizeFeedUrls(await discoverFeed(feed.url), feed.url);
+      final String parsedTitle = parsed.title.trim();
       await updateFeed(feed.copyWith(
-        title: parsed.title,
+        // 解析出的标题为空时保留已有标题，别把兜底标题擦成空。
+        title: parsedTitle.isEmpty ? feed.title : parsedTitle,
         description: parsed.description,
         siteUrl: parsed.siteUrl,
         iconUrl: _resolveIconUrl(parsed, feed.url),
       ));
     } on Object {
-      // 后台补全失败不影响已添加的订阅。
+      // 后台补全失败不影响已添加的订阅（标题已由 guessTitleFromUrl 兜底）。
     }
   }
 

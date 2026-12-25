@@ -42,6 +42,9 @@ import '../network_config_service.dart';
 /// 用法：打开源 WebView 前调用 [applyForSource]，关闭后调用 [releaseForSource]。
 /// 多次 apply 以引用计数共享同一本地代理与 ProxyController 覆盖。
 class WebviewSourceNetwork {
+  /// 本地转发代理的「发送」上界：flush 阻塞超过它即认为上游不可用。
+  static const Duration _kForwardSendTimeout = Duration(seconds: 15);
+
   WebviewSourceNetwork._();
   static final WebviewSourceNetwork instance = WebviewSourceNetwork._();
 
@@ -461,6 +464,15 @@ class WebviewSourceNetwork {
       });
       raw.writeln();
       targetSocket.add(utf8.encode(raw.toString()));
+      // 发送超时（审计 UN12）：上游只建连不读时，写入的数据会一直堆在
+      // socket 缓冲里，后续 detach/转发全部卡住，客户端表现为「转圈到超时」
+      // 而不是一次明确失败。给写入一个上界，超时立刻销毁两端连接。
+      try {
+        await targetSocket.flush().timeout(_kForwardSendTimeout);
+      } on Object {
+        targetSocket.destroy();
+        rethrow;
+      }
       final clientSocket = await request.response.detachSocket(writeHeaders: false);
       _pipe(clientSocket, targetSocket);
     } on Object catch (e) {

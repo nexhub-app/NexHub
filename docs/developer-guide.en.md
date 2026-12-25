@@ -304,6 +304,83 @@ Loaded when opening a specific chapter:
 }
 ```
 
+##### 6 (cont.). Paragraph comments (ruleReview)
+
+Optional source capability: the reader gains a "Paragraph comments" panel (overflow-menu entry + in-body bubbles at paragraph ends). It appears once `reviewUrl` and `contentRule` are declared; without them the reading path is untouched.
+
+`contentRule` / `avatarRule` / `postTimeRule` are three parallel **list rules**, aligned by index: the Nth content pairs with the Nth avatar and the Nth time. A missing field just leaves that value empty — the item is kept.
+
+| Field / key | Description |
+| --- | --- |
+| `reviewUrl` | Comment list URL; supports `{{page}}` / `{{paragraph}}` placeholders and a `,{"method":"POST",...}` option suffix. |
+| `contentRule` | Comment text (list rule). HTML fragments are stripped, `<br>` becomes a newline, entities are unescaped. |
+| `avatarRule` | Author avatar (list rule); relative URLs are made absolute. |
+| `postTimeRule` | Post time (list rule), shown verbatim. |
+| `reviewQuoteUrl` | Replies of one comment. |
+| `voteUpUrl` / `voteDownUrl` | Like / dislike endpoints; the button appears only when declared. |
+| `postReviewUrl` | Post a comment; the user's text is passed through `{{key}}`. |
+| `postQuoteUrl` | Reply to a comment; `{{key}}` is the reply text. |
+| `deleteUrl` | Delete endpoint; the button appears only when declared. |
+| `paragraphRule` | Paragraph-index list rule (app extension, not in Legado): anchors each comment to a paragraph, aligned by index. Values are 0-based integers counting **body paragraphs only** (image/icon blocks are not counted); text like "para 7" yields the first number, and unparsable entries stay chapter-level. |
+| `voteUpCountRule` / `voteDownCountRule` | Like/dislike count list rules (app extension): aligned by index, first number wins. When declared the buttons show counts and your own vote is highlighted. |
+
+Placeholders:
+
+| Placeholder | Description |
+| --- | --- |
+| `{{page}}` | List pagination, incremented by "Load more". |
+| `{{paragraph}}` | Paragraph index (0-based, counting **body paragraphs only** — image/icon blocks excluded). Bound when the panel is opened from a paragraph or its bubble; omitted for "Whole chapter". |
+| `{{chapter.url}}` | Current chapter URL (a JS expression on the `chapter` object). Use it to scope comments per chapter, otherwise they leak across chapters. |
+| `{{key}}` | User input (post / reply); same encoding channel as search keywords, no manual escaping for CJK. |
+| `{{$.field}}` | Item context: `content` / `avatar` / `postTime` / `paragraph` / `index`. |
+
+```json
+"ruleReview": {
+  "reviewUrl": "https://api.example.com/comment/list?chapterUrl={{chapter.url}}&page={{page}}",
+  "contentRule": "#commentList .item .text@text",
+  "avatarRule": "#commentList .item img@src",
+  "postTimeRule": "#commentList .item .time@text",
+  "paragraphRule": "#commentList .item@data-p",
+  "voteUpCountRule": "#commentList .item .up@text",
+  "voteDownCountRule": "#commentList .item .down@text",
+  "reviewQuoteUrl": "https://api.example.com/comment/replies?id={{$.index}}",
+  "voteUpUrl": "https://api.example.com/comment/vote?id={{$.index}}&type=up,{\"method\":\"POST\"}",
+  "postQuoteUrl": "https://api.example.com/comment/quote?id={{$.index}},{\"method\":\"POST\",\"body\":\"content={{key}}\"}",
+  "postReviewUrl": "https://api.example.com/comment/add,{\"method\":\"POST\",\"body\":\"chapterUrl={{chapter.url}}&p={{paragraph}}&content={{key}}\"}",
+  "deleteUrl": "https://api.example.com/comment/delete?id={{$.index}},{\"method\":\"POST\"}"
+}
+```
+
+Notes:
+
+- Two ways to wire paragraphs, pick one: (1) put `{{paragraph}}` in `reviewUrl` and let the panel request per paragraph; (2) omit it and declare `paragraphRule`, so the panel fetches the chapter list once and filters by paragraph.
+- **Always scope by chapter** (`{{chapter.url}}` or an equivalent parameter): a hard-coded chapter id makes the next chapter show the previous chapter's comments and bubbles.
+- In-body bubbles are drawn only for sources declaring `paragraphRule` (one chapter-level request yields the whole distribution). Sources that only request per paragraph get no bubbles — their entry is "long-press a paragraph → toolbar 'Paragraph comments'".
+- Action URLs also accept `<js>` / `@js:` and the URL option suffix; source headers, cookies and login headers apply.
+- A non-empty response body counts as success (sources commonly answer `{"code":0}`); the panel then reloads the list.
+
+##### 6 (appendix). Inline source icons (clickable images inside the body)
+
+Many sources don't declare `ruleReview`; they inject a small image as a "paragraph comments / topic" entry:
+
+```html
+<img src="data:image/svg+xml;base64,PHN2...,{"style":"TEXT","click":"java.showBrowser('https://site/panel','')"}">
+```
+
+The client handles the trailing `,{...}` options like this:
+
+| Option | Meaning |
+| --- | --- |
+| `style` | `TEXT` / `inline` = small inline marker pinned to the paragraph end (doesn't take a page); anything else or missing = normal illustration. |
+| `click` | JS executed on tap; `java.showBrowser(url, html?, js?)` opens an in-app page. |
+| Anything else (e.g. `headers`) | Stripped from the URL, not used for rendering. |
+
+Notes:
+
+- The option string is stripped before loading — a URL with a JSON tail fails to download (broken image).
+- The icon itself is not decoded as an image (sources usually ship SVG, and the client does not bundle an SVG renderer); a built-in icon is drawn instead. Your `click` script still runs, and `java.showBrowser` loads `html` into the in-app browser (the 3rd argument `js` is appended into `html`).
+- Limitation: the injected page gets no `window.java` bridge; if it relies on that for further data, call the API directly instead.
+
 ##### 7. Video parsing (player / video)
 
 The core of anime sources. The video route gets the player page HTML, then a selector / script / WebView extracts the real video URL (m3u8 / mp4).
@@ -634,9 +711,11 @@ Endpoints and overrides:
 - How it is parsed is decided by parser.overrides.`<endpoint>`: builtin / xpath / jsonpath / css / script / webview / webview-html.
 - Declarative endpoints use selectors.`<endpoint>`; script endpoints use overrides.`<endpoint>`.script.
 
-Async protocol __meta: when an endpoint must call another API before parsing (e.g. video first calls an API to get the real URL), the script returns { __meta:true, __fetchUrl, __processor }. The engine prefetches __fetchUrl, then hands the result to __processor synchronously. This is the only safe async channel in the sandbox.
+Async protocol __meta: when an endpoint must call another API before parsing (e.g. video first calls an API to get the real URL), the script returns { __meta:true, __fetchUrl, __processor }. The engine prefetches __fetchUrl, then hands the result to __processor synchronously. This is the only safe async channel in the sandbox. For several URLs at once use { __fetchUrls, __fetchConcurrency }; results come back in input order. Batch mode and __webview are mutually exclusive (batch fetches go over plain HTTP).
 
 Common endpoints: search, latest, explore / category, detail (+contents), episodes, video, chapters (manga), images (manga), week (schedule). Exact field names are in each module section and the 'Complete Source Field Reference'.
+
+Route body and optional placeholders: endpoints may declare body (the POST/PUT payload) and headers next to the url. Path placeholders accept the optional form {k?} (segment kept when the value exists, dropped entirely when it does not). Body shares the same placeholder rules as the url: {k}, {k?}, arithmetic such as {page*30-30} and the {season_id}/{sid}/{avid} aliases are all substituted (body is not URL-encoded), and unresolved bare placeholders are cleared.
 
 | Field / key | Description |
 | --- | --- |
@@ -1109,6 +1188,7 @@ The authoritative constraints live in lib/core/models/plugin_config.dart; this t
 | `mediaHostRewrite` | Optional. Media host rewrite map `{"from-host": "to-host"}` (exact match, case-insensitive). Cover and other media URLs get their host rewritten before loading — for scenarios like signed CDNs that reject Referer or primary CDNs refusing direct connections, where a fallback CDN is needed. Rewritten target hosts join the per-source ECH takeover scope, so covers and pages share one encrypted channel; the image cache reads the source's effective network profile (per-source proxy / ECH applies to images too). |
 | `webviewConfig.adblock / timeoutSeconds` | Optional. WebView adblock toggle and timeout (default true / 20s). |
 | `comments` | Optional. Comments config: provider(source/bangumi), routes(list required; replies/post/reply/like/report optional), selectors, login(url=WebView login page + checkCookie=cookie key + checkUrl/loggedInSelector=session probe). |
+| `selectors.xiaoshuo.ruleReview` | Optional. Source paragraph comments (Legado `ruleReview`): reviewUrl / contentRule gate the reader panel; also avatarRule, postTimeRule, reviewQuoteUrl, voteUpUrl, voteDownUrl, postReviewUrl, postQuoteUrl, deleteUrl and paragraphRule (app extension: paragraph anchors + in-body bubbles). See section 6 (cont.). |
 | `network` | Optional. Source-level network override: proxy / dns / hosts / sni / ech; inherits global by default, invalid values only warn. (sni and ech are both runtime-effective for direct HTTPS) |
 | `announcement` | Optional. Source announcement: {title, body?, url?, updatedAt?}. |
 | `webFavorite` | Optional. Web favorites: enabled / title / route / url / addRoute / addUrl / requireLogin; when present, the 'Web Favorites' tab shows in browse. |
@@ -1186,6 +1266,58 @@ When a script endpoint has to follow N pages one by one (e.g. a gallery page onl
 3. To improve the engine / readers / player / docs, file Issues and Pull Requests.
 
 > Co-creation presumes **compliance and copyright respect**: only parse public content you have the right to access and that permits scraping; don't use sources to infringe others' lawful rights.
+
+### 4.5.4 Source compatibility (Legado-style rules)
+
+The app ships a **generic** compatibility layer: rule dialects are detected per source, and no site is hardcoded into the engine. Import preserves `ruleData` / `jsLib` / source variables; rule syntax aligns with ElementsSingle (indexing / exclusion / ranges / `tag.` `class.` `id.` `text.` `children.` prefixes, CSS only via `@css:`), XPath (predicates / unions / compound rules), full JSONPath, `textNodes`, multi-form `replaceRegex`, inline `@js:`, parentheseless `@put` and `bookUrlPattern`; regex dialect items (inline flags, `\Q..\E`, possessive quantifiers, atomic groups) are translated in place.
+
+- **`java.*` bridge**: pure-JS `Packages` / `JavaImporter`; AES (ECB/CBC + PKCS5/7), DES/3DES, SHA/HMAC and common RSA paths (SPKI/PKCS#8, PKCS#1 v1.5); `queryTTF`/`replaceFont` restore font-obfuscated characters. Unsupported forms (OAEP/EC/CTR/GCM/CFB/OFB) **explicitly return empty** rather than fake results.
+- **Networking**: `java.ajax/get/post/head` accept custom headers and `followRedirects:false`, returning a response object with `body/code/statusCode/headers/cookies/url/isSuccessful/raw`; dynamic arguments use a deterministic replay protocol (record call → host evaluates → backfill → rerun, ≤4 rounds), settle capped at 16 rounds / 120s.
+- **WebView**: URL option `webView:true` and `webJs` are rendered by a headless WebView fetcher and fed back into rule parsing; login supports `loginCheckJs` + `loginUi` forms + WebView login, with cookies stored and replayed per source under tighter domain matching.
+- **Discovery and types**: `exploreUrl` is parsed into ExploreKind option bars (url/text/button/toggle/select, values persisted per source); dynamic categories support placeholder-fetch-replay; `bookSourceType` 0 text / 2 comic (`images`) / 1 audio / 4 video dispatches to the matching module or media shelf.
+- **Context**: rule context moves to a Zone (valid after `await`, no cross-source leakage); JS engines are pooled per source (max 8); deleting a source clears its cookies / variables.
+- **File sources**: download links and local import are supported; the detail page lists source files and can follow local reading progress (useful when a source has no chapter TOC).
+- **More evaluation**: RSA asymmetric crypto exports via the host with OAEP and strict padding semantics; AES-GCM added; `callBackJs` events and event bits; chapter purchase `payAction`; pure-JS `org.jsoup.Jsoup.parse` with a minimal DOM / CSS selector set; on HTTP 412 the session cookie is fetched from the site root and the request retried.
+- **Media shapes**: `bookSourceType` 1/4 audio / video sources render media chapter cards in the reader, and embedded lyrics from audio sources reach the player; downloaded file sources can be read offline.
+- **Paragraph comments & inline icons**: content supports per-paragraph comments (view / load / page in a panel), and inline icons render where rules place them and open the matching discussion — evaluation stays on the source rule chain.
+- **Variables & cache**: `putVariable(key, null)` deletes at source / book / chapter levels, whole-block replacement deletes before adding, large variables are routed by threshold, and `cacheBytes` provides a binary cache (`getByteArray` with signed bytes, persisted meta carries a `b` field).
+- **Requests & encoding**: PUT / DELETE / PATCH with binary bodies; a Java charset alias table covering GBK / GB18030 / Big5 etc. with explicit errors for unknown charsets; cache keys include body / charset / webJs / proxy; rate limiting uses fixed windows.
+- **jsoup & WebView**: the `Elements` / `Element` collection and traversal surface, `abs:` resolved against the document base URI, siblings excluding the element; WebView supports POST prefetch before rendering, and `loginCheck` may replace the whole response (url / headers included).
+- **Charsets & regex**: GB18030 four-byte and supplementary planes; UTF-16 decoded by BOM / big-endian with invalid sequences replaced by U+FFFD; regex property tables cover extended Han ranges, with `(?x)` comments, `(?u)` and nullable possessive quantifiers following Java semantics; unknown charsets throw explicitly.
+- **Requests & responses**: the Jsoup chain keeps arbitrary methods and the requested charset, bodies are truncated by UTF-8 byte limit; header names are normalised and multipart stays faithful; response metadata covers status / message / timing / content type; `loginCheck` may replace the whole response; WebView supports DOM storage and mixed-content settings.
+- **Cache & bindings**: detail / search / chapter caches are isolated per source; `book` is null without a book context; list items and whole-page fallbacks seed source / URL variables before evaluation; failed `jsLib` is not cached as applied; login credentials moved to platform secure storage with automatic migration of old plaintext.
+- **Charsets & signatures**: Shift_JIS / EUC-JP / EUC-KR / CP949 codecs with Java aliases; ECDSA signing / verification (P-256/384/521, secp256k1, prime192v1, PKCS#8 / SEC1 / SPKI, DER).
+- **jsoup & DOM**: text pseudo-classes (`:hasText` / `:containsWholeText` / `:matchText` etc.), HTML5 semicolon-less entities, `html/body` wrappers and stray table tags; element writes (`text` / `tagName` / `removeAttr` / `empty` / `replaceWith` / `wrap` / `unwrap` / `clone`) apply to real nodes.
+- **Replay & variables**: replay settles in script call order across ajax / WebView / interactive steps, requests before `initUrl` are kept and settled first, and the replay clock is frozen; source variables use the whole string as the authority, book-level big variables split at 10000 characters, and the login-info Map gains the MutableMap surface.
+- **Network & cache**: `get/post/head` throw on HTTP errors; HEAD probing inherits the resolved request identity; Cookie layering by Secure / Path / expiry; script cache capped at 256 entries / 1MiB per source.
+- **Source selectors**: the jsoup surface now covers `:containsData` / `:containsWholeOwnText` / `:matchesWholeText` / `:matchesWholeOwnText`, `[^attrPrefix]` and `[attr~=regex]`; `pre` / `textarea` keep raw whitespace; `@abs:attr` resolves against the current stage's base URL; extensions such as `:header`, `:is(...)` and `[attr=v i]` behave identically on the CSS-rule path and the `@js` path.
+- **Limits**: a small set of Java APIs is uncovered (~2.6% of calls / 3% of sources), unsupported forms degrade explicitly; `unrar` / `un7z` still only handle the zip path; WebView paths still need on-device verification.
+
+#### Source-rule selector cheat sheet
+
+Selectors inside Legado-style source rules are evaluated with jsoup semantics, and the **CSS-rule path and the `@js` path agree** (the same rule written as `div.item a@href` and as `select()` inside a script returns the same nodes). What you can use:
+
+| Kind | Syntax | Notes |
+| --- | --- | --- |
+| Basics | `div.item a@href`, `.list li@text`, `#id@html` | The last segment after `@` extracts the value |
+| Index / fallback | `.0`, `.-1`, `ruleA\|\|ruleB` | 0-based index; `\|\|` falls back to the right side only when the left yields nothing |
+| Text filters | `:contains(text)`, `:containsOwn(text)` | Case-insensitive; `Own` only looks at the element's own direct text |
+| Whole text | `:containsWholeText(text)`, `:containsWholeOwnText(text)` | No whitespace folding, `<br>` counts as a newline |
+| Data nodes | `:containsData(text)` | Only `script` / `style` data text, not visible text |
+| Regex | `:matches(re)`, `:matchesOwn`, `:matchesWholeText`, `:matchesWholeOwnText` | Unanchored (find); add `^…$` for a whole match |
+| Structure | `:has(sel)` (supports `>` `+` `~`), `:not(sel)`, `:is(a, b)` | `:not` accepts compound selectors and pseudo-classes (`:not(:contains(ad))`) |
+| Position | `:eq(n)` / `:gt(n)` / `:lt(n)`, `:first` / `:last`, `:nth-child(an+b)`, `:nth-last-child`, `:nth-of-type`, `:nth-last-of-type`, `:first-of-type` / `:last-of-type` / `:only-of-type` | `:eq` is the 0-based sibling index, negatives count from the end; `:first` / `:last` equal `:first-child` / `:last-child` (they do **not** slice the result set) |
+| Attributes | `[attr]`, `[attr=v]`, `[attr!=v]`, `[attr^=v]`, `[attr$=v]`, `[attr*=v]`, `[attr\|=v]`, `[attr~=regex]`, `[^attrPrefix]`, `[attr=v i]` | `!=` is true when the attribute is missing; `~=` takes a **regex**; `[^…]` means "has an attribute starting with this prefix"; `i` ignores case |
+| Others | `:root`, `:empty`, `:hasText`, `:header` (h1~h6) | `:header`, `:is(...)` and `[attr=v i]` are NexHub extensions; do not rely on them for other clients |
+| Value suffixes | `@text`, `@ownText`, `@textNodes`, `@html`, `@all`, `@abs:href`, `@anyAttribute` | `@abs:` resolves relative URLs against the current request URL; `pre` / `textarea` keep their original line breaks |
+
+Common pitfalls:
+
+- `:nth-child(an+b of S)` and `:hasOwn(...)` are **not supported** (the reference implementation does not have them either): they return empty instead of guessing an approximation.
+- `[attr~=v]` is not the CSS "space-separated word equals" rule — `v` is a regex matched as a substring. If the regex does not compile (e.g. `[href~=(]`), it falls back to the word comparison instead of failing the whole rule.
+- Attribute and class names are case-insensitive; `class.` / `tag.` / `text.` / `id.` / `children.` prefixes are available, and plain CSS is only used for `@css:`.
+- When a rule returns nothing, suspect the selector syntax before the site redesign: unsupported forms return empty silently rather than raising an error.
+- The `:contains(...)` search text is whitespace-collapsed first, so `(latest  update)` and `( latest update )` are equivalent and `&nbsp;` counts as a space in the text. Raw whitespace inside `pre` / `textarea` is not collapsed.
 
 ## 4.6 Testing
 

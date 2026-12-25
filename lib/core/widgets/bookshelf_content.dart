@@ -31,6 +31,7 @@ import '../models/plugin_config.dart';
 import '../services/source_repository.dart';
 import '../settings/layout_settings.dart';
 import '../utils/chinese_collation.dart';
+import '../utils/utf16_sanitizer.dart';
 import '../history/media_watched_manager.dart';
 import '../novel/novel_progress_manager.dart';
 import '../novel/novel_toc_cache.dart';
@@ -258,7 +259,7 @@ class _LocalBookshelf extends StatelessWidget {
     // 与「已下载」页统一：封面 / 标题取最新批次，章节为各批次并集。
     MediaItem itemForTask(DownloadTask t) => MediaItem(
           id: t.contentId,
-          title: t.title,
+          title: Utf16Sanitizer.sanitize(t.title),
           coverUrl: t.localCoverPath ?? t.coverUrl,
           sourceId: t.sourceId,
           sourceType: sourceType,
@@ -282,11 +283,21 @@ class _LocalBookshelf extends StatelessWidget {
         ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
       final lead = group.reduce((a, b) => a.createdAt >= b.createdAt ? a : b);
       final chapterCount = group.fold(0, (s, e) => s + _localChapterCount(e));
+      // 封面从最新批次往旧回退取第一个非空：最新批次封面下载失败时
+      // 不至于整组无封面（分批下载的常见形态，各批次封面落盘独立成败）。
+      String? groupCover;
+      for (final t in group.reversed) {
+        final String? c = t.localCoverPath ?? t.coverUrl;
+        if (c != null && c.isNotEmpty) {
+          groupCover = c;
+          break;
+        }
+      }
       items.add(_BookshelfItem(
         id: lead.contentId,
-        title: lead.title,
+        title: Utf16Sanitizer.sanitize(lead.title),
         sourceType: sourceType,
-        coverUrl: lead.localCoverPath ?? lead.coverUrl,
+        coverUrl: groupCover,
         source: lead.sourceId != null ? repo.getById(lead.sourceId!) : null,
         onTap: () => onItemTap?.call(itemForTask(lead)),
         // 长按/右键弹出「打开 / 删除」操作菜单（与本地导入项一致）。
@@ -302,13 +313,13 @@ class _LocalBookshelf extends StatelessWidget {
     // 导入的本地内容（修复：书架入口补 path 字段）。
     items.addAll(imported.map((e) => _BookshelfItem(
           id: e.id,
-          title: e.title,
+          title: Utf16Sanitizer.sanitize(e.title),
           sourceType: sourceType,
           coverUrl: e.coverUrl,
           author: e.author,
           onTap: () => onItemTap?.call(MediaItem(
             id: e.id,
-            title: e.title,
+            title: Utf16Sanitizer.sanitize(e.title),
             author: e.author,
             sourceId: '',
             sourceType: sourceType,
@@ -332,28 +343,16 @@ class _LocalBookshelf extends StatelessWidget {
 
 // ── 历史记录书架 ────────────────────────────────────────
 
-/// 历史条目展示层过滤：
-/// - 年龄限制：开启时隐藏 R18（mature）源的历史条目，与浏览/搜索入口同一套
-///   判定（[SourceRepository.isAgeBlocked]）；
-/// - 隐藏源：源在源管理中被隐藏（[PluginConfig.isHidden]）时，其历史条目
-///   一并从书架历史隐藏——取消隐藏后条目自动恢复。
+/// 历史条目展示层过滤：源被隐藏或被年龄限制拦截（R18 / mature）的历史条目
+/// 不显示——判定统一在 [SourceRepository.isSourceContentHidden]（桌面卡片共用
+/// 同一处）。取消隐藏 / 关闭年龄限制后条目自动恢复。
 ///
-/// sourceId 为空（本地/导入内容）或源已卸载、无法判定的条目保持可见。
 /// 过滤只在展示层生效，不改动持久化数据。
 List<HistoryEntry> _visibleHistory(
   SourceRepository repo,
   Iterable<HistoryEntry> entries,
-) {
-  return entries.where((e) {
-    final sid = e.sourceId;
-    if (sid == null || sid.isEmpty) return true;
-    final cfg = repo.getById(sid);
-    if (cfg == null) return true;
-    if (cfg.isHidden) return false;
-    if (repo.ageRestrictionEnabled && repo.isAgeBlocked(cfg)) return false;
-    return true;
-  }).toList();
-}
+) =>
+    entries.where((e) => !repo.isSourceContentHidden(e.sourceId)).toList();
 
 class _HistoryBookshelf extends StatelessWidget {
   final SourceType sourceType;
@@ -414,7 +413,7 @@ class _HistoryBookshelf extends StatelessWidget {
       items: entries
           .map((e) => _BookshelfItem(
                 id: e.id,
-                title: e.title,
+                title: Utf16Sanitizer.sanitize(e.title),
                 sourceType: sourceType,
                 coverUrl: e.localCoverPath ?? e.coverUrl,
                 source: e.sourceId != null ? repo.getById(e.sourceId!) : null,
@@ -511,7 +510,7 @@ class _FavoriteBookshelf extends StatelessWidget {
       items: entries
           .map((e) => _BookshelfItem(
                 id: e.id,
-                title: e.title,
+                title: Utf16Sanitizer.sanitize(e.title),
                 sourceType: sourceType,
                 coverUrl: e.coverUrl,
                 source: e.sourceId != null ? repo.getById(e.sourceId!) : null,
@@ -697,7 +696,10 @@ void _sortLocalEntries(
 List<LocalMediaKind> _kindsForSourceType(SourceType type) => switch (type) {
       SourceType.mangaSource => [LocalMediaKind.images, LocalMediaKind.pdf],
       SourceType.novelSource => [LocalMediaKind.text],
-      SourceType.animeSource => [LocalMediaKind.video],
+      SourceType.animeSource ||
+      SourceType.videoSource ||
+      SourceType.audioSource =>
+        [LocalMediaKind.video],
     };
 
 /// 取下载任务首个产物文件的扩展名（不含点，小写）。
@@ -954,6 +956,8 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
     try {
       switch (item.sourceType) {
         case SourceType.animeSource:
+        case SourceType.videoSource:
+        case SourceType.audioSource:
           try {
             // 书架环境无 Provider context，用默认实例读取。
             final mgr = MediaWatchedManager();
@@ -1276,6 +1280,8 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
         case SourceType.mangaSource:
           return await _computeComicBadge(item);
         case SourceType.animeSource:
+        case SourceType.videoSource:
+        case SourceType.audioSource:
           return await _computeMediaBadge(ctx, item);
       }
     } on Object {

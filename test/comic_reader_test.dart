@@ -27,6 +27,7 @@ class FakeMediaApiService extends MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     return const <String>[

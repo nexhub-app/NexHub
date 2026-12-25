@@ -29,6 +29,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
@@ -40,10 +41,16 @@ import '../../../core/services/novel_export_upload_service.dart';
 import '../../../core/favorites/favorites_manager.dart';
 import '../../../core/history/history_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
+import '../../../core/local/local_content_actions.dart' show openLocalEntry;
+import '../../../core/local/local_content_manager.dart'
+    show LocalContentEntry, LocalContentManager;
 import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
 import '../../../core/models/plugin_config.dart';
+import '../../../core/models/related_group.dart';
+import '../../../core/models/web_file_item.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/novel/novel_progress_manager.dart';
 import '../../../core/novel/novel_toc_cache.dart';
 import '../../../core/novel/novel_toc_store.dart';
 import '../../../core/platform/ohos_public_storage.dart'
@@ -60,6 +67,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/image_accent_extractor.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/utils/app_haptics.dart';
+import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_cover_image.dart';
 import '../../../core/widgets/app_error_state.dart';
 import '../../../core/widgets/bangumi_full_tab.dart';
@@ -79,6 +87,11 @@ import '../../downloads/presentation/download_list_screen.dart';
 import '../../manga/presentation/comic_reader_screen.dart';
 import '../../novel/presentation/novel_reader_screen.dart';
 import '../../player/presentation/video_player_screen.dart';
+import '../../shuyuan/analyze/load_cancel.dart';
+import '../../shuyuan/analyze/web_file_local_binding.dart';
+import '../../shuyuan/model/source_callback_result.dart';
+import '../../shuyuan/presentation/shuyuan_callback_host.dart';
+import '../../shuyuan/presentation/shuyuan_web_file_picker.dart';
 import '../../verification/presentation/webview_verification_screen.dart';
 import 'series_detail_screen.dart';
 
@@ -129,7 +142,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   /// 当前 [_chapters] 是否来自 TOC 缓存兜底（仅小说源）。
   bool _chaptersFromCache = false;
 
-  Future<List<MediaItem>>? _recommendationsFuture;
+  Future<List<RelatedGroup>>? _recommendationsFuture;
 
   /// 验证异常（非 null 时按数据完整度决定「全屏门」还是「警告条」）。
   VerificationRequiredException? _verificationError;
@@ -139,6 +152,18 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   /// 渲染后回灌的整页 HTML（重试抓取时复用源选择器解析）。
   String? _renderedHtml;
+  /// 渲染回灌页面的最终地址（验证/跳转后）：相对链接按它解析。
+  String? _renderedUrl;
+
+  /// 文件类书源（legado `bookSourceType == 3`）：无章节目录，
+  /// 详情阶段直接取下载链接列表。
+  bool _webFileSource = false;
+  List<WebFileItem> _webFiles = const <WebFileItem>[];
+
+  /// 文件类书源：当前「开始阅读 / 继续阅读」所指本地书的阅读进度
+  /// （[_webProgressKey] 记录它属于哪条本地条目，防止串书）。
+  NovelReadingProgress? _webProgress;
+  String? _webProgressKey;
 
   /// detail 路由拉回的完整条目；初始为 [widget.item]。
   late MediaItem _fetchedDetail;
@@ -152,6 +177,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   /// 当前详情页对应的小说 sourceId / novelId，用于与 [NovelTocStore] 同步目录。
   String? _tocSourceId;
   String? _tocNovelId;
+
+  /// 目录加载的协作取消令牌（审计 U32）：页面退出 / 重新加载时 cancel，
+  /// 在飞请求与后续分页都会停。
+  int _chapterCancelToken = 0;
+
+  /// 本次目录是否被截断（页数上限 / 阶段预算 / 用户离开）：用于显示
+  /// 「目录未完整」提示条，避免用户把半份目录当成「这本书就这么多章」。
+  bool _chaptersTruncated = false;
 
   // ───────────────────────── 抽象与开关 ─────────────────────────
 
@@ -179,6 +212,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   bool get _isAnime => _sourceType == SourceType.animeSource;
   bool get _isManga => _sourceType == SourceType.mangaSource;
   bool get _isNovel => _sourceType == SourceType.novelSource;
+
+  /// 媒体家族（影视/视频/音频源）：共用媒体播放管线与剧集语义。
+  bool get _isMedia => _sourceType.isMediaFamily;
   bool get _isChapterBased => _isManga || _isNovel;
 
   // 小说渐进目录相关。
@@ -205,6 +241,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
   @override
   void dispose() {
+    // 退出页面：取消本轮目录加载（在飞请求 + 后续分页）。
+    ShuyuanLoadCancel.cancel('toc_session');
     _chapterThrottleTimer?.cancel();
     _chapterThrottleTimer = null;
     _bangumiSubjectId?.dispose();
@@ -223,6 +261,22 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       coverUrl: _fetchedDetail.coverUrl ?? widget.item.coverUrl,
       source: sourceConfig,
     );
+  }
+
+  /// 立即失败的早退分支（缺 source id / 源已被删除）。
+  ///
+  /// 两个细节：
+  /// - `_chaptersLoading` 要一起复位，否则章节区一直转圈；
+  /// - 错误 Future 必须**立刻**有监听者：孤立 `Future.error` 在没有任何监听时
+  ///   会被当成未捕获异常上报（用户日志里的 `Uncaught zone error: Exception:
+  ///   item missing source id` 就是它）。这里挂一个吞掉错误的旁路监听，
+  ///   原 Future 仍照常把错误交给 FutureBuilder。
+  void _failEarly(Object error) {
+    _chaptersLoading = false;
+    _chapters = const <Episode>[];
+    final Future<List<Episode>> failed = Future<List<Episode>>.error(error);
+    unawaited(failed.catchError((Object _) => const <Episode>[]));
+    _episodesFuture = failed;
   }
 
   /// 在上抛 Bangumi subjectId 给底栏「同步」按钮（独立于 Bangumi 标签页，
@@ -256,7 +310,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     }
     _sourceType =
         fromSource ?? widget.item.sourceType ?? SourceType.animeSource;
-    _favType = widget.item.sourceType ?? _sourceType;
+    _favType = (widget.item.sourceType ?? _sourceType).mediaBucket;
   }
 
   // ───────────────────────── 加载 ─────────────────────────
@@ -301,22 +355,28 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   void _load() {
+    // 重试按钮/验证返回可能在页面已销毁后回调：此时 `context.read` 会抛
+    // 「defunct element」，表现为点「重新加载」直接闪退。
+    if (!mounted) return;
+    // 重新加载（重试/换源）时清掉上一轮排队中的批次，避免旧书的章节以
+    // 迟到批次的形式混进新列表。
+    _discardPendingChapterBatch();
     final SourceRepository repo = context.read<SourceRepository>();
     final MediaApiService service = context.read<MediaApiService>();
     final String? sid = widget.item.sourceId;
     final String id = widget.item.id;
     if (sid == null || sid.isEmpty) {
-      _episodesFuture =
-          Future<List<Episode>>.error(Exception('item missing source id'));
+      _failEarly(Exception('item missing source id'));
       return;
     }
     // 记录当前小说的身份，供下方目录更新时写回共享目录源（NovelTocStore）。
     _tocSourceId = sid;
     _tocNovelId = id;
+    // 每次加载重新取令牌：上一轮还没结束的分页会因代际变化立即停止。
+    _chapterCancelToken = ShuyuanLoadCancel.begin('toc_session');
     final PluginConfig? source = repo.getById(sid);
     if (source == null) {
-      _episodesFuture =
-          Future<List<Episode>>.error(Exception('source not found: $sid'));
+      _failEarly(Exception('source not found: $sid'));
       return;
     }
 
@@ -326,61 +386,118 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         : (source.routes.containsKey('related') ? 'related' : null);
     _recommendationsFuture = recommendRoute == null
         ? null
-        : service.fetchApiResults(
+        : service.fetchRelatedGroups(
             source,
-            recommendRoute,
-            vars: <String, String>{'id': id},
+            id,
+            routeName: recommendRoute,
           );
 
     _chapters = const <Episode>[];
     _chaptersFromCache = false;
-    _chaptersLoading = _isNovel;
+    _chaptersTruncated = false;
+    // 所有类型都进入「目录加载中」：目录按页/分批回传，页面先显示已到的
+    // 章节、底部转圈表示还在续抓（旧实现只有小说这样，漫画/影视要等整份
+    // 目录抓完才出内容，用户等不到就退出，看起来像「抓了一半断掉」）。
+    _chaptersLoading = true;
+    // 文件类书源（bookSourceType=3）没有章节目录：详情阶段取下载链接，
+    // 读按钮改开文件列表（md3 BookInfoViewModel.loadWebFile）。
+    _webFileSource = _isNovel && service.isWebFileSource(source);
+    _webFiles = const <WebFileItem>[];
 
-    // 目录 / 剧集抓取：小说额外接入渐进批次回调（超长目录首屏快显）。
-    _episodesFuture = switch (_sourceType) {
-      SourceType.mangaSource =>
-        service.fetchChapters(source, id, renderedHtml: _renderedHtml),
-      SourceType.novelSource => service.fetchNovelChapters(
-          source,
-          id,
-          renderedHtml: _renderedHtml,
-          onProgress: _throttledChapterBatch,
-        ),
-      SourceType.animeSource => service.fetchEpisodes(
-          source,
-          id,
-          title: widget.item.title,
-          detailUrl: widget.item.detailUrl,
-          renderedHtml: _renderedHtml,
-        ),
-    };
-
-    _episodesFuture.then((List<Episode> list) {
-      if (!mounted) return;
-      setState(() {
-        _chapters = list;
-        _chaptersLoading = false;
-        _chaptersFromCache = false;
+    if (_webFileSource) {
+      _chaptersLoading = false;
+      _episodesFuture = service
+          .fetchWebFiles(source, id,
+              renderedHtml: _renderedHtml,
+              renderedUrl: _renderedUrl,
+              cancelToken: _chapterCancelToken)
+          .then((List<WebFileItem> files) {
+        if (mounted) setState(() => _webFiles = files);
+        return const <Episode>[];
       });
-      // 小说：写入 TOC 缓存（fire-and-forget），供下次被验证拦截时兜底；
-      // 同时写回共享目录源，使阅读器与详情页目录保持一致。
-      if (_isNovel) {
-        unawaited(_tocCache.write(sid, id, list));
-        _publishToc();
-      }
-    }).catchError((Object error) {
-      if (!mounted) return;
-      setState(() => _chaptersLoading = false);
-      if (error is WebViewHtmlRequest) {
-        setState(() => _htmlCaptureRequest = error);
-      } else if (error is VerificationRequiredException) {
-        setState(() => _verificationError = error);
-      }
-      // 小说：当次抓取失败且渐进批次也没抓到 → 读 TOC 缓存兜底回填。
-      if (_isNovel && _chapters.isEmpty) {
-        unawaited(_backfillFromTocCache(sid, id));
-      }
-    });
+      _episodesFuture.then((List<Episode> _) {}).catchError((Object error) {
+        if (!mounted) return;
+        setState(() => _chaptersLoading = false);
+        if (error is WebViewHtmlRequest) {
+          setState(() => _htmlCaptureRequest = error);
+        } else if (error is VerificationRequiredException) {
+          setState(() => _verificationError = error);
+        }
+      });
+      // 详情进度跟随本地书：定位「开始阅读」所指条目并读取其阅读进度。
+      unawaited(_refreshWebProgress());
+    } else {
+      // 目录 / 剧集抓取：小说额外接入渐进批次回调（超长目录首屏快显）。
+      _episodesFuture = switch (_sourceType) {
+        SourceType.mangaSource => service.fetchChapters(
+            source,
+            id,
+            renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
+            cancelToken: _chapterCancelToken,
+            // 分页目录逐页回传：先出首页章节，后台继续抓后续页。
+            onProgress: _throttledChapterBatch,
+          ),
+        SourceType.novelSource => service.fetchNovelChapters(
+            source,
+            id,
+            renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
+            onProgress: _throttledChapterBatch,
+            cancelToken: _chapterCancelToken,
+            onTruncated: (bool truncated) {
+              if (!mounted) return;
+              setState(() => _chaptersTruncated = truncated);
+            },
+          ),
+        SourceType.animeSource ||
+        SourceType.videoSource ||
+        SourceType.audioSource =>
+          service.fetchEpisodes(
+            source,
+            id,
+            title: widget.item.title,
+            detailUrl: widget.item.detailUrl,
+            renderedHtml: _renderedHtml,
+            renderedUrl: _renderedUrl,
+            // 退出详情页同样中断剧集抓取（此前只有漫画/小说目录接了取消令牌，
+            // 影视源多页分集抓取在退页后还会继续跑）。
+            cancelToken: _chapterCancelToken,
+            onProgress: _throttledChapterBatch,
+          ),
+      };
+
+      _episodesFuture.then((List<Episode> list) {
+        if (!mounted) return;
+        // 终稿无条件最后写入：先取消排队中的批次，避免 300ms 窗口里的旧批次
+        // 在终稿之后合并（标题/顺序回退）。
+        _discardPendingChapterBatch();
+        setState(() {
+          _chapters = list;
+          _chaptersLoading = false;
+          _chaptersFromCache = false;
+        });
+        // 小说：写入 TOC 缓存（fire-and-forget），供下次被验证拦截时兜底；
+        // 同时写回共享目录源，使阅读器与详情页目录保持一致。
+        if (_isNovel) {
+          unawaited(_tocCache.write(sid, id, list));
+          _publishToc();
+        }
+      }).catchError((Object error) {
+        if (!mounted) return;
+        _discardPendingChapterBatch();
+        setState(() => _chaptersLoading = false);
+        if (error is WebViewHtmlRequest) {
+          setState(() => _htmlCaptureRequest = error);
+        } else if (error is VerificationRequiredException) {
+          setState(() => _verificationError = error);
+        }
+        // 小说：当次抓取失败且渐进批次也没抓到 → 读 TOC 缓存兜底回填。
+        if (_isNovel && _chapters.isEmpty) {
+          unawaited(_backfillFromTocCache(sid, id));
+        }
+      });
+    }
 
     // detail 路由：补全列表页缺失的元数据。
     if (source.routes.containsKey('detail')) {
@@ -390,6 +507,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         id,
         detailUrl: widget.item.detailUrl,
         renderedHtml: _renderedHtml,
+        renderedUrl: _renderedUrl,
       )
           .then((MediaItem detail) {
         if (mounted) {
@@ -489,24 +607,36 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     }
   }
 
-  /// 渐进批次节流（仅小说）。
+  /// 渐进批次节流（小说 / 漫画 / 影视通用）。
   ///
-  /// 超长目录（如 1416 章 / 71 页）每页都会触发 onProgress，逐次 setState
-  /// 会导致明显掉帧。这里把批次合并到 300ms 窗口内最多触发一次重建。
+  /// 目录按页或按批回传（超长小说目录、漫画分页目录），每批都会触发 onProgress，
+  /// 逐次 setState 会导致明显掉帧。这里把批次合并到 300ms 窗口内最多触发一次重建。
   void _throttledChapterBatch(List<Episode> batch) {
+    // 最终目录已落地（或已失败）后的迟到批次一律丢弃：book 级 index/顺序
+    // 只在合并层终编，批次用的是抓取序，晚到会把终稿覆盖回旧序
+    //（审计 T29-06）。
+    if (!_chaptersLoading) return;
     _pendingChapterBatch = <Episode>[..._pendingChapterBatch, ...batch];
     if (_chapterThrottleTimer != null) return;
     _chapterThrottleTimer = Timer(const Duration(milliseconds: 300), () {
       _chapterThrottleTimer = null;
       if (!mounted || _pendingChapterBatch.isEmpty) return;
+      if (!_chaptersLoading) {
+        // 定时器排队期间最终目录回来了：批次作废，不能覆盖终稿。
+        _pendingChapterBatch = const <Episode>[];
+        return;
+      }
       final List<Episode> incoming = _pendingChapterBatch;
       _pendingChapterBatch = const <Episode>[];
       setState(() {
+        // 批次身份用**章节地址**（稳定）而不是 `Episode.id`：小说 Episode.id
+        // 是抓取序 index，合并层的倒序/去重/重编号会改它，按 id 合并会把
+        // 标题/地址错位（审计 T29-06）。地址为空时退回 id。
         final Map<String, Episode> map = <String, Episode>{
-          for (final Episode e in _chapters) e.id: e,
+          for (final Episode e in _chapters) _episodeKey(e): e,
         };
         for (final Episode e in incoming) {
-          map[e.id] = e;
+          map[_episodeKey(e)] = e;
         }
         _chapters = map.values.toList();
       });
@@ -514,17 +644,31 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     });
   }
 
+  /// 渐进批次合并键：优先章节地址（跨批次稳定），缺地址时退回 id。
+  static String _episodeKey(Episode e) =>
+      e.url.isNotEmpty ? 'u:${e.url}' : 'i:${e.id}';
+
+  /// 丢弃未落地的渐进批次并取消节流定时器（最终目录写入前调用）。
+  void _discardPendingChapterBatch() {
+    _chapterThrottleTimer?.cancel();
+    _chapterThrottleTimer = null;
+    _pendingChapterBatch = const <Episode>[];
+  }
+
   void _retryAfterVerification() {
+    if (!mounted) return;
     setState(() => _verificationError = null);
     _load();
   }
 
-  Future<void> _retryAfterHtmlCapture(String html) async {
+  Future<void> _retryAfterHtmlCapture(String html, String? finalUrl) async {
     if (!mounted) return;
     setState(() {
       _htmlCaptureRequest = null;
       _verificationError = null;
       _renderedHtml = html;
+      // 回灌页面的最终地址：详情/目录/正文的相对链接按它解析。
+      _renderedUrl = (finalUrl ?? '').trim().isEmpty ? null : finalUrl!.trim();
     });
     _load();
   }
@@ -542,6 +686,250 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     } on Object {
       // 错误态由 FutureBuilder / 警告条展示。
     }
+  }
+
+  /// 文件类书源：本书已下载的本地条目（按来源三元组回挂）。
+  List<LocalContentEntry> _boundWebLocals() {
+    final String sourceId = widget.item.sourceId ?? '';
+    if (!_webFileSource || sourceId.isEmpty) {
+      return const <LocalContentEntry>[];
+    }
+    return boundWebBookEntries(
+      context.read<LocalContentManager>().items,
+      sourceId: sourceId,
+      contentId: _callbackBookUrl,
+    );
+  }
+
+  /// 文件类书源：「开始阅读 / 继续阅读」所指的本地条目。
+  ///
+  /// 最近读过（浏览历史时间）优先，都没读过取最近下载；无下载返回 null。
+  LocalContentEntry? _activeWebLocal(List<LocalContentEntry> bound) {
+    final HistoryManager history = context.read<HistoryManager>();
+    return activeWebBookEntry(
+      bound,
+      viewedAt: (String id) {
+        final HistoryEntry? hit =
+            history.findById(id, sourceType: SourceType.novelSource) ??
+                history.findById(id);
+        return hit?.viewedAt ?? 0;
+      },
+    );
+  }
+
+  /// 读取当前所指本地书的阅读进度（详情页进度卡数据源）。
+  Future<void> _refreshWebProgress() async {
+    if (!_webFileSource || !mounted) return;
+    final LocalContentEntry? active = _activeWebLocal(_boundWebLocals());
+    if (active == null) {
+      if (_webProgress != null || _webProgressKey != null) {
+        setState(() {
+          _webProgress = null;
+          _webProgressKey = null;
+        });
+      }
+      return;
+    }
+    NovelReadingProgress? progress;
+    try {
+      // 每次新实例读取，避免读到旧实例缓存里的过时进度。
+      progress = await NovelProgressManager().get(active.id);
+    } on Object {
+      progress = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _webProgress = progress;
+      _webProgressKey = active.id;
+    });
+  }
+
+  /// 打开本地书，返回详情页后刷新进度卡。
+  Future<void> _openLocalWebBook(LocalContentEntry entry) async {
+    await openLocalEntry(context, entry);
+    if (!mounted) return;
+    await _refreshWebProgress();
+  }
+
+  /// 文件源「开始阅读」：已下载直接打开；否则先提示下载并停留本页。
+  ///
+  /// 单文件 → 确认弹窗；多文件 → 文件列表选择。下载完成后按钮再次点击
+  /// 才进入阅读（不自动打开）。
+  Future<void> _onWebReadPressed(PluginConfig? source) async {
+    final List<LocalContentEntry> bound = _boundWebLocals();
+    final LocalContentEntry? active = _activeWebLocal(bound);
+    if (active != null) {
+      await _openLocalWebBook(active);
+      return;
+    }
+    if (source == null || _webFiles.isEmpty) return;
+    if (_webFiles.length == 1) {
+      final WebFileItem file = _webFiles.first;
+      final bool ok = await confirmShuyuanWebFileDownload(context, file: file);
+      if (!ok || !mounted) return;
+      await _downloadWebFile(source, file);
+      return;
+    }
+    await pickAndDownloadShuyuanWebFile(
+      context,
+      source: source,
+      contentId: _callbackBookUrl,
+      bookName: _fetchedDetail.title,
+      bookAuthor: _fetchedDetail.author ?? '',
+      files: _webFiles,
+    );
+    if (!mounted) return;
+    await _refreshWebProgress();
+  }
+
+  /// 下载一个源文件并入库（停留在详情页，文件列表随通知重绘）。
+  Future<void> _downloadWebFile(PluginConfig source, WebFileItem file) async {
+    await downloadShuyuanWebFile(
+      context,
+      source: source,
+      contentId: _callbackBookUrl,
+      bookName: _fetchedDetail.title,
+      bookAuthor: _fetchedDetail.author ?? '',
+      file: file,
+    );
+    if (!mounted) return;
+    await _refreshWebProgress();
+  }
+
+  /// 文件列表行操作：已下载打开本地书，未下载先下载入库。
+  Future<void> _onWebFileAction(Episode ep, int index) async {
+    if (index < 0 || index >= _webFiles.length) return;
+    final WebFileItem file = _webFiles[index];
+    final LocalContentEntry? local =
+        localEntryForWebFile(_boundWebLocals(), file.url);
+    if (local != null) {
+      await _openLocalWebBook(local);
+      return;
+    }
+    final PluginConfig? source = context
+        .read<SourceRepository>()
+        .getById(widget.item.sourceId ?? '');
+    if (source == null) return;
+    await _downloadWebFile(source, file);
+  }
+
+  // ───────────────────── 书源事件回调（legado SourceCallBack） ─────────────────────
+
+  /// 书对象的 bookUrl：书源条目 id 即书目 URL，详情路由回填的 detailUrl
+  /// 优先（md3 回调绑定的是 Book.bookUrl）。
+  String get _callbackBookUrl {
+    final String? detailUrl = _fetchedDetail.detailUrl ?? widget.item.detailUrl;
+    if (detailUrl != null && detailUrl.isNotEmpty) return detailUrl;
+    return _fetchedDetail.id;
+  }
+
+  /// 执行一次 callBackJs 事件；null = 源未启用回调（调用方走默认动作）。
+  ///
+  /// 脚本异常时返回 `runDefault=false`：md3 `callBackBtn` 异常只记日志，
+  /// 默认动作**不**执行。
+  Future<SourceCallbackResult?> _runSourceCallback(
+    String event, {
+    String? result,
+  }) async {
+    final PluginConfig? source =
+        context.read<SourceRepository>().getById(widget.item.sourceId ?? '');
+    if (source == null) return null;
+    final MediaApiService service = context.read<MediaApiService>();
+    if (!service.canRunSourceCallback(source)) return null;
+    try {
+      final SourceCallbackResult r = await service.runSourceCallback(
+        source,
+        event,
+        bookUrl: _callbackBookUrl,
+        bookName: _fetchedDetail.title,
+        author: _fetchedDetail.author,
+        result: result,
+      );
+      if (mounted) {
+        await drainShuyuanCallbackEffects(context, source, r);
+      }
+      return r;
+    } on Object catch (e) {
+      AppLog.instance.e('[书源回调] $event 出错: $e');
+      return const SourceCallbackResult(runDefault: false);
+    }
+  }
+
+  /// 收藏增删是 `callBackBook` 事件（md3：无条件触发，无默认动作/无返回值门控）。
+  void _notifyShelfEvent(String event) {
+    unawaited(_runSourceCallback(event));
+  }
+
+  Future<void> _handleAuthorTap(String name, String? url) async {
+    final SourceCallbackResult? r =
+        await _runSourceCallback('clickAuthor', result: name);
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
+    if (url != null && url.isNotEmpty) {
+      _openSourceUrl(url, '${AppLocalizations.of(context).authorColon}$name');
+    } else {
+      _openUnifiedSearch(name, field: 'author');
+    }
+  }
+
+  Future<void> _handleAuthorLongPress(String name) async {
+    final SourceCallbackResult? r =
+        await _runSourceCallback('longClickAuthor', result: name);
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
+    _openUnifiedSearch(name, field: 'author');
+  }
+
+  Future<void> _handleBookNameTap({required bool longPress}) async {
+    final String name = _fetchedDetail.title;
+    final SourceCallbackResult? r = await _runSourceCallback(
+      longPress ? 'longClickBookName' : 'clickBookName',
+      result: name,
+    );
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
+    _openUnifiedSearch(name);
+  }
+
+  /// 详情页「自定义按钮」：md3 无默认动作，未消费时静默。
+  Future<void> _runCustomButton() async {
+    await _runSourceCallback('clickCustomButton');
+  }
+
+  Future<void> _copyBookUrl() async {
+    final String url = _callbackBookUrl;
+    final SourceCallbackResult? r =
+        await _runSourceCallback('clickCopyBookUrl', result: url);
+    if (r != null && !r.runDefault) return;
+    if (!mounted || url.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).shareCopied)),
+    );
+  }
+
+  Future<void> _copyTocUrl() async {
+    // result 由解析层按 book.tocUrl 填充（md3 CopyTocUrl 的 result 同源）；
+    // 源未开启事件回调时没有回调结果，改用条目随详情透传的 tocUrl。
+    final SourceCallbackResult? r = await _runSourceCallback('clickCopyTocUrl');
+    if (r != null && !r.runDefault) return;
+    final String tocUrl = (r?.tocUrl.isNotEmpty ?? false)
+        ? r!.tocUrl
+        : (_fetchedDetail.extra?['tocUrl'] as String? ?? '');
+    if (!mounted || tocUrl.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: tocUrl));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(AppLocalizations.of(context).shareCopied)),
+    );
+  }
+
+  Future<void> _clearSourceCache() async {
+    final SourceCallbackResult? r = await _runSourceCallback('clickClearCache');
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
+    _refreshMetadata();
   }
 
   // ───────────────────────── 打开内容 ─────────────────────────
@@ -568,6 +956,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
 
     switch (_sourceType) {
       case SourceType.animeSource:
+      case SourceType.videoSource:
+      case SourceType.audioSource:
         // 「已看」由播放器在进度达到阈值时自动标记（见 VideoPlayerScreen），
         // 此处不再进入即标记，避免看几秒便记为已看。
         await Navigator.of(context).push(
@@ -581,8 +971,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               initialEpisodeIndex: index,
               favoriteType: _favType,
               detailUrl: detailUrl,
+              bookAuthor: widget.item.author,
               coverUrl: coverUrl,
               restoreProgress: remember,
+              isAudio: _sourceType == SourceType.audioSource,
             ),
           ),
         );
@@ -597,6 +989,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               initialChapterIndex: index,
               restoreProgress: effectiveRestore,
               detailUrl: detailUrl,
+              bookAuthor: widget.item.author,
               coverUrl: coverUrl,
             ),
           ),
@@ -612,6 +1005,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               initialChapterIndex: index,
               restoreProgress: effectiveRestore,
               detailUrl: detailUrl,
+              bookAuthor: widget.item.author,
               coverUrl: coverUrl,
             ),
           ),
@@ -632,7 +1026,18 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 显式传入 _favType：脚本源条目缺 sourceType，若让 manager 自行兜底
     // animeSource，会与上方 isFavorite(_favType) 查询的类型不一致，
     // 表现为「详情页点收藏无效」（收藏进了别的书架，图标不亮）。
-    await fav.toggleFavorite(widget.item, type: _favType);
+    try {
+      await fav.toggleFavorite(widget.item, type: _favType);
+    } on Object {
+      // 落盘失败（部分 ROM 落盘不可靠）：内存态仍生效，但重启会丢，
+      // 必须让用户知道而不是静默假装成功。
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.favoriteSaveFailed)),
+      );
+      return;
+    }
+    _notifyShelfEvent(wasFavorite ? 'delBookShelf' : 'addBookShelf');
     if (!mounted) return;
     if (wasFavorite) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -668,6 +1073,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
     // MD3「Toggle」：取消收藏 → tick。
     AppHaptics.toggleOff();
+    _notifyShelfEvent('delBookShelf');
     await context.read<FavoritesManager>().removeFavorite(
           widget.item.id,
           _favType,
@@ -823,7 +1229,13 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     });
   }
 
-  void _share() {
+  Future<void> _share() async {
+    final SourceCallbackResult? r = await _runSourceCallback(
+      'clickShareBook',
+      result: _callbackBookUrl,
+    );
+    if (r != null && !r.runDefault) return;
+    if (!mounted) return;
     shareContent(context, widget.item.title, widget.item.detailUrl);
   }
 
@@ -840,6 +1252,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         );
       case 'uploadToWebdav':
         unawaited(_uploadExportsToWebdav(l10n));
+      case 'sourceCustomButton':
+        unawaited(_runCustomButton());
+      case 'copyBookUrl':
+        unawaited(_copyBookUrl());
+      case 'copyTocUrl':
+        unawaited(_copyTocUrl());
+      case 'clearSourceCache':
+        unawaited(_clearSourceCache());
     }
   }
 
@@ -1008,9 +1428,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         onDirectorTap: (String name) =>
             _openUnifiedSearch(name, field: 'director'),
         onActorTap: (String name) => _openUnifiedSearch(name, field: 'actors'),
-        onAuthorTap: (String name, String? url) => (url != null && url.isNotEmpty)
-            ? _openSourceUrl(url, '${l10n.authorColon}$name')
-            : _openUnifiedSearch(name, field: 'author'),
+        onAuthorTap: _handleAuthorTap,
+        onAuthorLongPress: _handleAuthorLongPress,
       ),
     ];
   }
@@ -1054,6 +1473,64 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         readCount: read,
         progress: _progressRepo,
       ),
+    );
+  }
+
+  /// 文件类书源的进度区：本地书阅读进度卡（无本地进度时不渲染）。
+  ///
+  /// 目录抓取失败的内联提示沿用普通分支；进度跟随「开始阅读」所指的
+  /// 本地文件（已读/总章 + 最近阅读时间），不读在线进度。
+  Widget? _buildWebFileProgressSection(
+    AppLocalizations l10n,
+    Object? inlineError,
+    bool showWarning,
+    LocalContentEntry? active,
+  ) {
+    final Widget? card = active != null &&
+            _webProgressKey == active.id &&
+            _webProgress != null
+        ? _buildWebFileProgressCard(l10n, active, _webProgress!)
+        : null;
+    final bool showError = inlineError != null && !showWarning;
+    if (!showError && card == null) return null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (showError) _buildInlineError(l10n, inlineError),
+        if (card != null) card,
+      ],
+    );
+  }
+
+  /// 本地书进度卡：章节数来自本地阅读进度，最近阅读来自浏览历史。
+  Widget _buildWebFileProgressCard(
+    AppLocalizations l10n,
+    LocalContentEntry active,
+    NovelReadingProgress progress,
+  ) {
+    final int total = progress.totalChapters ?? 0;
+    final int read =
+        total > 0 ? (progress.chapterIndex + 1).clamp(0, total).toInt() : 0;
+    final HistoryManager history = context.read<HistoryManager>();
+    final HistoryEntry? hit =
+        history.findById(active.id, sourceType: SourceType.novelSource) ??
+            history.findById(active.id);
+    ProgressLastRead? lastRead;
+    if (hit != null && hit.viewedAt > 0) {
+      final String chapterTitle = (hit.lastChapter ?? '').trim();
+      lastRead = ProgressLastRead(
+        timeText: formatRelativeTime(
+          l10n,
+          DateTime.fromMillisecondsSinceEpoch(hit.viewedAt),
+        ),
+        chapterTitle: chapterTitle.isEmpty ? active.title : chapterTitle,
+      );
+    }
+    return ProgressCard(
+      kind: ProgressKind.reading,
+      total: total,
+      read: read,
+      lastRead: lastRead,
     );
   }
 
@@ -1164,7 +1641,8 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
               request: _htmlCaptureRequest!,
             );
             if (outcome?.hasRenderedHtml == true) {
-              await _retryAfterHtmlCapture(outcome!.renderedHtml!);
+              await _retryAfterHtmlCapture(
+                  outcome!.renderedHtml!, outcome.finalUrl);
             }
           },
           retryLabel: l10n.captureFromPage,
@@ -1200,8 +1678,11 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           final bool waiting =
               snap.connectionState == ConnectionState.waiting;
 
-          // 等待中且无任何渐进数据 → 加载指示；有渐进数据则直接渲染（首屏快显）。
-          if (waiting && _chapters.isEmpty) {
+          // 首屏不整页转圈：目录（含分页）抓取期间先把详情页画出来（封面/简介
+          // 来自列表项，无需等待），章节区由 `loadingMore` 显示「加载中」，
+          // 首批章节到达后动态追加。旧实现等整份目录才渲染，超长目录用户
+          // 等不到就退出，看起来像「目录没抓完就断了」。
+          if (waiting && _chapters.isEmpty && !_chaptersLoading) {
             return const Center(child: CircularProgressIndicator());
           }
 
@@ -1298,10 +1779,21 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }) {
     final PluginConfig? source =
         context.read<SourceRepository>().getById(item.sourceId ?? '');
+    // 书源事件入口（md3：CopyBookUrl/CopyTocUrl/ClearCache 对远程书恒显，
+    // CustomButton 仅 customButton=true 时显示）。原生源不新增菜单项。
+    final bool shuyuanSource =
+        source != null && source.selectors?['xiaoshuo'] is Map;
+    final bool customButton =
+        source != null && shuyuanHasCustomButton(source);
     final FavoritesManager favorites = context.watch<FavoritesManager>();
     final DownloadManager downloadMgr = context.watch<DownloadManager>();
     // 订阅已看变更以驱动重建；实际读取统一走 _progressRepo（同一实例）。
     context.watch<MediaWatchedManager>();
+    // 文件类书源：订阅本地导入列表与浏览历史——下载入库 / 读完返回后
+    // 「已下载」标记与进度卡即时刷新。
+    final LocalContentManager localContentMgr =
+        context.watch<LocalContentManager>();
+    final HistoryManager historyMgr = context.watch<HistoryManager>();
 
     final bool isFav = favorites.isFavorite(item.id, _favType);
     // 逐章判断下载状态：只有「全部章节都已下载」才算整部下载完成。
@@ -1316,10 +1808,43 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     final bool hasContinue =
         _continueIndex >= 0 && _continueIndex < episodes.length;
 
+    // 文件类书源：目录替换为源文件列表；下载绑定与所指本地书由本地条目决定。
+    final List<LocalContentEntry> webBookLocals = _webFileSource
+        ? boundWebBookEntries(
+            localContentMgr.items,
+            sourceId: item.sourceId ?? '',
+            contentId: _callbackBookUrl,
+          )
+        : const <LocalContentEntry>[];
+    final LocalContentEntry? webActive = _webFileSource
+        ? activeWebBookEntry(
+            webBookLocals,
+            viewedAt: (String id) {
+              final HistoryEntry? hit =
+                  historyMgr.findById(id, sourceType: SourceType.novelSource) ??
+                      historyMgr.findById(id);
+              return hit?.viewedAt ?? 0;
+            },
+          )
+        : null;
+    // 本地进度只对当前所指条目有效（防止读完 A 再下载 B 时串显 A 的进度）。
+    final bool hasWebLocalProgress = webActive != null &&
+        _webProgressKey == webActive.id &&
+        _webProgress != null;
+    final List<Episode> webFileChapters = _webFileSource
+        ? <Episode>[
+            for (final WebFileItem f in _webFiles)
+              Episode(id: f.url, title: f.name, url: f.url),
+          ]
+        : const <Episode>[];
+    final List<Episode> listChapters =
+        _webFileSource ? webFileChapters : episodes;
+
     // 目录不完整：渐进中途失败 / 验证拦截 / 缓存兜底。
     final bool showWarning = episodes.isNotEmpty &&
         (_verificationError != null ||
             _chaptersFromCache ||
+            _chaptersTruncated ||
             (inlineError != null && _chaptersLoading));
 
     return ContentDetailTabbedShell(
@@ -1341,11 +1866,16 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
       infoChips: _buildInfoChips(item, l10n, episodes.length),
       tags: _buildTags(item, l10n),
       onCoverTap: () => _showCoverViewer(context),
+      onTitleTap: () => _handleBookNameTap(longPress: false),
+      onTitleLongPress: () => _handleBookNameTap(longPress: true),
       onRefresh: _onRefresh,
       fallbackIcon: switch (_sourceType) {
         SourceType.mangaSource => Icons.menu_book_rounded,
         SourceType.novelSource => Icons.auto_stories_rounded,
-        SourceType.animeSource => Icons.movie_rounded,
+        SourceType.audioSource => Icons.headphones_rounded,
+        SourceType.animeSource ||
+        SourceType.videoSource =>
+          Icons.movie_rounded,
       },
       banner: showWarning ? _buildWarningBanner(l10n, episodes.length) : null,
       appBarActions: <Widget>[
@@ -1354,13 +1884,14 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           tooltip: l10n.subTabFavorite,
           onPressed: _onFavoritePressed,
         ),
-        IconButton(
-          icon: Icon(isDl ? Icons.download_done_rounded : Icons.download_rounded),
-          tooltip: l10n.download,
-          // 始终可点：未全部下载时继续挑选剩余章节，已全部下载时
-          // 由 _startDownload 给出「已下载」提示。
-          onPressed: _startDownload,
-        ),
+        if (!_webFileSource)
+          IconButton(
+            icon: Icon(isDl ? Icons.download_done_rounded : Icons.download_rounded),
+            tooltip: l10n.download,
+            // 始终可点：未全部下载时继续挑选剩余章节，已全部下载时
+            // 由 _startDownload 给出「已下载」提示。
+            onPressed: _startDownload,
+          ),
         IconButton(
           icon: const Icon(Icons.share_rounded),
           tooltip: l10n.share,
@@ -1414,18 +1945,64 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
                   ],
                 ),
               ),
+            if (customButton)
+              PopupMenuItem<String>(
+                value: 'sourceCustomButton',
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.extension_rounded),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    Text(l10n.sourceCustomButton),
+                  ],
+                ),
+              ),
+            if (shuyuanSource) ...<PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'copyBookUrl',
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.link_rounded),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    Text(l10n.sourceCopyBookUrl),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'copyTocUrl',
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.list_alt_rounded),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    Text(l10n.sourceCopyTocUrl),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'clearSourceCache',
+                child: Row(
+                  children: <Widget>[
+                    const Icon(Icons.cleaning_services_rounded),
+                    const SizedBox(width: AppTokens.spaceSm),
+                    Text(l10n.sourceClearCache),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ],
-      progressSection: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          // 有数据但目录抓取报错（且非警告条覆盖的情况）→ 内联提示。
-          if (inlineError != null && !showWarning)
-            _buildInlineError(l10n, inlineError),
-          _buildProgressCard(l10n, total, readCount),
-        ],
-      ),
+      progressSection: _webFileSource
+          ? _buildWebFileProgressSection(l10n, inlineError, showWarning,
+              webActive)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                // 有数据但目录抓取报错（且非警告条覆盖的情况）→ 内联提示。
+                if (inlineError != null && !showWarning)
+                  _buildInlineError(l10n, inlineError),
+                _buildProgressCard(l10n, total, readCount),
+              ],
+            ),
       bangumiSection: BangumiFullTab(
         contentId: item.id,
         title: item.title,
@@ -1433,7 +2010,19 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         subjectIdNotifier: _bangumiSubjectId,
       ),
       actions: <Widget>[
-        if (hasContinue)
+        if (_webFileSource)
+          // 文件源按钮语义不变（开始阅读）：未下载先提示下载并停留本页；
+          // 已有本地书则打开最近阅读 / 最近下载的一本，有本地进度显示续读。
+          FilledButton.icon(
+            onPressed:
+                (webActive != null || (_webFiles.isNotEmpty && source != null))
+                    ? () => _onWebReadPressed(source)
+                    : null,
+            icon: const Icon(Icons.auto_stories_rounded),
+            label: Text(
+                hasWebLocalProgress ? l10n.continueReading : l10n.readChapter),
+          )
+        else if (hasContinue)
           FilledButton.icon(
             onPressed: () => _openContent(
                 episodes[_continueIndex], _continueIndex,
@@ -1446,8 +2035,9 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
           )
         else
           FilledButton.icon(
-            onPressed:
-                episodes.isEmpty ? null : () => _openContent(episodes.first, 0),
+            onPressed: (episodes.isEmpty || source == null)
+                ? null
+                : () => _openContent(episodes.first, 0),
             icon: Icon(_isChapterBased
                 ? Icons.auto_stories_rounded
                 : Icons.play_arrow_rounded),
@@ -1466,11 +2056,31 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
             label: Text(l10n.seriesTitle),
           ),
       ],
-      chaptersTabLabel: _isChapterBased ? l10n.chapterList : l10n.episodeList,
-      chaptersTitle: _isChapterBased
-          ? l10n.chapterListWithCount(episodes.length)
-          : l10n.episodeListWithCount(total),
-      chaptersList: ChapterListSection(
+      chaptersTabLabel: _webFileSource
+          ? l10n.sourceWebFilesTitleWithCount(listChapters.length)
+          : (_isChapterBased ? l10n.chapterList : l10n.episodeList),
+      chaptersTitle: _webFileSource
+          ? l10n.sourceWebFilesTitleWithCount(listChapters.length)
+          : (_isChapterBased
+              ? l10n.chapterListWithCount(episodes.length)
+              : l10n.episodeListWithCount(total)),
+      chaptersList: _webFileSource
+          // 文件源没有章节目录：源文件列表直接充当目录，行内标记已下载，
+          // 未下载点击先下载（停留本页），已下载点击打开本地书。
+          ? ChapterListSection(
+              chapters: webFileChapters,
+              onTapChapter: _onWebFileAction,
+              // 行尾按钮 / 滑动动作共用同一处理（未下载=下载，已下载=打开），
+              // 同时让「已下载」图标态可见。
+              onDownloadChapter: _onWebFileAction,
+              isChapterDownloaded: (int i) =>
+                  i >= 0 &&
+                  i < _webFiles.length &&
+                  localEntryForWebFile(webBookLocals, _webFiles[i].url) !=
+                      null,
+              unitWord: l10n.unitWordFile,
+            )
+          : ChapterListSection(
         chapters: episodes,
         // 影视：按线路分组 + 显示播放位置；网格模式全部内容类型可用
         // （影视 / 漫画 / 小说），长按菜单共用。
@@ -1497,7 +2107,10 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
         unitWord: switch (_sourceType) {
           SourceType.mangaSource => l10n.unitWordComicChapter,
           SourceType.novelSource => l10n.unitWordChapter,
-          SourceType.animeSource => l10n.unitWordEpisode,
+          SourceType.animeSource ||
+          SourceType.videoSource ||
+          SourceType.audioSource =>
+            l10n.unitWordEpisode,
         },
         contentId: item.id,
       ),
@@ -1519,9 +2132,12 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 }
 
-/// 相关推荐横向列表（抽为独立组件，避免详情页 build 过深）。
+/// 相关推荐：按源的关联模块分组，每组一行横向卡片。
+///
+/// 模块标题来自源（`ruleBookInfo.relatedBooks[].title`）；没有标题（其他源 /
+/// 作者兜底）时用默认「推荐」文案，只有一组时与旧版视觉一致。
 class _RecommendationList extends StatelessWidget {
-  final Future<List<MediaItem>> future;
+  final Future<List<RelatedGroup>> future;
 
   const _RecommendationList({required this.future});
 
@@ -1529,25 +2145,33 @@ class _RecommendationList extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
-    return FutureBuilder<List<MediaItem>>(
+    const double cardW = 100;
+    const double cardH = cardW / AppTokens.coverAspectRatio + 48;
+
+    Widget title(String text) => Text(text, style: textTheme.titleMedium);
+
+    return FutureBuilder<List<RelatedGroup>>(
       future: future,
-      builder: (BuildContext context, AsyncSnapshot<List<MediaItem>> snap) {
+      builder: (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.recommendations, style: textTheme.titleMedium),
+              title(l10n.recommendations),
               const SizedBox(height: AppTokens.spaceMd),
               const Center(child: CircularProgressIndicator()),
             ],
           );
         }
-        final List<MediaItem>? items = snap.data;
-        if (items == null || items.isEmpty) {
+        final List<RelatedGroup> groups = <RelatedGroup>[
+          for (final group in snap.data ?? const <RelatedGroup>[])
+            if (group.items.isNotEmpty) group,
+        ];
+        if (groups.isEmpty) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.recommendations, style: textTheme.titleMedium),
+              title(l10n.recommendations),
               const SizedBox(height: AppTokens.spaceMd),
               Text(
                 l10n.noRecommendation,
@@ -1558,40 +2182,43 @@ class _RecommendationList extends StatelessWidget {
             ],
           );
         }
-        const double cardW = 100;
-        const double cardH = cardW / AppTokens.coverAspectRatio + 48;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(l10n.recommendations, style: textTheme.titleMedium),
-            const SizedBox(height: AppTokens.spaceMd),
-            SizedBox(
-              height: cardH,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: items.length,
-                separatorBuilder: (BuildContext _, int __) =>
-                    const SizedBox(width: AppTokens.spaceMd),
-                itemBuilder: (BuildContext _, int i) {
-                  final MediaItem m = items[i];
-                  return ContentCard(
-                    coverUrl: m.coverUrl,
-                    title: m.title,
-                    subtitle: m.author,
-                    width: cardW,
-                    heroTag: 'rel-${m.id}',
-                    onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
-                        builder: (_) => ContentDetailScreen(
-                          item: m,
-                          heroTag: 'rel-${m.id}',
+            for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
+              if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
+              title(groups[gi].title.trim().isEmpty
+                  ? l10n.recommendations
+                  : groups[gi].title.trim()),
+              const SizedBox(height: AppTokens.spaceMd),
+              SizedBox(
+                height: cardH,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: groups[gi].items.length,
+                  separatorBuilder: (BuildContext _, int __) =>
+                      const SizedBox(width: AppTokens.spaceMd),
+                  itemBuilder: (BuildContext _, int i) {
+                    final MediaItem m = groups[gi].items[i];
+                    return ContentCard(
+                      coverUrl: m.coverUrl,
+                      title: m.title,
+                      subtitle: m.author,
+                      width: cardW,
+                      heroTag: 'rel-${m.id}',
+                      onTap: () => Navigator.of(context).push(
+                        AppPageRoute<void>(
+                          builder: (_) => ContentDetailScreen(
+                            item: m,
+                            heroTag: 'rel-${m.id}',
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
-            ),
+            ],
           ],
         );
       },
@@ -1653,6 +2280,7 @@ class _InfoChipsSection extends StatefulWidget {
   final void Function(String name) onDirectorTap;
   final void Function(String name) onActorTap;
   final void Function(String name, String? url) onAuthorTap;
+  final void Function(String name)? onAuthorLongPress;
 
   const _InfoChipsSection({
     required this.item,
@@ -1661,6 +2289,7 @@ class _InfoChipsSection extends StatefulWidget {
     required this.onDirectorTap,
     required this.onActorTap,
     required this.onAuthorTap,
+    this.onAuthorLongPress,
   });
 
   @override
@@ -1685,12 +2314,17 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
 
     final List<Widget> staticChips = <Widget>[
       for (int i = 0; i < authors.length; i++)
-        ActionChip(
-          label: Text(authors[i]),
-          tooltip: l10n.searchByAuthor,
-          onPressed: () => widget.onAuthorTap(
-            authors[i],
-            i < authorUrls.length ? authorUrls[i].trim() : null,
+        GestureDetector(
+          onLongPress: widget.onAuthorLongPress == null
+              ? null
+              : () => widget.onAuthorLongPress!(authors[i]),
+          child: ActionChip(
+            label: Text(authors[i]),
+            tooltip: l10n.searchByAuthor,
+            onPressed: () => widget.onAuthorTap(
+              authors[i],
+              i < authorUrls.length ? authorUrls[i].trim() : null,
+            ),
           ),
         ),
       if (item.year != null && item.year!.isNotEmpty)

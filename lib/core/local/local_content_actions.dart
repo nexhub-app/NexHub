@@ -20,7 +20,8 @@ import 'package:nexhub/core/local/saf_bridge.dart'
         safBaseName,
         gatherSafImages,
         listFolderFilesByKindSaf,
-        scanComicFolderSaf;
+        scanComicFolderSaf,
+        ensureSafBridgeRegistered;
 import 'package:nexhub/core/models/episode.dart';
 import 'package:nexhub/core/models/media_item.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
@@ -101,7 +102,7 @@ Future<void> openLocalEntry(BuildContext context, LocalContentEntry e) async {
   if (e.filePaths != null && e.filePaths!.isNotEmpty) {
     final chapters = buildLocalChapterList(e.filePaths!);
     if (e.kind == LocalMediaKind.text) {
-      Navigator.of(context).push(
+      await Navigator.of(context).push(
         AppPageRoute<void>(
           builder: (_) => NovelReaderScreen(
             novelId: e.id,
@@ -172,7 +173,8 @@ Future<void> openLocalEntry(BuildContext context, LocalContentEntry e) async {
         lower.endsWith('.epub') || titleLower.endsWith('.epub');
     final bool isTxt = lower.endsWith('.txt') || titleLower.endsWith('.txt');
     if (isEpub) {
-      Navigator.of(context).push(
+      // await 到阅读器关闭：调用方（详情页）返回后刷新本地阅读进度。
+      await Navigator.of(context).push(
         AppPageRoute<void>(
           builder: (_) => NovelReaderScreen(
             novelId: e.id,
@@ -189,7 +191,7 @@ Future<void> openLocalEntry(BuildContext context, LocalContentEntry e) async {
     }
     // .txt 或扩展名缺失（content:// 无扩展名）：默认按 txt 处理，交给阅读器
     // resolveSafUri 后按内容解析（本地小说绝大多数为 txt）。
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       AppPageRoute<void>(
       builder: (_) => NovelReaderScreen(
         novelId: e.id,
@@ -470,6 +472,28 @@ Future<void> openSearchResultEntry(
   final localKind = extra == null ? null : extra['localKind'] as String?;
   final filePaths =
       extra == null ? null : extra['filePaths'] as List<String>?;
+  // 下载聚合（每话一个图片目录）：filePaths 是「话目录」而不是归档文件，
+  // 不能走下面按归档解压的分支（会把目录当成 cbz 解压失败 → 打不开）。
+  if (extra?['chapterDirs'] == true &&
+      filePaths != null &&
+      filePaths.isNotEmpty) {
+    _pushComicReader(
+      context,
+      LocalContentEntry(
+        id: item.id,
+        title: item.title,
+        path: filePaths.first,
+        kind: LocalMediaKind.images,
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+        coverUrl: item.coverUrl,
+        filePaths: filePaths,
+      ),
+      GeneralSettingsStore.instance.settings.rememberPosition,
+      localChapterDirs: filePaths,
+      chapters: buildLocalChapterList(filePaths),
+    );
+    return;
+  }
   // 聚合文件夹（多文件=多章/话/集）：复用统一路由进入阅读器/播放器。
   if (filePaths != null && filePaths.isNotEmpty) {
     final kind = parseLocalMediaKind(localKind);
@@ -488,6 +512,34 @@ Future<void> openSearchResultEntry(
   if (localPath != null && localPath.isNotEmpty) {
     final kind = parseLocalMediaKind(localKind);
     if (kind != null) {
+      // 单文件（导入的 txt/epub/图片/pdf）不是「作品文件夹」：按文件打开，
+      // 否则文件夹扫描一个文件路径必然空，最后落到在线详情页被判定
+      // 「内容已过期，请重新搜索」（本地导入历史点不开的根因）。
+      final bool looksLikeFile = isDocUri(localPath) ||
+          (!File(localPath).existsSync()
+              ? false
+              : FileSystemEntity.isFileSync(localPath));
+      if (looksLikeFile) {
+        final LocalContentManager manager = context.read<LocalContentManager>();
+        LocalContentEntry? found;
+        for (final e in manager.items) {
+          if (e.id == item.id || e.path == localPath) {
+            found = e;
+            break;
+          }
+        }
+        final LocalContentEntry entry = found ??
+            LocalContentEntry(
+              id: item.id,
+              title: item.title,
+              path: localPath,
+              kind: kind,
+              addedAt: DateTime.now().millisecondsSinceEpoch,
+              coverUrl: item.coverUrl,
+            );
+        await openLocalEntry(context, entry);
+        return;
+      }
       await openDownloadedWorkFolder(
         context,
         id: item.id,
@@ -497,6 +549,34 @@ Future<void> openSearchResultEntry(
         workDir: localPath,
         kind: kind,
       );
+      return;
+    }
+  }
+  // 兜底：本地条目但上面分支都没命中——没有本地标记（旧历史记录）、或文件
+  // 已经不在原路径。按 id（其次标题）去本地库找条目直接打开，别落到在线
+  // 详情页（源 id 为空时详情页会直接抛 `item missing source id`）。
+  final bool looksLocal = extra?['isLocal'] == true ||
+      item.sourceId == null ||
+      item.sourceId!.isEmpty;
+  if (looksLocal) {
+    final LocalContentManager manager = context.read<LocalContentManager>();
+    LocalContentEntry? hit;
+    for (final LocalContentEntry e in manager.items) {
+      if (e.id == item.id || (localPath != null && e.path == localPath)) {
+        hit = e;
+        break;
+      }
+    }
+    if (hit == null && (item.sourceId == null || item.sourceId!.isEmpty)) {
+      for (final LocalContentEntry e in manager.items) {
+        if (e.title == item.title) {
+          hit = e;
+          break;
+        }
+      }
+    }
+    if (hit != null) {
+      await openLocalEntry(context, hit);
       return;
     }
   }
@@ -568,6 +648,7 @@ void _pushComicReader(
   String? localCbzPath,
   String? localPdfPath,
   List<String>? localArchivePaths,
+  List<String>? localChapterDirs,
   List<Episode> chapters = const <Episode>[],
 }) {
   Navigator.of(context).push(
@@ -582,6 +663,7 @@ void _pushComicReader(
         localCbzPath: localCbzPath,
         localPdfPath: localPdfPath,
         localArchivePaths: localArchivePaths,
+        localChapterDirs: localChapterDirs,
         restoreProgress: remember,
       ),
     ),
@@ -652,9 +734,23 @@ Future<void> deleteLocalEntry(BuildContext context, LocalContentEntry e) async {
     ),
   );
   if (choice != null) {
-    await context
+    // 删除前确保 SAF/文档删除回调已注册（冷启动直接删除历史条目时也不会
+    // 走到「不支持」分支）。
+    ensureSafBridgeRegistered();
+    final result = await context
         .read<LocalContentManager>()
         .remove(e.id, deleteFile: choice);
+    if (!context.mounted) return;
+    final String message = switch (result.status) {
+      LocalDeleteStatus.recordOnly => l10n.localDeleteRecordOnlyDone,
+      LocalDeleteStatus.fileDeleted => l10n.localDeleteFileDone,
+      LocalDeleteStatus.fileDeleteFailed =>
+        l10n.localDeleteFileFailed('${result.error ?? ''}'),
+      LocalDeleteStatus.fileDeleteUnsupported => l10n.localDeleteSafManual,
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 }
 

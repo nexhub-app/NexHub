@@ -391,8 +391,13 @@ class _DownloadTaskTile extends StatelessWidget {
                         ),
                   ),
                   const Spacer(),
-                  // 操作按钮：下载中→暂停；已暂停→继续；失败→重试（项 5）
-                  if (task.status == DownloadStatus.downloading)
+                  // 操作按钮：排队中/下载中/等待 WiFi → 暂停；已暂停 → 继续；
+                  // 失败 → 重试（项 5）。排队中也给暂停按钮：任务可能排在别的
+                  // 下载后面，用户希望先把它按住（此前只有 downloading 才有按钮，
+                  // 点不了也停不下）。
+                  if (task.status == DownloadStatus.downloading ||
+                      task.status == DownloadStatus.pending ||
+                      task.status == DownloadStatus.waitingForWifi)
                     _ActionButton(
                       icon: Icons.pause_rounded,
                       label: l10n.downloadPause,

@@ -13,7 +13,12 @@ import '../models/media_item.dart';
 import '../models/plugin_config.dart';
 import '../storage/file_prefs_backend.dart';
 import '../utils/app_log.dart';
+import '../utils/utf16_sanitizer.dart';
 import 'favorite_group.dart';
+
+/// 可空字符串的 UTF-16 净化（保持 null 语义）。
+String? _cleanUtf16(String? value) =>
+    value == null ? null : Utf16Sanitizer.sanitize(value);
 
 /// 收藏条目——精简版 MediaItem，只保留书架展示所需字段。
 class FavoriteEntry {
@@ -86,13 +91,15 @@ class FavoriteEntry {
     this.myComment,
   });
 
-  factory FavoriteEntry.fromMediaItem(MediaItem item, {int? favoritedAt}) =>
+  factory FavoriteEntry.fromMediaItem(MediaItem item,
+          {int? favoritedAt, SourceType? sourceType}) =>
       FavoriteEntry(
         id: item.id,
         title: item.title,
         coverUrl: item.coverUrl,
         sourceId: item.sourceId,
-        sourceType: item.sourceType ?? SourceType.animeSource,
+        sourceType:
+            sourceType ?? item.sourceType ?? SourceType.animeSource,
         author: item.author,
         titleZh: item.title,
         director: item.director,
@@ -136,6 +143,29 @@ class FavoriteEntry {
         coverUrl: newCoverUrl,
         sourceId: sourceId,
         sourceType: sourceType,
+        author: author,
+        titleZh: titleZh,
+        director: director,
+        actors: actors,
+        detailUrl: detailUrl,
+        favoritedAt: favoritedAt,
+        lastRead: lastRead,
+        updatedAt: updatedAt,
+        lastSeenChapterCount: lastSeenChapterCount,
+        category: category,
+        status: status,
+        groupIds: groupIds,
+        myRating: myRating,
+        myComment: myComment,
+      );
+
+  /// 返回一个更新了所属模块桶的副本（导入旧数据归一化用）。
+  FavoriteEntry withSourceType(SourceType type) => FavoriteEntry(
+        id: id,
+        title: title,
+        coverUrl: coverUrl,
+        sourceId: sourceId,
+        sourceType: type,
         author: author,
         titleZh: titleZh,
         director: director,
@@ -283,26 +313,26 @@ class FavoriteEntry {
 
   factory FavoriteEntry.fromJson(Map<String, dynamic> json) => FavoriteEntry(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         coverUrl: json['coverUrl'] as String?,
         sourceId: json['sourceId'] as String?,
         sourceType:
             SourceType.parse(json['sourceType'] as String?) ?? SourceType.animeSource,
-        author: json['author'] as String?,
-        titleZh: json['titleZh'] as String?,
-        director: json['director'] as String?,
-        actors: json['actors'] as String?,
+        author: _cleanUtf16(json['author'] as String?),
+        titleZh: _cleanUtf16(json['titleZh'] as String?),
+        director: _cleanUtf16(json['director'] as String?),
+        actors: _cleanUtf16(json['actors'] as String?),
         detailUrl: json['detailUrl'] as String?,
         favoritedAt: json['favoritedAt'] as int? ?? 0,
         lastRead: json['lastRead'] as int? ?? 0,
         updatedAt: json['updatedAt'] as int? ?? 0,
         lastSeenChapterCount: json['lastSeenChapterCount'] as int? ?? 0,
-        category: json['category'] as String?,
-        status: json['status'] as String?,
+        category: _cleanUtf16(json['category'] as String?),
+        status: _cleanUtf16(json['status'] as String?),
         groupIds:
             (json['groupIds'] as List?)?.cast<String>() ?? const <String>[],
         myRating: json['myRating'] as int? ?? 0,
-        myComment: json['myComment'] as String?,
+        myComment: _cleanUtf16(json['myComment'] as String?),
       );
 }
 
@@ -319,6 +349,17 @@ class FavoritesManager extends ChangeNotifier {
   static const String _groupsKey = 'favorite_groups_v1';
 
   final Map<SourceType, List<FavoriteEntry>> _cache = {};
+
+  /// 本次启动是否加载失败。失败时内存状态不完整（其他模块桶为空），
+  /// 任何全量覆盖写盘都会把磁盘上的好数据冲掉——「收藏后清后台重进
+  /// 收藏消失」的典型链条正是「启动读失败当空 → 随后回写空列表」。
+  /// 因此加载失败期间 [_persist]/[_persistGroups] 拒绝写盘，
+  /// 宁可本次会话改动不落盘（重启后磁盘数据仍可恢复）。
+  bool _loadFailed = false;
+
+  /// 持久化桶：视频/音频源与影视源共用媒体桶（见 [SourceType.mediaBucket]），
+  /// 保证媒体书架/分组能查到它们，条目不会落进无人查询的孤儿桶。
+  List<FavoriteEntry>? _bucket(SourceType type) => _cache[type.mediaBucket];
 
   /// 分组列表（内存态，按 sortOrder 排序后缓存）。
   final List<FavoriteGroup> _groups = <FavoriteGroup>[];
@@ -340,76 +381,103 @@ class FavoritesManager extends ChangeNotifier {
   }
 
   /// 加载持久化数据（收藏 + 分组）。
+  ///
+  /// 任何加载失败（读取异常 / 数据损坏）都置 [_loadFailed] 并跳过解析，
+  /// 本次运行暂停写盘防覆盖；磁盘数据保住，下次启动仍可恢复。
   Future<void> init() async {
-    String? raw = await _backend.get(_key);
-    if (raw == null && _backend is FilePrefsBackend) {
-      await _migrateLegacy(_key);
-      raw = await _backend.get(_key);
-    }
-    if (raw != null) {
-      try {
-        final list = jsonDecode(raw) as List<dynamic>;
-        for (final item in list) {
-          final entry = FavoriteEntry.fromJson(item as Map<String, dynamic>);
-          _cache.putIfAbsent(entry.sourceType, () => <FavoriteEntry>[]).add(entry);
-        }
-      } catch (_) {
-        // 损坏数据忽略
+    try {
+      String? raw = await _backend.get(_key);
+      if (raw == null && _backend is FilePrefsBackend) {
+        await _migrateLegacy(_key);
+        raw = await _backend.get(_key);
       }
-    }
-    String? rawGroups = await _backend.get(_groupsKey);
-    if (rawGroups == null && _backend is FilePrefsBackend) {
-      await _migrateLegacy(_groupsKey);
-      rawGroups = await _backend.get(_groupsKey);
-    }
-    if (rawGroups != null) {
-      try {
-        final list = jsonDecode(rawGroups) as List<dynamic>;
-        final maps = list.cast<Map<String, dynamic>>();
-        // 统计每个分组在各模块下的条目数，用于旧数据（无 sourceType）的智能归类。
-        final Map<String, Map<SourceType, int>> groupTypeCounts =
-            <String, Map<SourceType, int>>{};
-        for (final entries in _cache.values) {
-          for (final entry in entries) {
-            for (final gid in entry.groupIds) {
-              (groupTypeCounts[gid] ??= <SourceType, int>{})
-                  .update(entry.sourceType, (c) => c + 1, ifAbsent: () => 1);
+      if (raw != null) {
+        try {
+          final list = jsonDecode(raw) as List<dynamic>;
+          for (final item in list) {
+            final entry = FavoriteEntry.fromJson(item as Map<String, dynamic>);
+            _cache
+                .putIfAbsent(entry.sourceType, () => <FavoriteEntry>[])
+                .add(entry);
+          }
+          AppLog.instance.i('[收藏] 加载 ${list.length} 条');
+        } on Object catch (e) {
+          // 损坏数据：视为加载失败（后端已尽力回退备份），拒绝后续写盘。
+          AppLog.instance.e('[收藏] 数据解析失败，按加载失败处理: $e');
+          rethrow;
+        }
+      }
+      String? rawGroups = await _backend.get(_groupsKey);
+      if (rawGroups == null && _backend is FilePrefsBackend) {
+        await _migrateLegacy(_groupsKey);
+        rawGroups = await _backend.get(_groupsKey);
+      }
+      if (rawGroups != null) {
+        try {
+          final list = jsonDecode(rawGroups) as List<dynamic>;
+          final maps = list.cast<Map<String, dynamic>>();
+          // 统计每个分组在各模块下的条目数，用于旧数据（无 sourceType）的智能归类。
+          final Map<String, Map<SourceType, int>> groupTypeCounts =
+              <String, Map<SourceType, int>>{};
+          for (final entries in _cache.values) {
+            for (final entry in entries) {
+              for (final gid in entry.groupIds) {
+                (groupTypeCounts[gid] ??= <SourceType, int>{})
+                    .update(entry.sourceType, (c) => c + 1, ifAbsent: () => 1);
+              }
             }
           }
-        }
-        _groups
-          ..clear()
-          ..addAll(maps.map((Map<String, dynamic> m) {
-            final FavoriteGroup g = FavoriteGroup.fromJson(m);
-            // 旧分组数据无 sourceType：按条目归属智能判定所属模块。
-            // 跨模块共享的分组归到条目最多的模块；无条目归属则默认影视。
-            if (!m.containsKey('sourceType')) {
-              final Map<SourceType, int>? counts = groupTypeCounts[g.id];
-              SourceType resolved = SourceType.animeSource;
-              int best = -1;
-              if (counts != null) {
-                for (final MapEntry<SourceType, int> e in counts.entries) {
-                  if (e.value > best) {
-                    best = e.value;
-                    resolved = e.key;
+          _groups
+            ..clear()
+            ..addAll(maps.map((Map<String, dynamic> m) {
+              final FavoriteGroup g = FavoriteGroup.fromJson(m);
+              // 旧分组数据无 sourceType：按条目归属智能判定所属模块。
+              // 跨模块共享的分组归到条目最多的模块；无条目归属则默认影视。
+              if (!m.containsKey('sourceType')) {
+                final Map<SourceType, int>? counts = groupTypeCounts[g.id];
+                SourceType resolved = SourceType.animeSource;
+                int best = -1;
+                if (counts != null) {
+                  for (final MapEntry<SourceType, int> e in counts.entries) {
+                    if (e.value > best) {
+                      best = e.value;
+                      resolved = e.key;
+                    }
                   }
                 }
+                return g.copyWith(sourceType: resolved);
               }
-              return g.copyWith(sourceType: resolved);
-            }
-            return g;
-          }));
-        _groups.sortByOrder();
-      } catch (_) {
-        // 损坏数据忽略
+              return g;
+            }));
+          _groups.sortByOrder();
+          AppLog.instance.i('[收藏] 分组加载 ${maps.length} 个');
+        } on Object catch (e) {
+          AppLog.instance.e('[收藏] 分组数据解析失败，按加载失败处理: $e');
+          rethrow;
+        }
       }
+      _loadFailed = false;
+    } on Object catch (e) {
+      _loadFailed = true;
+      AppLog.instance.e('[收藏] 启动加载失败，本次运行暂停写盘以防覆盖磁盘数据: $e');
     }
     notifyListeners();
   }
 
+  /// 备份导入 / 云端恢复后重载磁盘数据。
+  ///
+  /// 必须清空内存缓存再读：[init] 是「追加进缓存」语义，重复调用会翻倍；
+  /// 而缓存不刷新更危险——下次任意写操作会用旧缓存把刚导入的数据覆盖回旧值。
+  Future<void> reload() async {
+    _cache.clear();
+    _groups.clear();
+    _loadFailed = false;
+    await init();
+  }
+
   /// 获取某模块的收藏列表（按收藏时间倒序）。
   List<FavoriteEntry> favoritesFor(SourceType type) =>
-      List.unmodifiable(_cache[type]?.reversed.toList() ?? const <FavoriteEntry>[]);
+      List.unmodifiable(_bucket(type)?.reversed.toList() ?? const <FavoriteEntry>[]);
 
   /// 获取某模块的收藏列表（按收藏时间倒序），并排除「仅属于隐藏分类」的条目。
   ///
@@ -428,7 +496,7 @@ class FavoritesManager extends ChangeNotifier {
 
   /// 是否已收藏。
   bool isFavorite(String contentId, SourceType type) =>
-      _cache[type]?.any((e) => e.id == contentId) ?? false;
+      _bucket(type)?.any((e) => e.id == contentId) ?? false;
 
   /// 切换收藏状态。重新收藏时保留原始 favoritedAt（不丢 dateAdded）。
   ///
@@ -437,7 +505,7 @@ class FavoritesManager extends ChangeNotifier {
   /// 若不传而走 `item.sourceType` 兜底 animeSource，会把漫画/小说收藏进动漫
   /// 书架，且详情页图标按正确类型查询永远不亮（表现为「无法收藏」）。
   Future<void> toggleFavorite(MediaItem item, {SourceType? type}) async {
-    final t = type ?? item.sourceType ?? SourceType.animeSource;
+    final t = (type ?? item.sourceType ?? SourceType.animeSource).mediaBucket;
     final list = _cache.putIfAbsent(t, () => <FavoriteEntry>[]);
 
     final idx = list.indexWhere((e) => e.id == item.id);
@@ -452,14 +520,14 @@ class FavoritesManager extends ChangeNotifier {
       if (cached != null) {
         // 重新收藏：保留原 favoritedAt 和 lastRead，但更新封面/作者等字段
         list.add(FavoriteEntry.fromMediaItem(item,
-            favoritedAt: cached.favoritedAt));
+            favoritedAt: cached.favoritedAt, sourceType: t));
         // 保留 lastRead + groupIds（fromMediaItem 会重置）
         final newIdx = list.length - 1;
         list[newIdx] = list[newIdx]
             .withLastRead(cached.lastRead)
             .withGroupIds(cached.groupIds);
       } else {
-        list.add(FavoriteEntry.fromMediaItem(item));
+        list.add(FavoriteEntry.fromMediaItem(item, sourceType: t));
       }
     }
     await _persist();
@@ -468,7 +536,7 @@ class FavoritesManager extends ChangeNotifier {
 
   /// 更新某收藏条目的 lastRead 时间戳（阅读器内调用）。
   Future<void> updateLastRead(String contentId, SourceType type) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return;
     final idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return;
@@ -487,7 +555,7 @@ class FavoritesManager extends ChangeNotifier {
     int count,
   ) async {
     if (count <= 0) return;
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return;
     final idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return;
@@ -507,7 +575,7 @@ class FavoritesManager extends ChangeNotifier {
     int updatedAtMs,
   ) async {
     if (updatedAtMs <= 0) return;
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return;
     final idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return;
@@ -524,7 +592,7 @@ class FavoritesManager extends ChangeNotifier {
     int? myRating,
     String? myComment,
   }) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return false;
     final idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return false;
@@ -541,7 +609,7 @@ class FavoritesManager extends ChangeNotifier {
     SourceType type,
     String? newCoverUrl,
   ) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return false;
     final idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return false;
@@ -557,7 +625,7 @@ class FavoritesManager extends ChangeNotifier {
 
   /// 移除收藏。
   Future<void> removeFavorite(String contentId, SourceType type) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return;
     list.removeWhere((e) => e.id == contentId);
     await _persist();
@@ -565,11 +633,21 @@ class FavoritesManager extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    if (_loadFailed) {
+      // 内存列表不完整（部分桶未加载），全量覆盖会把磁盘好数据冲掉。
+      AppLog.instance.e('[收藏] 跳过写盘：本次启动加载失败，防覆盖保护生效');
+      return;
+    }
     final all = <Map<String, dynamic>>[];
     for (final list in _cache.values) {
       all.addAll(list.map((e) => e.toJson()));
     }
-    await _backend.set(_key, jsonEncode(all));
+    try {
+      await _backend.set(_key, jsonEncode(all));
+    } on Object catch (e) {
+      AppLog.instance.e('[收藏] 写盘失败（${all.length} 条）: $e');
+      rethrow;
+    }
   }
 
   /// Export all favorites as a JSON-serializable list.
@@ -585,7 +663,10 @@ class FavoritesManager extends ChangeNotifier {
   Future<void> importFromList(List<dynamic> items) async {
     for (final item in items) {
       if (item is! Map<String, dynamic>) continue;
-      final entry = FavoriteEntry.fromJson(item);
+      final parsed = FavoriteEntry.fromJson(item);
+      final entry = parsed.sourceType == parsed.sourceType.mediaBucket
+          ? parsed
+          : parsed.withSourceType(parsed.sourceType.mediaBucket);
       final list =
           _cache.putIfAbsent(entry.sourceType, () => <FavoriteEntry>[]);
       if (list.any((e) => e.id == entry.id)) continue;
@@ -602,7 +683,7 @@ class FavoritesManager extends ChangeNotifier {
   List<FavoriteGroup> groupsFor(SourceType type,
       {bool includeHidden = false}) {
     final List<FavoriteGroup> result = _groups
-        .where((g) => g.sourceType == type && (includeHidden || !g.hidden))
+        .where((g) => g.sourceType.mediaBucket == type.mediaBucket && (includeHidden || !g.hidden))
         .toList()
       ..sortByOrder();
     return List.unmodifiable(result);
@@ -618,7 +699,7 @@ class FavoritesManager extends ChangeNotifier {
 
   /// 某分组下的收藏条目总数（仅统计同模块）。
   int entryCountInGroup(String groupId, {required SourceType type}) {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return 0;
     return list.where((e) => e.groupIds.contains(groupId)).length;
   }
@@ -626,7 +707,7 @@ class FavoritesManager extends ChangeNotifier {
   /// 某收藏条目所属的分组 id 列表（多分组标签；未收藏返回空列表）。
   /// 用于「读后自动删除」按收藏分类判断是否排除。
   List<String> groupIdsOf(String contentId, SourceType type) {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return const <String>[];
     final int idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return const <String>[];
@@ -638,13 +719,13 @@ class FavoritesManager extends ChangeNotifier {
       {required SourceType type}) async {
     final String trimmed = name.trim();
     if (trimmed.isEmpty) return null;
-    if (_groups.any((g) => g.sourceType == type && g.name == trimmed)) {
+    if (_groups.any((g) => g.sourceType.mediaBucket == type.mediaBucket && g.name == trimmed)) {
       return null;
     }
     final group = FavoriteGroup(
       id: FavoriteGroup.newId(),
       name: trimmed,
-      sourceType: type,
+      sourceType: type.mediaBucket,
       sortOrder: _nextSortOrder(type),
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
@@ -658,7 +739,7 @@ class FavoritesManager extends ChangeNotifier {
   int _nextSortOrder(SourceType type) {
     int max = -1;
     for (final g in _groups) {
-      if (g.sourceType == type && g.sortOrder > max) max = g.sortOrder;
+      if (g.sourceType.mediaBucket == type.mediaBucket && g.sortOrder > max) max = g.sortOrder;
     }
     return max + 1;
   }
@@ -672,7 +753,7 @@ class FavoritesManager extends ChangeNotifier {
     if (idx < 0) return false;
     final SourceType type = _groups[idx].sourceType;
     if (_groups.any(
-        (g) => g.id != id && g.sourceType == type && g.name == trimmed)) {
+        (g) => g.id != id && g.sourceType.mediaBucket == type.mediaBucket && g.name == trimmed)) {
       return false;
     }
     _groups[idx] = _groups[idx].copyWith(name: trimmed);
@@ -688,7 +769,7 @@ class FavoritesManager extends ChangeNotifier {
     final SourceType type = _groups[idx].sourceType;
     _groups.removeAt(idx);
     bool entriesChanged = false;
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list != null) {
       for (int i = 0; i < list.length; i++) {
         if (list[i].groupIds.contains(id)) {
@@ -718,7 +799,7 @@ class FavoritesManager extends ChangeNotifier {
     }
     // 归一化同模块 sortOrder 为连续序号
     final List<FavoriteGroup> ordered = _groups
-        .where((g) => g.sourceType == type)
+        .where((g) => g.sourceType.mediaBucket == type.mediaBucket)
         .toList()
       ..sortByOrder();
     for (int i = 0; i < ordered.length; i++) {
@@ -745,12 +826,12 @@ class FavoritesManager extends ChangeNotifier {
     SourceType type,
     List<String> groupIds,
   ) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return false;
     final int idx = list.indexWhere((e) => e.id == contentId);
     if (idx < 0) return false;
     final Set<String> valid = _groups
-        .where((g) => g.sourceType == type)
+        .where((g) => g.sourceType.mediaBucket == type.mediaBucket)
         .map((g) => g.id)
         .toSet();
     list[idx] = list[idx]
@@ -761,8 +842,17 @@ class FavoritesManager extends ChangeNotifier {
   }
 
   Future<void> _persistGroups() async {
-    await _backend.set(
-        _groupsKey, jsonEncode(_groups.map((g) => g.toJson()).toList()));
+    if (_loadFailed) {
+      AppLog.instance.e('[收藏] 跳过分组写盘：本次启动加载失败，防覆盖保护生效');
+      return;
+    }
+    try {
+      await _backend.set(
+          _groupsKey, jsonEncode(_groups.map((g) => g.toJson()).toList()));
+    } on Object catch (e) {
+      AppLog.instance.e('[收藏] 分组写盘失败（${_groups.length} 个）: $e');
+      rethrow;
+    }
   }
 
   /// Export all groups as a JSON-serializable list.

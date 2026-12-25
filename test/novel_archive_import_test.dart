@@ -67,7 +67,8 @@ void main() {
         ..addFile(arc.ArchiveFile('cover.jpg', 2, <int>[0xFF, 0xD8]));
       await File(zipPath).writeAsBytes(encoder.encode(archive)!);
 
-      final extracted = await extractNovelFilesFromArchive(zipPath);
+      final extraction = await extractNovelFilesFromArchive(zipPath);
+      final extracted = extraction.files;
       // 图片被过滤；txt/epub 按自然序（2 → 10）排列；epub 在子目录也命中。
       expect(extracted.length, 3);
       expect(extracted.first.endsWith('.txt'), isTrue);
@@ -76,6 +77,57 @@ void main() {
       // 内容完整落盘。
       final first = await File(extracted.first).readAsString();
       expect(first, anyOf(equals('第一章内容'), equals('第三章内容')));
+      // 产物全部在本次独占目录内，便于取消/入库后回收。
+      expect(extracted.every((e) => e.startsWith(extraction.dir)), isTrue);
+    });
+
+    test('回收：保留选中项，其余删除；目录非空时保留', () async {
+      final tmp = await Directory.systemTemp.createTemp('d9_cleanup_test');
+      addTearDown(() async {
+        try {
+          await tmp.delete(recursive: true);
+        } on Object {
+          // 清理失败忽略。
+        }
+      });
+      final zipPath = '${tmp.path}${Platform.pathSeparator}两本.zip';
+      final encoder = arc.ZipEncoder();
+      final archive = arc.Archive()
+        ..addFile(arc.ArchiveFile('a.txt', 1, utf8.encode('a')))
+        ..addFile(arc.ArchiveFile('b.txt', 1, utf8.encode('b')));
+      await File(zipPath).writeAsBytes(encoder.encode(archive)!);
+
+      final extraction = await extractNovelFilesFromArchive(zipPath);
+      expect(extraction.files, hasLength(2));
+      await cleanupNovelArchiveExtraction(
+        extraction,
+        keep: <String>{extraction.files.first},
+      );
+      expect(File(extraction.files.first).existsSync(), isTrue);
+      expect(File(extraction.files[1]).existsSync(), isFalse);
+      // 还有保留文件，目录不能删。
+      expect(Directory(extraction.dir).existsSync(), isTrue);
+    });
+
+    test('取消导入：不传 keep 时整批产物与目录一起回收', () async {
+      final tmp = await Directory.systemTemp.createTemp('d9_cancel_test');
+      addTearDown(() async {
+        try {
+          await tmp.delete(recursive: true);
+        } on Object {
+          // 清理失败忽略。
+        }
+      });
+      final zipPath = '${tmp.path}${Platform.pathSeparator}取消.zip';
+      final encoder = arc.ZipEncoder();
+      final archive = arc.Archive()
+        ..addFile(arc.ArchiveFile('a.txt', 1, utf8.encode('a')));
+      await File(zipPath).writeAsBytes(encoder.encode(archive)!);
+
+      final extraction = await extractNovelFilesFromArchive(zipPath);
+      await cleanupNovelArchiveExtraction(extraction);
+      expect(File(extraction.files.first).existsSync(), isFalse);
+      expect(Directory(extraction.dir).existsSync(), isFalse);
     });
 
     test('无小说文件的归档抛 StateError', () async {

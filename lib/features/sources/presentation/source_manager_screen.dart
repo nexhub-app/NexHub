@@ -7,6 +7,7 @@ library;
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,8 +18,12 @@ import '../../../core/auth/source_auth_manager.dart';
 import '../../../core/models/plugin_config.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/services/config_loader.dart';
+import '../../../core/services/source_group_store.dart';
 import '../../../core/services/source_library_subscription.dart';
+import '../../../core/services/source_probe_service.dart';
+import '../../../core/services/source_probe_store.dart';
 import '../../../core/services/source_repository.dart';
+import '../../../core/scraper/media_api_service.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/local/folder_import.dart';
 import '../../../core/local/local_content_manager.dart' show isAndroidSafUri;
@@ -29,16 +34,26 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_narrow_content.dart';
 import '../../../core/widgets/app_segmented_tabs.dart';
 import '../../../core/widgets/app_empty_state.dart';
+import '../../../core/widgets/app_icon_button.dart';
+import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/app_url_input_bar.dart';
 import '../../../core/widgets/unified_source_tile.dart';
 import 'source_import_preview_screen.dart';
+import 'source_export_sheet.dart';
+import 'source_probe_report_sheet.dart';
 import 'source_mirror_screen.dart';
 import 'source_network_override_screen.dart';
 import 'source_login_screen.dart';
 import 'source_edit_screen.dart';
+import 'source_group_ui.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
+import 'package:nexhub/features/shuyuan/presentation/shuyuan_variable_dialog.dart'
+    show isShuyuanSourceConfig, showShuyuanVariableEditor;
+import 'package:nexhub/features/shuyuan/presentation/shuyuan_login_dialog.dart'
+    show shuyuanLoginUrl, showShuyuanLogin;
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 import 'library_sources_screen.dart';
 import 'collect_api_import_screen.dart';
@@ -104,6 +119,36 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   // 是否显示隐藏源
   bool _showHidden = false;
 
+  // ── 源可用性检测 ──
+  // 批量检测进行中：进度条 + 计数文本（停止按钮可中止后续任务）。
+  // 已完成数走 ValueNotifier：逐源推进只重建进度条，不触发整页重建
+  // （大库里 20 次整页重建会明显掉帧）。
+  bool _probing = false;
+  int _probeTotal = 0;
+  final ValueNotifier<int> _probeDone = ValueNotifier<int>(0);
+  // 取消句柄：点「停止」后已在跑的探测立即作废（不再等当前批次跑完）。
+  SourceProbeCancellation? _probeCancel;
+
+  /// 源列表搜索（仅「源列表」页签）：按名称 / id / 站点地址过滤。
+  /// 搜索进行中禁用长按拖拽排序——排序回调把**当前可见子集**的 id 顺序
+  /// 写回全量排序，过滤状态下拖动会把未显示源的顺序冲掉。
+  final TextEditingController _sourceSearchController = TextEditingController();
+  String _sourceQuery = '';
+
+  /// 分组卡内超过 [_virtualListThreshold] 行时先截断，点「显示全部」放行
+  /// （会话级，不持久化；键为分组 key，含未分组段）。
+  final Set<String> _fullyShownGroups = <String>{};
+
+  /// 搜索框 GlobalKey：大库虚拟化路径（列表 header 滑块）与合并
+  /// 滚动路径随过滤行数跨阈值实时切换结构，用 GlobalKey 平移重挂搜索框，
+  /// 输入焦点不丢（状态随元素迁移，见 [_buildListTab]）。
+  final GlobalKey _sourceSearchFieldKey = GlobalKey();
+
+  /// 源列表虚拟化阈值：超过该行数时列表改用 itemBuilder 懒建行并关掉
+  /// shrinkWrap。shrinkWrap（低配整卡/合并滚动路径默认开启）要求首帧量出
+  /// 全部行高＝全量构建+布局每一行，上千源会在进入页面时冻结甚至 OOM 崩溃。
+  static const int _virtualListThreshold = 100;
+
   // 网络导入状态
   bool _networkLoading = false;
   String? _networkError;
@@ -127,6 +172,10 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   void dispose() {
     _modeTabCtrl.dispose();
     _dragGap.dispose();
+    _probeDone.dispose();
+    // 离开页面即取消：在跑的探测结果已无处置，别让它们继续占网络。
+    _probeCancel?.cancel();
+    _sourceSearchController.dispose();
     _urlController.dispose();
     _libraryUrlController.dispose();
     _libraryNameController.dispose();
@@ -145,7 +194,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   List<PluginConfig> _getFilteredSources(SourceRepository repo) {
     var sources = repo.all;
     if (widget.filterType != null) {
-      sources = sources.where((c) => c.type == widget.filterType).toList();
+      sources = sources
+          .where((c) => c.type.mediaBucket == widget.filterType!.mediaBucket)
+          .toList();
     }
     // 隐藏源默认不显示，除非用户开启「显示隐藏源」
     if (!_showHidden) {
@@ -153,7 +204,396 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     }
     // 年龄限制开启时隐藏 18+ 源（无法管理 / 无法浏览）
     sources = sources.where((c) => !repo.isAgeBlocked(c)).toList();
+    // 源列表搜索：名称 / id / 站点地址，大小写不敏感（搜索框见
+    // [_buildSourceSearchField]，挂在「源列表」页签顶部）。
+    final String q = _sourceQuery.trim().toLowerCase();
+    if (q.isNotEmpty) {
+      sources = sources
+          .where(
+            (c) =>
+                c.name.toLowerCase().contains(q) ||
+                c.id.toLowerCase().contains(q) ||
+                c.site.baseUrl.toLowerCase().contains(q),
+          )
+          .toList();
+    }
     return sources;
+  }
+
+  /// 分类页签 → 分组作用域（mediaBucket 桶）：0 小说 / 1 媒体 / 2 漫画。
+  SourceType get _categoryScope => switch (_category) {
+        0 => SourceType.novelSource,
+        1 => SourceType.animeSource,
+        _ => SourceType.mangaSource,
+      };
+
+  /// 排序方式菜单：自定义拖动顺序 / 按权重 / 按更新时间 / 按响应时间。
+  ///
+  /// 权重、更新时间、响应时间随书源导入持久化，此前只解析不消费（用户侧
+  /// 没有排序入口）。选择结果写回仓库并持久化。
+  Widget _buildSourceSortMenu(AppLocalizations l10n) {
+    final repo = context.watch<SourceRepository>();
+    return PopupMenuButton<SourceSortMode>(
+      icon: const Icon(Icons.sort_rounded),
+      tooltip: l10n.sortBy,
+      initialValue: repo.sortMode,
+      onSelected: (SourceSortMode mode) {
+        AppHaptics.selectionClick();
+        repo.setSortMode(mode);
+      },
+      itemBuilder: (BuildContext context) => <PopupMenuEntry<SourceSortMode>>[
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.custom,
+          child: Text(l10n.sourceSortCustom),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.weight,
+          child: Text(l10n.sourceSortWeight),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.lastUpdateTime,
+          child: Text(l10n.sourceSortUpdated),
+        ),
+        PopupMenuItem<SourceSortMode>(
+          value: SourceSortMode.respondTime,
+          child: Text(l10n.sourceSortRespond),
+        ),
+      ],
+    );
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 源可用性检测
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// 批量检测当前可见（已启用）的源：每源发一次真实搜索，按结果标记
+  /// 可用 / 无结果 / 不可用。只出结论不改状态，是否禁用由用户决定。
+  Future<void> _probeVisibleSources(
+    AppLocalizations l10n,
+    List<PluginConfig> sources,
+  ) async {
+    if (_probing) return;
+    final List<PluginConfig> targets =
+        sources.where((PluginConfig s) => s.isEnabled).toList(growable: false);
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sourceProbeNoTarget)),
+      );
+      return;
+    }
+    final MediaApiService api = context.read<MediaApiService>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    // 大库先确认：每个源都会真的发一次搜索，几百上千个源是分钟级操作。
+    if (targets.length >= 20) {
+      final bool? ok = await showDialog<bool>(
+        context: context,
+        builder: (BuildContext dialogCtx) => AppAlertDialog(
+          icon: const Icon(Icons.network_check_rounded),
+          title: Text(l10n.sourceProbe),
+          content: Text(l10n.sourceProbeConfirmBody(targets.length)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: Text(l10n.sourceProbeConfirmStart),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    final SourceProbeCancellation cancellation = SourceProbeCancellation();
+    setState(() {
+      _probing = true;
+      _probeDone.value = 0;
+      _probeTotal = targets.length;
+      _probeCancel = cancellation;
+    });
+    // 本轮结果单独留一份：取消后没测的源不应拿历史结论去禁用。
+    final Map<String, SourceProbeResult> fresh =
+        <String, SourceProbeResult>{};
+    final SourceProbeSummary summary = await SourceProbeService(api).probeAll(
+      targets,
+      cancellation: cancellation,
+      onResult: (PluginConfig source, SourceProbeResult result) {
+        fresh[source.id] = result;
+        store.record(source.id, result, silent: true);
+      },
+      onProgress: (int done, int total) {
+        if (!mounted) return;
+        // 每 5 个刷一次行徽章：逐源刷新会让整个列表重建，得不偿失。
+        if (done % 5 == 0 || done == total) store.notifyChanged();
+        _probeDone.value = done;
+      },
+    );
+    if (!mounted) return;
+    store.notifyChanged();
+    setState(() => _probing = false);
+    // 失败源按目标顺序整理（与源列表顺序一致，用户好对号入座）。
+    final List<({PluginConfig source, SourceProbeResult result})> failures =
+        <({PluginConfig source, SourceProbeResult result})>[
+      for (final PluginConfig s in targets)
+        if (fresh[s.id]?.isFailed ?? false)
+          (source: s, result: fresh[s.id]!),
+    ];
+    // 一个源都没测完（极端：刚开跑就停止）→ 只回汇总，没有可看的明细。
+    if (fresh.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            l10n.sourceProbeSummary(summary.ok, summary.empty, summary.failed),
+          ),
+        ),
+      );
+      return;
+    }
+    // 其余情况一律弹报告面板：失败源可批量禁用/删除；没有失败源时面板
+    // 只显示汇总（用户点检测就是要看结果，不该被静默吞掉）。
+    final SourceProbeReportAction? action = await showSourceProbeReportSheet(
+      context,
+      summary: summary,
+      failures: failures,
+      cancelled: cancellation.isCancelled,
+    );
+    if (action == null || action.ids.isEmpty || !mounted) return;
+    if (action.action == SourceProbeAction.delete) {
+      await _deleteSourcesConfirmed(l10n, action.ids);
+    } else {
+      await _disableSources(action.ids);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.sourceProbeDisableDone(action.ids.length))),
+      );
+    }
+  }
+
+  /// 单源检测（源行「更多」菜单入口）。
+  Future<void> _probeSingleSource(
+    AppLocalizations l10n,
+    PluginConfig source,
+  ) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final MediaApiService api = context.read<MediaApiService>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('${source.name} · ${l10n.sourceProbeChecking}'),
+        duration: const Duration(seconds: 25),
+      ),
+    );
+    final SourceProbeResult result = await SourceProbeService(api).probe(source);
+    if (!mounted) return;
+    store.record(source.id, result);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(content: Text(_probeResultText(l10n, result))),
+    );
+  }
+
+  /// 批量禁用失败源（报告面板动作）。
+  Future<void> _disableSources(List<String> ids) async {
+    final SourceRepository repo = context.read<SourceRepository>();
+    for (final String id in ids) {
+      await repo.setEnabled(id, false);
+    }
+  }
+
+  /// 批量删除失败源（报告面板动作）：不可恢复，先二次确认。
+  Future<void> _deleteSourcesConfirmed(
+    AppLocalizations l10n,
+    List<String> ids,
+  ) async {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogCtx) => AppAlertDialog(
+        icon: Icon(Icons.delete_forever_rounded, color: scheme.error),
+        title: Text(l10n.deleteConfirmTitle),
+        content: Text(l10n.sourceProbeDeleteConfirm(ids.length)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: Text(l10n.delete),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final SourceRepository repo = context.read<SourceRepository>();
+    final SourceProbeStore store = context.read<SourceProbeStore>();
+    for (final String id in ids) {
+      repo.removeSource(id);
+      store.forget(id);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(l10n.sourceProbeDeleteDone(ids.length))),
+    );
+  }
+
+  String _probeResultText(AppLocalizations l10n, SourceProbeResult result) {
+    switch (result.status) {
+      case SourceProbeStatus.ok:
+        return l10n.sourceProbeSingleOk(result.latencyMs, result.sampleCount);
+      case SourceProbeStatus.empty:
+        return l10n.sourceProbeSingleEmpty;
+      case SourceProbeStatus.failed:
+        return l10n.sourceProbeSingleFailed(_probeReasonText(l10n, result));
+    }
+  }
+
+  String _probeReasonText(AppLocalizations l10n, SourceProbeResult result) {
+    switch (result.message) {
+      case 'timeout':
+        return l10n.sourceProbeReasonTimeout;
+      case 'verification':
+        return l10n.sourceProbeReasonVerification;
+      default:
+        final String? msg = result.message;
+        return (msg == null || msg.isEmpty) ? l10n.sourceProbeFailed : msg;
+    }
+  }
+
+  /// 检测结果徽章（标题下方，与年龄分级/未登录徽章同排）。
+  Widget _probeBadge(AppLocalizations l10n, SourceProbeResult result) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final (Color tone, String label) = switch (result.status) {
+      SourceProbeStatus.ok => (
+          AppStatusColors.ok(scheme),
+          l10n.sourceProbeMs(result.latencyMs),
+        ),
+      SourceProbeStatus.empty => (
+          AppStatusColors.warn(scheme),
+          l10n.sourceProbeEmpty,
+        ),
+      SourceProbeStatus.failed => (
+          AppStatusColors.fail(scheme),
+          l10n.sourceProbeFailed,
+        ),
+    };
+    final String time = _formatProbeTime(result.checkedAt);
+    final String detail = result.status == SourceProbeStatus.failed
+        ? '${_probeReasonText(l10n, result)}\n${l10n.sourceProbeCheckedAt(time)}'
+        : l10n.sourceProbeCheckedAt(time);
+    return Tooltip(
+      message: detail,
+      child: Chip(
+        label: Text(label),
+        backgroundColor: AppStatusColors.containerOf(tone),
+        labelStyle:
+            Theme.of(context).textTheme.labelSmall?.copyWith(color: tone),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: BorderSide.none,
+      ),
+    );
+  }
+
+  static String _formatProbeTime(DateTime time) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(time.month)}-${two(time.day)} ${two(time.hour)}:'
+        '${two(time.minute)}';
+  }
+
+  /// 批量检测进度行（分组视图顶部，检测中才出现）。
+  Widget _buildProbeProgress(AppLocalizations l10n) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<int>(
+      valueListenable: _probeDone,
+      builder: (BuildContext context, int done, Widget? _) {
+        final double? value =
+            _probeTotal == 0 ? null : (done / _probeTotal).clamp(0.0, 1.0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceLg,
+            0,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius:
+                          BorderRadius.circular(AppTokens.radiusSm),
+                      child: LinearProgressIndicator(value: value),
+                    ),
+                    const SizedBox(height: AppTokens.spaceXxs),
+                    Text(
+                      l10n.sourceProbeRunning(done, _probeTotal),
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: () => _probeCancel?.cancel(),
+                child: Text(l10n.sourceProbeStop),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 源列表搜索框（仅「源列表」页签渲染）：设计规范沿用 [AppSearchField]
+  /// （与换源弹窗同款），默认左右留白与连体卡（spaceMd）对齐。不吸顶：
+  /// 由调用方并入列表同一条滚动流，随内容一起滚走。[padding] 供 header
+  /// 落在低配连体卡内部时改用与行内容（spaceLg）对齐的内缩留白。
+  Widget _buildSourceSearchField(AppLocalizations l10n, {EdgeInsets? padding}) {
+    return Padding(
+      padding: padding ??
+          const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+      child: AppSearchField(
+        key: _sourceSearchFieldKey,
+        controller: _sourceSearchController,
+        hint: l10n.searchSourceHint,
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+        onChanged: (String v) => setState(() => _sourceQuery = v),
+      ),
+    );
+  }
+
+  /// header 场景的搜索框（ReorderableListView 原生 header 滑块内）。
+  /// 低配（默认）：header 落在连体卡 Material 内部，改用与行内容
+  /// （ListTile contentPadding spaceLg）对齐的内缩留白，上下收紧交给
+  /// 卡顶留白与列表内边距；高配：卡外是页面底，沿用默认留白即可与
+  /// 行段水平对齐。
+  Widget _buildHeaderSearchField(AppLocalizations l10n, bool lowSpec) {
+    return _buildSourceSearchField(
+      l10n,
+      padding: lowSpec
+          ? const EdgeInsets.fromLTRB(
+              AppTokens.spaceLg,
+              AppTokens.spaceXs,
+              AppTokens.spaceLg,
+              0,
+            )
+          : null,
+    );
   }
 
   /// 按分类 Tab 过滤源（项 7）。
@@ -166,9 +606,10 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       case 0:
         return sources.where((c) => c.type == SourceType.novelSource).toList();
       case 1:
-        // 媒体 Tab：animeSource（无 type 的旧源默认归 media，但 PluginConfig
-        // 强制 type 非空，因此此处无需额外兜底）。
-        return sources.where((c) => c.type == SourceType.animeSource).toList();
+        // 媒体 Tab：影视源 + 视频/音频源（legado bookSourceType=4/1 共用媒体栏）。
+        return sources
+            .where((c) => c.type.mediaBucket == SourceType.animeSource)
+            .toList();
       case 2:
         return sources.where((c) => c.type == SourceType.mangaSource).toList();
       default:
@@ -191,15 +632,27 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     });
 
     try {
-      // 这里需要 HttpFetcher，但为避免循环依赖，用基础的 HttpClient
-      final httpClient = HttpClient();
-      final request = await httpClient.getUrl(Uri.parse(url));
-      final response = await request.close();
-      final text = await response.transform(utf8.decoder).join();
-      httpClient.close();
+      // 这里需要 HttpFetcher，但为避免循环依赖，用基础的 HttpClient。
+      // 必须带超时：裸 HttpClient 无连接/读取时限，地址不可达或响应流
+      // 停滞时 √（suffixIcon）会永久停在加载转圈，用户侧表现为「填完地址
+      // 后 √ 变成加载符号再也不回来」。
+      final httpClient = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15);
+      final String text;
+      try {
+        final request = await httpClient.getUrl(Uri.parse(url));
+        final response = await request.close();
+        text = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 30));
+      } finally {
+        httpClient.close();
+      }
 
       // 统一批量解析：URL 返回合并 JSON（小说+媒体+漫画）也能一次导入。
-      final configs = SourceRepository.parseMixedSources(text);
+      // 后台 isolate 解析：大书源列表主线程解析会冻结 UI。
+      final configs = await SourceRepository.parseMixedSourcesAsync(text);
 
       if (!mounted) return;
       if (configs.isEmpty) {
@@ -213,7 +666,10 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       // 专属类型页：只保留匹配类型的源，其他类型直接忽略。
       final matched = widget.filterType == null
           ? configs
-          : configs.where((c) => c.type == widget.filterType).toList();
+          : configs
+              .where(
+                  (c) => c.type.mediaBucket == widget.filterType!.mediaBucket)
+              .toList();
       final skippedByType = configs.length - matched.length;
 
       // 年龄限制开启时，18+ 源不可导入
@@ -410,7 +866,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         final text = await readSourceText(path);
         // 统一批量解析：单 PluginConfig / JSON 数组（小说+媒体+漫画混排）/
         // 通用书源格式 / XML 等，一个文件可解析出多个源。
-        final configs = SourceRepository.parseMixedSources(text);
+        // 后台 isolate 解析：大文件主线程解析会冻结 UI。
+        final configs = await SourceRepository.parseMixedSourcesAsync(text);
         if (configs.isEmpty) {
           items.add(ImportPreviewItem(
             path: path,
@@ -455,7 +912,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     if (widget.filterType != null) {
       final kept = <ImportPreviewItem>[];
       for (final it in items) {
-        if (it.config != null && it.type != widget.filterType) {
+        if (it.config != null &&
+            it.type?.mediaBucket != widget.filterType!.mediaBucket) {
           // 有效但类型不符 → 直接忽略，计入跳过数
           skippedByType++;
         } else {
@@ -520,13 +978,15 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
 
   /// 确认导入选中的预览项（由独立预览页回传）。
   void _importSelected(List<ImportPreviewItem> selected) {
-    int successCount = 0;
-    for (final item in selected) {
-      try {
-        context.read<SourceRepository>().addSource(item.config!);
-        successCount++;
-      } on Object {/* 单个失败不影响其他 */}
-    }
+    // 批量入库：整批一次持久化 + 一次通知（逐个 addSource 的写盘/通知
+    // 风暴在大库导入时冻结主线程）。
+    final configs = selected
+        .where((item) => item.config != null)
+        .map((item) => item.config!)
+        .toList();
+    final successCount = configs.isEmpty
+        ? 0
+        : context.read<SourceRepository>().addSources(configs);
 
     if (mounted) {
       final l10n = AppLocalizations.of(context);
@@ -552,6 +1012,39 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       appBar: AppBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
+          // 可用性检测只在总源管理页出现（模块内的源页签没有 AppBar）：
+          // 目标 = 当前分类的启用源；只在「源列表」页签露出（其余页签看不到
+          // 被检测的列表）。
+          if (widget.filterType == null && _tab == _SourceTab.list)
+            _probing
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: AppTokens.spaceMd,
+                    ),
+                    child: Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.4),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(Icons.network_check_rounded),
+                    tooltip: l10n.sourceProbe,
+                    onPressed: () => _probeVisibleSources(
+                      l10n,
+                      _getCategorySources(
+                        _getFilteredSources(context.read<SourceRepository>()),
+                        _category,
+                      ),
+                    ),
+                  ),
+          IconButton(
+            icon: const Icon(Icons.ios_share_rounded),
+            tooltip: l10n.sourceExport,
+            onPressed: () => showSourceExportSheet(context),
+          ),
           IconButton(
             icon: Icon(
               _showHidden
@@ -659,15 +1152,29 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     // 若指定了 filterType（从模块设置页进入），直接显示单列表，不加分类 Tab。
     if (widget.filterType != null) {
       final section = widget.mediaServerSection;
+      final Widget searchField = _buildSourceSearchField(l10n);
       if (sources.isEmpty) {
+        // 搜索进行中但当前过滤集为空 → 搜索框保留（可继续编辑关键词），
+        // 内容区显示「暂无结果」。
+        if (_sourceQuery.trim().isNotEmpty) {
+          return Column(
+            children: <Widget>[
+              searchField,
+              Expanded(
+                child: AppEmptyState(
+                  icon: Icons.search_off_rounded,
+                  message: l10n.noResults,
+                ),
+              ),
+            ],
+          );
+        }
         if (section == null) {
           return AppEmptyState(
             icon: Icons.extension_rounded,
             message: l10n.sourceListEmpty,
             actionLabel: l10n.addSource,
             onAction: () => _switchTab(_SourceTab.network),
-            secondaryActionLabel: l10n.enableRecommendedSources,
-            onSecondaryAction: () => _enableRecommended(l10n),
           );
         }
         // 有前置区块（媒体服务器配置）时，空状态放在区块下方仍可达。
@@ -688,40 +1195,125 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                 message: l10n.sourceListEmpty,
                 actionLabel: l10n.addSource,
                 onAction: () => _switchTab(_SourceTab.network),
-                secondaryActionLabel: l10n.enableRecommendedSources,
-                onSecondaryAction: () => _enableRecommended(l10n),
               ),
             ),
           ],
         );
       }
-      return SingleChildScrollView(
-        // 媒体服务器区块与源列表并入同一条滚动流：列表 shrinkWrap 撑开、
-        // 滚动交给外层，区块不再固定在顶部，而是跟着列表一起滚走。
-        child: Column(
-          children: <Widget>[
-            if (section != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppTokens.spaceMd,
-                  AppTokens.spaceXs,
-                  AppTokens.spaceMd,
-                  0,
+      // 搜索进行中才走平铺列表（跨组拍平、禁拖拽）。大库列表必须脱离
+      // 合并滚动：合并滚动要求列表 shrinkWrap 撑开全部行，首帧全量构建+
+      // 布局，上千源会冻结/OOM 崩溃；前置区块（媒体服务器配置）维持固定
+      // 在列表上方。搜索框不吸顶：挂在 ReorderableListView 原生 header
+      // 滑块里（同一滚动视图内的 SliverToBoxAdapter，无额外视口层），随
+      // 列表滚走，行下标/拖拽/虚拟化不受影响；合并滚动路径直接把搜索框
+      // 放进外层滚动流首子项。两条路径随过滤行数跨阈值实时切换，搜索框
+      // 经 GlobalKey 平移重挂，输入焦点不丢。
+      if (_sourceQuery.trim().isNotEmpty) {
+        Widget content;
+        if (sources.length > _virtualListThreshold) {
+          content = Column(
+            children: <Widget>[
+              if (section != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTokens.spaceMd,
+                    AppTokens.spaceXs,
+                    AppTokens.spaceMd,
+                    0,
+                  ),
+                  child: section,
                 ),
-                child: section,
+              Expanded(
+                child: _buildSourceListView(
+                  l10n,
+                  sources,
+                  header: _buildHeaderSearchField(
+                    l10n,
+                    !GeneralSettingsStore
+                        .instance.settings.sourceDragSplitEffect,
+                  ),
+                ),
               ),
-            _buildSourceListView(l10n, sources, scrollsWithParent: true),
-          ],
-        ),
+            ],
+          );
+        } else {
+          content = SingleChildScrollView(
+            // 媒体服务器区块与源列表并入同一条滚动流：列表 shrinkWrap 撑开、
+            // 滚动交给外层，区块不再固定在顶部，而是跟着列表一起滚走。
+            // 搜索框同样并入这条滚动流（首子项），随内容一起滚走。
+            child: Column(
+              children: <Widget>[
+                searchField,
+                if (section != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTokens.spaceMd,
+                      AppTokens.spaceXs,
+                      AppTokens.spaceMd,
+                      0,
+                    ),
+                    child: section,
+                  ),
+                _buildSourceListView(l10n, sources, scrollsWithParent: true),
+              ],
+            ),
+          );
+        }
+        return AppNarrowContent(child: content);
+      }
+      // 分组视图（默认）：每组一张圆角卡（卡头可折叠、组内拖拽重排），
+      // 前置区块、搜索/管理栏与卡片并入同一条滚动流。
+      return _buildGroupedSourceList(
+        l10n,
+        sources,
+        leadingSection: section,
+        scope: widget.filterType!.mediaBucket,
       );
     }
 
     // filterType == null（设置页总入口）：3 分类胶囊分段（与页面模式行的
     // 下划线页签互换后的格式），内容按下标直接切换（不再走 TabBarView，
-    // 分类间不再支持横滑）。
+    // 分类间不再支持横滑）。搜索框不吸顶：非空分类挂在列表 header 滑块里
+    // 随内容滚走；分类无源（无可滚内容）时钉在空态上方供继续编辑关键词。
+    final List<PluginConfig> categorySources =
+        _getCategorySources(sources, _category);
+    final String categoryLabel = switch (_category) {
+      0 => l10n.sourceCategoryNovel,
+      1 => l10n.sourceCategoryMedia,
+      _ => l10n.sourceCategoryComic,
+    };
+    final Widget categoryView;
+    if (categorySources.isEmpty) {
+      categoryView = Column(
+        children: <Widget>[
+          _buildSourceSearchField(l10n),
+          Expanded(
+            child: _buildCategoryList(l10n, categorySources, categoryLabel),
+          ),
+        ],
+      );
+    } else if (_sourceQuery.trim().isNotEmpty) {
+      // 搜索进行中：跨组拍平的平铺列表（禁拖拽），结构不变。
+      categoryView = _buildCategoryList(
+        l10n,
+        categorySources,
+        categoryLabel,
+        header: _buildHeaderSearchField(
+          l10n,
+          !GeneralSettingsStore.instance.settings.sourceDragSplitEffect,
+        ),
+      );
+    } else {
+      // 分组视图（默认）：每组一张圆角卡（卡头可折叠、组内拖拽重排），
+      // 作用域=当前分类对应的模块桶。
+      categoryView = _buildGroupedSourceList(
+        l10n,
+        categorySources,
+        scope: _categoryScope,
+      );
+    }
     return Column(
       children: <Widget>[
-        if (sources.isNotEmpty) _buildEnableRecommendedTile(l10n),
         Padding(
           padding: const EdgeInsets.symmetric(
             horizontal: AppTokens.spaceLg,
@@ -753,27 +1345,27 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ],
           ),
         ),
-        Expanded(
-          child: <Widget>[
-            _buildCategoryList(l10n, _getCategorySources(sources, 0),
-                l10n.sourceCategoryNovel),
-            _buildCategoryList(l10n, _getCategorySources(sources, 1),
-                l10n.sourceCategoryMedia),
-            _buildCategoryList(l10n, _getCategorySources(sources, 2),
-                l10n.sourceCategoryComic),
-          ][_category],
-        ),
+        Expanded(child: AppNarrowContent(child: categoryView)),
       ],
     );
   }
 
   /// 构建单个分类下的源列表（含空状态）。
+  /// [header] 非空时（仅非空分类）并入列表 header 滑块，不吸顶。
   Widget _buildCategoryList(
     AppLocalizations l10n,
     List<PluginConfig> sources,
-    String categoryLabel,
-  ) {
+    String categoryLabel, {
+    Widget? header,
+  }) {
     if (sources.isEmpty) {
+      // 搜索进行中该分类无匹配 → 显示「暂无结果」而非分类空态。
+      if (_sourceQuery.trim().isNotEmpty) {
+        return AppEmptyState(
+          icon: Icons.search_off_rounded,
+          message: l10n.noResults,
+        );
+      }
       return AppEmptyState(
         icon: Icons.extension_rounded,
         message: l10n.sourceCategoryEmpty(categoryLabel),
@@ -781,7 +1373,473 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         onAction: () => _switchTab(_SourceTab.network),
       );
     }
-    return _buildSourceListView(l10n, sources);
+    return _buildSourceListView(l10n, sources, header: header);
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // 分组视图：每组一张「设置分组同款」圆角卡，卡间 12px 分隔；
+  // 卡头可折叠（状态持久化在 [SourceGroupStore]），组内长按拖拽重排。
+  // 分组按模块隔离（scope = mediaBucket 桶）：分组与空组只出现在所属模块。
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /// 当前过滤集 [sources]（须已按模块过滤）按分组切段。分组按 [scope]
+  /// 模块取定义、按存储顺序；仅保留当前视图有成员的组 + 本模块内全库
+  /// 尚无成员的组（新建组不消失，但不跨模块出现）。未分组段固定殿后。
+  List<({String key, String name, List<PluginConfig> members})>
+      _groupSections(
+    AppLocalizations l10n,
+    SourceGroupStore store,
+    List<PluginConfig> sources, {
+    required SourceType scope,
+  }) {
+    final Map<String, List<PluginConfig>> byGroup =
+        <String, List<PluginConfig>>{};
+    for (final PluginConfig s in sources) {
+      final String? gid = store.groupIdOf(s.id);
+      if (gid == null) continue;
+      (byGroup[gid] ??= <PluginConfig>[]).add(s);
+    }
+    final List<({String key, String name, List<PluginConfig> members})>
+        sections =
+        <({String key, String name, List<PluginConfig> members})>[];
+    for (final SourceGroup g in store.groupsFor(scope)) {
+      final List<PluginConfig>? members = byGroup[g.id];
+      if (members != null && members.isNotEmpty) {
+        sections.add((key: g.id, name: g.name, members: members));
+      } else if (store.hasNoMember(g.id)) {
+        sections.add((
+          key: g.id,
+          name: g.name,
+          members: const <PluginConfig>[],
+        ));
+      }
+    }
+    // 归属表里指向已不存在分组的源（如数据半写损坏）按未分组兜底，
+    // 不允许任何源从视图里消失。
+    final Set<String> knownGroupIds =
+        store.groupsFor(scope).map((g) => g.id).toSet();
+    final List<PluginConfig> ungrouped = sources
+        .where((s) {
+          final String? gid = store.groupIdOf(s.id);
+          return gid == null || !knownGroupIds.contains(gid);
+        })
+        .toList(growable: false);
+    if (ungrouped.isNotEmpty) {
+      sections.add((
+        key: SourceGroupStore.ungroupedIdFor(scope),
+        name: l10n.groupUngrouped,
+        members: ungrouped,
+      ));
+    }
+    return sections;
+  }
+
+  /// 分组视图主体：前置区块、搜索/管理栏与分组卡并入同一条滚动流。
+  /// 搜索进行中不走本方法（调用方回退平铺列表，跨组拍平、禁拖拽）。
+  ///
+  /// 卡内沿用「设置分组同款强调色连体卡」的两档渲染：低配（默认）=整卡
+  /// 静态 Material；高配（断卡动效开）=行分段自绘，组内拖拽断口跟手。
+  /// 折叠卡只渲染卡头（行懒建）；组内行超过 [_virtualListThreshold] 时
+  /// 截断出「显示全部」行——shrinkWrap 要求全量构建+布局所有行，上千源
+  /// 会冻结主线程甚至 OOM，与整表虚拟化阈值同一道防线。
+  Widget _buildGroupedSourceList(
+    AppLocalizations l10n,
+    List<PluginConfig> sources, {
+    Widget? leadingSection,
+    required SourceType scope,
+  }) {
+    final SourceGroupStore store = context.read<SourceGroupStore>();
+    // 只订阅结构版本（值本身不用，仅用于结构变化时重建本方法重切段）：
+    // 折叠切换不整页重建（否则展开卡的全量行会跟着重建，交互卡顿），
+    // 由各卡自己的 select 精确刷新。
+    context.select<SourceGroupStore, int>((s) => s.structureVersion);
+    final List<
+        ({String key, String name, List<PluginConfig> members})> sections =
+        _groupSections(l10n, store, sources, scope: scope);
+    // 低配开关即时生效：监听通用设置，切换断卡动效后无需重进页面。
+    return ListenableBuilder(
+      listenable: GeneralSettingsStore.instance,
+      builder: (context, _) {
+        final bool lowSpec =
+            !GeneralSettingsStore.instance.settings.sourceDragSplitEffect;
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (PointerDownEvent e) => _pointerY = e.position.dy,
+          onPointerMove: (PointerMoveEvent e) {
+            _pointerY = e.position.dy;
+            _updateLiveGap();
+            _maybeAutoScroll();
+          },
+          // 框架取消拖拽（系统手势等）不走 onReorderEnd，这里兜底复位。
+          onPointerCancel: (PointerCancelEvent e) => _endDrag(),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (ScrollNotification n) {
+              // 框架内置自动滚动引起的滚动也要同步断口圆角。
+              _updateLiveGap();
+              return false;
+            },
+            child: AppNarrowContent(
+              child: CustomScrollView(
+                slivers: <Widget>[
+                  if (leadingSection != null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppTokens.spaceMd,
+                          AppTokens.spaceXs,
+                          AppTokens.spaceMd,
+                          0,
+                        ),
+                        child: leadingSection,
+                      ),
+                    ),
+                  SliverToBoxAdapter(
+                      child: _buildGroupHeaderBar(l10n, scope)),
+                  if (_probing)
+                    SliverToBoxAdapter(child: _buildProbeProgress(l10n)),
+                  SliverPadding(
+                    // 卡间横向 12px 与前置区块对齐；底栏避让量留在卡外。
+                    padding: const EdgeInsets.fromLTRB(
+                          AppTokens.spaceMd,
+                          AppTokens.spaceXs,
+                          AppTokens.spaceMd,
+                          0,
+                        ) +
+                        context.glassBarInset,
+                    sliver: SliverList.builder(
+                      itemCount: sections.length,
+                      itemBuilder: (context, i) {
+                        final bool last = i == sections.length - 1;
+                        final section = sections[i];
+                        return Padding(
+                          padding: EdgeInsets.only(
+                            bottom: last ? 0 : AppTokens.spaceSm,
+                          ),
+                          // 每卡独立订阅自己的折叠态：切换折叠只重建本卡，
+                          // 其余卡与整页不动（select 按值比较，不命中不重建）。
+                          child: Builder(
+                            builder: (cardCtx) {
+                              final bool collapsed = cardCtx
+                                  .select<SourceGroupStore, bool>(
+                                (s) => s.isCollapsed(section.key),
+                              );
+                              return _buildGroupCard(
+                                l10n,
+                                section,
+                                lowSpec,
+                                collapsed,
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 分组视图顶栏：搜索框（自带左右 12px 留白）+ 右侧「源排序」菜单与
+  /// 「管理分组」入口（两者并排），按钮右缘与分组卡对齐。分组管理面板只
+  /// 操作 [scope] 模块内的分组。
+  ///
+  /// 可用性检测入口不在这里：它是总源管理页的操作，挂在 AppBar「导出源」旁。
+  Widget _buildGroupHeaderBar(AppLocalizations l10n, SourceType scope) {
+    return Row(
+      children: <Widget>[
+        Expanded(child: _buildSourceSearchField(l10n)),
+        _buildSourceSortMenu(l10n),
+        Padding(
+          padding: const EdgeInsets.only(right: AppTokens.spaceMd),
+          child: AppIconButton(
+            icon: Icons.create_new_folder_rounded,
+            tooltip: l10n.manageGroups,
+            onPressed: () => showSourceGroupManageSheet(context, scope),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 单个分组卡。折叠=一张只含卡头的完整圆角卡（行全部懒建不构建）；
+  /// 展开卡身 = 卡头 + 组内可拖拽行（+ 截断时的「显示全部」行）。
+  /// [collapsed] 由调用方 select 精确传入（切换折叠只重建本卡）。
+  Widget _buildGroupCard(
+    AppLocalizations l10n,
+    ({String key, String name, List<PluginConfig> members}) section,
+    bool lowSpec,
+    bool collapsed,
+  ) {
+    final SourceAuthManager auth = context.watch<SourceAuthManager>();
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    if (collapsed) {
+      // 折叠卡：两种动效档一致——一张静态圆角卡只含卡头。
+      return Material(
+        color: AppTheme.cardContainer(scheme),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: _buildGroupHeaderContent(l10n, scheme, section, collapsed),
+      );
+    }
+    final List<PluginConfig> members = section.members;
+    final bool capped = members.length > _virtualListThreshold &&
+        !_fullyShownGroups.contains(section.key);
+    final List<PluginConfig> shown = capped
+        ? members.sublist(0, _virtualListThreshold)
+        : members;
+    if (lowSpec) {
+      return Material(
+        color: AppTheme.cardContainer(scheme),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: <Widget>[
+            _buildGroupHeaderContent(l10n, scheme, section, collapsed),
+            if (shown.isNotEmpty) ...<Widget>[
+              const Divider(
+                height: 1,
+                thickness: 1,
+                indent: AppTokens.spaceLg,
+                endIndent: AppTokens.spaceLg,
+              ),
+              _buildGroupRows(l10n, auth, scheme, shown, lowSpec,
+                  capped: capped),
+            ],
+            if (capped)
+              _buildGroupShowAllRow(l10n, scheme, section, lowSpec: true),
+          ],
+        ),
+      );
+    }
+    // 高配（断卡动效）：无外层 Material，卡头段与行段各自自绘拼成整卡，
+    // 拖拽断口把卡分成两个圆角卡（行圆角由 [_GroupDragRow] 实时更新）。
+    // 卡头段的底圆角：组内没有行（空组/截断前的兜底）时由卡头收口。
+    return Column(
+      children: <Widget>[
+        Container(
+          decoration: BoxDecoration(
+            color: AppTheme.cardContainer(scheme),
+            borderRadius: BorderRadius.vertical(
+              top: const Radius.circular(AppTokens.radiusLg),
+              bottom: shown.isEmpty
+                  ? const Radius.circular(AppTokens.radiusLg)
+                  : Radius.zero,
+            ),
+          ),
+          child: Column(
+            children: <Widget>[
+              _buildGroupHeaderContent(l10n, scheme, section, collapsed),
+              if (shown.isNotEmpty)
+                const Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: AppTokens.spaceLg,
+                  endIndent: AppTokens.spaceLg,
+                ),
+            ],
+          ),
+        ),
+        if (shown.isNotEmpty)
+          _buildGroupRows(l10n, auth, scheme, shown, lowSpec,
+              capped: capped),
+        if (capped)
+          _buildGroupShowAllRow(l10n, scheme, section, lowSpec: false),
+      ],
+    );
+  }
+
+  /// 卡头内容行：分组名（设置分组同款 titleSmall+primary）+ 源计数 +
+  /// 折叠箭头；点击切换折叠（持久化，未分组段同样可折叠）。
+  Widget _buildGroupHeaderContent(
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    ({String key, String name, List<PluginConfig> members}) section,
+    bool collapsed,
+  ) {
+    return InkWell(
+      onTap: () => context
+          .read<SourceGroupStore>()
+          .setCollapsed(section.key, !collapsed),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.spaceLg,
+          AppTokens.spaceSm,
+          AppTokens.spaceMd,
+          AppTokens.spaceSm,
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                section.name,
+                style: Theme.of(context)
+                    .textTheme
+                    .titleSmall
+                    ?.copyWith(color: scheme.primary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: AppTokens.spaceSm),
+            Text(
+              l10n.sourceGroupCount(section.members.length),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(width: AppTokens.spaceSm),
+            AnimatedRotation(
+              turns: collapsed ? -0.25 : 0,
+              duration: const Duration(milliseconds: 150),
+              child: Icon(
+                Icons.expand_more_rounded,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 截断卡尾的「显示全部 N 个源」行：点按放行本组剩余行（会话级）。
+  /// 低配=普通行并入外层 Material；高配=自绘分段并承担卡底圆角。
+  Widget _buildGroupShowAllRow(
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    ({String key, String name, List<PluginConfig> members}) section, {
+    required bool lowSpec,
+  }) {
+    final Widget row = Column(
+      children: <Widget>[
+        const Divider(
+          height: 1,
+          thickness: 1,
+          indent: AppTokens.spaceLg,
+          endIndent: AppTokens.spaceLg,
+        ),
+        InkWell(
+          onTap: () => setState(() => _fullyShownGroups.add(section.key)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceMd),
+            child: Center(
+              child: Text(
+                l10n.sourceGroupShowAll(section.members.length),
+                style: Theme.of(context)
+                    .textTheme
+                    .labelLarge
+                    ?.copyWith(color: scheme.primary),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+    if (lowSpec) return row;
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.cardContainer(scheme),
+        borderRadius: const BorderRadius.vertical(
+          bottom: Radius.circular(AppTokens.radiusLg),
+        ),
+      ),
+      child: row,
+    );
+  }
+
+  /// 分组卡的行列表：组内长按拖拽重排，与平铺列表共用同一套断口跟手
+  /// 机制（[_dragGap] / [_dragItemKeys] 按源 id 复用，断口下标为组内
+  /// 局部下标）；落点只合并回本组子集在原全表中的槽位。分组视图只在
+  /// 非搜索态渲染，行始终挂拖拽监听。[capped] 为 true 时末行不承担
+  /// 卡底圆角（由「显示全部」行收口）。
+  Widget _buildGroupRows(
+    AppLocalizations l10n,
+    SourceAuthManager auth,
+    ColorScheme scheme,
+    List<PluginConfig> shown,
+    bool lowSpec, {
+    required bool capped,
+  }) {
+    return ReorderableListView.builder(
+      itemCount: shown.length,
+      // 组卡并入页面滚动流：全部行直接撑开，滚动交给外层。
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      buildDefaultDragHandles: false,
+      proxyDecorator: (Widget child, int index, Animation<double> animation) {
+        final Color dragBg = Color.alphaBlend(
+          scheme.primaryContainer.withValues(alpha: 0.5),
+          AppTheme.cardContainer(scheme),
+        );
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, _) {
+            final double t = Curves.easeOut.transform(animation.value);
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: dragBg,
+                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: scheme.shadow.withValues(alpha: 0.26 * t),
+                    blurRadius: 16 * t + 4,
+                    offset: Offset(0, 7 * t + 2),
+                  ),
+                ],
+              ),
+              child: _proxyTile ?? child,
+            );
+          },
+        );
+      },
+      onReorderStart: (int index) {
+        AppHaptics.thunk();
+        final Rect? r = _dragItemRect(shown[index].id);
+        _proxyTile = _sourceTile(l10n, auth, shown[index]);
+        _dragSources = shown;
+        _dragOriginTopY = r?.top ?? 0;
+        _dragExtent = r?.height ?? 0;
+        _dragRefPointerY = _pointerY;
+        _dragGap.value = (start: index, gap: index);
+      },
+      onReorderEnd: (int index) => _endDrag(),
+      onReorderItem: (int oldIndex, int newIndex) {
+        final ids = shown.map((s) => s.id).toList();
+        final moved = ids.removeAt(oldIndex);
+        ids.insert(newIndex, moved);
+        // 组内拖动只重排本组子集在原全表中的槽位（与分类子集拖动一致）。
+        context.read<SourceRepository>().setVisibleSourceOrder(ids);
+      },
+      itemBuilder: (BuildContext context, int i) {
+        final s = shown[i];
+        return KeyedSubtree(
+          // GlobalKey 供拖拽中实时量取行矩形（镜像落点规则用）。
+          key: _dragKey(s.id),
+          // 断口圆角在行内用 ValueListenableBuilder 精确订阅：未命中断口
+          // 的行返回缓存实例，拖拽逐帧只重建断口两侧的 ≤2 行（其余卡、
+          // 其余行不动——展开多卡时拖拽不再全量重建）。
+          child: _GroupDragRow(
+            index: i,
+            rowCount: shown.length,
+            tile: _sourceTile(l10n, auth, s),
+            lowSpec: lowSpec,
+            capped: capped,
+            dragGap: _dragGap,
+          ),
+        );
+      },
+    );
   }
 
   /// 构建源列表 ListView（复用于单列表与分类 Tab）。
@@ -794,10 +1852,13 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   /// [scrollsWithParent] 为 true 时（媒体服务器区块并入滚动流的场景）：
   /// 列表 `shrinkWrap` 撑开全部行 + `NeverScrollableScrollPhysics` 把滚动
   /// 让给外层 [SingleChildScrollView]，自身不再截留手势。
+  /// [header] 为搜索框等非行元素头部：以 SDK 原生 header 滑块并入同一
+  /// 滚动视图（不吸顶、随内容滚走），不占行下标、不影响拖拽。
   Widget _buildSourceListView(
     AppLocalizations l10n,
     List<PluginConfig> sources, {
     bool scrollsWithParent = false,
+    Widget? header,
   }) {
     // 监听登录态：源登录/登出后列表实时刷新「未登录」徽章（项 2）。
     final SourceAuthManager auth = context.watch<SourceAuthManager>();
@@ -818,6 +1879,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         scrollsWithParent,
         lowSpec,
         drag,
+        header,
       ),
     );
     // 视口处理：高配=透明圆角裁剪（滚动中边缘圆滑，卡底由行段自绘）；
@@ -896,6 +1958,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     bool scrollsWithParent,
     bool lowSpec,
     ({int start, int gap})? drag,
+    Widget? header,
   ) {
     // 断口两侧行的下标（拖拽中由 [_updateLiveGap] 实时更新）。
     // SDK 平移规则：g<d 时 [g,d) 各行下移一格、g>d 时 (d,g) 各行上移一格，
@@ -910,7 +1973,16 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     final int belowGapItem = (!dragging || lowSpec)
         ? -1
         : (gg < dd && gapSlot + 1 <= dd ? gapSlot : gapSlot + 1);
-    return ReorderableListView(
+    // 大库列表虚拟化：超过阈值后行必须懒建，且 shrinkWrap 必须关闭——
+    // shrinkWrap 要求首帧量出全部行高，等于把每一行都构建+布局一遍，
+    // 上千源会冻结主线程甚至 OOM（「导入太多书源后进源管理崩溃」的根因）。
+    final bool virtual = sources.length > _virtualListThreshold;
+    // 一律走 .builder：itemBuilder 懒建行（小列表行为与 children 版一致）。
+    return ReorderableListView.builder(
+      itemCount: sources.length,
+      // 非行元素头部（源列表搜索框）：SDK 以同一滚动视图内的
+      // SliverToBoxAdapter 承载，跟列表一起滚动，不占行下标、不影响拖拽。
+      header: header,
       // 低配（默认）：整卡为一张静态强调色卡（首次对话版式），行内容平铺，
       // 卡自身左右 12px 与媒体服务器等前置区块对齐；底栏避让由外层卡片
       // Padding 承担（卡内只留设计留白，避免无源空白被涂成卡底色）。
@@ -932,8 +2004,10 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       // 媒体服务器区块场景：列表全部行直接撑开，滚动交给外层容器。
       // 低配整卡模式同理收成内容高度：卡底只包住有源的行，末行以下的
       // 空白区不再被强调色卡裹住（高配行段自绘本就如此）。
-      shrinkWrap: scrollsWithParent || lowSpec,
-      physics: scrollsWithParent ? const NeverScrollableScrollPhysics() : null,
+      shrinkWrap: !virtual && (scrollsWithParent || lowSpec),
+      physics: scrollsWithParent && !virtual
+          ? const NeverScrollableScrollPhysics()
+          : null,
       // 禁用默认拖动手柄：拖动改由行内长按接管，行首不再被把手占位。
       buildDefaultDragHandles: false,
       // 拖起浮卡：强调色底 + 圆角 + 单层投影（无缩放/位移/描边）。
@@ -986,17 +2060,53 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         final ids = sources.map((s) => s.id).toList();
         final moved = ids.removeAt(oldIndex);
         ids.insert(newIndex, moved);
-        context.read<SourceRepository>().setSourceOrder(ids);
+        // 子集拖动只重排可见项在原全表中的槽位：直接写全量顺序会把
+        // 分类/模块/隐藏过滤掉的源统一推到末尾。
+        context.read<SourceRepository>().setVisibleSourceOrder(ids);
       },
-      children: <Widget>[
-        for (final (i, s) in sources.indexed)
-          KeyedSubtree(
-            // GlobalKey 供拖拽中实时量取行矩形（镜像落点规则用）。
-            key: _dragKey(s.id),
-            child: lowSpec
-                ? // 低配（默认）：行内容平铺在整卡上，无分段底色、无圆角。
-                Column(
+      // itemBuilder 懒建行（大库只构建可见行；小列表行为与逐条 children 一致）。
+      itemBuilder: (BuildContext context, int i) {
+        final s = sources[i];
+        return KeyedSubtree(
+          // GlobalKey 供拖拽中实时量取行矩形（镜像落点规则用）。
+          key: _dragKey(s.id),
+          child: lowSpec
+              ? // 低配（默认）：行内容平铺在整卡上，无分段底色、无圆角。
+              Column(
+                  children: <Widget>[
+                    if (i > 0)
+                      const Divider(
+                        height: 1,
+                        thickness: 1,
+                        indent: AppTokens.spaceLg,
+                        endIndent: AppTokens.spaceLg,
+                      ),
+                    // 搜索进行中不挂拖拽监听：过滤子集排序会冲掉未显示源的顺序。
+                    _sourceQuery.isEmpty
+                        ? ReorderableDelayedDragStartListener(
+                            index: i,
+                            child: _sourceTile(l10n, auth, s),
+                          )
+                        : _sourceTile(l10n, auth, s),
+                  ],
+                )
+              : Container(
+                  key: Key(s.id),
+                  decoration: BoxDecoration(
+                    // 分段底色拼出连体卡；列表内被拖项由框架隐藏为透明占位。
+                    color: AppTheme.cardContainer(scheme),
+                    borderRadius: BorderRadius.vertical(
+                      top: (i == 0 || i == belowGapItem)
+                          ? const Radius.circular(AppTokens.radiusLg)
+                          : Radius.zero,
+                      bottom: (i == sources.length - 1 || i == aboveGapItem)
+                          ? const Radius.circular(AppTokens.radiusLg)
+                          : Radius.zero,
+                    ),
+                  ),
+                  child: Column(
                     children: <Widget>[
+                      // 发丝分隔线随行携带（与设置分组一致），首行无线。
                       if (i > 0)
                         const Divider(
                           height: 1,
@@ -1004,55 +2114,45 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                           indent: AppTokens.spaceLg,
                           endIndent: AppTokens.spaceLg,
                         ),
-                      ReorderableDelayedDragStartListener(
-                        index: i,
-                        child: _sourceTile(l10n, auth, s),
-                      ),
+                      // 长按整行启动拖动；开关/「更多」菜单等控件自身手势
+                      // 优先，点击行为不受影响。搜索进行中不挂拖拽监听
+                      // （过滤子集排序会冲掉未显示源的顺序）。
+                      _sourceQuery.isEmpty
+                          ? ReorderableDelayedDragStartListener(
+                              index: i,
+                              child: _sourceTile(l10n, auth, s),
+                            )
+                          : _sourceTile(l10n, auth, s),
                     ],
-                  )
-                : Container(
-                    key: Key(s.id),
-                    decoration: BoxDecoration(
-                      // 分段底色拼出连体卡；列表内被拖项由框架隐藏为透明占位。
-                      color: AppTheme.cardContainer(scheme),
-                      borderRadius: BorderRadius.vertical(
-                        top: (i == 0 || i == belowGapItem)
-                            ? const Radius.circular(AppTokens.radiusLg)
-                            : Radius.zero,
-                        bottom: (i == sources.length - 1 || i == aboveGapItem)
-                            ? const Radius.circular(AppTokens.radiusLg)
-                            : Radius.zero,
-                      ),
-                    ),
-                    child: Column(
-                      children: <Widget>[
-                        // 发丝分隔线随行携带（与设置分组一致），首行无线。
-                        if (i > 0)
-                          const Divider(
-                            height: 1,
-                            thickness: 1,
-                            indent: AppTokens.spaceLg,
-                            endIndent: AppTokens.spaceLg,
-                          ),
-                        // 长按整行启动拖动；开关/「更多」菜单等控件自身手势
-                        // 优先，点击行为不受影响。
-                        ReorderableDelayedDragStartListener(
-                          index: i,
-                          child: _sourceTile(l10n, auth, s),
-                        ),
-                      ],
-                    ),
                   ),
-          ),
-      ],
+                ),
+        );
+      },
     );
   }
 
   /// 源行内容（列表行与拖拽浮卡共用）：无自带卡底，底色由外层提供。
+  ///
+  /// 外包一层按单源订阅的 [_ProbeAware]：只有该源检测结果变化才重建这一行
+  /// （批量检测逐源落地，不触发整页重建）。
   Widget _sourceTile(
     AppLocalizations l10n,
     SourceAuthManager auth,
     PluginConfig s,
+  ) {
+    return _ProbeAware(
+      id: s.id,
+      builder: (SourceProbeResult? probe) =>
+          _buildSourceTile(l10n, auth, s, probe),
+    );
+  }
+
+  /// 源行内容本体（[probe] 为该源最近一次检测结果，null = 未检测过）。
+  Widget _buildSourceTile(
+    AppLocalizations l10n,
+    SourceAuthManager auth,
+    PluginConfig s,
+    SourceProbeResult? probe,
   ) {
     return UnifiedSourceTile(
       name: s.name,
@@ -1067,14 +2167,19 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       mirrorSettingsTooltip: l10n.mirrorSettings,
       hideTooltip: l10n.sourceHide,
       unhideTooltip: l10n.sourceShowHidden,
-      editTooltip: l10n.sourceEdit,
       deleteTooltip: l10n.sourceDelete,
       migrateTooltip: l10n.sourceMigrate,
       networkOverrideTooltip: l10n.sourceNetworkOverride,
-      loginTooltip: l10n.sourceLogin,
+      loginTooltip:
+          isShuyuanSourceConfig(s) ? l10n.bookSourceLogin : l10n.sourceLogin,
+      // legado 书源同样复用全字段编辑页；其变量键值编辑独立为「源变量」项。
+      editTooltip: l10n.sourceEdit,
+      varsTooltip: l10n.bookSourceVarEdit,
       // 源管理页：操作收进「更多」菜单，更清爽
       useMoreMenu: true,
       moreMenuTooltip: l10n.moreActions,
+      groupTooltip: l10n.sourceGroupAssignTitle,
+      onGroup: () => showSourceGroupAssignDialog(context, s),
       isIncognito: ConfigLoader.instance.isIncognito(s),
       incognitoTooltip: l10n.incognitoMode,
       incognitoOnLabel: l10n.incognitoModeOn,
@@ -1086,15 +2191,20 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
           // 状态难以确认是否生效。
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(value
-                  ? l10n.incognitoOnToast
-                  : l10n.incognitoOffToast),
+              content:
+                  Text(value ? l10n.incognitoOnToast : l10n.incognitoOffToast),
             ),
           );
         }
       },
       onToggle: (bool value) =>
           context.read<SourceRepository>().setEnabled(s.id, value),
+      enabledExplore: s.enabledExplore,
+      exploreOnLabel: l10n.sourceExploreOn,
+      exploreOffLabel: l10n.sourceExploreOff,
+      onExploreToggle: (bool value) => context
+          .read<SourceRepository>()
+          .setEnabledExplore(s.id, value),
       onMirrorSettings: () => Navigator.of(context).push(
         AppPageRoute<void>(
           builder: (_) => SourceMirrorScreen(source: s),
@@ -1105,17 +2215,25 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
           builder: (_) => SourceNetworkOverrideScreen(source: s),
         ),
       ),
-      onLogin: () => Navigator.of(context).push(
-        AppPageRoute<void>(
-          builder: (_) => SourceLoginScreen(source: s),
-        ),
-      ),
+      onLogin: isShuyuanSourceConfig(s) && shuyuanLoginUrl(s) != null
+          ? () => showShuyuanLogin(context, s)
+          : () => Navigator.of(context).push(
+                AppPageRoute<void>(
+                  builder: (_) => SourceLoginScreen(source: s),
+                ),
+              ),
       onHide: () =>
           context.read<SourceRepository>().setHidden(s.id, !s.isHidden),
       onEdit: () => _showEditDialog(s),
+      onVars: isShuyuanSourceConfig(s)
+          ? () => showShuyuanVariableEditor(context, s)
+          : null,
       onDelete: () => _showDeleteConfirm(s),
       onMigrate:
           s.migrationMessage != null ? () => _showMigrateDialog(s) : null,
+      extraBadge: probe == null ? null : _probeBadge(l10n, probe),
+      onProbe: () => _probeSingleSource(l10n, s),
+      probeTooltip: l10n.sourceProbe,
     );
   }
 
@@ -1493,39 +2611,6 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  Widget _buildEnableRecommendedTile(AppLocalizations l10n) {
-    final repo = context.read<SourceRepository>();
-    final hasDisabled = repo.all.any(
-      (c) =>
-          !c.isDeprecated &&
-          !c.id.toLowerCase().contains('example') &&
-          !c.isEnabled,
-    );
-    if (!hasDisabled) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-      child: AppCard(
-        onTap: () => _enableRecommended(l10n),
-        child: ListTile(
-          leading: const Icon(Icons.playlist_add_check_rounded),
-          title: Text(l10n.enableRecommendedSources),
-          subtitle: Text(l10n.enableRecommendedSourcesHint),
-          trailing: const Icon(Icons.chevron_right_rounded),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _enableRecommended(AppLocalizations l10n) async {
-    final count =
-        await context.read<SourceRepository>().enableRecommendedSources();
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.recommendedSourcesEnabled(count))),
-      );
-    }
-  }
-
   // ═══════════════════════════════════════════════════════════════════════
   // Tab 2: 网络导入
   // ═══════════════════════════════════════════════════════════════════════
@@ -1549,16 +2634,13 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             hintText: l10n.networkImportPasteHint,
             prefixIcon: const Icon(Icons.link_rounded),
             border: const OutlineInputBorder(),
-            suffixIcon: _networkLoading
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : IconButton(
-                    icon: const Icon(Icons.check_rounded),
-                    onPressed: _fetchFromUrl,
-                  ),
+            // √ 恒定不变（用户要求 2026-11-21）：加载态不再把 suffixIcon
+            // 替换成转圈符号；加载提示由下方整块加载指示区承担，√ 仅在
+            // 加载中置灰以防重复提交。
+            suffixIcon: IconButton(
+              icon: const Icon(Icons.check_rounded),
+              onPressed: _networkLoading ? null : _fetchFromUrl,
+            ),
           ),
           keyboardType: TextInputType.url,
           onSubmitted: (_) => _fetchFromUrl(),
@@ -1826,6 +2908,138 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 源行检测结果的按源订阅槽：`select` 落到本组件，单个源的结果变化只重建
+/// 这一行（批量检测逐源落地不引起整页重建）。
+class _ProbeAware extends StatelessWidget {
+  const _ProbeAware({required this.id, required this.builder});
+
+  final String id;
+  final Widget Function(SourceProbeResult? probe) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final SourceProbeResult? probe =
+        context.select<SourceProbeStore, SourceProbeResult?>(
+      (SourceProbeStore store) => store.resultFor(id),
+    );
+    return builder(probe);
+  }
+}
+
+/// 分组卡内的一行：断口圆角的**行内门控订阅**。
+///
+/// 高配（断卡动效开）时逐帧监听 [_dragGap]：未命中断口的行按
+/// 「上/下承担圆角」签名返回缓存实例（元素短路，不重建子树），拖拽
+/// 每帧只重建断口两侧的 ≤2 行；低配不订阅（卡片动也不动）。行内容
+/// [tile] 由卡构建时预建一次，随卡重建而更新缓存。
+class _GroupDragRow extends StatefulWidget {
+  final int index;
+  final int rowCount;
+  final Widget tile;
+  final bool lowSpec;
+
+  /// true=末行不承担卡底圆角（「显示全部」行收口）。
+  final bool capped;
+  final ValueListenable<({int start, int gap})?> dragGap;
+
+  const _GroupDragRow({
+    required this.index,
+    required this.rowCount,
+    required this.tile,
+    required this.lowSpec,
+    required this.capped,
+    required this.dragGap,
+  });
+
+  @override
+  State<_GroupDragRow> createState() => _GroupDragRowState();
+}
+
+class _GroupDragRowState extends State<_GroupDragRow> {
+  Widget? _cached;
+  String _sig = '';
+
+  @override
+  void didUpdateWidget(_GroupDragRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 行内容/几何参数随卡重建而变：清缓存，确保下帧带新内容重建。
+    if (oldWidget.tile != widget.tile ||
+        oldWidget.index != widget.index ||
+        oldWidget.rowCount != widget.rowCount ||
+        oldWidget.capped != widget.capped) {
+      _cached = null;
+      _sig = '';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.lowSpec) {
+      // 低配：无分段底色、无断口动效，静态平铺（底色由外层 Material 提供）。
+      return _buildRow(false, false);
+    }
+    return ValueListenableBuilder<({int start, int gap})?>(
+      valueListenable: widget.dragGap,
+      builder: (context, drag, _) {
+        // 镜像 SDK 平移规则求断口两侧行下标（同 [_buildReorderableList]）。
+        final bool dragging = drag != null;
+        final int dd = drag?.start ?? -1;
+        final int gg = drag?.gap ?? -1;
+        final int gapSlot = dragging ? (gg <= dd ? gg : gg - 1) : 0;
+        final int aboveGapItem =
+            !dragging ? -1 : (gg > dd + 1 ? gapSlot : gapSlot - 1);
+        final int belowGapItem = !dragging
+            ? -1
+            : (gg < dd && gapSlot + 1 <= dd ? gapSlot : gapSlot + 1);
+        final bool topRadius = widget.index == belowGapItem;
+        final bool bottomRadius =
+            (widget.index == widget.rowCount - 1 && !widget.capped) ||
+                widget.index == aboveGapItem;
+        final String sig = '$topRadius|$bottomRadius';
+        if (sig == _sig && _cached != null) return _cached!;
+        _cached = _buildRow(topRadius, bottomRadius);
+        _sig = sig;
+        return _cached!;
+      },
+    );
+  }
+
+  Widget _buildRow(bool topRadius, bool bottomRadius) {
+    final Widget content = Column(
+      children: <Widget>[
+        if (widget.index > 0)
+          const Divider(
+            height: 1,
+            thickness: 1,
+            indent: AppTokens.spaceLg,
+            endIndent: AppTokens.spaceLg,
+          ),
+        // 长按整行启动拖动；开关/「更多」菜单等控件自身手势优先。
+        ReorderableDelayedDragStartListener(
+          index: widget.index,
+          child: widget.tile,
+        ),
+      ],
+    );
+    if (widget.lowSpec) return content;
+    // 分段底色拼出组内连体卡；被拖项由框架隐藏为透明占位。
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.cardContainer(Theme.of(context).colorScheme),
+        borderRadius: BorderRadius.vertical(
+          top: topRadius
+              ? const Radius.circular(AppTokens.radiusLg)
+              : Radius.zero,
+          bottom: bottomRadius
+              ? const Radius.circular(AppTokens.radiusLg)
+              : Radius.zero,
+        ),
+      ),
+      child: content,
     );
   }
 }

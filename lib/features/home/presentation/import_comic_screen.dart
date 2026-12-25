@@ -62,7 +62,7 @@ class _ImportComicScreenState extends State<ImportComicScreen> {
           continue;
         }
         // Android 走 FileType.any，需校验是否为漫画（图片）或 PDF 类型。
-        final kind = classifyByPath(f.path!);
+        final kind = classifyLocalFile(name: f.name, path: f.path);
         if (kind == null ||
             (kind != LocalMediaKind.images && kind != LocalMediaKind.pdf)) {
           if (!mounted) continue;

@@ -20,6 +20,11 @@ import '../scraper/http_fetcher.dart';
 import '../services/config_loader.dart';
 import '../storage/file_prefs_backend.dart';
 import '../utils/app_log.dart';
+import '../utils/utf16_sanitizer.dart';
+
+/// 可空字符串的 UTF-16 净化（保持 null 语义）。
+String? _cleanUtf16(String? value) =>
+    value == null ? null : Utf16Sanitizer.sanitize(value);
 
 /// 历史条目——记录最近浏览的内容。
 class HistoryEntry {
@@ -64,6 +69,14 @@ class HistoryEntry {
   /// [HistoryEntry.fromMediaItem] 重建，标记自动复位。
   final bool coverFetchFailed;
 
+  /// 本地内容标记（等价 [MediaItem.extra]）。
+  ///
+  /// 本地导入/下载的内容没有「在线源」可回查，打开时全靠 `localPath` /
+  /// `filePaths` / `localKind` / `isLocal` 这几个键分流到本地阅读器。旧实现
+  /// 不持久化它们 → 从历史点开时条目退化成普通在线条目，落到在线详情页报
+  /// 「内容已过期，请重新搜索」（本地导入内容在历史里打不开的根因）。
+  final Map<String, dynamic>? extra;
+
   const HistoryEntry({
     required this.id,
     required this.title,
@@ -81,6 +94,7 @@ class HistoryEntry {
     this.hidden = false,
     this.kind,
     this.coverFetchFailed = false,
+    this.extra,
   });
 
   factory HistoryEntry.fromMediaItem(
@@ -101,6 +115,7 @@ class HistoryEntry {
         status: item.status,
         director: item.director,
         actors: item.actors,
+        extra: item.extra,
       );
 
   MediaItem toMediaItem() => MediaItem(
@@ -114,6 +129,7 @@ class HistoryEntry {
         status: status,
         director: director,
         actors: actors,
+        extra: extra,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -132,37 +148,52 @@ class HistoryEntry {
         'localCoverPath': localCoverPath,
         'hidden': hidden,
         if (kind != null) 'kind': kind,
+        // 本地内容标记（localPath/filePaths/localKind/isLocal）：有值才写。
+        // 必须持久化——历史里点开本地内容全靠它分流到本地阅读器。
+        if (extra != null && extra!.isNotEmpty) 'extra': extra,
         // 失败标记低频且非默认值，仅置位时落盘，避免膨胀全部条目。
         if (coverFetchFailed) 'coverFetchFailed': true,
       };
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
         id: json['id'] as String? ?? '',
-        title: json['title'] as String? ?? '',
+        title: Utf16Sanitizer.sanitize(json['title'] as String? ?? ''),
         coverUrl: json['coverUrl'] as String?,
         sourceId: json['sourceId'] as String?,
         sourceType:
             SourceType.parse(json['sourceType'] as String?) ?? SourceType.animeSource,
         detailUrl: json['detailUrl'] as String?,
         viewedAt: json['viewedAt'] as int? ?? 0,
-        lastChapter: json['lastChapter'] as String?,
-        category: json['category'] as String?,
-        status: json['status'] as String?,
-        director: json['director'] as String?,
-        actors: json['actors'] as String?,
+        lastChapter: _cleanUtf16(json['lastChapter'] as String?),
+        category: _cleanUtf16(json['category'] as String?),
+        status: _cleanUtf16(json['status'] as String?),
+        director: _cleanUtf16(json['director'] as String?),
+        actors: _cleanUtf16(json['actors'] as String?),
         localCoverPath: json['localCoverPath'] as String?,
         // 旧数据无 hidden 字段时按 false（可见）解析，保证向后兼容。
         hidden: json['hidden'] as bool? ?? false,
         kind: json['kind'] as String?,
         coverFetchFailed: json['coverFetchFailed'] as bool? ?? false,
+        extra: switch (json['extra']) {
+          final Map<String, dynamic> m => m,
+          final Map<dynamic, dynamic> m => Map<String, dynamic>.from(m),
+          _ => null,
+        },
       );
 
-  HistoryEntry copyWith({String? localCoverPath, bool? hidden, bool? coverFetchFailed}) => HistoryEntry(
+  HistoryEntry copyWith({
+    String? localCoverPath,
+    bool? hidden,
+    bool? coverFetchFailed,
+    SourceType? sourceType,
+    Map<String, dynamic>? extra,
+  }) =>
+      HistoryEntry(
         id: id,
         title: title,
         coverUrl: coverUrl,
         sourceId: sourceId,
-        sourceType: sourceType,
+        sourceType: sourceType ?? this.sourceType,
         detailUrl: detailUrl,
         viewedAt: viewedAt,
         lastChapter: lastChapter,
@@ -173,6 +204,7 @@ class HistoryEntry {
         localCoverPath: localCoverPath ?? this.localCoverPath,
         hidden: hidden ?? this.hidden,
         coverFetchFailed: coverFetchFailed ?? this.coverFetchFailed,
+        extra: extra ?? this.extra,
       );
 }
 
@@ -189,39 +221,65 @@ class HistoryManager extends ChangeNotifier {
 
   final Map<SourceType, List<HistoryEntry>> _cache = {};
 
+  /// 是否存在任何历史条目（含已隐藏的，隐藏仍证明用过）。
+  ///
+  /// 作为「存量老用户」凭证使用（如 GitHub Star 提醒的老用户授档），
+  /// 无需逐模块展开查询。
+  bool get hasAnyEntries => _cache.values.any((l) => l.isNotEmpty);
+
+  /// 持久化桶：视频/音频源与影视源共用媒体桶（见 [SourceType.mediaBucket]），
+  /// 保证媒体书籍架/历史能查到它们，条目不会落进无人查询的孤儿桶。
+  List<HistoryEntry>? _bucket(SourceType type) => _cache[type.mediaBucket];
+
   /// 加载持久化数据。
+  ///
+  /// 外层兜底捕获：文件后端读失败（含备份回退后仍失败）会抛异常，
+  /// 这里按「本次无数据」继续启动，不让启动流程崩掉。
   Future<void> init() async {
-    String? raw = await _backend.get(_key);
-    if (raw == null && _backend is FilePrefsBackend) {
-      // 一次性迁移：旧版本历史存于 shared_preferences，其底层「轻量级
-      // 偏好存储」对数百 KB 的大字符串值落盘不可靠（鸿蒙 dataPreferences
-      // 失败静默），历史因此重启丢失。文件后端不存在而旧值还在时搬过来，
-      // 之后以文件为准（旧键保留不动，作兜底）。
-      try {
-        raw = await const SharedPrefsBackend().get(_key);
-        if (raw != null) {
-          await _backend.set(_key, raw);
-          AppLog.instance.i('[历史] 已从偏好存储迁移到独立文件（${raw.length} 字节）');
+    try {
+      String? raw = await _backend.get(_key);
+      if (raw == null && _backend is FilePrefsBackend) {
+        // 一次性迁移：旧版本历史存于 shared_preferences，其底层「轻量级
+        // 偏好存储」对数百 KB 的大字符串值落盘不可靠（鸿蒙 dataPreferences
+        // 失败静默），历史因此重启丢失。文件后端不存在而旧值还在时搬过来，
+        // 之后以文件为准（旧键保留不动，作兜底）。
+        try {
+          raw = await const SharedPrefsBackend().get(_key);
+          if (raw != null) {
+            await _backend.set(_key, raw);
+            AppLog.instance.i('[历史] 已从偏好存储迁移到独立文件（${raw.length} 字节）');
+          }
+        } on Object catch (e) {
+          AppLog.instance.w('[历史] 迁移旧偏好存储失败: $e');
         }
-      } on Object catch (e) {
-        AppLog.instance.w('[历史] 迁移旧偏好存储失败: $e');
       }
-    }
-    if (raw != null) {
-      try {
-        final list = jsonDecode(raw) as List<dynamic>;
-        for (final item in list) {
-          final entry = HistoryEntry.fromJson(item as Map<String, dynamic>);
-          _cache.putIfAbsent(entry.sourceType, () => <HistoryEntry>[]).add(entry);
+      if (raw != null) {
+        try {
+          final list = jsonDecode(raw) as List<dynamic>;
+          for (final item in list) {
+            final entry = HistoryEntry.fromJson(item as Map<String, dynamic>);
+            _cache
+                .putIfAbsent(entry.sourceType, () => <HistoryEntry>[])
+                .add(entry);
+          }
+          AppLog.instance.i('[历史] 加载 ${list.length} 条');
+        } on Object catch (e) {
+          // 损坏数据忽略（后端已尽力回退备份），记录便于定位。
+          AppLog.instance.w('[历史] 数据解析失败（已忽略）: $e');
         }
-        AppLog.instance.i('[历史] 加载 ${list.length} 条');
-      } catch (_) {
-        // 损坏数据忽略
       }
+    } on Object catch (e) {
+      AppLog.instance.e('[历史] 启动加载失败，本次按无数据继续: $e');
     }
     notifyListeners();
     // 回填缺封面条目的本地缓存，确保离线可见。
     unawaited(_backfillMissingCovers());
+  }
+
+  /// 备份导入 / 云端恢复后重载磁盘数据（清空缓存再读，避免旧缓存回写覆盖）。
+  Future<void> reload() async {
+    _cache.clear();
+    await init();
   }
 
   /// 获取某模块的历史列表（按浏览时间倒序）。
@@ -230,7 +288,7 @@ class HistoryManager extends ChangeNotifier {
   /// 书架/历史列表中。被隐藏的条目仍保留在内部缓存中（进度不丢），
   /// 可经 [findById] 取到；用户重新进入该作品后自动复原可见。
   List<HistoryEntry> historyFor(SourceType type) {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null) return const <HistoryEntry>[];
     return List.unmodifiable(
       list.reversed.where((e) => !e.hidden).toList(),
@@ -243,7 +301,7 @@ class HistoryManager extends ChangeNotifier {
   /// 作为"上次阅读"提示的相对时间锚点。
   HistoryEntry? findById(String contentId, {SourceType? sourceType}) {
     if (sourceType != null) {
-      final list = _cache[sourceType];
+      final list = _bucket(sourceType);
       if (list == null) return null;
       for (final e in list) {
         if (e.id == contentId) return e;
@@ -275,7 +333,8 @@ class HistoryManager extends ChangeNotifier {
         ConfigLoader.instance.isIncognitoBySourceId(sid)) {
       return;
     }
-    final type = sourceType ?? item.sourceType ?? SourceType.animeSource;
+    final type =
+        (sourceType ?? item.sourceType ?? SourceType.animeSource).mediaBucket;
     final list = _cache.putIfAbsent(type, () => <HistoryEntry>[]);
 
     // 旧记录（去重 + 元数据继承源）：本地/下载入口重建的条目缺封面等
@@ -340,6 +399,9 @@ class HistoryManager extends ChangeNotifier {
       // 重读自动复原可见（与 fromMediaItem 的 hidden=false 语义一致）。
       hidden: false,
       coverFetchFailed: noCover && prev.coverFetchFailed,
+      // 本地标记同样继承：阅读器/书架重建条目时只带 id/标题，不带 extra，
+      // 不继承就会把「这本是本地内容」的信息丢掉，历史里再点开就找不到了。
+      extra: (fresh.extra?.isNotEmpty ?? false) ? fresh.extra : prev.extra,
     );
   }
 
@@ -352,9 +414,12 @@ class HistoryManager extends ChangeNotifier {
     HistoryEntry entry, {
     SourceType type = SourceType.animeSource,
   }) async {
-    final list = _cache.putIfAbsent(type, () => <HistoryEntry>[]);
+    final bucketType = type.mediaBucket;
+    final list = _cache.putIfAbsent(bucketType, () => <HistoryEntry>[]);
     list.removeWhere((e) => e.id == entry.id);
-    list.add(entry);
+    list.add(entry.sourceType == bucketType
+        ? entry
+        : entry.copyWith(sourceType: bucketType));
     while (list.length > maxPerModule) {
       list.removeAt(0);
     }
@@ -451,7 +516,7 @@ class HistoryManager extends ChangeNotifier {
   }
 
   void _replaceEntryInCache(HistoryEntry updated) {
-    final list = _cache[updated.sourceType];
+    final list = _bucket(updated.sourceType);
     if (list == null) return;
     final idx = list.indexWhere((e) => e.id == updated.id);
     if (idx >= 0) list[idx] = updated;
@@ -477,7 +542,7 @@ class HistoryManager extends ChangeNotifier {
   ///
   /// 与 [clearAll]（物理清空）语义区分：本方法保留条目与进度，仅隐藏。
   Future<void> hideAll(SourceType type) async {
-    final list = _cache[type];
+    final list = _bucket(type);
     if (list == null || list.isEmpty) return;
     for (var i = 0; i < list.length; i++) {
       list[i] = list[i].copyWith(hidden: true);
@@ -493,7 +558,7 @@ class HistoryManager extends ChangeNotifier {
   Future<void> markHidden(String contentId, {SourceType? sourceType}) async {
     var touched = false;
     if (sourceType != null) {
-      touched = _hideEntryInList(_cache[sourceType], contentId);
+      touched = _hideEntryInList(_bucket(sourceType), contentId);
     } else {
       for (final list in _cache.values) {
         touched = _hideEntryInList(list, contentId) || touched;
@@ -524,7 +589,7 @@ class HistoryManager extends ChangeNotifier {
   Future<void> restore(String contentId, {SourceType? sourceType}) async {
     var touched = false;
     if (sourceType != null) {
-      touched = _restoreEntryInList(_cache[sourceType], contentId);
+      touched = _restoreEntryInList(_bucket(sourceType), contentId);
     } else {
       for (final list in _cache.values) {
         touched = _restoreEntryInList(list, contentId) || touched;
@@ -553,7 +618,7 @@ class HistoryManager extends ChangeNotifier {
   /// 不传则在所有模块中删除匹配 id 的记录。删除后自动持久化并通知 UI。
   Future<void> removeHistory(String contentId, {SourceType? sourceType}) async {
     if (sourceType != null) {
-      _cache[sourceType]?.removeWhere((e) => e.id == contentId);
+      _bucket(sourceType)?.removeWhere((e) => e.id == contentId);
     } else {
       for (final list in _cache.values) {
         list.removeWhere((e) => e.id == contentId);

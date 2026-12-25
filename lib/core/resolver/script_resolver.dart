@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
@@ -16,6 +15,7 @@ import '../models/plugin_config.dart';
 import '../network/model/effective_network_profile.dart';
 import '../network/network_config_service.dart';
 import '../network/runtime/webview_source_network.dart';
+import '../network/url_safety.dart';
 import '../scraper/http_fetcher.dart';
 import '../scraper/silent_html_capture.dart';
 import '../scraper/verification_detector.dart';
@@ -173,6 +173,7 @@ class ScriptResolver implements SourceResolver {
     String apiName, {
     Map<String, String> vars = const {},
     void Function(List<dynamic>)? onProgress,
+    void Function(bool truncated)? onTruncated,
   }) async {
     // 注意：不再对 `useWebview` 源无条件抛 [WebViewHtmlRequest]。
     //
@@ -356,6 +357,9 @@ class ScriptResolver implements SourceResolver {
     // 选取脚本与入口函数（考虑 hybrid overrides + golden 覆盖写法）。
     // 入口名优先级：override.function（golden 写法）> override.entrypoints[api]
     // > parser.entrypoints[api] > apiName（直接以 api 名作函数名）。
+    // 两级 entrypoints 都不能漏：override 只声明了 script 而没写 function /
+    // entrypoints 时，顶层 parser.entrypoints[api] 才是真正的入口名；漏掉会以
+    // 空函数名调用，产出恒空。
     final override = source.parser.overrides?[apiName];
     final String script;
     final String entry;
@@ -363,10 +367,12 @@ class ScriptResolver implements SourceResolver {
       script = override.script ?? source.parser.script ?? '';
       entry = override.function ??
           override.entrypoints?[apiName] ??
+          source.parser.entrypoints?[apiName] ??
           apiName;
     } else {
       script = source.parser.script ?? '';
       entry = override?.function ??
+          override?.entrypoints?[apiName] ??
           source.parser.entrypoints?[apiName] ??
           apiName;
     }
@@ -421,6 +427,16 @@ class ScriptResolver implements SourceResolver {
           // 绝对地址仅校验不改动；校验失败返回空串（见 _resolveMetaFetchUrl）。
           final fetchUrl = _resolveMetaFetchUrl(rawFetchUrl, metaBase);
           final processor = meta['__processor'] as String? ?? '';
+          // 描述符缺 `__processor`：没有任何分支会执行，继续循环只会空转到跳数
+          // 上限，最后把描述符本身交给类型转换（列表/选集恒空、详情为空对象）。
+          // 直接按失败收口并留下可诊断日志。
+          if (processor.isEmpty) {
+            debugPrint('[ScriptResolver] meta 描述符缺 __processor，终止链');
+            ParseDiagnostics.log(source.id,
+                '❌ meta 描述符缺 __processor，按失败收口: $rawFetchUrl');
+            result = const <dynamic>[];
+            break;
+          }
           // meta 协议扩展字段（通用，仍不写死任何站点逻辑）：
           // __fetchMethod : 'get'(默认) | 'post'
           // __fetchBody : POST body 字符串（通常为 JSON.stringify(query)）
@@ -443,17 +459,18 @@ class ScriptResolver implements SourceResolver {
           final fetchUrls = rawFetchUrls
               .map((u) => _resolveMetaFetchUrl(u, metaBase))
               .toList(growable: false);
-          // 安全校验不通过（非 http(s) 或 localhost/私有等保留地址）→ 原始地址
-          // 非空但解析结果为空：终止 meta 链按预取失败降级，绝不发起该请求。
-          final unsafeFetch = (rawFetchUrl.isNotEmpty ||
-                  rawFetchUrls.isNotEmpty) &&
-              fetchUrl.isEmpty &&
-              fetchUrls.isEmpty;
-          if (unsafeFetch) {
+          // 安全校验逐条进行（对齐「校验失败返回空串…绝不发起该请求」）：
+          // - 单条 `__fetchUrl` 非法 → 终止 meta 链，按预取失败降级；
+          // - 批量里非法项留空占位（`_fetchMany` 跳过空串，绝不发请求），其余照抓；
+          //   只有整批都非法时才终止，不能因为一条坏地址把整批降级。
+          final unsafeSingle = rawFetchUrl.isNotEmpty && fetchUrl.isEmpty;
+          final unsafeBatch =
+              rawFetchUrls.isNotEmpty && fetchUrls.every((u) => u.isEmpty);
+          if (unsafeSingle || unsafeBatch) {
             debugPrint(
                 '[ScriptResolver] meta 预取地址被安全校验拒绝: url=$rawFetchUrl urls=$rawFetchUrls');
             ParseDiagnostics.log(source.id,
-                '❌ meta预取地址被拒(非http(s)/保留host): $rawFetchUrl');
+                '❌ meta预取地址被拒(非http(s)/保留host): ${rawFetchUrl.isNotEmpty ? rawFetchUrl : rawFetchUrls}');
             result = const <dynamic>[];
             continue;
           }
@@ -488,16 +505,31 @@ class ScriptResolver implements SourceResolver {
           // 「抓取本页渲染内容」可见流程回灌重试（resolveFromHtml）。
           final wantsWebview =
               meta['__webview'] == true && fetchUrl.isNotEmpty;
+          if (meta['__webview'] == true && fetchUrls.isNotEmpty) {
+            // 已知差异：`__webview` 只对单条 `__fetchUrl` 生效。批量逐条无头
+            // 渲染会让一次解析等上几十秒，故批量场景维持普通 HTTP，并留日志
+            // 便于源作者自查（改写为单条链式 meta 即可获得渲染）。
+            ParseDiagnostics.log(source.id,
+                '⚠️ __webview 与 __fetchUrls 互斥：批量预取按普通 HTTP 执行');
+            debugPrint('[ScriptResolver] __webview 与批量预取互斥，降级为普通 HTTP');
+          }
           if (wantsWebview && processor.isNotEmpty) {
             // 源声明 `__webviewScroll: true` → 渲染后逐屏滚动触发懒加载注入
             // （图片由站点 JS 在滚动进视口时才写入 DOM 的页面）。
             final wantsScroll = meta['__webviewScroll'] == true;
             await WebviewSourceNetwork.instance.applyForSource(source);
+            // 渲染链路与可见验证页同口径：源的防盗链/站点/路由声明头起手，
+            // meta 声明的请求头覆盖同名键。只传 meta 头会让声明了站点级或
+            // 路由级鉴权头的源在渲染链路拿到 403 空壳（审计 §68.2.1）。
+            final renderHeaders = <String, String>{
+              ...source.effectiveRequestHeaders(apiName),
+              ...fetchHeaders,
+            };
             String? rendered;
             try {
               rendered = await SilentHtmlCapture.capture(
                 fetchUrl,
-                headers: fetchHeaders.isNotEmpty ? fetchHeaders : null,
+                headers: renderHeaders.isEmpty ? null : renderHeaders,
                 userAgent: source.webviewConfig.extraUserAgent,
                 scrollToLoad: wantsScroll,
               );
@@ -514,7 +546,7 @@ class ScriptResolver implements SourceResolver {
                 sourceId: source.id,
                 apiName: apiName,
                 url: fetchUrl,
-                headers: source.site.headers,
+                headers: renderHeaders.isEmpty ? null : renderHeaders,
               );
             }
             final processResult = await engine
@@ -574,7 +606,7 @@ class ScriptResolver implements SourceResolver {
                   sourceId: source.id,
                   apiName: apiName,
                   url: fetchUrl,
-                  headers: source.site.headers,
+                  headers: renderHeaders.isEmpty ? null : renderHeaders,
                 );
               }
             }
@@ -670,18 +702,20 @@ class ScriptResolver implements SourceResolver {
               ParseDiagnostics.log(
                   source.id,
                   '✅ 处理器$processor完成: ${result is List ? "List[${(result as List).length}]" : result.runtimeType}');
+            } on VerificationRequiredException {
+              // 验证墙不能降级成空列表：处理器拿不到数据必然空产出，用户只会
+              // 看到「没有内容」而看不到验证入口。与路由级预取同口径——空产出
+              // 时上抛验证异常，交给 UI 的验证流程接管。
+              ParseDiagnostics.log(
+                  source.id, '❌ meta预取命中验证墙，上抛引导验证: $fetchUrl');
+              rethrow;
             } on Object catch (e) {
               // 失败时把 401 真实响应体打出来，便于定位「鉴权被读但拒绝」的根因
               // （如收藏接口要 sessionid 而非 Bearer access_token）。
-              // VerificationRequiredException / HttpStatusException 都带 body 字段，
-              // 但 toString() 只打状态码与 url，故此处单独提取 body。
+              // HttpStatusException 带 body 字段但 toString() 只打状态码与 url，
+              // 故此处单独提取 body。
               String bodyHint = '';
-              if (e is VerificationRequiredException &&
-                  e.body != null &&
-                  e.body!.isNotEmpty) {
-                final b = e.body!;
-                bodyHint = ' body=${b.length > 400 ? '${b.substring(0, 400)}…' : b}';
-              } else if (e is HttpStatusException &&
+              if (e is HttpStatusException &&
                   e.body != null &&
                   e.body!.isNotEmpty) {
                 final b = e.body!;
@@ -738,6 +772,9 @@ class ScriptResolver implements SourceResolver {
           final index = cursor++;
           if (index >= urls.length) return;
           final url = urls[index];
+          // 安全校验未通过的占位项（空串）：绝不发起请求，位置留 null 保持
+          // 与输入下标对齐，由脚本决定降级策略。
+          if (url.isEmpty) continue;
           try {
             results[index] = method == 'post'
                 ? (responseType == 'text'
@@ -813,51 +850,9 @@ class ScriptResolver implements SourceResolver {
   static String debugResolveMetaFetchUrl(String raw, String base) =>
       _resolveMetaFetchUrl(raw, base);
 
-  /// SSRF 防护：仅接受 http/https，且 host 不是 localhost/环回/私有/保留地址。
-  /// 普通域名不在静态层判断（DNS 解析侧限制超出本层职责）。
-  static bool _isSafeHttpUrl(String url) {
-    final uri = Uri.tryParse(url);
-    if (uri == null) return false;
-    final scheme = uri.scheme.toLowerCase();
-    final host = uri.host.toLowerCase();
-    if ((scheme != 'http' && scheme != 'https') || host.isEmpty) return false;
-    if (host == 'localhost' || host.endsWith('.localhost')) return false;
-    // IPv4-mapped IPv6（::ffff:127.0.0.1）先还原成 IPv4 再判。
-    if (host.startsWith('::ffff:') && host.contains('.')) {
-      return _isSafeIPv4(host.substring(7));
-    }
-    final addr = InternetAddress.tryParse(host);
-    if (addr == null) return true; // 域名主机名，静态层放行
-    if (addr.type == InternetAddressType.IPv4) return _isSafeIPv4(addr.address);
-    // IPv6：`::`（未指定）、`::1`（环回）、fe80::/10（链路本地）、
-    // fc00::/7（唯一本地）、ff00::/8（组播）一律拒绝。
-    if (host == '::' || host == '::1') return false;
-    final first = int.tryParse(host.split(':').first, radix: 16);
-    if (first == null) return true;
-    return !((first & 0xffc0) == 0xfe80 ||
-        (first & 0xfe00) == 0xfc00 ||
-        (first & 0xff00) == 0xff00);
-  }
-
-  /// IPv4 保留段判定：未指定(0/8)、环回(127/8)、私有(10/8、172.16/12、
-  /// 192.168/16)、链路本地(169.254/16)、CGNAT(100.64/10)、文档段与组播/保留。
-  static bool _isSafeIPv4(String address) {
-    final o =
-        address.split('.').map((e) => int.tryParse(e) ?? -1).toList();
-    if (o.length != 4 || o.any((e) => e < 0 || e > 255)) return false;
-    bool r(int v, int lo, int hi) => v >= lo && v <= hi;
-    return !(o[0] == 0 ||
-        o[0] == 10 ||
-        o[0] == 127 ||
-        (o[0] == 169 && o[1] == 254) ||
-        (o[0] == 172 && r(o[1], 16, 31)) ||
-        (o[0] == 192 && o[1] == 168) ||
-        (o[0] == 100 && r(o[1], 64, 127)) ||
-        (o[0] == 192 && o[1] == 0 && o[2] == 2) ||
-        (o[0] == 198 && o[1] == 51 && o[2] == 100) ||
-        (o[0] == 203 && o[1] == 0 && o[2] == 113) ||
-        o[0] >= 224);
-  }
+  /// SSRF 防护：仅接受 http/https，且 host 不是 localhost/环回/私有/保留地址
+  /// （判定在 [isSafeRequestUrl]，与 RSS 自动抓正文共用同一份）。
+  static bool _isSafeHttpUrl(String url) => isSafeRequestUrl(url);
 
   /// JS 引擎返回值的防御性解码。
   ///

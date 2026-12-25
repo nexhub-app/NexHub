@@ -128,7 +128,7 @@ void main() {
       expect(demo.name, '示例漫画(用户版)');
     });
 
-    test('用户编辑过（屏蔽内置）但内置更新 → 内置新版恢复展示', () {
+    test('用户编辑过（屏蔽内置）但内置更新 → 内置新版恢复展示', () async {
       // 模拟 replaceSource 编辑：内置被屏蔽 + 导入副本生效。
       final editedRepo = SourceRepository.fromJsonList(<Map<String, dynamic>>[
         {
@@ -161,7 +161,7 @@ void main() {
         }),
       ]);
       // 用户编辑过 → 内置被屏蔽。
-      editedRepo.replaceSource(editedRepo.getById('manga_demo')!);
+      await editedRepo.replaceSource(editedRepo.getById('manga_demo')!);
       final demo = editedRepo.getById('manga_demo');
       // 内置 v6 > 导入 v5 → 内置新版恢复。
       expect(demo, isNotNull);

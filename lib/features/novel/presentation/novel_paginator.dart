@@ -17,6 +17,7 @@ library;
 import 'package:flutter/widgets.dart';
 
 import '../../../core/models/novel_block.dart';
+import '../../../core/utils/app_log.dart';
 import '../../../core/novel/novel_line_breaker.dart';
 import '../../../core/novel/novel_reader_preferences.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -26,7 +27,7 @@ import '../../../core/theme/app_tokens.dart';
 /// 逐字符列（TextColumn）定位：每个字符的 x 坐标被
 /// 记录下来（[charLefts]），供精确点击命中（点哪读到哪）与未来选区使用。
 class NovelLine {
-  /// 该行文本（首行已含 `　　` 缩进，续行无缩进）。
+  /// 该行文本（首行按阅读设置带首行缩进，续行无缩进）。
   final String text;
 
   /// 所属段落的全局下标（用于 TTS 高亮 / 点击跳转）。
@@ -167,7 +168,8 @@ class NovelPaginator {
 
   /// 将章节正文分页。
   ///
-  /// [blocks] — 章节正文块（文本段与插图共存，每段首行已含 `　　` 缩进）。
+  /// [blocks] — 章节正文块（文本段与插图共存；文本段的段首缩进已由阅读
+  /// 设置应用，见 `applyNovelParagraphIndent`）。
   /// [constraints] — 可用绘图区域约束。
   /// [prefs] — 阅读器偏好（字号 / 行距 / 段距 / 边距）。
   /// [context] — BuildContext（用于获取文本方向 / MediaQuery）。
@@ -222,6 +224,7 @@ class NovelPaginator {
     // 插图块转为 [NovelImageItem]，翻页时独占一页。
     final allItems = <NovelPageItem>[];
     var textBlockIndex = 0;
+    var skippedInline = 0;
     for (var bi = 0; bi < blocks.length; bi++) {
       final block = blocks[bi];
       if (block is NovelTextBlock) {
@@ -260,8 +263,19 @@ class NovelPaginator {
         }
         textBlockIndex++;
       } else if (block is NovelImageBlock) {
+        // 行内可点击图标（源用内嵌小图做段评气泡）：不占页、不参与排版，
+        // 由渲染层挂到前一段的段尾（与内置段评气泡同一槽位）。块下标不变，
+        // 选区/TTS/段评锚点的坐标系不受影响。
+        // 行内可点击图标 / 内联 SVG：都不占页（SVG 客户端解不了，占页只会是空白大图）。
+        if (block.isInlineAction || block.isSvgIcon) {
+          skippedInline++;
+          continue;
+        }
         allItems.add(NovelImageItem(block, blockIndex: bi));
       }
+    }
+    if (skippedInline > 0) {
+      AppLog.instance.i('[正文图] 分页跳过行内图标 $skippedInline 个');
     }
     if (allItems.isEmpty) {
       return const NovelPaginationResult(
@@ -439,8 +453,8 @@ class NovelPaginator {
   /// 用与正文渲染一致的 [TextPainter] 把段落拆成适配宽度的视觉行。
   ///
   /// 返回每行一个 [NovelLine]；首行标记 [NovelLine.isFirstLine]，末行标记
-  /// [NovelLine.isLastLine]，便于渲染时加段距。段首 `　　` 已含在文本中，
-  /// 因此只有首行带缩进，续行无缩进（与文字级分页的通用做法一致）。
+  /// [NovelLine.isLastLine]，便于渲染时加段距。段首缩进已按阅读设置写进
+  /// 文本（因此只有首行带缩进，续行无缩进）。
   ///
   /// 实现：
   /// - **StaticLayout 按宽度折行**：[TextPainter] 以 `maxWidth` 布局，用

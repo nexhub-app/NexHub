@@ -12,12 +12,44 @@ class VerificationRequiredException implements Exception {
   final String? body;
   final int? statusCode;
 
+  /// 该请求的 URL 选项声明了 webView:true（legado useWebView 语义）——
+  /// 上层据此优先走 WebView 渲染回灌而非直连重试。
+  final bool preferWebView;
+
+  /// 该请求的 URL 选项声明的 webJs（legado 语义：WebView 内执行的取值
+  /// 脚本，返回值即响应体）——捕获页加载后执行并以其结果为正文。
+  final String? webJs;
+
+  /// URL 阶段（模板 / `<js>` / `{{}}` 求值）写入的变量快照。
+  ///
+  /// 基准把同一个 RuleData 交给 AnalyzeUrl 与 BookList，搜索/发现 URL 里
+  /// `java.put` 的签名参数在列表规则里可直接 `@get`；回灌重试时列表规则
+  /// 拿不到这次求值，需要用这份快照补上。
+  final Map<String, String>? urlVariables;
+
   const VerificationRequiredException({
     required this.url,
     this.headers,
     this.body,
     this.statusCode,
+    this.preferWebView = false,
+    this.webJs,
+    this.urlVariables,
   });
+
+  /// 带上 URL 阶段变量快照（已有快照或为空时原样返回）。
+  VerificationRequiredException withUrlVariables(Map<String, String> vars) {
+    if (vars.isEmpty || urlVariables != null) return this;
+    return VerificationRequiredException(
+      url: url,
+      headers: headers,
+      body: body,
+      statusCode: statusCode,
+      preferWebView: preferWebView,
+      webJs: webJs,
+      urlVariables: Map<String, String>.unmodifiable(vars),
+    );
+  }
 
   @override
   String toString() =>

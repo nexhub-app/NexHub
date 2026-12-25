@@ -33,9 +33,12 @@ class RssFeed {
   final List<String> groups;
   final int addedAt;
 
-  /// 打开文章时是否自动抓取原站全文（按源开关，与 ReadYou 的
-  /// full content）。默认开（保持既有行为）；对摘要即正文/原站抓取易失败
-  /// 的源可关闭。仅影响**自动**抓取，详情页手动「拉取网站解析」不受限。
+  /// 是否自动抓取原站全文（按源开关，与 ReadYou 的 full content）。
+  ///
+  /// 抓的时机有两处：更新检测发现新文章时，检测收尾后补抓；打开文章时本地
+  /// 还没有正文，文章页自己抓并显示。默认开（保持既有行为）；对摘要即正文 /
+  /// 原站抓取易失败的源可关闭。仅影响**自动**抓取，详情页手动「拉取网站
+  /// 解析」不受限。
   final bool autoFetchFullText;
 
   const RssFeed({
@@ -116,11 +119,22 @@ class RssFeed {
 
   /// 用于 UI 展示的图标地址：优先用解析到的 [iconUrl]，缺失时回退到站点根
   /// `/favicon.ico`（修复：此前 favicon 永不填充，订阅列表只显示通用 RSS 图标）。
+  ///
+  /// 只用 http/https 地址拼站点根：RSSHub 这类订阅的 feed 地址是
+  /// `rsshub://...`，`Uri.origin` 对非 http(s) 直接抛 `Bad state`（曾在列表页
+  /// 崩溃），这里先看 [siteUrl]（真实站点地址）再退回 feed 地址，都不可用就
+  /// 返回 null 让 UI 显示通用图标。
   String? get effectiveIconUrl {
     if (iconUrl != null && iconUrl!.isNotEmpty) return iconUrl;
-    final uri = Uri.tryParse(url);
-    if (uri == null || uri.host.isEmpty) return null;
-    return '${uri.origin}/favicon.ico';
+    for (final String? candidate in <String?>[siteUrl, url]) {
+      if (candidate == null || candidate.isEmpty) continue;
+      final Uri? uri = Uri.tryParse(candidate);
+      if (uri == null || uri.host.isEmpty) continue;
+      final String scheme = uri.scheme.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') continue;
+      return '${uri.origin}/favicon.ico';
+    }
+    return null;
   }
 }
 

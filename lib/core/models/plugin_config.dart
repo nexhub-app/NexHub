@@ -5,6 +5,7 @@
 library;
 
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../network/model/source_network_config.dart';
@@ -14,13 +15,19 @@ import '../utils/image_decrypt_registry.dart';
 enum SourceType {
   animeSource,
   mangaSource,
-  novelSource;
+  novelSource,
+  /// legado bookSourceType=4（视频书源）：走媒体播放管线，归入「媒体」栏。
+  videoSource,
+  /// legado bookSourceType=1（音频书源）：走媒体播放管线，归入「媒体」栏。
+  audioSource;
 
   static SourceType? parse(String? raw) {
     return switch (raw) {
       'animeSource' => animeSource,
       'mangaSource' => mangaSource,
       'novelSource' => novelSource,
+      'videoSource' => videoSource,
+      'audioSource' => audioSource,
       _ => null,
     };
   }
@@ -30,8 +37,18 @@ enum SourceType {
       SourceType.animeSource => 'animeSource',
       SourceType.mangaSource => 'mangaSource',
       SourceType.novelSource => 'novelSource',
+      SourceType.videoSource => 'videoSource',
+      SourceType.audioSource => 'audioSource',
     };
   }
+
+  /// 媒体家族：影视/视频/音频共用媒体播放管线与「媒体」栏。
+  bool get isMediaFamily =>
+      this == animeSource || this == videoSource || this == audioSource;
+
+  /// 持久化桶：视频/音频源与影视源共用媒体收藏/历史/进度/下载桶，
+  /// 避免新类型的数据落在任何模块都看不到的孤儿桶里。
+  SourceType get mediaBucket => isMediaFamily ? animeSource : this;
 }
 
 /// 源年龄分级（三档）。源 JSON 通过顶层 `ageRating` 字段自行声明；
@@ -688,11 +705,20 @@ class SourceFilterConfig {
   /// 剧场/美漫/特摄等「sort/year 本就应为空」的分类）。
   final Map<String, Map<String, String>> defaults;
 
+  /// 筛选驱动的分类页 URL 模板（源自行声明，引擎不做任何站点路径假设）。
+  ///
+  /// 形如 `https://host/index.php/book/category/list/{list}/tags/{tags}`：
+  /// 模板里的 `{参数名}` 用当前筛选值替换；某个 `{参数名}` 取值为空时，
+  /// **整个路径段**一并省略（站点视为不限定该维度）。替代旧实现在引擎里
+  /// 写死某一类站点的固定路径。
+  final String urlTemplate;
+
   const SourceFilterConfig({
     this.route = 'category',
     this.groups = const <FilterGroupConfig>[],
     this.byCategory = const <String, List<FilterGroupConfig>>{},
     this.defaults = const <String, Map<String, String>>{},
+    this.urlTemplate = '',
   });
 
   /// 取某分类的筛选分组；声明了分类覆盖且命中则返回它，否则回退全局 [groups]。
@@ -742,6 +768,9 @@ class SourceFilterConfig {
               ),
             ) ??
             const <String, Map<String, String>>{},
+        urlTemplate: json['urlTemplate'] is String
+            ? json['urlTemplate'] as String
+            : '',
       );
 
   Map<String, dynamic> toJson() => {
@@ -752,6 +781,7 @@ class SourceFilterConfig {
               .map((k, v) => MapEntry(k, v.map((e) => e.toJson()).toList())),
         if (defaults.isNotEmpty)
           'defaults': defaults.map((k, v) => MapEntry(k, Map<String, String>.from(v))),
+        if (urlTemplate.isNotEmpty) 'urlTemplate': urlTemplate,
       };
 }
 
@@ -1142,6 +1172,12 @@ class PluginConfig {
         this.version = 1,
       });
 
+  /// 书源（规则引擎）源：`selectors['xiaoshuo']` 由 ShuyuanAdapter 写入。
+  ///
+  /// 用于区分「规则引擎源」与原生源的行为差异：取图请求头、参考 legado
+  /// `AnalyzeUrl(src, source = bookSource)` 语义，只带源声明头、不做页面推导。
+  bool get isShuyuanSource => selectors?['xiaoshuo'] is Map<String, dynamic>;
+
   /// 构造与阅读器在线取图一致的防盗链 headers（Referer / 指定 UA / Cookie），
   /// 供下载路径复用（防盗链源在缺头时返回 HTML 错误页或 ~5KB 占位图）。
   ///
@@ -1168,6 +1204,17 @@ class PluginConfig {
     if (!m.containsKey('Referer')) {
       final String? origin = _fallbackRefererOrigin(url);
       if (origin != null) m['Referer'] = origin;
+    }
+    // 书源（规则引擎）源：脚本式 header 与登录 Cookie 覆盖层由 shuyuan
+    // 层在取图/下载期求值（legado 图片请求同样走 AnalyzeUrl(src, source)），
+    // 静态 header 已在适配期映射，无需重复。
+    final dynamicHeaders = isShuyuanSource
+        ? ShuyuanImageHeaderHooks.resolver?.call(this, url)
+        : null;
+    if (dynamicHeaders != null) {
+      dynamicHeaders.forEach((k, v) {
+        if (v.isNotEmpty) m[k] = v;
+      });
     }
     if (m.isEmpty) return null;
     return m;
@@ -1298,15 +1345,22 @@ class PluginConfig {
           'homeSections': homeSections.map((e) => e.toJson()).toList(),
         if (filters != null) 'filters': filters!.toJson(),
         'stealthMode': stealthMode,
+        // 三个宿主字段曾漏写：fromJson 能读、toJson 不写，而用户导入源正是
+        // 经 toJson 落盘（SourceRepository._runPersistImported），导入即丢。
         'antiHotlinking': {
           'referer': antiHotlinking.referer,
           if (antiHotlinking.userAgent != null)
             'userAgent': antiHotlinking.userAgent,
+          if (antiHotlinking.headers != null &&
+              antiHotlinking.headers!.isNotEmpty)
+            'headers': antiHotlinking.headers,
         },
         if (mediaHostRewrite != null) 'mediaHostRewrite': mediaHostRewrite,
         'webviewConfig': {
           'adblock': webviewConfig.adblock,
           'timeoutSeconds': webviewConfig.timeoutSeconds,
+          if (webviewConfig.extraUserAgent != null)
+            'extraUserAgent': webviewConfig.extraUserAgent,
         },
         if (comments != null) 'comments': comments!.toJson(),
         'deprecated': deprecated,
@@ -1314,6 +1368,7 @@ class PluginConfig {
         'enabledExplore': enabledExplore,
         'isHidden': isHidden,
         if (migrationMessage != null) 'migrationMessage': migrationMessage,
+        if (engine != null) 'engine': engine,
         if (network != null) 'network': network!.toJson(),
         if (announcement != null) 'announcement': announcement!.toJson(),
         if (webFavorite != null) 'webFavorite': webFavorite!.toJson(),
@@ -1351,6 +1406,7 @@ class PluginConfig {
     String? name,
     String? author,
     SiteConfig? site,
+    Map<String, dynamic>? selectors,
     bool? enabled,
     bool? enabledExplore,
     bool? isHidden,
@@ -1359,6 +1415,9 @@ class PluginConfig {
     SourceNetworkConfig? network,
     AnnouncementConfig? announcement,
     WebFavoriteConfig? webFavorite,
+    CdnConfig? cdn,
+    ImageTransformConfig? imageTransform,
+    Map<String, String>? mediaHostRewrite,
     SourceAgeRating? ageRating,
     int? version,
   }) =>
@@ -1372,7 +1431,7 @@ class PluginConfig {
         site: site ?? this.site,
         parser: parser,
         routes: routes,
-        selectors: selectors,
+        selectors: selectors ?? this.selectors,
         category: category,
         homeSections: homeSections,
         filters: filters,
@@ -1389,6 +1448,11 @@ class PluginConfig {
         network: network ?? this.network,
         announcement: announcement ?? this.announcement,
         webFavorite: webFavorite ?? this.webFavorite,
+        // 这三段此前没有透传：启用/隐藏、内置源覆盖、导入恢复都走 copyWith，
+        // 一次开关就会把 CDN/图片变换/媒体域名改写静默清空。
+        cdn: cdn ?? this.cdn,
+        imageTransform: imageTransform ?? this.imageTransform,
+        mediaHostRewrite: mediaHostRewrite ?? this.mediaHostRewrite,
         ageRating: ageRating ?? this.ageRating,
         version: version ?? this.version,
       );
@@ -1470,14 +1534,43 @@ class PluginConfig {
         return du.startsWith('/') ? '$base$du' : '$base/$du';
       }
     }
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      // 绝对 URL：替换 host 指向新镜像（保留 path/query）
-      url = _replaceHost(url, activeBaseUrl);
-    } else {
+    // 复合模板里的整段地址（`{detailUrl}?page={page}` / `{url}&t=1`）必须先
+    // 展开、再决定要不要补 base：模板不以 http 开头时会被当成相对路径先拼成
+    // `https://base/{detailUrl}?...`，替换后得到 `https://base/https://real?...`
+    // 双 host 坏链。整串相等的简单形态已在上面直通返回。
+    var absolute = url.startsWith('http://') || url.startsWith('https://');
+    var inlineDetail = false;
+    var inlineRawUrl = false;
+    if (!absolute) {
+      final inlineUrl = vars['url'];
+      if (inlineUrl != null && inlineUrl.isNotEmpty && url.contains('{url}')) {
+        url = url.replaceAll('{url}', inlineUrl);
+        absolute = url.startsWith('http://') || url.startsWith('https://');
+        inlineRawUrl = true;
+      } else {
+        final inlineDetailUrl = vars['detailUrl'];
+        if (inlineDetailUrl != null &&
+            inlineDetailUrl.isNotEmpty &&
+            url.contains('{detailUrl}')) {
+          url = url.replaceAll('{detailUrl}', inlineDetailUrl);
+          absolute = url.startsWith('http://') || url.startsWith('https://');
+          inlineDetail = true;
+        }
+      }
+    }
+    if (!absolute) {
       final base = activeBaseUrl.endsWith('/')
           ? activeBaseUrl.substring(0, activeBaseUrl.length - 1)
           : activeBaseUrl;
       url = url.startsWith('/') ? '$base$url' : '$base/$url';
+    } else if (inlineDetail) {
+      // 展开自 {detailUrl} 的绝对地址：可能是外链详情，只做同源 http→https
+      // 升级，不改 host（改 host 会把外链指到镜像站的同名路径）。
+      url = _upgradeSameHostHttps(url, activeBaseUrl);
+    } else if (!inlineRawUrl) {
+      // 绝对 URL：替换 host 指向新镜像（保留 path/query）。展开自 {url} 的
+      // 播放页/剧集地址可能就在外域（CDN、播放器页），原样使用，绝不改 host。
+      url = _replaceHost(url, activeBaseUrl);
     }
     vars.forEach((k, v) {
       // 数组参数展开：模板形如 `tags[]={tags}`（参数名后带 `[]` 再跟同名占位符）。
@@ -1640,6 +1733,21 @@ class PluginConfig {
     return url;
   }
 
+  /// 某路由实际应携带的请求头（源级聚合口径的唯一实现）。
+  ///
+  /// 合并顺序与声明式直连一致：防盗链声明头 → 站点级 `site.headers` → 路由级
+  /// `routes[api].headers`（后者覆盖同名键）。防盗链 UA 不并入：可见验证页与
+  /// 无头渲染各自钉浏览器 UA，塞进请求头反而会被站点判成非浏览器（600010）。
+  ///
+  /// 无头静默抓取 / 可见验证页此前只传 `site.headers`：声明了路由级鉴权头或
+  /// 防盗链头的源，在这两条链路上会拿到 403 / 登录墙空壳（审计 §68.2.1）。
+  Map<String, String> effectiveRequestHeaders(String apiName) =>
+      <String, String>{
+        ...?antiHotlinking.headers,
+        ...?site.headers,
+        ...?routes[apiName]?.headers,
+      };
+
   /// 路由 body 模板占位符直替：`{var}` → 原始值（不做 URL 编码——body 不是
   /// URL）。body 本身是花括号密集的 JSON，清理未命中占位符时**不能**沿用
   /// URL 的 `\{[^}]*\}` 贪婪清理（会把整个 JSON 体当占位符吞掉），只清理
@@ -1648,9 +1756,23 @@ class PluginConfig {
   /// 如 `{"action":"fallback","episode_id":{url}}`）。
   static String interpolateRouteBody(String template, Map<String, String> vars) {
     var body = template;
+    // 与 URL 模板同源的别名映射：旧版采集 api 用 {season_id}/{sid}/{avid}
+    // 指代 {id}，只映射 URL 会让这类源的 POST 体里留下裸占位符。
+    final idVal = vars['id'];
+    if (idVal != null && idVal.isNotEmpty) {
+      body = body
+          .replaceAll('{season_id}', idVal)
+          .replaceAll('{sid}', idVal)
+          .replaceAll('{avid}', idVal);
+    }
     vars.forEach((k, v) {
-      body = body.replaceAll('{$k}', v);
+      body = body.replaceAll('{$k}', v).replaceAll('{$k?}', v);
     });
+    // 数值运算（`{page*30-30}` 这类 offset 分页）与 URL 模板同一实现：
+    // 不处理的话占位符会原样发出去，POST 体直接变成坏 JSON。
+    body = _applyPlaceholderOffsets(body, vars);
+    // 可选占位符无值：body 里没有「整段参数」可删，只能清掉占位符本身。
+    body = body.replaceAll(RegExp(r'\{[A-Za-z_][A-Za-z0-9_]*\?\}'), '');
     return body.replaceAll(RegExp(r'\{[A-Za-z_][A-Za-z0-9_]*\}'), '');
   }
 
@@ -1746,6 +1868,39 @@ class PluginConfig {
   /// 路由级声明的 responseType，缺省回退到顶层。
   String? responseTypeFor(String apiName) =>
       _routeFor(apiName)?.responseType ?? responseType;
+}
+
+/// 书源图片/媒体请求头钩子：core 层不依赖 features 层，启动期由
+/// shuyuan 模块注入（`ShuyuanImageHeaders.register`）。返回 null 表示
+/// 静态映射已足够，调用方保持原头不变。
+class ShuyuanImageHeaderHooks {
+  static Map<String, String>? Function(PluginConfig source, String url)?
+      resolver;
+}
+
+/// 书源封面字节解码钩子（legado BookSource.coverDecodeJs /
+/// ImageUtils.decode 的封面分支）。core 图片缓存层不依赖 features 层，
+/// 启动期由 shuyuan 模块注入（`ShuyuanImageDecoder.register`）。
+///
+/// 契约：源未声明 coverDecodeJs 时返回**原字节**；解码失败返回 null
+/// （调用方按图片加载失败处理，与 legado decode 失败返回 null 一致）。
+class ShuyuanImageDecodeHooks {
+  static Uint8List? Function(PluginConfig source, String url, Uint8List bytes)?
+      coverResolver;
+
+  /// 正文插图字节解码钩子（legado `ContentRule.imageDecode` /
+  /// ImageUtils.decode 非封面分支）。契约同 [coverResolver]。
+  static Uint8List? Function(PluginConfig source, String url, Uint8List bytes)?
+      contentResolver;
+
+  /// 源是否声明正文插图解码规则：core 图片层据此决定「缓冲全量字节后解码」
+  /// 还是保持流式下载（未声明的源零额外开销）。
+  static bool Function(PluginConfig source)? contentApplies;
+
+  /// 图片解码的「当前书/章身份」（形如 `bookUrl\u0000chapterUrl`，null/空表示
+  /// 与书无关）。非空且源声明了正文插图解码时，图片缓存键会带上身份哈希：
+  /// 同一 URL 在不同书需要不同解密结果时不再互相复用（审计 F29-04）。
+  static String? Function(PluginConfig source)? identityFor;
 }
 
 /// 源配置解析异常（校验/路由缺失）。

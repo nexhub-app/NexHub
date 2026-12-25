@@ -42,6 +42,205 @@
   "sortLatestChapter": "最新章",
   "sortTitleZh": "中文书名",
   "sortManual": "手动",
+  "sourceSortCustom": "自定义排序",
+  "sourceSortWeight": "按权重",
+  "sourceSortUpdated": "按更新时间",
+  "sourceSortRespond": "按响应时间",
+  "sourceProbe": "检测可用性",
+  "@sourceProbe": {
+    "description": "Menu item / button tooltip: probe whether a source responds and returns results"
+  },
+  "sourceProbeRunning": "检测中 {done}/{total}",
+  "@sourceProbeRunning": {
+    "description": "Progress text while probing sources",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeStop": "停止",
+  "@sourceProbeStop": {
+    "description": "Stop button label for the running source probe"
+  },
+  "sourceProbeChecking": "检测中",
+  "@sourceProbeChecking": {
+    "description": "Badge text for a source currently being probed"
+  },
+  "sourceProbeMs": "{ms}ms",
+  "@sourceProbeMs": {
+    "description": "Latency badge for a healthy source",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeEmpty": "无结果",
+  "@sourceProbeEmpty": {
+    "description": "Badge text: source reachable but search returned nothing"
+  },
+  "sourceProbeFailed": "不可用",
+  "@sourceProbeFailed": {
+    "description": "Badge text: source probe failed"
+  },
+  "sourceProbeReasonTimeout": "超时",
+  "@sourceProbeReasonTimeout": {
+    "description": "Probe failure reason: request timed out"
+  },
+  "sourceProbeReasonVerification": "需源站验证",
+  "@sourceProbeReasonVerification": {
+    "description": "Probe failure reason: source site requires captcha/login verification"
+  },
+  "sourceProbeSummary": "检测完成：可用 {ok} · 无结果 {empty} · 失败 {failed}",
+  "@sourceProbeSummary": {
+    "description": "Summary toast after a batch source probe",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleOk": "可用 · {ms}ms · {count} 条结果",
+  "@sourceProbeSingleOk": {
+    "description": "Toast after probing a single source successfully",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleEmpty": "可达，但该关键词没有结果",
+  "@sourceProbeSingleEmpty": {
+    "description": "Toast after probing a single source with empty results"
+  },
+  "sourceProbeSingleFailed": "不可用：{reason}",
+  "@sourceProbeSingleFailed": {
+    "description": "Toast after probing a single source that failed",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceProbeDisableFailed": "禁用失败源",
+  "@sourceProbeDisableFailed": {
+    "description": "SnackBar action: disable all sources that failed the probe"
+  },
+  "sourceProbeNoTarget": "没有可检测的源",
+  "@sourceProbeNoTarget": {
+    "description": "Toast when there is nothing to probe (empty list)"
+  },
+  "sourceProbeConfirmBody": "将对 {count} 个源各发起一次搜索，源多时需要较长时间，期间可随时停止。",
+  "@sourceProbeConfirmBody": {
+    "description": "Confirmation body before probing a large batch of sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeConfirmStart": "开始检测",
+  "@sourceProbeConfirmStart": {
+    "description": "Confirmation dialog action: start probing sources"
+  },
+  "sourceProbeReportTitle": "检测结果",
+  "@sourceProbeReportTitle": {
+    "description": "Title of the probe failure report sheet"
+  },
+  "sourceProbeReportSummary": "可用 {ok} · 无结果 {empty} · 不可用 {failed}",
+  "@sourceProbeReportSummary": {
+    "description": "Summary line at the top of the probe report sheet",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeGroupOther": "其他错误",
+  "@sourceProbeGroupOther": {
+    "description": "Group label for probe failures whose reason has no dedicated label"
+  },
+  "sourceProbeDisableSelected": "禁用选中（{count}）",
+  "@sourceProbeDisableSelected": {
+    "description": "Report sheet action: disable the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteSelected": "删除选中（{count}）",
+  "@sourceProbeDeleteSelected": {
+    "description": "Report sheet action: delete the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteConfirm": "确定删除选中的 {count} 个源？此操作不可撤销。",
+  "@sourceProbeDeleteConfirm": {
+    "description": "Confirmation before deleting probed-failed sources in bulk",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteDone": "已删除 {count} 个源",
+  "@sourceProbeDeleteDone": {
+    "description": "Toast after deleting probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDisableDone": "已禁用 {count} 个源",
+  "@sourceProbeDisableDone": {
+    "description": "Toast after disabling probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeStopped": "已停止",
+  "@sourceProbeStopped": {
+    "description": "Marker shown in the probe report when the user stopped the run early"
+  },
+  "sourceProbeNoFailure": "本轮没有不可用的源",
+  "@sourceProbeNoFailure": {
+    "description": "Empty state of the probe report when no source failed"
+  },
+  "sourceProbeCheckedAt": "检测时间：{time}",
+  "@sourceProbeCheckedAt": {
+    "description": "Tooltip line showing when a source was last probed",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "sortDirector": "导演",
   "sortActors": "主演",
   "sortLatestUpdate": "最新",
@@ -226,6 +425,17 @@
   "deleteConfirmContent": "确定删除「{name}」吗？此操作不可撤销。",
   "deleteRecordOnly": "仅删除记录",
   "deleteRecordAndFile": "删除记录和文件",
+  "localDeleteRecordOnlyDone": "已移除记录（原文件保留）",
+  "localDeleteFileDone": "已删除记录与原文件",
+  "localDeleteFileFailed": "记录已移除，但原文件删除失败：{error}",
+  "@localDeleteFileFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localDeleteSafManual": "记录已移除；受系统权限限制，原文件需手动删除",
   "addSource": "添加源",
   "importSource": "导入源",
   "exportSource": "导出源",
@@ -354,6 +564,14 @@
   "novelFontSize": "字号",
   "novelLineHeight": "行距",
   "novelParagraphSpacing": "段距",
+  "novelParagraphIndent": "首行缩进",
+  "@novelParagraphIndent": {
+    "description": "Novel: indent the first line of every paragraph"
+  },
+  "novelParagraphIndentHint": "每段首行缩进两个字符，本地导入的书同样生效",
+  "@novelParagraphIndentHint": {
+    "description": "Novel: paragraph first-line indent hint"
+  },
   "novelMargin": "边距",
   "novelPageAnimation": "翻页动画",
   "novelTextShadow": "文字阴影",
@@ -568,6 +786,47 @@
   },
   "share": "分享",
   "shareCopied": "已复制到剪贴板",
+  "sourceCustomButton": "自定义按钮",
+  "sourceCopyBookUrl": "复制书籍链接",
+  "sourceCopyTocUrl": "复制目录链接",
+  "sourceCopyPlayUrl": "复制播放地址",
+  "sourceClearCache": "清除缓存",
+  "sourceNoCustomButton": "源未提供自定义按钮",
+  "sourceWebFilesTitle": "文件列表",
+  "@sourceWebFilesTitle": {
+    "description": "Bottom sheet title listing downloadable files of a file-type book source"
+  },
+  "sourceWebFileImporting": "正在下载并导入…",
+  "@sourceWebFileImporting": {
+    "description": "Progress label while downloading and importing a file-type book source file"
+  },
+  "sourceWebFilesTitleWithCount": "文件列表（{count}）",
+  "@sourceWebFilesTitleWithCount": {
+    "description": "Chapter tab label for a file-type book source, with the file count",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceWebFileDownloadPrompt": "「{fileName}」尚未下载，下载后可离线阅读。是否立即下载？",
+  "@sourceWebFileDownloadPrompt": {
+    "description": "Confirmation dialog before downloading a file-type book source file from the detail page",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceWebFileDownloaded": "已下载：{fileName}",
+  "@sourceWebFileDownloaded": {
+    "description": "SnackBar shown after a file-type book source file has been downloaded and imported",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
   "browserTitle": "浏览器",
   "browserAddressHint": "输入网址或搜索",
   "browserBack": "后退",
@@ -615,6 +874,7 @@
   "alreadyDownloaded": "已下载",
   "favoriteAdded": "已收藏",
   "favoriteRemoved": "已取消收藏",
+  "favoriteSaveFailed": "收藏保存失败，请重试",
   "aboutApp": "关于应用",
   "appVersion": "版本",
   "privacySettings": "隐私设置",
@@ -668,6 +928,16 @@
   "articleDetailSource": "来源",
   "articleDetailEmpty": "文章无内容",
   "articleReadingSettings": "阅读设置",
+  "articleSwipeDirection": "切换文章方式",
+  "articleSwipeDirectionDesc": "在文章页滑动切换到上一篇 / 下一篇",
+  "articleSwipeHorizontal": "左右滑动",
+  "articleSwipeVertical": "上下滑动",
+  "articleReaderSettingsDesc": "文章（RSS）排版、配色与切换方式",
+  "rssArticleReadingSettings": "RSS 阅读设置",
+  "rsshubAutoResolved": "将按 RSSHub 实例地址订阅：{url}",
+  "rsshubMigratedSubscriptions": "已将 {count} 个 RSSHub 订阅切到新实例",
+  "copyArticleLink": "复制链接",
+  "copiedToClipboard": "已复制到剪贴板",
   "articleFontSize": "字号",
   "articleLineHeight": "行距",
   "articleNightMode": "夜间模式",
@@ -875,7 +1145,7 @@
   "rssNotificationsDesc": "检测订阅源新条目",
   "rssNotificationsTitle": "RSS 更新通知",
   "rssNotificationEnabled": "启用更新检测",
-  "rssNotificationEnabledSubtitle": "前台定期轮询已订阅源",
+  "rssNotificationEnabledSubtitle": "定时检查已订阅源有没有新内容",
   "rssUpdateInterval": "检测间隔",
   "interval15m": "15 分钟",
   "interval30m": "30 分钟",
@@ -921,13 +1191,41 @@
   "dataImportExport": "导入/导出",
   "dataImportExportTitle": "导入/导出",
   "importData": "导入数据",
-  "importDataDesc": "导入订阅、插件和进度",
+  "importDataDesc": "导入订阅、插件和进度（JSON / ZIP）",
   "exportData": "导出数据",
   "exportDataDesc": "导出所有数据到文件",
   "exportSubscription": "导出订阅",
   "exportSubscriptionDesc": "仅导出 RSS 订阅",
   "exportPlugins": "导出插件",
   "exportPluginsDesc": "导出插件配置",
+  "sourceExportScopeTitle": "选择导出范围",
+  "sourceExportScopeAll": "全部源",
+  "sourceExportScopeEnabled": "仅启用的源",
+  "sourceExportScopePick": "选择源",
+  "sourceExportScopePickHint": "从导入的源中勾选",
+  "sourceExportPickTitle": "选择要导出的源（仅显示导入的源）",
+  "sourceExportPickConfirm": "导出 {count} 个源",
+  "@sourceExportPickConfirm": {
+    "description": "Confirm button in the source export picker",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportScopeHint": "共 {count} 个源",
+  "@sourceExportScopeHint": {
+    "description": "Source count under an export scope option",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportEmptyScope": "该范围没有可导出的源",
+  "sourceExport": "导出源",
+  "sourceExploreOn": "发现页：已开启",
+  "sourceExploreOff": "发现页：已关闭",
   "selectExportFolder": "选择导出文件夹",
   "exportFolderCustom": "可以自定义导出文件夹",
   "downloadListTab": "下载列表",
@@ -1114,6 +1412,7 @@
   "playerOhosUnsupported": "鸿蒙版暂不支持视频播放，该功能正在适配中",
   "playerEpisodeSwitchFailed": "切换该剧集失败，请重试",
   "playerStallDetected": "播放卡顿，正在重连…",
+  "playerLiveBadge": "直播中",
   "playerRetry": "重试",
   "playerNextEpisode": "下一集",
   "playerPreviousEpisode": "上一集",
@@ -1190,7 +1489,7 @@
   "@playerSettingsTitle": {
     "description": "Player settings title"
   },
-  "playerSettingsDesc": "解码模式、画面比例、播放速度等",
+  "playerSettingsDesc": "播放器全局默认：解码模式、画面比例、播放速度等",
   "@playerSettingsDesc": {
     "description": "Player settings description"
   },
@@ -1213,6 +1512,47 @@
   "playerDefaultAutoPlay": "默认自动连播",
   "@playerDefaultAutoPlay": {
     "description": "Default auto-play next"
+  },
+  "playerAudioGroup": "音频播放",
+  "@playerAudioGroup": {
+    "description": "Audio playback settings group"
+  },
+  "playerAudioGroupDesc": "纯音频播放时的背景样式等默认行为。",
+  "audioBackgroundTitle": "背景风格",
+  "@audioBackgroundTitle": {
+    "description": "Audio mode background style"
+  },
+  "audioBackgroundCover": "封面取色",
+  "@audioBackgroundCover": {
+    "description": "Audio background from cover colors"
+  },
+  "audioBackgroundTheme": "应用主题",
+  "@audioBackgroundTheme": {
+    "description": "Audio background from app theme"
+  },
+  "audioBackgroundSolid": "纯色",
+  "@audioBackgroundSolid": {
+    "description": "Audio background solid color"
+  },
+  "audioBackgroundColorTitle": "背景颜色",
+  "@audioBackgroundColorTitle": {
+    "description": "Audio background custom color"
+  },
+  "audioPlayButtonColorTitle": "播放按钮颜色",
+  "@audioPlayButtonColorTitle": {
+    "description": "Audio play/pause button color style"
+  },
+  "audioPlayButtonSolidColorTitle": "按钮颜色",
+  "@audioPlayButtonSolidColorTitle": {
+    "description": "Audio play/pause button custom solid color"
+  },
+  "audioLyricsEmptyHint": "暂无歌词",
+  "@audioLyricsEmptyHint": {
+    "description": "Hint on the audio lyrics page when no lyrics"
+  },
+  "audioEpisodesEmptyHint": "暂无列表",
+  "@audioEpisodesEmptyHint": {
+    "description": "Hint on the audio episode list page when empty"
   },
   "playerSubtitleFontSize": "字幕字体大小",
   "@playerSubtitleFontSize": {
@@ -1253,6 +1593,7 @@
   "subtitleTextColor": "文字颜色",
   "subtitleBorderColorLabel": "边框颜色",
   "subtitleShadowColorLabel": "阴影颜色",
+  "subtitleColors": "颜色",
   "subtitlePosition": "位置",
   "subtitleAssOverride": "覆盖 ASS/SSA 样式",
   "subtitleTrackN": "轨道 {n}",
@@ -1274,7 +1615,7 @@
   "@comicReaderSettingsTitle": {
     "description": "Comic reader default settings title"
   },
-  "comicReaderSettingsDesc": "方向、点击区、滤镜、缩放手势等",
+  "comicReaderSettingsDesc": "漫画阅读全局默认：方向、点击区、滤镜、缩放手势等",
   "@comicReaderSettingsDesc": {
     "description": "Comic reader default settings description"
   },
@@ -1485,6 +1826,8 @@
   "back": "返回",
   "sourceType": "类型",
   "sourceTypeAnime": "动漫",
+  "sourceTypeVideo": "视频",
+  "sourceTypeAudio": "音频",
   "sourceTypeManga": "漫画",
   "sourceTypeNovel": "小说",
   "playerTimerOff": "关闭定时",
@@ -1516,12 +1859,29 @@
   "thirdPartyLibraries": "第三方库",
   "acknowledgements": "致谢",
   "acknowledgementsLegado": "NexHub 小说分页器以独立 Dart 实现借鉴了其 ChapterProvider 分页算法（未复制源码）。上游仓库未附带明确开源许可证，本致谢仅作启发署名。",
+  "acknowledgementsLegadoMd3": "基于 Legado 的 Material Design 3 风格重构分支，其书源解析规则为 NexHub 的源解析提供了参考。以 GPL-3.0 发布（© HapeLee），NexHub 未复制其源码，仅借鉴规则思路独立实现。",
   "acknowledgementsMihon": "扩展源架构与漫画阅读器交互为 NexHub 的漫画解析与阅读体验提供了重要参考。以 Apache License 2.0 发布（© Mihon contributors）。",
   "acknowledgementsRssHub": "为 NexHub 的订阅功能提供 RSS 聚合服务。以 AGPL-3.0 发布（© DIYgod），NexHub 仅作客户端调用，未修改或再分发其源码。",
   "acknowledgementsWenyi": "其小说 AI 翻译管线设计（上下文增强、术语闭环、审查与精译）为 NexHub 内置小说翻译的深度优化提供了重要参考。以 MIT License 发布（© BigDawnGhost），NexHub 未复制其源码，仅借鉴设计思想独立实现。",
   "acknowledgementsAnime4K": "播放器「超分辨率」内置其 GLSL shader 预设（Mode A 效率/质量档），随应用分发。以 MIT License 发布（© 2019-2021 bloc97）。",
   "acknowledgementsViewProject": "查看项目",
   "acknowledgementsMoreLibs": "其余第三方库见「开源许可」列表。",
+  "sponsorSupport": "赞助支持",
+  "sponsorSupportDesc": "请作者喝杯咖啡，感谢每一份支持",
+  "sponsorGoStar": "去点 Star",
+  "sponsorIntroTitle": "赞助说明",
+  "sponsorIntro": "NexHub 永久免费开源，全部功能无差别开放，赞助完全自愿、金额不限、不与任何功能挂钩。每一份赞助都是对开发者持续更新维护的直接支持，感谢每一份心意 🧡",
+  "sponsorRoleDeveloper": "开发者",
+  "sponsorRoleCollaborator": "协作者",
+  "sponsorDevNote": "随缘赞助，金额不限，一分也是心意。",
+  "sponsorSaveQr": "保存赞赏码",
+  "sponsorSaveHint": "保存后打开微信「扫一扫」→ 相册，选中这张图即可赞赏",
+  "sponsorSlotEmpty": "虚位以待",
+  "sponsorSlotBody": "协作者赞赏码占位\n后续写作者可在此展示",
+  "starPromptTitle": "觉得 NexHub 好用吗？",
+  "starPromptBody": "你已经使用 NexHub 一段时间了。如果它帮到了你，欢迎去 GitHub 点个 Star ⭐ —— 这是给作者最直接的支持，也能让更多人发现这个项目。",
+  "starPromptLater": "下次再说",
+  "starPromptNever": "不再提醒",
   "projectRepository": "项目仓库",
   "aboutContactSection": "联系我们",
   "aboutGithubDesc": "代码仓库与问题反馈",
@@ -1643,17 +2003,6 @@
   "cloudSyncNotConfigured": "未配置，点击设置",
   "cloudSyncFeatureWebdav": "WebDAV 备份",
   "cloudSyncFeatureSync": "多端同步收藏与进度",
-  "enableRecommendedSources": "启用推荐源",
-  "enableRecommendedSourcesHint": "一键开启所有可用的推荐源",
-  "recommendedSourcesEnabled": "已启用 {count} 个推荐源",
-  "@recommendedSourcesEnabled": {
-    "description": "Toast after enabling recommended sources",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "castToDevice": "投屏到设备",
   "castingTo": "正在投屏到 {device}",
   "@castingTo": {
@@ -1977,6 +2326,35 @@
   "searchAggregate": "聚合全部源",
   "searchSingle": "单源",
   "searchSelectSource": "选择一个源",
+  "searchSourceVerifyPending": "验证未通过或已取消",
+  "searchFailedDetail": "查看详情",
+  "searchSourcesFailedSummary": "{count} 个源失败",
+  "@searchSourcesFailedSummary": {
+    "description": "Inline banner when some sources failed during a search",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchAllSourcesFailed": "全部 {count} 个源都失败了，这不是「没有结果」",
+  "@searchAllSourcesFailed": {
+    "description": "Empty state title when every selected source failed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchSourcesFailedFirst": "首个原因：{reason}",
+  "@searchSourcesFailedFirst": {
+    "description": "First diagnostic reason among failed sources",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "searchByWork": "按作品名搜索",
   "searchFieldAuthor": "作者",
   "searchFieldDirector": "导演",
@@ -2324,22 +2702,28 @@
   "playerDefaultVolume": "默认音量",
   "playerResetEpisodeSettings": "重置该视频设置",
   "playerResetEpisodeSettingsDone": "已恢复该视频的全局默认设置",
+  "playerEpisodeScopeHint": "此处的音画参数只对本视频生效；全局默认请到「设置 → 播放器」",
   "playerCoreGroup": "播放核心",
   "@playerCoreGroup": {
     "description": "Player settings group: core playback"
   },
+  "playerCoreGroupDesc": "默认解码方式、声道、画面比例、超分档位、倍速与自动连播。",
   "playerSubtitleGroup": "字幕",
   "@playerSubtitleGroup": {
     "description": "Player settings group: subtitle"
   },
+  "playerSubtitleGroupDesc": "字幕字号、边框、颜色、位置与偏移等默认外观。",
   "playerGestureGroup": "手势与控制",
   "@playerGestureGroup": {
     "description": "Player settings group: gesture and control"
   },
+  "playerGestureGroupDesc": "屏幕方向、快进倍率、长按倍速与控制栏等默认手势行为。",
   "playerScreenshotGroup": "截图",
   "@playerScreenshotGroup": {
     "description": "Player settings group: screenshot"
   },
+  "playerScreenshotGroupDesc": "截图保存位置等默认行为。",
+  "playerResetConfirm": "确定要将所有播放器设置恢复为默认吗？此操作不可恢复。",
   "novelDefaultGroupTitle": "小说默认",
   "novelDefaultPageTurnAnimation": "翻页动画",
   "novelDefaultFontSize": "默认字号",
@@ -2639,6 +3023,7 @@
   "unitWordChapter": "章",
   "unitWordComicChapter": "话",
   "unitWordEpisode": "集",
+  "unitWordFile": "文件",
   "readerSettingsTitle": "阅读器设置",
   "readerSettingsDesc": "阅读模式、背景、方向等",
   "prevPage": "上一页",
@@ -2822,6 +3207,8 @@
   "readerClockFontSize": "字号",
   "readerBrightness": "阅读亮度",
   "readerBrightnessDesc": "正值写入系统亮度；负值压暗系统亮度并叠加黑色遮罩",
+  "readerBrightnessFollowSystem": "跟随系统亮度",
+  "readerBrightnessFollowSystemDesc": "使用系统屏幕亮度，不单独调节（含自动亮度）",
   "readerNightLight": "夜览",
   "readerNightLightDesc": "叠加暖色盖层减少蓝光，独立于阅读亮度",
   "readerNightLightOpacity": "夜览强度",
@@ -2966,6 +3353,7 @@
   },
   "playerEpisodes": "选集",
   "playerPip": "画中画",
+  "playerLyric": "歌词",
   "playerCast": "投屏",
   "playerMore": "更多",
   "seekForward10": "快进 10 秒",
@@ -3007,6 +3395,62 @@
   "novelContentEditRestore": "恢复原文",
   "novelContentEditRestoreConfirm": "放弃对本章的修改并恢复为源站原文？",
   "novelContentEditRestored": "已恢复原文",
+  "@novelReviewQuotes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@novelReview": {
+    "description": "阅读器段评面板入口与标题"
+  },
+  "novelReview": "段评",
+  "novelReviewEmpty": "本章还没有段评",
+  "novelReviewLoadFailed": "段评加载失败",
+  "novelReviewPostHint": "写一条段评…",
+  "novelReviewReplyHint": "回复这条段评…",
+  "novelReviewSend": "发送",
+  "novelReviewReply": "回复",
+  "novelReviewVoteUp": "赞",
+  "novelReviewVoteDown": "踩",
+  "novelReviewDelete": "删除",
+  "novelReviewDeleteConfirm": "删除这条段评？",
+  "novelReviewPosted": "已发布",
+  "novelReviewActionFailed": "操作失败",
+  "@novelReviewScopeParagraph": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewScopeChapter": "全章",
+  "novelReviewScopeParagraph": "第 {index} 段",
+  "novelReviewBubbleLabel": "本段 {count} 条段评",
+  "@novelReviewBubbleLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewQuotesExpand": "展开全部 {count} 条回复",
+  "novelReviewQuotesCollapse": "收起回复",
+  "@novelReviewQuotesExpand": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewInThisParagraph": "本段",
+  "novelReviewLoadMore": "加载更多",
+  "novelReviewQuotes": "回复 {count} 条",
+  "novelPayChapter": "购买本章",
+  "novelPayChapterTitle": "章节付费",
+  "novelPayChapterConfirm": "将按书源规则执行购买操作，完成后自动重新加载本章。",
+  "novelPayChapterFailed": "购买操作失败",
   "novelSummaryProgress": "进度：读到第 {read} / {total} 章",
   "@novelSummaryProgress": {
     "placeholders": {
@@ -3139,6 +3583,7 @@
   "novelTitleFontFile": "标题字体文件",
   "novelResetConfirm": "确定要将所有小说阅读设置恢复为默认吗？此操作不可恢复。",
   "novelSettingsSearch": "搜索设置",
+  "novelSettingsScopeHint": "以下设置只对当前这本小说生效；想改全局默认，请到「设置 → 小说阅读器」。",
   "novelSettingsCommon": "常用",
   "novelSettingsNoResult": "无匹配的设置项",
   "novelFontFileCurrent": "已选：{name}",
@@ -3319,6 +3764,7 @@
   "readerGroupMulti": "多图与间距",
   "readerGroupMultiDesc": "每屏多图、首屏单图与条漫页间距设置。",
   "readerCommonSettings": "常用设置",
+  "readerScopeHintComic": "以下设置只对当前这部漫画生效；想改全局默认，请到「设置 → 漫画阅读器」。",
   "readerGroupPageTapDesc": "调整翻页方式、屏幕方向、点击区域与缩放等基础阅读操作。",
   "readerGroupViewFilterDesc": "调节亮度、对比度、色温与灰度等画面效果。",
   "readerGroupProgressDesc": "控制页码、进度条、全屏、常亮与页面旋转等显示选项。",
@@ -3662,6 +4108,34 @@
   "networkErrorInvalidDomain": "域名无效",
   "networkErrorInvalidDohUrl": "DoH 地址无效（必须为 https）",
   "sourceNetworkOverride": "网络覆盖",
+  "sourceGroupAssignTitle": "移动到分组",
+  "sourceGroupDeleteConfirm": "删除分组「{name}」？组内源将移回未分组，源本身保留。",
+  "@sourceGroupDeleteConfirm": {
+    "description": "删除源分组前的二次确认文案",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceGroupCount": "{count} 个源",
+  "@sourceGroupCount": {
+    "description": "分组内的源数量",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceGroupShowAll": "显示全部 {count} 个源",
+  "@sourceGroupShowAll": {
+    "description": "分组卡内超过一屏行数时展开剩余源的按钮",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sourceNetworkScopeNote": "这些设置仅作用于该源的抓取，逐方面覆盖全局网络设置；未开启的方面继承全局配置。",
   "sourceNetworkFromSourceNote": "该源自带了网络配置，已自动沿用，无需重新配置；如需调整可直接修改并保存为自定义覆盖。",
   "networkOverrideEnable": "覆盖全局",
@@ -4381,6 +4855,15 @@
   "onboardingChooseDownloadPath": "选择下载目录",
   "onboardingThemeColorLabel": "主题色",
   "onboardingThemePreviewLabel": "样式预览",
+  "onboardingDisclaimerTitle": "免责声明",
+  "onboardingDisclaimerBody": "请阅读以下要点，勾选确认后即可开始使用。",
+  "onboardingDisclaimerPoint1": "技术演示：本应用不提供、不存储、不中转任何内容，也不内置任何站点源。",
+  "onboardingDisclaimerPoint2": "源由你负责：所有内容均来自你自行导入的源，其合法性、准确性及版权状况由源提供方与使用者承担。",
+  "onboardingDisclaimerPoint3": "遵守法规：请遵守所在地法律法规，仅用于个人学习与技术研究，不得用于商业用途或非法传播。",
+  "onboardingDisclaimerPoint4": "按现状提供：本应用不作任何明示或默示担保，使用或无法使用造成的损失由使用者自行承担。",
+  "onboardingDisclaimerPoint5": "未成年人：请在监护人指导下使用，并避免接触不适宜的内容。",
+  "onboardingDisclaimerAgree": "我已阅读并同意上述声明",
+  "onboardingDisclaimerRequired": "勾选同意后才能开始使用",
   "privacySettingsTitle": "隐私设置",
   "@privacySettingsTitle": {
     "description": "隐私设置页标题"
@@ -4480,6 +4963,18 @@
   "logCopied": "日志已复制到剪贴板",
   "@logCopied": {
     "description": "运行日志复制完成提示"
+  },
+  "logExportFile": "导出日志文件",
+  "@logExportFile": {
+    "description": "崩溃/运行日志页导出按钮：打包为文件经系统分享或另存为发出"
+  },
+  "logExportDone": "日志已导出，可通过分享面板发送给开发者",
+  "@logExportDone": {
+    "description": "日志导出完成提示"
+  },
+  "logExportFailed": "导出失败，请重试",
+  "@logExportFailed": {
+    "description": "日志导出失败提示"
   },
   "advancedCleanGroup": "数据清理",
   "@advancedCleanGroup": {
@@ -5286,7 +5781,7 @@
   "@rssSystemNotification": {
     "description": "RSS 更新通知设置：是否发送系统通知开关"
   },
-  "rssSystemNotificationSubtitle": "有新文章时发送系统通知（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）",
+  "rssSystemNotificationSubtitle": "有新文章时发系统通知，并显示文章标题；开启后应用未打开时也会按时检查（Android/iOS/Linux/macOS；Windows 不支持，仅应用内提醒）",
   "@rssSystemNotificationSubtitle": {
     "description": "RSS 更新通知设置：副标题，说明平台支持范围"
   },
@@ -5979,5 +6474,196 @@
   "novelPurgeRuleInvisible": "零宽与方向控制字符",
   "novelPurgeRuleTrailingSpace": "行尾多余空格",
   "novelPurgeRuleAuthorPlea": "求票与打赏",
-  "novelPurgeRuleChapterEnd": "本章完标记"
+  "novelPurgeRuleChapterEnd": "本章完标记",
+  "bookSourceManage": "书源管理",
+  "bookSourceTypeText": "文本",
+  "bookSourceTypeComic": "漫画",
+  "bookSourceTypeAudio": "音频",
+  "bookSourceTypeVideo": "视频",
+  "bookSourceTypeOther": "其他",
+  "bookSourceVarEdit": "源变量",
+  "bookSourceVarAdd": "添加变量",
+  "bookSourceVarKey": "变量名",
+  "bookSourceVarValue": "值",
+  "bookSourceVarSaved": "变量已保存",
+  "bookSourceDeleteConfirm": "删除该书源？",
+  "bookSourceNoExplore": "该源未提供分类/发现页，请使用搜索查找内容",
+  "exploreJumpPage": "跳转页码",
+  "exploreJumpPageHint": "页码",
+  "bookSourceLogin": "书源登录",
+  "bookSourceLoginNoForm": "该源登录脚本无需表单输入，直接提交执行",
+  "bookSourceLoginSubmit": "登录",
+  "bookSourceLoginSubmitted": "登录脚本已执行",
+  "bookSourceLoginMissingFunction": "登录脚本未声明 login() 函数",
+  "bookSourceLoginScriptError": "登录脚本执行失败：{error}",
+  "@bookSourceLoginScriptError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaChapterAudio": "音频章节",
+  "mediaChapterVideo": "视频章节",
+  "mediaChapterPlay": "播放",
+  "mediaChapterHint": "本章为书源提供的媒体流，点击播放开始收听/观看",
+  "verificationCodeTitle": "输入验证码",
+  "verificationCodeHint": "请输入图片中的验证码",
+  "bookSourceLoginHeader": "登录头",
+  "bookSourceLoginHeaderEmpty": "该源尚未写入登录头",
+  "bookSourceLoginHeaderCleared": "已清除登录头",
+  "sourceImportCancelled": "导入已取消：{detail}",
+  "@sourceImportCancelled": {
+    "description": "批量导入存在结构错误或缺少必填项时的提示",
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceImportActionAdded": "新增",
+  "sourceImportActionUpdated": "更新",
+  "sourceImportActionSkipped": "已存在（跳过）",
+  "relatedBooksAuthorFallback": "相关书籍为空时按作者搜索",
+  "relatedBooksAuthorFallbackHint": "详情页没有可用的推荐模块时，用作者名再搜一次，避免「猜你喜欢」整块消失",
+  "chapterYieldEveryTitle": "书源解析",
+  "chapterYieldEvery": "章节列表分批让出",
+  "chapterYieldEveryDesc": "解析目录时每 N 章让出一次界面刷新，避免加载详情页卡顿",
+  "chapterYieldEveryHint": "输入 1–1000 的整数",
+  "chapterYieldEverySaved": "章节解析让出批量已更新",
+  "rssNewContentOne": "1 条新内容",
+  "@rssNewContentOne": {
+    "description": "RSS 更新通知：恰好一条新内容时的汇总文案"
+  },
+  "rssNewContentMany": "{count} 条新内容",
+  "@rssNewContentMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentTitle": "RSS 更新：{count} 条新内容",
+  "@rssNewContentTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentMore": "…另有 {count} 条",
+  "@rssNewContentMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssArticleUntitled": "无标题",
+  "rssNotificationChannelDesc": "RSS 订阅源有新内容时通知",
+  "rssNotificationHintBackground": "应用打开时定时检查；退到后台或未打开时，由系统按间隔唤醒检查并发通知（受系统省电策略影响，可能延后）。检测到新条目会在订阅源卡片显示未读数。",
+  "rssBackgroundStatus": "后台检测",
+  "rssBackgroundScheduled": "已交给系统调度，约每 {interval}",
+  "@rssBackgroundScheduled": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssBackgroundOff": "未启用：需同时打开「系统通知」并至少订阅一个源",
+  "rssBackgroundFailed": "登记后台检测失败，点此重试",
+  "rssBackgroundIntervalRaised": "系统要求间隔不短于 {interval}，已按此生效",
+  "@rssBackgroundIntervalRaised": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssLastCheckAt": "上次检测：{time}，新增 {count} 条",
+  "@rssLastCheckAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssLastCheckNever": "尚未检测过",
+  "rssIntervalMinutes": "{count} 分钟",
+  "@rssIntervalMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudSyncOptionHighlights": "划线笔记",
+  "@cloudSyncOptionHighlights": {
+    "description": "云同步页「备份内容」里的划线笔记勾选项"
+  },
+  "cloudSyncOptionHighlightsDesc": "逐本与云端合并划线和笔记",
+  "localAutoBackup": "自动备份到本地",
+  "localAutoBackupDesc": "按设定间隔把全部数据备份到本机，无需联网",
+  "localBackupInterval": "备份间隔",
+  "localBackupIntervalHour1": "每 1 小时",
+  "localBackupIntervalHours6": "每 6 小时",
+  "localBackupIntervalHours12": "每 12 小时",
+  "localBackupIntervalDay1": "每天",
+  "localBackupIntervalDays3": "每 3 天",
+  "localBackupIntervalWeek1": "每周",
+  "localBackupKeep": "保留份数",
+  "localBackupKeepValue": "{count} 份",
+  "@localBackupKeepValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNow": "立即备份",
+  "localBackupInProgress": "正在备份…",
+  "localBackupLastAt": "上次备份：{time} · {count} 项",
+  "@localBackupLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNever": "尚未备份",
+  "localBackupLastFailed": "上次备份失败，稍后会自动重试",
+  "localBackupDone": "已备份到本地（{count} 项）",
+  "@localBackupDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupFailed": "备份失败",
+  "localBackupLocation": "备份位置：{path}",
+  "localBackupHint": "应用运行期间按间隔自动备份，错过的会在下次启动后补做",
+  "localBackupRestore": "从本地备份恢复",
+  "localBackupRestoreDesc": "从本机的自动备份里选一份恢复",
+  "localBackupRestoreSummary": "{count} 份 · 最近 {time}",
+  "@localBackupRestoreSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "localBackupRestoreEmpty": "还没有本地备份",
+  "localBackupDeleteConfirm": "删除这份本地备份？此操作不可撤销。",
+  "localBackupDeleteFailed": "删除备份失败"
 }

@@ -24,7 +24,6 @@ import 'package:provider/provider.dart';
 import '../../home/presentation/browse_article_detail_screen.dart';
 import 'rss_article_tiles.dart';
 import '../../../core/utils/app_haptics.dart';
-import '../../../core/widgets/app_glass_bar.dart';
 
 /// 一条聚合搜索结果：来自哪个订阅源 + 哪篇文章。
 class _SearchHit {
@@ -143,12 +142,11 @@ class _RssSearchScreenState extends State<RssSearchScreen> {
           feedId: hit.feed.id,
           contextItems: navItems,
           contextIndex: index,
+          // 自动抓全文交给文章页（抓到就显示），与订阅详情页同一条路。
+          autoFetchFullText: hit.feed.autoFetchFullText,
         ),
       ),
     );
-    if (hit.feed.autoFetchFullText) {
-      RssArticleStore.instance.fetchFullText(hit.feed.id, hit.item);
-    }
   }
 
   @override
@@ -164,106 +162,154 @@ class _RssSearchScreenState extends State<RssSearchScreen> {
           RssListLayoutAction(layout: _listLayout, onSelected: _setLayout),
         ],
       ),
-      body: Column(
+      // 搜索框与计数行随列表一起滚动：小屏上把首屏留给结果，需要改关键词时
+      // 往回滚一点即可（原先是常驻，占掉两行高度）。
+      body: _buildBody(context, l10n, scheme, results),
+    );
+  }
+
+  /// 列表头部：搜索框 + 命中计数 / 重建索引。
+  Widget _buildSearchHeader(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    List<_SearchHit> results,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceSm,
+            AppTokens.spaceMd,
+            AppTokens.spaceXs,
+          ),
+          child: AppSearchField(
+            controller: _ctrl,
+            hint: l10n.rssSearchHint,
+            prefixIcon: const Icon(Icons.search_rounded, size: 20),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 18),
+                    onPressed: () {
+                      _ctrl.clear();
+                      setState(() => _query = '');
+                    },
+                  )
+                : null,
+            onChanged: (v) => setState(() => _query = v),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceMd,
+            vertical: AppTokens.spaceXxs,
+          ),
+          child: Row(
+            children: <Widget>[
+              Text(
+                _loading
+                    ? l10n.rssSearchBuilding
+                    : l10n.rssSearchCount(results.length, _all.length),
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(l10n.retry),
+                onPressed: _buildIndex,
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    AppLocalizations l10n,
+    ColorScheme scheme,
+    List<_SearchHit> results,
+  ) {
+    final Widget header = _buildSearchHeader(context, l10n, scheme, results);
+    if (_loading) {
+      return ListView(
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              AppTokens.spaceSm,
-              AppTokens.spaceMd,
-              AppTokens.spaceXs,
-            ),
-            child: AppSearchField(
-              controller: _ctrl,
-              hint: l10n.rssSearchHint,
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              suffixIcon: _query.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear_rounded, size: 18),
-                      onPressed: () {
-                        _ctrl.clear();
-                        setState(() => _query = '');
-                      },
-                    )
-                  : null,
-              onChanged: (v) => setState(() => _query = v),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spaceMd,
-              vertical: AppTokens.spaceXxs,
-            ),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  _loading
-                      ? l10n.rssSearchBuilding
-                      : l10n.rssSearchCount(results.length, _all.length),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                ),
-                const Spacer(),
-                TextButton.icon(
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: Text(l10n.retry),
-                  onPressed: _buildIndex,
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                : results.isEmpty
-                    ? AppEmptyState(
-                        icon: Icons.search_off_rounded,
-                        message: _query.trim().isNotEmpty
-                            ? l10n.rssSearchNoResult
-                            : l10n.rssSearchEmpty,
-                      )
-                    : ListView.separated(
-                        padding: context.pageInset(AppTokens.spaceMd),
-                        itemCount: results.length,
-                        separatorBuilder: (_, __) =>
-                            _listLayout == RssListLayoutMode.list
-                                ? const Divider(height: 1)
-                                : const SizedBox.shrink(),
-                        itemBuilder: (_, i) {
-                          final hit = results[i];
-                          final store = RssArticleStore.instance;
-                          return Entrance(
-                            index: i < 8 ? i : 8,
-                            onceKey: 'rsssrch:${hit.feed.id}:${hit.item.url}',
-                            child: buildRssArticleTile(
-                              context,
-                              _listLayout,
-                              RssArticleTileData(
-                                item: hit.item,
-                                read: store.isRead(hit.feed.id, hit.item),
-                                favorite:
-                                    store.isFavorite(hit.feed.id, hit.item),
-                                coverUrl: hit.item.coverUrl != null &&
-                                        hit.item.url.isNotEmpty
-                                    ? _abs(hit.item.coverUrl!, hit.item.url)
-                                    : hit.item.coverUrl,
-                                excerpt: _stripHtml(hit.item.description ?? ''),
-                                sourceLabel: hit.feed.title,
-                                dateText: hit.item.publishedAt != null
-                                    ? _formatDate(hit.item.publishedAt!)
-                                    : null,
-                                onOpen: () => _open(hit, i, results),
-                                onToggleFavorite: () => _toggleFavorite(hit),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+          header,
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 80),
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
           ),
         ],
-      ),
+      );
+    }
+    if (results.isEmpty) {
+      return ListView(
+        children: <Widget>[
+          header,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 56),
+            child: AppEmptyState(
+              icon: Icons.search_off_rounded,
+              message: _query.trim().isNotEmpty
+                  ? l10n.rssSearchNoResult
+                  : l10n.rssSearchEmpty,
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView.separated(
+      // 水平内边距移到每条上：头部要通栏，才能随列表一起滚出去。
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+      itemCount: results.length + 1,
+      separatorBuilder: (_, int i) => i == 0
+          ? const SizedBox.shrink()
+          : _listLayout == RssListLayoutMode.list
+              ? const Divider(
+                  height: 1,
+                  indent: AppTokens.spaceMd,
+                  endIndent: AppTokens.spaceMd,
+                )
+              : const SizedBox.shrink(),
+      itemBuilder: (_, i) {
+        if (i == 0) return header;
+        final int index = i - 1;
+        final hit = results[index];
+        final store = RssArticleStore.instance;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
+          child: Entrance(
+            index: index < 8 ? index : 8,
+            onceKey: 'rsssrch:${hit.feed.id}:${hit.item.url}',
+            child: buildRssArticleTile(
+              context,
+              _listLayout,
+              RssArticleTileData(
+                item: hit.item,
+                read: store.isRead(hit.feed.id, hit.item),
+                favorite: store.isFavorite(hit.feed.id, hit.item),
+                coverUrl: hit.item.coverUrl != null &&
+                        hit.item.url.isNotEmpty
+                    ? _abs(hit.item.coverUrl!, hit.item.url)
+                    : hit.item.coverUrl,
+                excerpt: _stripHtml(hit.item.description ?? ''),
+                sourceLabel: hit.feed.title,
+                dateText: hit.item.publishedAt != null
+                    ? _formatDate(hit.item.publishedAt!)
+                    : null,
+                onOpen: () => _open(hit, index, results),
+                onToggleFavorite: () => _toggleFavorite(hit),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

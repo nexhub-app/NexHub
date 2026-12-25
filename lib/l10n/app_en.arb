@@ -45,6 +45,205 @@
   "sortLatestChapter": "Latest chapter",
   "sortTitleZh": "Chinese title",
   "sortManual": "Manual",
+  "sourceSortCustom": "Custom order",
+  "sourceSortWeight": "By weight",
+  "sourceSortUpdated": "By update time",
+  "sourceSortRespond": "By response time",
+  "sourceProbe": "Check availability",
+  "@sourceProbe": {
+    "description": "Menu item / button tooltip: probe whether a source responds and returns results"
+  },
+  "sourceProbeRunning": "Checking {done}/{total}",
+  "@sourceProbeRunning": {
+    "description": "Progress text while probing sources",
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeStop": "Stop",
+  "@sourceProbeStop": {
+    "description": "Stop button label for the running source probe"
+  },
+  "sourceProbeChecking": "Checking",
+  "@sourceProbeChecking": {
+    "description": "Badge text for a source currently being probed"
+  },
+  "sourceProbeMs": "{ms}ms",
+  "@sourceProbeMs": {
+    "description": "Latency badge for a healthy source",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeEmpty": "No results",
+  "@sourceProbeEmpty": {
+    "description": "Badge text: source reachable but search returned nothing"
+  },
+  "sourceProbeFailed": "Unavailable",
+  "@sourceProbeFailed": {
+    "description": "Badge text: source probe failed"
+  },
+  "sourceProbeReasonTimeout": "Timed out",
+  "@sourceProbeReasonTimeout": {
+    "description": "Probe failure reason: request timed out"
+  },
+  "sourceProbeReasonVerification": "Source site needs verification",
+  "@sourceProbeReasonVerification": {
+    "description": "Probe failure reason: source site requires captcha/login verification"
+  },
+  "sourceProbeSummary": "Check finished: available {ok} · no results {empty} · failed {failed}",
+  "@sourceProbeSummary": {
+    "description": "Summary toast after a batch source probe",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleOk": "Available · {ms}ms · {count} results",
+  "@sourceProbeSingleOk": {
+    "description": "Toast after probing a single source successfully",
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeSingleEmpty": "Reachable, but this keyword returned nothing",
+  "@sourceProbeSingleEmpty": {
+    "description": "Toast after probing a single source with empty results"
+  },
+  "sourceProbeSingleFailed": "Unavailable: {reason}",
+  "@sourceProbeSingleFailed": {
+    "description": "Toast after probing a single source that failed",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceProbeDisableFailed": "Disable failed sources",
+  "@sourceProbeDisableFailed": {
+    "description": "SnackBar action: disable all sources that failed the probe"
+  },
+  "sourceProbeNoTarget": "No source to check",
+  "@sourceProbeNoTarget": {
+    "description": "Toast when there is nothing to probe (empty list)"
+  },
+  "sourceProbeConfirmBody": "One search request will be sent to each of the {count} sources. It may take a while; you can stop at any time.",
+  "@sourceProbeConfirmBody": {
+    "description": "Confirmation body before probing a large batch of sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeConfirmStart": "Start",
+  "@sourceProbeConfirmStart": {
+    "description": "Confirmation dialog action: start probing sources"
+  },
+  "sourceProbeReportTitle": "Check results",
+  "@sourceProbeReportTitle": {
+    "description": "Title of the probe failure report sheet"
+  },
+  "sourceProbeReportSummary": "Available {ok} · no results {empty} · unavailable {failed}",
+  "@sourceProbeReportSummary": {
+    "description": "Summary line at the top of the probe report sheet",
+    "placeholders": {
+      "ok": {
+        "type": "int"
+      },
+      "empty": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeGroupOther": "Other errors",
+  "@sourceProbeGroupOther": {
+    "description": "Group label for probe failures whose reason has no dedicated label"
+  },
+  "sourceProbeDisableSelected": "Disable selected ({count})",
+  "@sourceProbeDisableSelected": {
+    "description": "Report sheet action: disable the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteSelected": "Delete selected ({count})",
+  "@sourceProbeDeleteSelected": {
+    "description": "Report sheet action: delete the selected failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteConfirm": "Delete the {count} selected sources? This cannot be undone.",
+  "@sourceProbeDeleteConfirm": {
+    "description": "Confirmation before deleting probed-failed sources in bulk",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDeleteDone": "{count} sources deleted",
+  "@sourceProbeDeleteDone": {
+    "description": "Toast after deleting probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeDisableDone": "{count} sources disabled",
+  "@sourceProbeDisableDone": {
+    "description": "Toast after disabling probed-failed sources",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceProbeStopped": "Stopped",
+  "@sourceProbeStopped": {
+    "description": "Marker shown in the probe report when the user stopped the run early"
+  },
+  "sourceProbeNoFailure": "No unavailable source in this run",
+  "@sourceProbeNoFailure": {
+    "description": "Empty state of the probe report when no source failed"
+  },
+  "sourceProbeCheckedAt": "Last checked: {time}",
+  "@sourceProbeCheckedAt": {
+    "description": "Tooltip line showing when a source was last probed",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
   "sortDirector": "Director",
   "sortActors": "Cast",
   "sortLatestUpdate": "Latest",
@@ -243,6 +442,17 @@
   },
   "deleteRecordOnly": "Delete record only",
   "deleteRecordAndFile": "Delete record and files",
+  "localDeleteRecordOnlyDone": "Record removed (file kept)",
+  "localDeleteFileDone": "Record and file deleted",
+  "localDeleteFileFailed": "Record removed, but deleting the file failed: {error}",
+  "@localDeleteFileFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "localDeleteSafManual": "Record removed; the file must be deleted manually due to system restrictions",
   "addSource": "Add source",
   "importSource": "Import source",
   "exportSource": "Export source",
@@ -367,6 +577,14 @@
   "novelFontSize": "Font size",
   "novelLineHeight": "Line height",
   "novelParagraphSpacing": "Paragraph spacing",
+  "novelParagraphIndent": "First-line indent",
+  "@novelParagraphIndent": {
+    "description": "Novel: indent the first line of every paragraph"
+  },
+  "novelParagraphIndentHint": "Indent the first line of each paragraph by two characters; applies to imported books too",
+  "@novelParagraphIndentHint": {
+    "description": "Novel: paragraph first-line indent hint"
+  },
   "novelMargin": "Margin",
   "novelPageAnimation": "Page animation",
   "novelTextShadow": "Text shadow",
@@ -581,6 +799,47 @@
   },
   "share": "Share",
   "shareCopied": "Copied to clipboard",
+  "sourceCustomButton": "Custom button",
+  "sourceCopyBookUrl": "Copy book link",
+  "sourceCopyTocUrl": "Copy table-of-contents link",
+  "sourceCopyPlayUrl": "Copy playback link",
+  "sourceClearCache": "Clear cache",
+  "sourceNoCustomButton": "The source did not handle the custom button",
+  "sourceWebFilesTitle": "Files",
+  "@sourceWebFilesTitle": {
+    "description": "Bottom sheet title listing downloadable files of a file-type book source"
+  },
+  "sourceWebFileImporting": "Downloading and importing…",
+  "@sourceWebFileImporting": {
+    "description": "Progress label while downloading and importing a file-type book source file"
+  },
+  "sourceWebFilesTitleWithCount": "Files ({count})",
+  "@sourceWebFilesTitleWithCount": {
+    "description": "Chapter tab label for a file-type book source, with the file count",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceWebFileDownloadPrompt": "{fileName} hasn't been downloaded yet. Download it now to read offline?",
+  "@sourceWebFileDownloadPrompt": {
+    "description": "Confirmation dialog before downloading a file-type book source file from the detail page",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceWebFileDownloaded": "Downloaded: {fileName}",
+  "@sourceWebFileDownloaded": {
+    "description": "SnackBar shown after a file-type book source file has been downloaded and imported",
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
   "browserTitle": "Browser",
   "browserAddressHint": "Enter URL or search",
   "browserBack": "Back",
@@ -628,6 +887,7 @@
   "alreadyDownloaded": "Already downloaded",
   "favoriteAdded": "Added to favorites",
   "favoriteRemoved": "Removed from favorites",
+  "favoriteSaveFailed": "Failed to save favorite. Please try again.",
   "aboutApp": "About App",
   "appVersion": "Version",
   "privacySettings": "Privacy Settings",
@@ -681,6 +941,30 @@
   "articleDetailSource": "Source",
   "articleDetailEmpty": "Article has no content",
   "articleReadingSettings": "Reading Settings",
+  "articleSwipeDirection": "Switch articles by",
+  "articleSwipeDirectionDesc": "Swipe to switch to the previous / next article",
+  "articleSwipeHorizontal": "Swipe left/right",
+  "articleSwipeVertical": "Swipe up/down",
+  "articleReaderSettingsDesc": "Article (RSS) typography, colors and switching",
+  "rssArticleReadingSettings": "RSS reading settings",
+  "rsshubMigratedSubscriptions": "Moved {count} RSSHub subscription(s) to the new instance",
+  "@rsshubMigratedSubscriptions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rsshubAutoResolved": "Will subscribe via your RSSHub instance: {url}",
+  "@rsshubAutoResolved": {
+    "placeholders": {
+      "url": {
+        "type": "String"
+      }
+    }
+  },
+  "copyArticleLink": "Copy link",
+  "copiedToClipboard": "Copied to clipboard",
   "articleFontSize": "Font Size",
   "articleLineHeight": "Line Height",
   "articleNightMode": "Night Mode",
@@ -888,7 +1172,7 @@
   "rssNotificationsDesc": "Detect new items in subscriptions",
   "rssNotificationsTitle": "RSS Update Notifications",
   "rssNotificationEnabled": "Enable update detection",
-  "rssNotificationEnabledSubtitle": "Poll subscriptions periodically while in foreground",
+  "rssNotificationEnabledSubtitle": "Periodically check subscribed feeds for new content",
   "rssUpdateInterval": "Check interval",
   "interval15m": "15 minutes",
   "interval30m": "30 minutes",
@@ -934,13 +1218,41 @@
   "dataImportExport": "Import/Export",
   "dataImportExportTitle": "Import/Export",
   "importData": "Import Data",
-  "importDataDesc": "Import subscriptions, plugins and progress",
+  "importDataDesc": "Import subscriptions, plugins and progress (JSON / ZIP)",
   "exportData": "Export Data",
   "exportDataDesc": "Export all data to file",
   "exportSubscription": "Export Subscriptions",
   "exportSubscriptionDesc": "Export only RSS subscriptions",
   "exportPlugins": "Export Plugins",
   "exportPluginsDesc": "Export plugin configurations",
+  "sourceExportScopeTitle": "Choose export scope",
+  "sourceExportScopeAll": "All sources",
+  "sourceExportScopeEnabled": "Enabled sources only",
+  "sourceExportScopePick": "Pick sources",
+  "sourceExportScopePickHint": "Check from your imported sources",
+  "sourceExportPickTitle": "Choose sources to export (imported only)",
+  "sourceExportPickConfirm": "Export {count, plural, =1{1 source} other{{count} sources}}",
+  "@sourceExportPickConfirm": {
+    "description": "Confirm button in the source export picker",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportScopeHint": "{count, plural, =1{1 source} other{{count} sources}}",
+  "@sourceExportScopeHint": {
+    "description": "Source count under an export scope option",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceExportEmptyScope": "No sources in this scope",
+  "sourceExport": "Export sources",
+  "sourceExploreOn": "Discover: on",
+  "sourceExploreOff": "Discover: off",
   "selectExportFolder": "Select Export Folder",
   "exportFolderCustom": "Custom export folder supported",
   "downloadListTab": "Download List",
@@ -1127,6 +1439,7 @@
   "playerOhosUnsupported": "Video playback isn't supported on HarmonyOS yet. This feature is being adapted.",
   "playerEpisodeSwitchFailed": "Failed to switch episode, please retry",
   "playerStallDetected": "Playback stalled, reconnecting…",
+  "playerLiveBadge": "LIVE",
   "playerRetry": "Retry",
   "playerNextEpisode": "Next episode",
   "playerPreviousEpisode": "Previous episode",
@@ -1203,7 +1516,7 @@
   "@playerSettingsTitle": {
     "description": "Player settings title"
   },
-  "playerSettingsDesc": "Decode mode, aspect ratio, playback speed, etc.",
+  "playerSettingsDesc": "Global player defaults: decode mode, aspect ratio, playback speed, etc.",
   "@playerSettingsDesc": {
     "description": "Player settings description"
   },
@@ -1226,6 +1539,47 @@
   "playerDefaultAutoPlay": "Default Auto-play Next",
   "@playerDefaultAutoPlay": {
     "description": "Default auto-play next"
+  },
+  "playerAudioGroup": "Audio Playback",
+  "@playerAudioGroup": {
+    "description": "Audio playback settings group"
+  },
+  "playerAudioGroupDesc": "Background style for audio-only playback.",
+  "audioBackgroundTitle": "Background Style",
+  "@audioBackgroundTitle": {
+    "description": "Audio mode background style"
+  },
+  "audioBackgroundCover": "Cover Colors",
+  "@audioBackgroundCover": {
+    "description": "Audio background from cover colors"
+  },
+  "audioBackgroundTheme": "App Theme",
+  "@audioBackgroundTheme": {
+    "description": "Audio background from app theme"
+  },
+  "audioBackgroundSolid": "Solid Color",
+  "@audioBackgroundSolid": {
+    "description": "Audio background solid color"
+  },
+  "audioBackgroundColorTitle": "Background Color",
+  "@audioBackgroundColorTitle": {
+    "description": "Audio background custom color"
+  },
+  "audioPlayButtonColorTitle": "Play Button Color",
+  "@audioPlayButtonColorTitle": {
+    "description": "Audio play/pause button color style"
+  },
+  "audioPlayButtonSolidColorTitle": "Button Color",
+  "@audioPlayButtonSolidColorTitle": {
+    "description": "Audio play/pause button custom solid color"
+  },
+  "audioLyricsEmptyHint": "No lyrics yet",
+  "@audioLyricsEmptyHint": {
+    "description": "Hint on the audio lyrics page when no lyrics"
+  },
+  "audioEpisodesEmptyHint": "No episodes yet",
+  "@audioEpisodesEmptyHint": {
+    "description": "Hint on the audio episode list page when empty"
   },
   "playerSubtitleFontSize": "Subtitle Font Size",
   "@playerSubtitleFontSize": {
@@ -1266,6 +1620,7 @@
   "subtitleTextColor": "Text Color",
   "subtitleBorderColorLabel": "Border Color",
   "subtitleShadowColorLabel": "Shadow Color",
+  "subtitleColors": "Colors",
   "subtitlePosition": "Position",
   "subtitleAssOverride": "Override ASS/SSA Style",
   "subtitleTrackN": "Track {n}",
@@ -1299,7 +1654,7 @@
   "@comicReaderSettingsTitle": {
     "description": "Comic reader default settings title"
   },
-  "comicReaderSettingsDesc": "Direction, tap zone, filter, zoom & gesture",
+  "comicReaderSettingsDesc": "Global comic reader defaults: direction, tap zone, filter, zoom & gesture",
   "@comicReaderSettingsDesc": {
     "description": "Comic reader default settings description"
   },
@@ -1506,6 +1861,8 @@
   "back": "Back",
   "sourceType": "Type",
   "sourceTypeAnime": "Anime",
+  "sourceTypeVideo": "Video",
+  "sourceTypeAudio": "Audio",
   "sourceTypeManga": "Manga",
   "sourceTypeNovel": "Novel",
   "playerTimerOff": "Turn off timer",
@@ -1537,12 +1894,29 @@
   "thirdPartyLibraries": "Third-party libraries",
   "acknowledgements": "Acknowledgements",
   "acknowledgementsLegado": "NexHub's novel paginator re-implements its ChapterProvider pagination algorithm as an independent Dart implementation (no source copied). The upstream repo ships no explicit open-source license; this credit is inspiration attribution only.",
+  "acknowledgementsLegadoMd3": "A Material Design 3 restyle of Legado whose book-source parsing rules informed NexHub's source parsing. Released under GPL-3.0 (© HapeLee); NexHub copied no source code and implemented independently from the rule designs.",
   "acknowledgementsMihon": "Its extension-source architecture and comic-reader interaction informed NexHub's manga parsing and reading experience. Licensed under Apache License 2.0 (© Mihon contributors).",
   "acknowledgementsRssHub": "Powers the RSS aggregation behind NexHub's subscription feature. Licensed under AGPL-3.0 (© DIYgod); NexHub only calls it as a client and does not modify or redistribute its source.",
   "acknowledgementsWenyi": "Its novel AI-translation pipeline design (context enrichment, terminology loop, review and refined drafting) informed the deep optimization of NexHub's built-in novel translation. Licensed under the MIT License (© BigDawnGhost); NexHub copied no source code and implemented independently.",
   "acknowledgementsAnime4K": "The player's \"Super resolution\" ships its GLSL shader presets (Mode A Fast/Quality). Licensed under the MIT License (© 2019-2021 bloc97).",
   "acknowledgementsViewProject": "View project",
   "acknowledgementsMoreLibs": "Other third-party libraries are listed under \"Open source licenses\".",
+  "sponsorSupport": "Sponsor",
+  "sponsorSupportDesc": "Buy the author a coffee — every bit helps",
+  "sponsorGoStar": "Star on GitHub",
+  "sponsorIntroTitle": "About sponsorship",
+  "sponsorIntro": "NexHub is free and open source forever, with every feature open to everyone. Sponsoring is entirely voluntary — any amount counts, and nothing is ever gated. Every donation directly supports the developer's ongoing work. Thank you 🧡",
+  "sponsorRoleDeveloper": "Developer",
+  "sponsorRoleCollaborator": "Collaborator",
+  "sponsorDevNote": "Tips are voluntary — any amount counts.",
+  "sponsorSaveQr": "Save QR code",
+  "sponsorSaveHint": "After saving, open WeChat's Scan → Album and pick this image to tip",
+  "sponsorSlotEmpty": "Open slot",
+  "sponsorSlotBody": "Reserved for collaborators\nFuture authors can show their QR here",
+  "starPromptTitle": "Enjoying NexHub?",
+  "starPromptBody": "You've been using NexHub for a while now. If it has been helpful, a Star on GitHub ⭐ is the most direct way to support the author and help others discover the project.",
+  "starPromptLater": "Maybe later",
+  "starPromptNever": "Don't remind me",
   "projectRepository": "Project repository",
   "aboutContactSection": "Contact us",
   "aboutGithubDesc": "Source code and issue tracker",
@@ -1664,17 +2038,6 @@
   "cloudSyncNotConfigured": "Not configured, tap to set up",
   "cloudSyncFeatureWebdav": "WebDAV backup",
   "cloudSyncFeatureSync": "Sync favorites and progress across devices",
-  "enableRecommendedSources": "Enable Recommended Sources",
-  "enableRecommendedSourcesHint": "Enable all available recommended sources at once",
-  "recommendedSourcesEnabled": "Enabled {count} recommended sources",
-  "@recommendedSourcesEnabled": {
-    "description": "Toast after enabling recommended sources",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "castToDevice": "Cast to device",
   "castingTo": "Casting to {device}",
   "@castingTo": {
@@ -2001,6 +2364,35 @@
   "searchAggregate": "All sources",
   "searchSingle": "Single source",
   "searchSelectSource": "Select a source",
+  "searchSourceVerifyPending": "Verification not passed or dismissed",
+  "searchFailedDetail": "View details",
+  "searchSourcesFailedSummary": "{count, plural, =1{1 source failed} other{{count} sources failed}}",
+  "@searchSourcesFailedSummary": {
+    "description": "Inline banner when some sources failed during a search",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchAllSourcesFailed": "All {count} sources failed — this is not an empty result",
+  "@searchAllSourcesFailed": {
+    "description": "Empty state title when every selected source failed",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "searchSourcesFailedFirst": "First error: {reason}",
+  "@searchSourcesFailedFirst": {
+    "description": "First diagnostic reason among failed sources",
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "searchByWork": "Search by title",
   "searchFieldAuthor": "Author",
   "searchFieldDirector": "Director",
@@ -2348,22 +2740,28 @@
   "playerDefaultVolume": "Default Volume",
   "playerResetEpisodeSettings": "Reset This Video Settings",
   "playerResetEpisodeSettingsDone": "Restored this video to global defaults",
+  "playerEpisodeScopeHint": "Audio/video changes here apply to this video only; global defaults are in Settings → Player",
   "playerCoreGroup": "Playback Core",
   "@playerCoreGroup": {
     "description": "Player settings group: core playback"
   },
+  "playerCoreGroupDesc": "Default decode mode, audio channel, aspect ratio, upscale shader, speed and auto-play.",
   "playerSubtitleGroup": "Subtitle",
   "@playerSubtitleGroup": {
     "description": "Player settings group: subtitle"
   },
+  "playerSubtitleGroupDesc": "Subtitle font size, border, colors, position and offset defaults.",
   "playerGestureGroup": "Gesture & Control",
   "@playerGestureGroup": {
     "description": "Player settings group: gesture and control"
   },
+  "playerGestureGroupDesc": "Screen orientation, seek multiplier, long-press speed-up and control bar defaults.",
   "playerScreenshotGroup": "Screenshot",
   "@playerScreenshotGroup": {
     "description": "Player settings group: screenshot"
   },
+  "playerScreenshotGroupDesc": "Where screenshots are saved.",
+  "playerResetConfirm": "Reset all player settings to default? This cannot be undone.",
   "novelDefaultGroupTitle": "Novel Defaults",
   "novelDefaultPageTurnAnimation": "Page Turn Animation",
   "novelDefaultFontSize": "Default font size",
@@ -2663,6 +3061,7 @@
   "unitWordChapter": "chapter",
   "unitWordComicChapter": "chapter",
   "unitWordEpisode": "episode",
+  "unitWordFile": "file",
   "prevPage": "Previous page",
   "nextPage": "Next page",
   "nightMode": "Night mode",
@@ -2844,6 +3243,8 @@
   "readerClockFontSize": "Font size",
   "readerBrightness": "Reading brightness",
   "readerBrightnessDesc": "Positive writes to system brightness; negative dims system brightness and overlays a black mask",
+  "readerBrightnessFollowSystem": "Follow system brightness",
+  "readerBrightnessFollowSystemDesc": "Use the system screen brightness directly instead of a separate setting",
   "readerNightLight": "Night light",
   "readerNightLightDesc": "Overlay a warm tint to reduce blue light; independent of reading brightness",
   "readerNightLightOpacity": "Night light intensity",
@@ -2989,6 +3390,7 @@
   },
   "playerEpisodes": "Episodes",
   "playerPip": "Picture in picture",
+  "playerLyric": "Lyrics",
   "playerCast": "Cast",
   "playerMore": "More",
   "seekForward10": "Forward 10s",
@@ -3030,6 +3432,59 @@
   "novelContentEditRestore": "Restore original",
   "novelContentEditRestoreConfirm": "Discard your edits and restore the chapter to its original content?",
   "novelContentEditRestored": "Original content restored",
+  "@novelReviewQuotes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReview": "Paragraph comments",
+  "novelReviewEmpty": "No paragraph comments on this chapter yet",
+  "novelReviewLoadFailed": "Failed to load paragraph comments",
+  "novelReviewPostHint": "Write a paragraph comment…",
+  "novelReviewReplyHint": "Reply to this comment…",
+  "novelReviewSend": "Send",
+  "novelReviewReply": "Reply",
+  "novelReviewVoteUp": "Like",
+  "novelReviewVoteDown": "Dislike",
+  "novelReviewDelete": "Delete",
+  "novelReviewDeleteConfirm": "Delete this comment?",
+  "novelReviewPosted": "Posted",
+  "novelReviewActionFailed": "Action failed",
+  "@novelReviewScopeParagraph": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewScopeChapter": "Whole chapter",
+  "novelReviewScopeParagraph": "Paragraph {index}",
+  "novelReviewBubbleLabel": "{count} paragraph comments",
+  "@novelReviewBubbleLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewQuotesExpand": "Show all {count} replies",
+  "novelReviewQuotesCollapse": "Collapse replies",
+  "@novelReviewQuotesExpand": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "novelReviewInThisParagraph": "This paragraph",
+  "novelReviewLoadMore": "Load more",
+  "novelReviewQuotes": "{count} replies",
+  "novelPayChapter": "Buy chapter",
+  "novelPayChapterTitle": "Chapter purchase",
+  "novelPayChapterConfirm": "Run the source's purchase action? The chapter will reload when it finishes.",
+  "novelPayChapterFailed": "Purchase action failed",
   "novelSummaryProgress": "Progress: chapter {read} of {total}",
   "@novelSummaryProgress": {
     "placeholders": {
@@ -3162,6 +3617,7 @@
   "novelTitleFontFile": "Title font file",
   "novelResetConfirm": "Reset all novel reader settings to default? This cannot be undone.",
   "novelSettingsSearch": "Search settings",
+  "novelSettingsScopeHint": "These settings apply to this novel only. For global defaults, go to Settings → Novel Reader.",
   "novelSettingsCommon": "Common",
   "novelSettingsNoResult": "No matching settings",
   "novelFontFileCurrent": "Selected: {name}",
@@ -3342,6 +3798,7 @@
   "readerGroupMulti": "Multi-image & Spacing",
   "readerGroupMultiDesc": "Multiple images per screen, single image on first page, and page spacing.",
   "readerCommonSettings": "Common",
+  "readerScopeHintComic": "These settings apply to this comic only. For global defaults, go to Settings → Comic Reader.",
   "readerGroupPageTapDesc": "Basic reading controls: page mode, screen orientation, tap zones, and zoom.",
   "readerGroupViewFilterDesc": "Adjust brightness, contrast, color temperature, grayscale, etc.",
   "readerGroupProgressDesc": "Page numbers, progress bar, fullscreen, keep-screen-on, rotation, and more.",
@@ -3706,6 +4163,34 @@
   "networkErrorInvalidDomain": "Invalid domain",
   "networkErrorInvalidDohUrl": "Invalid DoH URL (must be https)",
   "sourceNetworkOverride": "Network override",
+  "sourceGroupAssignTitle": "Move to group",
+  "sourceGroupDeleteConfirm": "Delete group \"{name}\"? Its sources will move back to ungrouped; the sources themselves are kept.",
+  "@sourceGroupDeleteConfirm": {
+    "description": "Confirmation before deleting a source group",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceGroupCount": "{count} sources",
+  "@sourceGroupCount": {
+    "description": "Number of sources inside a group",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourceGroupShowAll": "Show all {count} sources",
+  "@sourceGroupShowAll": {
+    "description": "Button to reveal the remaining sources in an oversized group card",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "sourceNetworkScopeNote": "These settings only affect this source's scraping. They override the global network settings per aspect; aspects left off inherit the global configuration.",
   "sourceNetworkFromSourceNote": "This source ships its own network configuration, which is applied automatically — no manual setup required. Edit the values below and save to keep a custom override.",
   "networkOverrideEnable": "Override global",
@@ -4425,6 +4910,15 @@
   "onboardingChooseDownloadPath": "Choose download folder",
   "onboardingThemeColorLabel": "Accent color",
   "onboardingThemePreviewLabel": "Style preview",
+  "onboardingDisclaimerTitle": "Disclaimer",
+  "onboardingDisclaimerBody": "Please read the key points below, then check the box to start using the app.",
+  "onboardingDisclaimerPoint1": "Technical demo: this app does not provide, store, or relay any content, and ships no site sources.",
+  "onboardingDisclaimerPoint2": "Sources are your responsibility: all content comes from sources you import; legality, accuracy, and copyright status rest with the source provider and the user.",
+  "onboardingDisclaimerPoint3": "Comply with the law: follow the laws of your jurisdiction, use the app only for personal study and technical research, and never for commercial use or illegal distribution.",
+  "onboardingDisclaimerPoint4": "Provided as is: the app makes no express or implied warranty; any loss from using or being unable to use it is borne by the user.",
+  "onboardingDisclaimerPoint5": "Minors: use the app under guardian supervision and avoid inappropriate content.",
+  "onboardingDisclaimerAgree": "I have read and agree to the statement above",
+  "onboardingDisclaimerRequired": "Check the box to start using the app",
   "privacySettingsTitle": "Privacy Settings",
   "@privacySettingsTitle": {
     "description": "Privacy settings page title"
@@ -4524,6 +5018,18 @@
   "logCopied": "Log copied to clipboard",
   "@logCopied": {
     "description": "Runtime log copy done toast"
+  },
+  "logExportFile": "Export log file",
+  "@logExportFile": {
+    "description": "Crash/runtime log export button: pack as a file and share or save"
+  },
+  "logExportDone": "Log exported. Send it to the developer via the share sheet",
+  "@logExportDone": {
+    "description": "Log export done toast"
+  },
+  "logExportFailed": "Export failed. Please try again",
+  "@logExportFailed": {
+    "description": "Log export failure toast"
   },
   "advancedCleanGroup": "Data Cleanup",
   "@advancedCleanGroup": {
@@ -5330,7 +5836,7 @@
   "@rssSystemNotification": {
     "description": "RSS update notification setting: toggle to send OS notification"
   },
-  "rssSystemNotificationSubtitle": "Send OS notification on new articles (Android/iOS/Linux/macOS)",
+  "rssSystemNotificationSubtitle": "Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)",
   "@rssSystemNotificationSubtitle": {
     "description": "RSS update notification setting: subtitle noting platform support"
   },
@@ -6023,5 +6529,195 @@
   "novelPurgeRuleInvisible": "Zero-width control chars",
   "novelPurgeRuleTrailingSpace": "Trailing spaces",
   "novelPurgeRuleAuthorPlea": "Vote / tip begging",
-  "novelPurgeRuleChapterEnd": "Chapter-end marker"
+  "novelPurgeRuleChapterEnd": "Chapter-end marker",
+  "bookSourceManage": "Book Sources",
+  "bookSourceTypeText": "Text",
+  "bookSourceTypeComic": "Comic",
+  "bookSourceTypeAudio": "Audio",
+  "bookSourceTypeVideo": "Video",
+  "bookSourceTypeOther": "Other",
+  "bookSourceVarEdit": "Variables",
+  "bookSourceVarAdd": "Add variable",
+  "bookSourceVarKey": "Key",
+  "bookSourceVarValue": "Value",
+  "bookSourceVarSaved": "Variables saved",
+  "bookSourceDeleteConfirm": "Delete this book source?",
+  "bookSourceNoExplore": "This source has no explore page or categories. Use search instead.",
+  "exploreJumpPage": "Jump to page",
+  "exploreJumpPageHint": "Page number",
+  "bookSourceLogin": "Source Login",
+  "bookSourceLoginNoForm": "This login script takes no form fields. Submit to run it.",
+  "bookSourceLoginSubmit": "Login",
+  "bookSourceLoginSubmitted": "Login script executed",
+  "bookSourceLoginMissingFunction": "Login script does not declare a login() function",
+  "bookSourceLoginScriptError": "Login script failed: {error}",
+  "@bookSourceLoginScriptError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "mediaChapterAudio": "Audio chapter",
+  "mediaChapterVideo": "Video chapter",
+  "mediaChapterPlay": "Play",
+  "mediaChapterHint": "This chapter is a media stream from the source. Tap play to start playback.",
+  "verificationCodeTitle": "Enter verification code",
+  "verificationCodeHint": "Enter the code shown in the image",
+  "bookSourceLoginHeader": "Login headers",
+  "bookSourceLoginHeaderEmpty": "This source has no login headers",
+  "bookSourceLoginHeaderCleared": "Login headers cleared",
+  "sourceImportCancelled": "Import cancelled: {detail}",
+  "@sourceImportCancelled": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "sourceImportActionAdded": "New",
+  "sourceImportActionUpdated": "Update",
+  "sourceImportActionSkipped": "Exists (skipped)",
+  "relatedBooksAuthorFallback": "Search by author when no related books",
+  "relatedBooksAuthorFallbackHint": "When the detail page has no related modules, search by the author once so the recommendation block does not disappear",
+  "chapterYieldEveryTitle": "Source parsing",
+  "chapterYieldEvery": "Chapter list yield batch",
+  "chapterYieldEveryDesc": "Yield once every N chapters while parsing the chapter list to avoid detail-page freezes",
+  "chapterYieldEveryHint": "Enter an integer from 1 to 1000",
+  "chapterYieldEverySaved": "Chapter parse yield batch updated",
+  "rssNewContentOne": "1 new item",
+  "@rssNewContentOne": {
+    "description": "Summary text of an RSS update notification when there is exactly one new item"
+  },
+  "rssNewContentMany": "{count} new items",
+  "@rssNewContentMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentTitle": "RSS updates: {count} new items",
+  "@rssNewContentTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssNewContentMore": "…and {count} more",
+  "@rssNewContentMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssArticleUntitled": "Untitled",
+  "rssNotificationChannelDesc": "Notify when subscribed feeds publish new content",
+  "rssNotificationHintBackground": "Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.",
+  "rssBackgroundStatus": "Background check",
+  "rssBackgroundScheduled": "Scheduled with the system, about every {interval}",
+  "@rssBackgroundScheduled": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssBackgroundOff": "Off: turn on “System notification” and subscribe to at least one feed",
+  "rssBackgroundFailed": "Couldn't schedule — tap to retry",
+  "rssBackgroundIntervalRaised": "The system requires an interval of at least {interval}; that is now in effect",
+  "@rssBackgroundIntervalRaised": {
+    "placeholders": {
+      "interval": {
+        "type": "String"
+      }
+    }
+  },
+  "rssLastCheckAt": "Last check: {time}, {count} new",
+  "@rssLastCheckAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "rssLastCheckNever": "Not checked yet",
+  "rssIntervalMinutes": "{count} minutes",
+  "@rssIntervalMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cloudSyncOptionHighlights": "Highlights & notes",
+  "@cloudSyncOptionHighlights": {
+    "description": "Checkable highlights-and-notes option in the backup content list on the cloud sync screen"
+  },
+  "cloudSyncOptionHighlightsDesc": "Merge highlights and notes with the cloud, book by book",
+  "localAutoBackup": "Auto-backup to this device",
+  "localAutoBackupDesc": "Back up all data to this device at a set interval, no network needed",
+  "localBackupInterval": "Backup interval",
+  "localBackupIntervalHour1": "Every hour",
+  "localBackupIntervalHours6": "Every 6 hours",
+  "localBackupIntervalHours12": "Every 12 hours",
+  "localBackupIntervalDay1": "Every day",
+  "localBackupIntervalDays3": "Every 3 days",
+  "localBackupIntervalWeek1": "Every week",
+  "localBackupKeep": "Backups to keep",
+  "localBackupKeepValue": "{count} backups",
+  "@localBackupKeepValue": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNow": "Back up now",
+  "localBackupInProgress": "Backing up…",
+  "localBackupLastAt": "Last backup: {time} · {count} items",
+  "@localBackupLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupNever": "No backup yet",
+  "localBackupLastFailed": "Last backup failed; it will retry automatically",
+  "localBackupDone": "Backed up to this device ({count} items)",
+  "@localBackupDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "localBackupFailed": "Backup failed",
+  "localBackupLocation": "Saved to: {path}",
+  "localBackupHint": "Backups run at the interval while the app is open; a missed one is made up at the next launch",
+  "localBackupRestore": "Restore from local backup",
+  "localBackupRestoreDesc": "Pick one of the auto-backups on this device to restore",
+  "localBackupRestoreSummary": "{count} backups · latest {time}",
+  "@localBackupRestoreSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "localBackupRestoreEmpty": "No local backups yet",
+  "localBackupDeleteConfirm": "Delete this local backup? This can't be undone.",
+  "localBackupDeleteFailed": "Failed to delete the backup"
 }

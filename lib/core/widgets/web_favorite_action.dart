@@ -85,7 +85,8 @@ Future<void> addWebFavorite(
 ) async {
   final wf = source.webFavorite;
   if (wf == null) {
-    openInAppBrowser(context, source.site.baseUrl, source: source);
+    openInAppBrowser(context, ConfigLoader.instance.getActiveMirror(source),
+        source: source);
     return;
   }
   // 源声明了「脚本添加」（add.route）→ 交由源脚本完成（可多步请求 + 鉴权）。
@@ -243,15 +244,17 @@ Future<void> _addWebFavoriteWithFolder(
   if (choice == null) return;
 
   final folderValue = choice.value;
-  final target =
-      _fillPlaceholders(source, add.url ?? source.site.baseUrl, item, folderValue);
+  // 收藏页 / Referer 一律按源当前基址（激活镜像）：镜像切换只记在 ConfigLoader，
+  // 源配置的 site.baseUrl 恒为声明主域。
+  final base = ConfigLoader.instance.getActiveMirror(source);
+  final target = _fillPlaceholders(source, add.url ?? base, item, folderValue);
   final fields = <String, String>{};
   add.fields.forEach((k, v) => fields[k] = v.replaceAll('{folder}', folderValue));
   try {
     await HttpFetcher.instance.postForm(
       target,
       data: fields,
-      referer: source.site.baseUrl,
+      referer: base,
       // 同列表抓取：带上源的网络档案，否则源的 IP 钉死 / 免 SNI 不生效。
       net: NetworkConfigService.instance.effectiveFor(source),
     );
@@ -275,17 +278,19 @@ Future<List<WebFavoriteFolder>> fetchWebFavoriteFolders(
 ) async {
   final wf = source.webFavorite;
   if (wf == null || !wf.folders) return const <WebFavoriteFolder>[];
+  // 基准取源当前基址（激活镜像），与列表抓取同一口径。
+  final base = ConfigLoader.instance.getActiveMirror(source);
   final String baseUrl;
   if (wf.route != null && source.routes.containsKey(wf.route)) {
     baseUrl = _resolveAbsoluteUrl(source, source.routes[wf.route]!.url);
   } else if (wf.url != null && wf.url!.isNotEmpty) {
     baseUrl = _resolveAbsoluteUrl(source, wf.url!);
   } else {
-    baseUrl = source.site.baseUrl;
+    baseUrl = base;
   }
   final html = await HttpFetcher.instance.getHtml(
     baseUrl,
-    referer: source.site.baseUrl,
+    referer: base,
     // 与列表抓取一致：必须带上源的网络档案，否则源的 IP 钉死 / 免 SNI 不生效。
     net: NetworkConfigService.instance.effectiveFor(source),
   );
@@ -321,7 +326,7 @@ Future<List<WebFavoriteFolder>> fetchWebFavoriteFolders(
 /// 计算「加入网络收藏」的目标 URL（声明式，无站点硬编码）。
 String resolveAddWebFavoriteUrl(PluginConfig source, MediaItem item) {
   final wf = source.webFavorite;
-  if (wf == null) return source.site.baseUrl;
+  if (wf == null) return ConfigLoader.instance.getActiveMirror(source);
 
   String? template;
   if (wf.addUrl != null && wf.addUrl!.isNotEmpty) {
@@ -339,7 +344,7 @@ String resolveAddWebFavoriteUrl(PluginConfig source, MediaItem item) {
   if (wf.url != null && wf.url!.isNotEmpty) {
     return _resolveAbsoluteUrl(source, wf.url!);
   }
-  return source.site.baseUrl;
+  return ConfigLoader.instance.getActiveMirror(source);
 }
 
 /// 填充 `{id}` / `{detailUrl}` / `{title}` / `{folder}` 占位符并解析为绝对地址。
@@ -357,10 +362,10 @@ String _fillPlaceholders(
   return _resolveAbsoluteUrl(source, filled);
 }
 
-/// 相对 URL 拼接源站基址；绝对 URL 原样返回。
+/// 相对 URL 拼接源当前基址（激活镜像）；绝对 URL 原样返回。
 String _resolveAbsoluteUrl(PluginConfig source, String url) {
   if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  final base = source.site.baseUrl;
+  final base = ConfigLoader.instance.getActiveMirror(source);
   if (base.endsWith('/') && url.startsWith('/')) {
     return '${base.substring(0, base.length - 1)}$url';
   }

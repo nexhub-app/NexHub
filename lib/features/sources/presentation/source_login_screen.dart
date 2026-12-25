@@ -19,6 +19,7 @@ import '../../../core/models/plugin_config.dart';
 import '../../../core/navigation/app_page_route.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/scraper/http_fetcher.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/source_login_widgets.dart';
@@ -48,7 +49,7 @@ class _SourceLoginScreenState extends State<SourceLoginScreen> {
     });
   }
 
-  /// 该源涉及的 host：登录页 url 与站点 baseUrl（去重）。
+  /// 该源涉及的 host：登录页 url、站点 baseUrl 与当前激活镜像（去重）。
   /// 与 [SourceLoginSheet] 同款取值，保证 Cookie 回灌/清除覆盖同一组 host。
   List<String> _hosts() {
     final hosts = <String>{};
@@ -59,6 +60,7 @@ class _SourceLoginScreenState extends State<SourceLoginScreen> {
 
     add(widget.source.comments?.login?.url);
     add(widget.source.site.baseUrl);
+    add(ConfigLoader.instance.getActiveMirror(widget.source));
     for (final d in widget.source.network?.cookieDomains ?? const <String>[]) {
       final h = d.startsWith('.') ? d.substring(1) : d;
       if (h.isNotEmpty) hosts.add(h);

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,9 +7,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/category_entry.dart';
 import '../models/media_item.dart';
 import '../models/plugin_config.dart';
+import '../utils/page_selection_rule.dart';
+
+// 页码能力判定在 core/utils 中实现，这里 re-export 给既有调用方与测试。
+export 'package:nexhub/core/utils/page_selection_rule.dart'
+    show supportsPageSelectionRuleUrl;
 import '../network/network_config_service.dart';
 import '../history/media_watched_manager.dart';
 import '../resolver/parse_diagnostics.dart';
+import '../utils/app_log.dart';
 import '../resolver/script_resolver.dart';
 import '../scraper/http_fetcher.dart';
 import '../scraper/verification_navigator.dart';
@@ -32,6 +39,7 @@ import 'detail_action_utils.dart';
 import 'desktop_horizontal_scroll.dart';
 import 'online_filter_sheet.dart';
 import 'online_home_section.dart';
+import 'source_failure_report.dart';
 import 'online_schedule_section.dart';
 import 'layout_picker_button.dart';
 import 'source_image.dart';
@@ -46,6 +54,8 @@ typedef FetchItems = Future<List<MediaItem>> Function(
   int page,
   String? extractedUrl,
   String? renderedHtml,
+  String? renderedUrl,
+  Map<String, String>? ruleData,
   Map<String, String> vars,
 });
 
@@ -97,10 +107,11 @@ class OnlineContentListScreen extends StatefulWidget {
     this.resolveFilters,
     this.onSearch,
     this.onAddSource,
-    this.onEnableRecommended,
     this.verificationHandler,
     this.initialGrid = true,
     this.emptyIcon = Icons.video_library_rounded,
+    this.initialCategoryUrl,
+    this.initialCategoryTitle,
   });
 
   final String title;
@@ -109,15 +120,24 @@ class OnlineContentListScreen extends StatefulWidget {
   final FetchItems fetchItems;
   final FetchCategories? fetchCategories;
 
+  /// 从发现页选项栏点入的分类 URL：分类加载后自动选中对应 Tab。
+  ///
+  /// 若 fetchCategories 没有返回该分类（书源选项栏与分类 Tab 的口径可能
+  /// 不同），会把它作为首个 Tab 注入，保证「点哪个分类就进哪个分类」。
+  final String? initialCategoryUrl;
+  final String? initialCategoryTitle;
+
   /// 首页板块解析（可选）；为 null 时回退旧行为（最新更新 + 热门推荐两段）。
   final ResolveHomeSections? resolveHomeSections;
 
   /// 动态筛选分组解析（可选）；为 null 或返回空时分类页不显示筛选按钮。
   final ResolveFilters? resolveFilters;
   final void Function(MediaItem item, String? heroTag) onItemTap;
-  final VoidCallback? onSearch;
+  /// 搜索按钮回调：参数为**当前源**（null=未选源，如空态入口）。
+  /// 模块层据此构造搜索页——当前源非空时默认只勾选该源
+  /// （startSingle + initialSourceId，进入搜索页面的源即搜索起点）。
+  final void Function(PluginConfig? source)? onSearch;
   final VoidCallback? onAddSource;
-  final VoidCallback? onEnableRecommended;
   final VerifyCallback? verificationHandler;
   final bool initialGrid;
   final IconData emptyIcon;
@@ -138,6 +158,12 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   /// 源作者发布新公告（updatedAt 变化）时 key 不同，仍会弹出。
   final Set<String> _dismissedAnnouncements = <String>{};
   static const String _kDismissedAnnouncements = 'announcement_dismissed_v1';
+
+  /// 书源分类页空页自动连翻上限与间隔（legado `ExploreShowViewModel`
+  /// `MAX_AUTO_PAGES` / `AUTO_PAGE_DELAY_MS` 对等）。
+  static const int _categoryAutoPageLimit = 3;
+  static const Duration _categoryAutoPageDelay = Duration(milliseconds: 500);
+
   late TabController _tabController;
   final List<CategoryEntry> _categories = <CategoryEntry>[];
 
@@ -165,9 +191,16 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   bool _homeLoading = false;
   String? _homeError;
 
+  /// 首页失败的首因（「源名 · 原因」摘要 + 详情弹层；与搜索侧同一错误契约）。
+  SourceFailure? _homeFailure;
+
   // 首屏冷启动保护：主页解析完成（JS 引擎已热）后自动预载第一个分类，
   // 这样用户首次点分类不再撞冷启动首调失败，也不会弹出错误提示。
   bool _firstCategoryPreloaded = false;
+
+  // 分类加载态：书源以分类为主界面，分类请求中是首屏唯一内容来源。
+  bool _categoriesLoading = false;
+  bool _categoriesFailed = false;
 
   // 周期表数据（进入周期表 Tab 时按需抓取，见 [_ensureScheduleData]）
   List<MediaItem> _scheduleItems = <MediaItem>[];
@@ -210,8 +243,14 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   bool _rankLoading = false;
   String? _rankError;
 
+  /// 榜单失败的首因（同 [_homeFailure]）。
+  SourceFailure? _rankFailure;
+
   // 是否已显示过 TabBar（避免 Tab 数变化时 index 越界）
   int _lastTabCount = 3;
+
+  /// 初始分类是否已应用（只应用一次，刷新分类不抢用户当前 Tab）。
+  bool _appliedInitialCategory = false;
 
   @override
   void initState() {
@@ -223,7 +262,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         setState(() => _dismissedAnnouncements.addAll(list));
       }
     });
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: _tabCount, vsync: this);
+    _lastTabCount = _tabCount;
     _tabController.addListener(_onTabChanged);
     // 监听布局设置变化，切换预设/列数/间距后即时刷新网格
     _layoutStore.addListener(_onLayoutChanged);
@@ -233,8 +273,14 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     } else if (widget.sources.isNotEmpty) {
       _source = widget.sources.first;
     }
+    // 打开发现页的第一条轨迹（早于任何网络/脚本调用）：如果点开源后
+    // 连这条都没有，说明问题发生在页面打开之前（源对象构造 / 路由），
+    // 而不是解析阶段。
+    AppLog.instance.i('[发现页] 打开 源=${_source?.name ?? '?'} '
+        '(${_source?.id ?? '-'}) 书源=$_isShuyuanSource 分类tab=$_tabCount');
     _loadCategories();
-    _loadHome();
+    // 书源以分类为主界面，没有首页/周期表（首页是通用聚合视图）。
+    if (!_isShuyuanSource) _loadHome();
     // 首帧后弹出该源公告。
     if (_source != null) {
       _maybeShowAnnouncement(_source!);
@@ -252,7 +298,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         _source = widget.sources.isNotEmpty ? widget.sources.first : null;
       }
       _loadCategories();
-      _loadHome();
+      if (!_isShuyuanSource) _loadHome();
     }
   }
 
@@ -268,17 +314,32 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (mounted) setState(() {});
   }
 
+  /// 是否书源（通用 shuyuan 格式）。
+  ///
+  /// 书源的「发现」在 legado 里就是作者编排的分类栏：分类即主界面。首页 /
+  /// 周期表是通用聚合视图，对书源语义重复且经常为空（用户反馈「书源不要
+  /// 首页和周期表，直接展示分类」）。
+  bool get _isShuyuanSource {
+    final xiaoshuo = _source?.selectors?['xiaoshuo'];
+    return xiaoshuo is Map<String, dynamic>;
+  }
+
   /// 根据当前源能力决定 Tab 总数。
   ///
-  /// Tab 顺序：首页 / [周期表?] / [网络收藏?] / [动态分类...] / [排行?]
+  /// 通用源顺序：首页 / [周期表?] / [网络收藏?] / [动态分类...] / [排行?]
+  /// 书源顺序：[动态分类...] / [网络收藏?] / [排行?]（无分类时至少 1，占位）。
   int get _tabCount {
+    if (_isShuyuanSource) {
+      final count = _categories.length +
+          (_hasWebFavorite ? 1 : 0) +
+          (_hasRank ? 1 : 0);
+      return count < 1 ? 1 : count;
+    }
     int count = 1; // 首页
     if (_hasScheduleData) count += 1; // 周期表（条件显示）
     if (_hasWebFavorite) count += 1; // 网络收藏（条件显示）
     count += _categories.length; // 动态分类
-    if (_source != null && _source!.routes.containsKey('rank')) {
-      count += 1; // 排行
-    }
+    if (_hasRank) count += 1; // 排行
     return count;
   }
 
@@ -288,21 +349,36 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   /// 源是否提供周期表能力（有 latest route 即认为可展示；数据由
   /// [_ensureScheduleData] 在切到周期表 Tab 时按需抓取，不再依赖已抓数据）。
   bool get _hasScheduleData =>
-      _source != null && _source!.routes.containsKey('latest');
+      !_isShuyuanSource &&
+      _source != null &&
+      _source!.routes.containsKey('latest');
 
   /// 源是否声明了网络收藏（`webFavorite` 段）。未声明 → 不显示该 Tab。
   bool get _hasWebFavorite => _source?.hasWebFavoriteBrowse ?? false;
 
-  /// 网络收藏 Tab 索引（紧随周期表之后；不显示时为 -1）。
-  int get _webFavoriteTabIndex =>
-      _hasWebFavorite ? (_hasScheduleData ? 2 : 1) : -1;
+  /// 网络收藏 Tab 索引（不显示时为 -1）。
+  ///
+  /// 书源模式排在分类之后；通用模式紧随首页/周期表之后。
+  int get _webFavoriteTabIndex {
+    if (!_hasWebFavorite) return -1;
+    if (_isShuyuanSource) return _categories.length;
+    return _hasScheduleData ? 2 : 1;
+  }
 
-  /// 动态分类 Tab 的起始索引（首页 + 可选周期表 + 可选网络收藏之后）。
+  /// 排行 Tab 索引（不显示时为 -1）。
+  int get _rankTabIndex {
+    if (!_hasRank) return -1;
+    if (_isShuyuanSource) {
+      return _categories.length + (_hasWebFavorite ? 1 : 0);
+    }
+    return _catStart + _categories.length;
+  }
+
+  /// 动态分类 Tab 的起始索引。
   ///
   /// **所有涉及 Tab 索引偏移的地方都必须走这个 getter**，否则新增/删除
   /// 条件 Tab 时极易漏改造成错位。
-  int get _catStart =>
-      1 + (_hasScheduleData ? 1 : 0) + (_hasWebFavorite ? 1 : 0);
+  int get _catStart => _isShuyuanSource ? 0 : 1 + (_hasScheduleData ? 1 : 0) + (_hasWebFavorite ? 1 : 0);
 
   void _rebuildTabController() {
     final newCount = _tabCount;
@@ -321,11 +397,12 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   void _onTabChanged() {
     if (!_tabController.indexIsChanging) {
       final idx = _tabController.index;
-      // idx 0 = 首页（已加载）
-      // 可选 Tab 依次为：周期表 → 网络收藏，之后才是动态分类，排行在最后。
+      // 通用源：idx 0 = 首页，可选周期表 → 网络收藏，之后分类，排行最后。
+      // 书源：分类从 0 开始，网络收藏/排行接在分类之后。
       final catStart = _catStart;
-      final rankIdx = catStart + _categories.length;
-      if (_hasScheduleData &&
+      final rankIdx = _rankTabIndex;
+      if (!_isShuyuanSource &&
+          _hasScheduleData &&
           idx == 1 &&
           _scheduleItems.isEmpty &&
           !_scheduleLoading) {
@@ -334,9 +411,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       } else if (idx == _webFavoriteTabIndex) {
         // 进入网络收藏 Tab：按需抓取源站书架（懒加载）。
         _loadWebFavorite();
-      } else if (idx == rankIdx && _hasRank && _rankItems.isEmpty) {
+      } else if (rankIdx >= 0 && idx == rankIdx && _rankItems.isEmpty) {
         _loadRank();
-      } else if (idx >= catStart && idx < rankIdx) {
+      } else if (idx >= catStart && idx < catStart + _categories.length) {
         final cat = _categories[idx - catStart];
         _ensureTabLoaded(cat.id);
       }
@@ -347,31 +424,82 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (_source == null || widget.fetchCategories == null) {
       setState(() {
         _categories.clear();
+        _categoriesLoading = false;
+        _categoriesFailed = false;
         _rebuildTabController();
       });
       return;
     }
+    setState(() {
+      _categoriesLoading = true;
+      _categoriesFailed = false;
+    });
     try {
       final cats = await widget.fetchCategories!(_source!);
+      AppLog.instance.i('[发现页] 分类加载完成 源=${_source?.name ?? '?'} '
+          '${cats.length} 个分类');
       if (mounted) {
         setState(() {
           _categories
             ..clear()
             ..addAll(cats);
+          _injectInitialCategory();
           _tabStates.clear();
+          _categoriesLoading = false;
           _rebuildTabController();
         });
-        // 分类就绪（若主页也已就绪）即触发首个分类预载，缩短首次点击的冷启动窗口。
+        // 分类就绪即触发首个分类预载（书源模式没有首页可等），
+        // 缩短首次点击的冷启动窗口。
         _tryPreloadFirstCategory();
+        _applyInitialCategory();
       }
-    } on Object {
+    } on Object catch (e) {
+      // 分类整体失败：原先静默置失败标记，发现页只剩「加载失败」而没有
+      // 任何原因。这里把异常原文写进运行日志。
+      AppLog.instance.e('[发现页] 分类加载失败 源=${_source?.name ?? '?'} '
+          '(${_source?.id ?? '-'}): $e');
       if (mounted) {
         setState(() {
           _categories.clear();
+          _categoriesLoading = false;
+          _categoriesFailed = true;
           _rebuildTabController();
         });
       }
     }
+  }
+
+  /// 初始分类不在 fetchCategories 结果里时注入一个 Tab（保持点击意图）。
+  void _injectInitialCategory() {
+    final target = widget.initialCategoryUrl;
+    if (target == null || target.isEmpty) return;
+    if (_categories.any((c) => c.id == target)) return;
+    final title = widget.initialCategoryTitle?.trim() ?? '';
+    _categories.insert(
+      0,
+      CategoryEntry(id: target, title: title.isNotEmpty ? title : target),
+    );
+  }
+
+  /// 分类加载完成后自动切到从发现页点入的分类（只生效一次）。
+  void _applyInitialCategory() {
+    if (_appliedInitialCategory) return;
+    final target = widget.initialCategoryUrl;
+    if (target == null || target.isEmpty) {
+      _appliedInitialCategory = true;
+      return;
+    }
+    final index = _categories.indexWhere((c) => c.id == target);
+    if (index < 0) return; // 分类尚未就绪：等下一次加载
+    _appliedInitialCategory = true;
+    final tabIndex = _catStart + index;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_tabController.index != tabIndex) {
+        _tabController.animateTo(tabIndex);
+      }
+      _ensureTabLoaded(_categories[index].id);
+    });
   }
 
   /// 加载首页数据（最新更新 + 热门推荐）。
@@ -397,6 +525,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     setState(() {
       _homeLoading = true;
       _homeError = null;
+      _homeFailure = null;
     });
     final source = _source!;
     try {
@@ -446,12 +575,22 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       if (!handled && mounted) {
         setState(() {
           _homeError = AppLocalizations.of(context).loadFailed;
+          _homeFailure = SourceFailure(
+            id: source.id,
+            name: source.name,
+            reason: shortErrorMessage(e),
+          );
           _homeLoading = false;
         });
       } else if (handled && retryError != null && mounted) {
         // 验证完成但重试仍失败：展示加载失败，避免被空列表掩盖。
         setState(() {
           _homeError = AppLocalizations.of(context).loadFailed;
+          _homeFailure = SourceFailure(
+            id: source.id,
+            name: source.name,
+            reason: shortErrorMessage(retryError),
+          );
           _homeLoading = false;
         });
       }
@@ -555,6 +694,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? retryError;
       String? extractedUrl;
       String? renderedHtml;
+      String? renderedUrl;
+      // 验证异常带出的 URL 阶段变量快照：重试的列表规则 `@get` 用。
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -565,6 +707,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: 1,
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
+            renderedUrl: renderedUrl,
+            ruleData: retryRuleData,
             vars: _homeSectionVars(source, sec),
           );
           if (!mounted) return;
@@ -580,6 +724,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => extractedUrl = url,
         onRenderedHtml: (html) => renderedHtml = html,
+        onRenderedUrl: (url) => renderedUrl = url,
         onErrorText: (msg) => retryError = msg,
       );
       if (!mounted) return;
@@ -676,6 +821,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     setState(() {
       _rankLoading = true;
       _rankError = null;
+      _rankFailure = null;
     });
     try {
       final items = await widget.fetchItems(
@@ -697,6 +843,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       String? retryError;
       String? extractedUrl;
       String? renderedHtml;
+      String? renderedUrl;
+      final retryRuleData = VerificationNavigator.urlVariablesOf(e);
       final handled = await VerificationNavigator.handleVerificationAndRetry(
         context,
         e,
@@ -707,6 +855,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: 1,
             extractedUrl: extractedUrl,
             renderedHtml: renderedHtml,
+            renderedUrl: renderedUrl,
+            ruleData: retryRuleData,
             vars: <String, String>{'page': '1'},
           );
           _rankItems = items.take(50).toList(growable: false);
@@ -714,16 +864,27 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => extractedUrl = url,
         onRenderedHtml: (html) => renderedHtml = html,
+        onRenderedUrl: (url) => renderedUrl = url,
         onErrorText: (msg) => retryError = msg,
       );
       if (!handled && mounted) {
         setState(() {
           _rankError = AppLocalizations.of(context).loadFailed;
+          _rankFailure = SourceFailure(
+            id: _source?.id ?? '',
+            name: _source?.name ?? '',
+            reason: shortErrorMessage(e),
+          );
           _rankLoading = false;
         });
       } else if (handled && retryError != null && mounted) {
         setState(() {
           _rankError = AppLocalizations.of(context).loadFailed;
+          _rankFailure = SourceFailure(
+            id: _source?.id ?? '',
+            name: _source?.name ?? '',
+            reason: shortErrorMessage(retryError),
+          );
           _rankLoading = false;
         });
       }
@@ -819,6 +980,42 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     );
   }
 
+  /// 单次分类页抓取 + 首屏冷启动保护。
+  ///
+  /// 首屏(page==1 且 reset) JS 引擎首调不稳 / HttpFetcher 节流未就绪时，
+  /// 静默重试最多 2 次（800ms、1500ms），重试期间不写 error，避免向用户
+  /// 弹错误提示；校验类错误（Cloudflare 等）不在此重试，交由
+  /// [VerificationNavigator] 处理。首屏偶发返回空列表时再静默重试一次。
+  Future<List<MediaItem>> _fetchCategoryWithColdStartRetry(
+    _CategoryTabState state, {
+    required bool coldStart,
+  }) async {
+    List<MediaItem> list;
+    int attempts = 0;
+    const maxAttempts = 3;
+    while (true) {
+      try {
+        list = await _fetchCategoryOnce(state);
+        break;
+      } on Object catch (e) {
+        final verifyErr = VerificationNavigator.isVerificationError(e);
+        if (coldStart && !verifyErr && attempts < maxAttempts - 1) {
+          attempts++;
+          await Future.delayed(
+              Duration(milliseconds: attempts == 1 ? 800 : 1500));
+          continue;
+        }
+        rethrow;
+      }
+    }
+    // 首屏冷启动偶发返回空列表（引擎/节流未就绪），再静默重试一次。
+    if (coldStart && state.page == 1 && list.isEmpty) {
+      await Future.delayed(const Duration(milliseconds: 800));
+      list = await _fetchCategoryOnce(state);
+    }
+    return list;
+  }
+
   Future<void> _loadCategoryPage(
     _CategoryTabState state, {
     bool reset = false,
@@ -828,44 +1025,59 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       state.page = 1;
       state.items.clear();
       state.hasMore = true;
+      state.autoPageCount = 0;
       state.error = null;
     }
+    // 打开发现页/切分类的第一条轨迹：此后若没有任何日志，说明卡在更前面的
+    // 环节（源配置解析、分类列表），据此可定位。
+    AppLog.instance.i('[发现页] 加载列表 源=${_source?.name ?? '?'} '
+        '(${_source?.id ?? '-'}) 分类=${state.categoryId} 页码=${state.page}');
     setState(() => state.loading = true);
     try {
-      List<MediaItem> list;
-      // 首屏(page==1 且 reset)冷启动保护：JS 引擎首调不稳 / HttpFetcher 节流未就绪时，
-      // 静默重试最多 2 次（800ms、1500ms）。重试期间不写 error，避免向用户弹错误提示；
-      // 校验类错误（Cloudflare 等）不在此重试，交由下方 VerificationNavigator 处理。
-      int attempts = 0;
-      const maxAttempts = 3;
+      // 书源发现分类对齐 legado ExploreShowViewModel：有新增条目即停；
+      // 空页/全重复页自动顺延，最多 [_categoryAutoPageLimit] 页后视为到底。
+      // 非书源维持原行为（空页即到底，不做自动请求）。
+      final shuyuanPaging = _isShuyuanSource;
       while (true) {
-        try {
-          list = await _fetchCategoryOnce(state);
-          break;
-        } on Object catch (e) {
-          final coldStart = reset && state.page == 1;
-          final verifyErr = VerificationNavigator.isVerificationError(e);
-          if (coldStart && !verifyErr && attempts < maxAttempts - 1) {
-            attempts++;
-            await Future.delayed(
-                Duration(milliseconds: attempts == 1 ? 800 : 1500));
-            continue;
+        final list = await _fetchCategoryWithColdStartRetry(
+          state,
+          coldStart: reset && state.page == 1,
+        );
+        if (shuyuanPaging) {
+          final added = appendUniqueCategoryItems(state.items, list);
+          if (added > 0) {
+            state.autoPageCount = 0;
+            state.hasMore = true;
+            // legado 只在拿到新增条目时更新当前页码（自动连翻时也停在
+            // 最后一个有内容的页）。
+            state.currentPage = state.page;
+            state.page++;
+            state.loaded = true;
+            state.error = null;
+            state.extractedUrl = null;
+            break;
           }
-          rethrow;
+          state.page++;
+          state.autoPageCount++;
+          if (state.autoPageCount >= _categoryAutoPageLimit) {
+            state.hasMore = false;
+            state.loaded = true;
+            state.error = null;
+            state.extractedUrl = null;
+            break;
+          }
+          await Future<void>.delayed(_categoryAutoPageDelay);
+          if (!mounted) break;
+          continue;
         }
+        state.items.addAll(list);
+        state.hasMore = list.isNotEmpty;
+        state.page++;
+        state.loaded = true;
+        state.error = null;
+        state.extractedUrl = null;
+        break;
       }
-      // 首屏冷启动偶发返回空列表（引擎/节流未就绪），再静默重试一次。
-      if (reset && state.page == 1 && list.isEmpty) {
-        await Future.delayed(const Duration(milliseconds: 800));
-        list = await _fetchCategoryOnce(state);
-      }
-      if (reset) state.items.clear();
-      state.items.addAll(list);
-      state.hasMore = list.isNotEmpty;
-      state.page++;
-      state.loaded = true;
-      state.error = null;
-      state.extractedUrl = null;
     } on Object catch (e) {
       if (!mounted) return;
       final handled = await VerificationNavigator.handleVerificationAndRetry(
@@ -878,31 +1090,47 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             page: state.page,
             extractedUrl: state.extractedUrl,
             renderedHtml: state.renderedHtml,
+            renderedUrl: state.renderedUrl,
+            ruleData: VerificationNavigator.urlVariablesOf(e),
             vars: _categoryPageVars(_source!, state),
           );
-          if (reset) state.items.clear();
-          state.items.addAll(list);
+          if (_isShuyuanSource) {
+            final added = appendUniqueCategoryItems(state.items, list);
+            if (added > 0) state.currentPage = state.page;
+          } else {
+            state.items.addAll(list);
+          }
           state.hasMore = list.isNotEmpty;
           state.page++;
+          state.autoPageCount = 0;
           state.loaded = true;
           state.extractedUrl = null;
           state.renderedHtml = null;
+          state.renderedUrl = null;
         },
         verifyHandler: widget.verificationHandler,
         onExtracted: (url) => state.extractedUrl = url,
         onRenderedHtml: (html) => state.renderedHtml = html,
+        onRenderedUrl: (url) => state.renderedUrl = url,
         onErrorText: (_) {
           state.error = AppLocalizations.of(context).verificationFailed;
         },
       );
       if (!handled && mounted) {
+        // 原因压成单段可读文本（与搜索侧同一口径）：裸 `e.toString()` 常带
+        // 多行堆栈与 `Exception:` 前缀，直接铺在错误页上既占屏又看不清主因。
         final errText = VerificationNavigator.isVerificationError(e)
             ? AppLocalizations.of(context).errorVerification
-            : e.toString();
-        state.error = errText;
+            : shortErrorMessage(e);
+        // 界面可见的诊断后缀：错误类型 + 源 id，日志拿不到时也能定位。
+        state.error = '$errText｜${e.runtimeType}';
         // 同时写入诊断本，即使不是脚本源也能看到错误原因
         final sid = _source?.id ?? 'unknown';
         ParseDiagnostics.log(sid, '❌ 加载异常: $errText');
+        // 运行日志也留一条**完整**错误：发现页只显示一行截断文案，脚本类
+        // 失败（如 ReferenceError）没有原始错误就完全没法定位。
+        AppLog.instance.e('[发现页] 加载失败 源=${_source?.name ?? '?'}($sid) '
+            '${e.runtimeType}: $e');
         // 也记下是否有诊断日志可供参考
         if (ParseDiagnostics.lastLog != null) {
           ParseDiagnostics.log(sid, '(上方为本次解析的完整轨迹)');
@@ -911,6 +1139,75 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     } finally {
       if (mounted) setState(() => state.loading = false);
     }
+  }
+
+  /// 当前分类 Tab 是否支持页码选择（legado `canJumpPage`）。
+  ///
+  /// 仅书源模式、且当前 Tab 落在分类区间、且分类 URL 规则自身能消费页码
+  /// （`{{page}}` / `<js>` / `@js:` 中的自由 `page` 名 / `<a,b,c>` 备选页）
+  /// 时才返回状态；其余情况顶栏不显示页码入口，避免跳到同一页。
+  _CategoryTabState? _pageSelectableCategoryState() {
+    if (!_isShuyuanSource) return null;
+    final idx = _tabController.index;
+    final start = _catStart;
+    if (idx < start || idx >= start + _categories.length) return null;
+    final categoryId = _categories[idx - start].id;
+    if (!supportsPageSelectionRuleUrl(categoryId)) return null;
+    return _ensureTabState(categoryId);
+  }
+
+  /// 页码直跳弹窗（legado ExploreShowScreen：纯数字、最多 4 位、≥1 才提交）。
+  Future<void> _showJumpPageDialog(_CategoryTabState state) async {
+    final l10n = AppLocalizations.of(context);
+    var input = '';
+    final target = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AppAlertDialog(
+        title: Text(l10n.exploreJumpPage),
+        content: TextField(
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: <TextInputFormatter>[
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(4),
+          ],
+          decoration: InputDecoration(hintText: l10n.exploreJumpPageHint),
+          onChanged: (value) => input = value,
+          onSubmitted: (value) => Navigator.maybePop(ctx, int.tryParse(value)),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.maybePop(ctx),
+            child: Text(l10n.cancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.maybePop(ctx, int.tryParse(input)),
+            child: Text(l10n.confirm),
+          ),
+        ],
+      ),
+    );
+    if (target == null || target < 1) return;
+    await _jumpCategoryPage(state, target);
+  }
+
+  /// 跳到指定页码（legado `ExploreShowViewModel.jumpToPage`）：
+  /// 清空已加载列表后只请求目标页；目标页无内容时沿用空页自动连翻语义，
+  /// 当前页码仍停留在最后一个有内容的页。
+  Future<void> _jumpCategoryPage(_CategoryTabState state, int target) async {
+    if (_source == null || state.loading) return;
+    setState(() {
+      state.page = target;
+      state.items.clear();
+      state.hasMore = true;
+      state.autoPageCount = 0;
+      state.loaded = false;
+      state.error = null;
+      state.extractedUrl = null;
+      state.renderedHtml = null;
+      state.renderedUrl = null;
+    });
+    await _loadCategoryPage(state);
   }
 
   void _onSource(PluginConfig s) {
@@ -936,7 +1233,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       _rankItems = <MediaItem>[];
     });
     _loadCategories();
-    _loadHome();
+    if (!_isShuyuanSource) _loadHome();
     _maybeShowAnnouncement(s);
   }
 
@@ -1127,14 +1424,8 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         body: AppEmptyState(
           icon: widget.emptyIcon,
           message: l10n.emptySources,
-          actionLabel: widget.onEnableRecommended != null
-              ? l10n.enableRecommendedSources
-              : l10n.addSource,
-          onAction: widget.onEnableRecommended ?? widget.onAddSource,
-          secondaryActionLabel:
-              widget.onEnableRecommended != null ? l10n.addSource : null,
-          onSecondaryAction:
-              widget.onEnableRecommended != null ? widget.onAddSource : null,
+          actionLabel: l10n.addSource,
+          onAction: widget.onAddSource,
         ),
       );
     }
@@ -1153,18 +1444,37 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 IconButton(
                   icon: const Icon(Icons.public_rounded),
                   tooltip: l10n.openSourceWebsite,
+                  // 打开的是源当前基址（激活镜像），而非声明主域。
                   onPressed: () => openInAppBrowser(
-                      context, _source!.site.baseUrl,
+                      context, ConfigLoader.instance.getActiveMirror(_source!),
                       source: _source),
                 ),
                 IconButton(
                   icon: const Icon(Icons.refresh_rounded),
                   tooltip: l10n.refreshList,
                   onPressed: () {
-                    _loadHome();
+                    // 书源：刷新分类列表并重载已打开的分类页（无首页/周期表）。
+                    if (_isShuyuanSource) _loadCategories();
+                    if (!_isShuyuanSource) _loadHome();
                     _tabStates
                         .forEach((_, s) => _loadCategoryPage(s, reset: true));
                     if (_hasRank) _loadRank();
+                  },
+                ),
+                // 书源发现分类：当前分类 URL 规则含页码选择语法时，显示
+                // 当前页码入口（legado ExploreShowScreen 顶栏页码按钮）。
+                AnimatedBuilder(
+                  animation: _tabController,
+                  builder: (context, _) {
+                    final state = _pageSelectableCategoryState();
+                    if (state == null) return const SizedBox.shrink();
+                    return Tooltip(
+                      message: l10n.exploreJumpPage,
+                      child: TextButton(
+                        onPressed: () => _showJumpPageDialog(state),
+                        child: Text('${state.currentPage}'),
+                      ),
+                    );
                   },
                 ),
                 const LayoutPickerButton(),
@@ -1177,14 +1487,20 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             ? AppEmptyState(icon: widget.emptyIcon, message: l10n.emptySources)
             : Column(
                 children: <Widget>[
-                  // 分类 TabBar（源切换已收进 AppBar 标题弹窗）
-                  _buildCategoryTabBar(l10n),
-                  Expanded(
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: _buildTabViews(l10n),
+                  // 书源无分类且无其它可选 Tab 时没有 Tab 可展示，直接给
+                  // 「仅支持搜索」/重试空态（legado 里这类源也不会出现在发现页）。
+                  if (!_showTabUi)
+                    Expanded(child: _buildShuyuanCategoriesEmpty(l10n))
+                  else ...<Widget>[
+                    // 分类 TabBar（源切换已收进 AppBar 标题弹窗）
+                    _buildCategoryTabBar(l10n),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: _buildTabViews(l10n),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
       ),
@@ -1260,7 +1576,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             IconButton(
               icon: const Icon(Icons.search_rounded),
               tooltip: l10n.search,
-              onPressed: widget.onSearch,
+              onPressed: () => widget.onSearch?.call(_source),
             ),
           Expanded(
             // 桌面端：鼠标左键可拖动分类 Tab 横向滚动（TabBar 自身无
@@ -1314,7 +1630,53 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     );
   }
 
+  /// 是否存在可渲染的 Tab 界面。
+  ///
+  /// 书源在没有分类、也没有网络收藏/排行时 TabBar 为空：不渲染空 TabBar，
+  /// 直接展示「仅支持搜索」空态。
+  bool get _showTabUi =>
+      !_isShuyuanSource ||
+      _categories.isNotEmpty ||
+      _hasWebFavorite ||
+      _hasRank;
+
+  /// 书源分类为空时的主体：加载中 / 加载失败（可重试）/ 纯搜索源指引。
+  Widget _buildShuyuanCategoriesEmpty(AppLocalizations l10n) {
+    if (_categoriesLoading) {
+      return const Center(child: AppLoadingIndicator());
+    }
+    final xiaoshuo = _source?.selectors?['xiaoshuo'];
+    final exploreUrl = xiaoshuo is Map ? xiaoshuo['exploreUrl'] : null;
+    final hasExplore = exploreUrl is String && exploreUrl.trim().isNotEmpty;
+    if (hasExplore) {
+      return AppErrorState(
+        message: _categoriesFailed ? l10n.loadFailed : l10n.emptyContent,
+        onRetry: _loadCategories,
+        retryLabel: l10n.retry,
+      );
+    }
+    return _buildEmptyWithDiagnostics(
+      l10n,
+      message: l10n.bookSourceNoExplore,
+      sourceId: _source?.id,
+      actionLabel: l10n.search,
+      onAction: widget.onSearch == null ? null : () => widget.onSearch!(_source),
+    );
+  }
+
   List<Widget> _buildTabs(AppLocalizations l10n) {
+    if (_isShuyuanSource) {
+      final tabs = <Widget>[
+        for (final c in _categories) Tab(text: c.title),
+      ];
+      if (_hasWebFavorite) {
+        tabs.add(Tab(text: l10n.onlineTabWebFavorite));
+      }
+      if (_hasRank) {
+        tabs.add(Tab(text: l10n.onlineTabRanking));
+      }
+      return tabs;
+    }
     final tabs = <Widget>[
       Tab(text: l10n.onlineTabHome),
     ];
@@ -1334,6 +1696,26 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   }
 
   List<Widget> _buildTabViews(AppLocalizations l10n) {
+    if (_isShuyuanSource) {
+      final views = <Widget>[
+        for (final c in _categories) _buildCategoryTab(
+            l10n, _ensureTabState(c.id), c.title),
+      ];
+      // 仅对当前激活的分类 Tab 触发首次拉取；失败的分类等用户手动重试，
+      // 否则每次 build（加载失败会 setState）都会再拉一轮，形成重试环。
+      final activeIdx = _tabController.index;
+      if (activeIdx >= 0 && activeIdx < _categories.length) {
+        final activeState = _ensureTabState(_categories[activeIdx].id);
+        if (activeState.error == null) _ensureTabLoaded(activeState.categoryId);
+      }
+      if (_hasWebFavorite) {
+        views.add(_buildWebFavoriteTab(l10n));
+      }
+      if (_hasRank) {
+        views.add(_buildRankTab(l10n));
+      }
+      return views;
+    }
     final views = <Widget>[
       _buildHomeTab(l10n),
     ];
@@ -1348,15 +1730,25 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       views.add(_buildCategoryTab(l10n, state, c.title));
     }
     // 仅对当前激活的分类 Tab 触发首次拉取；其余分类进入时才由 [_onTabChanged] 加载。
+    // 失败的分类等用户手动重试，避免 build → 失败 setState → 再拉的重试环。
     final activeIdx = _tabController.index;
     if (activeIdx >= _catStart && activeIdx < _catStart + _categories.length) {
-      _ensureTabLoaded(_categories[activeIdx - _catStart].id);
+      final activeState =
+          _ensureTabState(_categories[activeIdx - _catStart].id);
+      if (activeState.error == null) _ensureTabLoaded(activeState.categoryId);
     }
     if (_hasRank) {
       views.add(_buildRankTab(l10n));
     }
     return views;
   }
+
+  /// 当前源是否完全没有发现页数据：无分类 Tab 且无 explore 路由。
+  /// 通用信号（适配层只在源声明了发现数据时才有 explore 路由），不耦合
+  /// 书源格式——书源/媒体源统一生效。此时首页的合成板块必然为空。
+  bool get _homeHasNoExploreData =>
+      _categories.isEmpty &&
+      (_source == null || !_source!.routes.containsKey('explore'));
 
   /// Tab 1: 首页（最新更新 + 热门推荐 + 分类入口）。
   /// Tab 1: 首页（按源声明的多板块竖向堆叠；缺省回退单块「最新更新」）。
@@ -1365,17 +1757,27 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return const Center(child: AppLoadingIndicator());
     }
     if (_homeError != null) {
-      return AppErrorState(
+      return _buildDiscoverError(
+        l10n,
         message: _homeError!,
+        failure: _homeFailure,
         onRetry: () => _loadHome(),
-        retryLabel: l10n.retry,
       );
     }
-    if (_homeSections.isEmpty) {
+    if (_homeSections.isEmpty || _homeHasNoExploreData) {
+      // 该源没有发现页（无 exploreUrl/homeSections）时给出明确指引：
+      // 此前显示通用「暂无内容」，用户误读为兼容性故障（2026-11-14 实测反馈）。
+      // 注意不能只看 _homeSections.isEmpty——适配层会给纯搜索源合成
+      // latest 板块（必然为空），导致指引永不出现。
+      final bool noExplore = _homeHasNoExploreData;
       return _buildEmptyWithDiagnostics(
         l10n,
-        message: l10n.emptyContent,
+        message: noExplore ? l10n.bookSourceNoExplore : l10n.emptyContent,
         sourceId: _source?.id,
+        actionLabel: noExplore ? l10n.search : null,
+        onAction: noExplore
+            ? (widget.onSearch == null ? null : () => widget.onSearch!(_source))
+            : null,
       );
     }
 
@@ -1739,7 +2141,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final url = _webFavoriteTargetUrl(source, wf);
     final html = await HttpFetcher.instance.getHtml(
       url,
-      referer: source.site.baseUrl,
+      referer: ConfigLoader.instance.getActiveMirror(source),
       // 必须带上源的网络档案：源 network 块里的 IP 钉死 / 免 SNI / 自定义 DNS
       // 只有传了 net 才生效，否则这些请求会走默认通道而连接失败。
       net: NetworkConfigService.instance.effectiveFor(source),
@@ -1839,7 +2241,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final url = _webFavoriteTargetUrl(source, wf);
     final html = await HttpFetcher.instance.getHtml(
       url,
-      referer: source.site.baseUrl,
+      referer: ConfigLoader.instance.getActiveMirror(source),
       // 必须带上源的网络档案：源 network 块里的 IP 钉死 / 免 SNI / 自定义 DNS
       // 只有传了 net 才生效，否则这些请求会走默认通道而连接失败。
       net: NetworkConfigService.instance.effectiveFor(source),
@@ -1965,9 +2367,10 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   }
 
   /// 将源声明的相对 URL 解析为绝对地址（相对基址直接拼接，绝对地址原样返回）。
+  /// 基址取源当前生效的站点基址（激活镜像），与列表抓取同一口径。
   String _resolveWebFavoriteUrl(PluginConfig source, String url) {
     if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    final base = source.site.baseUrl;
+    final base = ConfigLoader.instance.getActiveMirror(source);
     if (base.endsWith('/') && url.startsWith('/')) {
       return '${base.substring(0, base.length - 1)}$url';
     }
@@ -1995,8 +2398,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return _buildErrorWithDiagnostics(
         l10n,
         errorMessage: l10n.loadFailed,
-        detailError: state.error,
-        sourceId: _source?.id,
+        failure: SourceFailure(
+          id: _source?.id ?? '',
+          name: _source?.name ?? '',
+          reason: state.error ?? '',
+        ),
         onRetry: () => _loadCategoryPage(state, reset: true),
         retryLabel: l10n.retry,
       );
@@ -2011,12 +2417,30 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     return _buildCategoryGrid(l10n, state);
   }
 
-  /// 带调试信息的错误状态：当加载失败且属于脚本源时，显示错误详情 + 解析诊断记录。
+  /// 发现页整页失败：通用标题 + 「源名 · 首因」摘要 + 详情弹层 + 重试。
+  ///
+  /// 与搜索侧同一错误契约（[SourceFailure] / [showSourceFailureSheet]）：
+  /// 同一个异常在「搜索」与「发现」两个入口给出同一种读法，不再是
+  /// 一边「加载失败」另一边一长串 `Exception: ...`。
+  Widget _buildDiscoverError(
+    AppLocalizations l10n, {
+    required String message,
+    required SourceFailure? failure,
+    required VoidCallback onRetry,
+  }) =>
+      _buildErrorWithDiagnostics(
+        l10n,
+        errorMessage: message,
+        failure: failure,
+        onRetry: onRetry,
+        retryLabel: l10n.retry,
+      );
+
+  /// 带调试信息的错误状态：当加载失败且属于脚本源时，显示失败首因 + 解析诊断记录。
   Widget _buildErrorWithDiagnostics(
     AppLocalizations l10n, {
     required String errorMessage,
-    String? detailError,
-    String? sourceId,
+    SourceFailure? failure,
     VoidCallback? onRetry,
     String? retryLabel,
   }) {
@@ -2024,33 +2448,22 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     return ListView(
       padding: context.pageInset(AppTokens.spaceLg),
       children: <Widget>[
+        if (failure != null) ...<Widget>[
+          const SizedBox(height: AppTokens.spaceLg),
+          SourceFailureSummary(failure: failure),
+        ],
         AppErrorState(
           message: errorMessage,
           onRetry: onRetry,
           retryLabel: retryLabel,
+          secondaryActionLabel:
+              failure == null ? null : l10n.searchFailedDetail,
+          secondaryIcon: Icons.info_outline_rounded,
+          onSecondaryAction: failure == null
+              ? null
+              : () =>
+                  showSourceFailureSheet(context, <SourceFailure>[failure]),
         ),
-        if (detailError != null && detailError!.isNotEmpty) ...<Widget>[
-          const SizedBox(height: AppTokens.spaceMd),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(AppTokens.spaceSm),
-            decoration: BoxDecoration(
-              color: Theme.of(context)
-                  .colorScheme
-                  .errorContainer
-                  .withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            ),
-            child: Text(
-              '详情: $detailError',
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 12,
-                fontFamily: 'monospace',
-              ),
-            ),
-          ),
-        ],
         if (showDiag) ...<Widget>[
           const SizedBox(height: AppTokens.spaceMd),
           Container(
@@ -2096,10 +2509,13 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
 
   /// 带调试信息的空状态：当列表为空且属于脚本源时，显示解析诊断记录，
   /// 方便不懂技术的用户直接截图发给开发者（无需 adb/logcat）。
+  /// [actionLabel]/[onAction]：可选引导动作（如「该源无发现页 → 去搜索」）。
   Widget _buildEmptyWithDiagnostics(
     AppLocalizations l10n, {
     required String message,
     String? sourceId,
+    String? actionLabel,
+    VoidCallback? onAction,
   }) {
     final showDiag = sourceId != null &&
         ParseDiagnostics.lastSourceId == sourceId &&
@@ -2108,7 +2524,12 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     return ListView(
       padding: context.pageInset(AppTokens.spaceLg),
       children: <Widget>[
-        AppEmptyState(icon: widget.emptyIcon, message: message),
+        AppEmptyState(
+          icon: widget.emptyIcon,
+          message: message,
+          actionLabel: actionLabel,
+          onAction: onAction,
+        ),
         if (showDiag) ...<Widget>[
           const SizedBox(height: AppTokens.spaceMd),
           Container(
@@ -2345,7 +2766,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   Future<double?> _computeProgress(MediaItem item) async {
     final SourceType? type = item.sourceType;
 
-    if (type == SourceType.animeSource) {
+    if (type?.isMediaFamily == true) {
       try {
         final watchedMgr = context.read<MediaWatchedManager>();
         final watched = watchedMgr.watchedCount(item.id);
@@ -2390,10 +2811,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       return const Center(child: AppLoadingIndicator());
     }
     if (_rankError != null) {
-      return AppErrorState(
+      return _buildDiscoverError(
+        l10n,
         message: _rankError!,
+        failure: _rankFailure,
         onRetry: () => _loadRank(),
-        retryLabel: l10n.retry,
       );
     }
     if (_rankItems.isEmpty) {
@@ -2447,6 +2869,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                         child: SourceImage(
                           url: item.coverUrl,
                           source: _source,
+                          isCover: true,
                           width: 40,
                           height: 56,
                           fit: BoxFit.cover,
@@ -2629,6 +3052,23 @@ class _Handle extends StatelessWidget {
   }
 }
 
+/// 追加分类列表条目并返回新增数量（legado `ExploreShowViewModel.fetchPage`：
+/// 跨页按 bookUrl 去重，页内重复只保留首条）。
+///
+/// 书源映射以 `MediaItem.id = bookUrl`，与 legado `SearchBook.bookUrl` 同口径；
+/// id 为空的空壳条目退回 [MediaItemHeroKey.heroKey] 的稳定兜底，避免全部撞键。
+@visibleForTesting
+int appendUniqueCategoryItems(List<MediaItem> target, List<MediaItem> incoming) {
+  final seen = target.map((e) => e.heroKey()).toSet();
+  var added = 0;
+  for (final item in incoming) {
+    if (!seen.add(item.heroKey())) continue;
+    target.add(item);
+    added++;
+  }
+  return added;
+}
+
 /// 每个动态分类 Tab 的独立状态。
 class _CategoryTabState {
   _CategoryTabState({required this.categoryId});
@@ -2640,6 +3080,14 @@ class _CategoryTabState {
   // ignore: prefer_function_declarations_over_variables
   late VoidCallback scrollListener = () {};
   int page = 1;
+
+  /// 最近一次拉到新增条目的页码（legado `ExplorePageState.currentPage`）：
+  /// 顶栏页码入口显示该值；空页自动连翻不更新。
+  int currentPage = 1;
+
+  /// 连续「无新增条目」的页数（legado `autoPageCount`）：拿到新条目即清零，
+  /// 达到上限后视为到底。
+  int autoPageCount = 0;
   bool loading = false;
   bool hasMore = true;
 
@@ -2649,6 +3097,9 @@ class _CategoryTabState {
   String? error;
   String? extractedUrl;
   String? renderedHtml;
+
+  /// 渲染回灌页面的最终地址（legado `res.url`）：回灌解析时按它拼相对链接。
+  String? renderedUrl;
   DynamicOnlineFilter filter = const DynamicOnlineFilter();
 }
 

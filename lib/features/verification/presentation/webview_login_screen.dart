@@ -24,13 +24,18 @@ import '../../../core/models/plugin_config.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/scraper/http_fetcher.dart';
 import '../../../core/network/runtime/webview_source_network.dart';
+import '../../../core/services/config_loader.dart';
 import '../../../core/theme/app_tokens.dart';
 
 /// 源登录「内嵌网页」页面。返回 `true` 表示 Cookie 已同步、应重新评估登录态。
 class WebViewLoginScreen extends StatefulWidget {
   final PluginConfig source;
 
-  const WebViewLoginScreen({super.key, required this.source});
+  const WebViewLoginScreen({super.key, required this.source, this.startUrl});
+
+  /// 登录起始 URL 覆盖（legado 书源 loginUrl 为独立 URL 时传入；
+  /// 缺省用媒体源 comments.login.url）。
+  final String? startUrl;
 
   @override
   State<WebViewLoginScreen> createState() => _WebViewLoginScreenState();
@@ -72,16 +77,20 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
     super.dispose();
   }
 
-  /// 把本源登录涉及的 host（登录地址 + 站点主域）UA 覆盖为完整浏览器 UA。
+  /// 把本源登录涉及的 host（登录地址 + 站点主域 + 当前激活镜像）UA 覆盖为完整浏览器 UA。
   void _applyFullBrowserUa() {
     try {
       final String ua = HttpFetcher.instance.fullBrowserUserAgent();
       final String? loginHost =
           Uri.tryParse(widget.source.comments?.login?.url ?? '')?.host;
       final String? baseHost = Uri.tryParse(widget.source.site.baseUrl)?.host;
+      final String? mirrorHost =
+          Uri.tryParse(ConfigLoader.instance.getActiveMirror(widget.source))
+              ?.host;
       final Set<String> hosts = <String>{};
       if (loginHost != null && loginHost.isNotEmpty) hosts.add(loginHost);
       if (baseHost != null && baseHost.isNotEmpty) hosts.add(baseHost);
+      if (mirrorHost != null && mirrorHost.isNotEmpty) hosts.add(mirrorHost);
       for (final h in hosts) {
         HttpFetcher.instance.registerHostUserAgent(h, ua);
       }
@@ -113,7 +122,7 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
 
   CommentsLoginConfig? get _login => widget.source.comments?.login;
 
-  String get _loginUrl => _login?.url ?? '';
+  String get _loginUrl => widget.startUrl ?? _login?.url ?? '';
 
   /// 是否支持内嵌网页（移动端 + Windows；Windows 经引擎 B 的 WebView2
   /// --proxy-server 环境跟随打开，见 [WebviewSourceNetwork]）。桌面其余端/Web
@@ -153,11 +162,11 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
     );
   }
 
-  /// 内嵌网页视图：用站点 baseUrl 的 UA 登录（与后续抓取一致，避免会话绑定到
-  /// 不同 UA 被判失效）。
+  /// 内嵌网页视图：用源当前基址（激活镜像）的 UA 登录（后续抓取走的就是该
+  /// 基址，登录页与抓取同 UA，会话才不致因 UA 不同被判失效）。
   Widget _buildWebView(AppLocalizations l10n) {
     final String ua = HttpFetcher.instance.userAgentForUrl(
-      widget.source.site.baseUrl,
+      ConfigLoader.instance.getActiveMirror(widget.source),
     );
     return InAppWebView(
       // 网络/代理环境跟随：本页 initState 已 applyForSource（源登录此前漏接，
@@ -236,7 +245,8 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
     );
   }
 
-  /// 本次登录涉及的目标地址：当前页面（跳转后的实际域）+ 登录页 + 站点主域。
+  /// 本次登录涉及的目标地址：当前页面（跳转后的实际域）+ 登录页 + 站点主域
+  /// + 当前激活镜像（切过镜像后登录态落在镜像域，漏掉会取不到 Cookie）。
   List<Uri> _targetUris() {
     final uris = <String, Uri>{};
     void add(String? url) {
@@ -247,6 +257,7 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
     add(_currentPageUrl);
     add(_loginUrl);
     add(widget.source.site.baseUrl);
+    add(ConfigLoader.instance.getActiveMirror(widget.source));
     for (final d in widget.source.network?.cookieDomains ?? const <String>[]) {
       final h = d.startsWith('.') ? d.substring(1) : d;
       if (h.isNotEmpty) add('https://$h');

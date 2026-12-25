@@ -76,11 +76,25 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
       _previews = const <PluginConfig>[];
       _selectedPreviewIndices = const <int>{};
     });
+    final repo = context.read<SourceRepository>();
     try {
       // 统一批量解析：支持单源 / JSON 数组（小说+媒体+漫画混排）/
       // 通用书源格式 / 包装对象 / NDJSON / XML，一次导入多种类型。
-      final list = SourceRepository.parseMixedSources(text);
-      final repo = context.read<SourceRepository>();
+      // 后台 isolate 解析：大文件（上千源）主线程解析会冻结 UI。
+      // 基准是「整批可见失败」：任一结构错误或必填项缺失（如 URL 为空）
+      // 就取消本次导入并给出原因，不能静默丢项。
+      final l10n = AppLocalizations.of(context);
+      final result = await SourceRepository.parseMixedSourcesDetailedAsync(text);
+      if (result.hasIssues) {
+        if (mounted) {
+          setState(() {
+            _error = l10n.sourceImportCancelled(result.describeIssues());
+            _loading = false;
+          });
+        }
+        return;
+      }
+      final list = result.configs;
       final filtered = list.where((c) => !repo.isAgeBlocked(c)).toList();
       _ageBlockedCount = list.length - filtered.length;
       if (mounted) {
@@ -121,6 +135,17 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
     setState(() => _loading = true);
     try {
       final text = await HttpFetcher.instance.getHtml(url);
+      // 空响应不能直接交给 _tryParse：其空文本分支会静默 return，_loading
+      // 永不复位，提交按钮（√/导入）会永久停在加载转圈态。
+      if (text.trim().isEmpty) {
+        if (mounted) {
+          setState(() {
+            _error = AppLocalizations.of(context).sourceUnrecognized;
+            _loading = false;
+          });
+        }
+        return;
+      }
       await _tryParse(text);
     } catch (e) {
       if (mounted) {
@@ -166,25 +191,32 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
         entries = const <Map<String, dynamic>>[];
       }
 
-      final List<PluginConfig> out = <PluginConfig>[];
-      await Future.wait(entries.map((e) async {
+      // §193 R72-05：并发下载但按清单声明顺序合并。旧实现在每个 future 完成时
+      // 直接 out.addAll，预览/入库顺序随网络完成时序漂移。
+      final List<List<PluginConfig>> batches =
+          await Future.wait(entries.map((e) async {
         final rawUrl = e['rawUrl'] as String?;
         if (rawUrl != null && rawUrl.isNotEmpty) {
           try {
             final t = await HttpFetcher.instance.getHtml(rawUrl);
-            out.addAll(SourceRepository.parseMixedSources(t));
+            return await SourceRepository.parseMixedSourcesAsync(t);
           } on Object {
             // 单源下载失败不影响其余源
+            return const <PluginConfig>[];
           }
-          return;
         }
         // 无 rawUrl：条目本身即一份源配置
         try {
-          out.addAll(SourceRepository.parseMixedSources(jsonEncode(e)));
+          return await SourceRepository.parseMixedSourcesAsync(jsonEncode(e));
         } on Object {
           // 跳过无法解析的条目
+          return const <PluginConfig>[];
         }
       }));
+      final List<PluginConfig> out = <PluginConfig>[];
+      for (final batch in batches) {
+        out.addAll(batch);
+      }
 
       if (!mounted) return;
       final repo = context.read<SourceRepository>();
@@ -292,9 +324,9 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
       );
       return;
     }
-    for (final c in importable) {
-      repo.addSource(c);
-    }
+    // 批量入库：整批一次持久化 + 一次通知（逐个 addSource 的写盘/通知风暴
+    // 在大库导入时冻结主线程）。
+    repo.addSources(importable);
     // 必须在 pop() 之前捕获 ScaffoldMessenger 与文案，否则 pop 后 context
     // 正在被拆解，再调用 ScaffoldMessenger.of(context)/AppLocalizations.of(context)
     // 会访问已失效的 element 树，触发「used after being disposed / wrong build
@@ -595,6 +627,11 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
               label: Text(_typeLabel(c.type, l10n)),
               visualDensity: VisualDensity.compact,
             ),
+            const SizedBox(height: AppTokens.spaceXs),
+            _actionBadge(
+              context.read<SourceRepository>().classifyImport(c),
+              l10n,
+            ),
             const SizedBox(height: AppTokens.spaceSm),
             Row(
               children: <Widget>[
@@ -648,7 +685,8 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
               },
               title: Text(c.name),
               subtitle: Text(
-                '${c.site.baseUrl}  ·  ${_typeLabel(c.type, l10n)}',
+                '${c.site.baseUrl}  ·  ${_typeLabel(c.type, l10n)}  ·  '
+                '${_actionLabel(context.read<SourceRepository>().classifyImport(c), l10n)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -670,10 +708,47 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
     );
   }
 
+  /// 导入动作文案（legado：New / Update / Existing）。
+  String _actionLabel(SourceImportAction action, AppLocalizations l10n) {
+    switch (action) {
+      case SourceImportAction.added:
+        return l10n.sourceImportActionAdded;
+      case SourceImportAction.updated:
+        return l10n.sourceImportActionUpdated;
+      case SourceImportAction.skipped:
+        return l10n.sourceImportActionSkipped;
+    }
+  }
+
+  Widget _actionBadge(SourceImportAction action, AppLocalizations l10n) {
+    final scheme = Theme.of(context).colorScheme;
+    final skipped = action == SourceImportAction.skipped;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceSm,
+        vertical: 2,
+      ),
+      decoration: BoxDecoration(
+        color:
+            skipped ? scheme.surfaceContainerHighest : scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      ),
+      child: Text(
+        _actionLabel(action, l10n),
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color:
+                  skipped ? scheme.onSurfaceVariant : scheme.onPrimaryContainer,
+            ),
+      ),
+    );
+  }
+
   String _typeLabel(SourceType type, AppLocalizations l10n) {
     return switch (type) {
       SourceType.novelSource => l10n.sourceTypeNovel,
       SourceType.animeSource => l10n.sourceTypeAnime,
+      SourceType.videoSource => l10n.sourceTypeVideo,
+      SourceType.audioSource => l10n.sourceTypeAudio,
       SourceType.mangaSource => l10n.sourceTypeManga,
     };
   }

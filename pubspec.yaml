@@ -1,7 +1,7 @@
 name: nexhub
 description: 四合一媒体聚合客户端（动漫 / 漫画 / 小说 / 影视）—— Material 3 设计系统基础脚手架。
 publish_to: 'none'
-version: 3.6.0+57
+version: 4.0.0-beta.9+66
 repository: https://github.com/nexhub-app/nexhub
 
 environment:
@@ -81,12 +81,24 @@ dependencies:
   hive_flutter: ^1.1.0
   # GBK 解码（源站内容可能为 GBK 编码）
   fast_gbk: ^1.0.0
+  # Big5 解码（繁体源站；dart:convert 无 Big5 编解码器）
+  enough_convert: ^1.7.1
+  # Shift_JIS(Windows-31J) / EUC-JP 编解码（日文源站；dart:convert 与
+  # enough_convert 都不提供，Java 侧 `Charset.forName` 支持）
+  jis0208: ^1.0.1
+  # CP949/EUC-KR 编解码（韩文源站；同上）
+  cp949_codec: ^1.0.2
   # WebView（验证流程 / WebView 视频提取 / WebViewResolver）
   flutter_inappwebview: ^6.0.0
   # 视频播放器内核（media_kit / libmpv）
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
+  # 鸿蒙专属依赖（media_kit_libs_ohos / flutter_secure_storage_ohos）**不写在这里**：
+  # 它们只存在于鸿蒙适配源，pub.dev 上没有，写进主 pubspec 会让官方 SDK（Android /
+  # Windows / iOS / macOS / Linux）直接 `pub get` 失败。鸿蒙构建由
+  # `tool/ohos/prepare_ohos.sh` 把 pubspec_overrides.ohos.yaml 拷成 pubspec_overrides.yaml
+  # 时补入（CI 的 ohos 任务同样走这一步）。
   # 系统通知（OS 通知）。注意：Windows 平台 flutter_local_notifications 无官方后端，
   # 故代码中做平台降级——仅 Android / iOS / Linux / macOS 发 OS 通知，Windows 跳过并
   # 保留应用内未读 badge（与 RssUpdateChecker 既有设计一致）。
@@ -185,6 +197,7 @@ flutter:
     - assets/sniffer/
     - assets/novel/
     - assets/announcements.json
+    - assets/sponsor/
     - assets/shaders/anime4k/
     # 内置开源字体的许可全文（SIL OFL 1.1 要求随字体分发），main.dart 注册
     # 进「关于 → 许可」页。字体文件本身走下方 fonts 段，不要加进 assets

@@ -700,8 +700,19 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         divisions: 40,
                         display:
                             _settings.comicReaderBrightness.toStringAsFixed(2),
+                        enabled: !_settings.comicReaderBrightnessFollowSystem,
                         onChanged: (v) => _update(
                             _settings.copyWith(comicReaderBrightness: v)),
+                      ),
+                      // 跟随系统亮度：开启后忽略上面的阅读亮度，直接用系统亮度。
+                      SettingsSwitchTile(
+                        key: const ValueKey<String>(
+                            'comic.brightnessFollowSystem'),
+                        title: l10n.readerBrightnessFollowSystem,
+                        subtitle: l10n.readerBrightnessFollowSystemDesc,
+                        value: _settings.comicReaderBrightnessFollowSystem,
+                        onChanged: (v) => _update(_settings.copyWith(
+                            comicReaderBrightnessFollowSystem: v)),
                       ),
                       // 夜览暖色盖层（亮度双轨扩展）：独立于阅读亮度。
                       SettingsSwitchTile(

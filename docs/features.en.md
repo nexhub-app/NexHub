@@ -132,7 +132,7 @@ Hands problems like "can't connect, polluted DNS, need a proxy" back to the user
 
 > **SNI genuinely works for direct HTTPS connections**: you can set a custom SNI value, or `-` to suppress SNI entirely (no-SNI, which together with custom hosts pinning a reachable IP bypasses SNI-based blocking); the settings page adds a "host → SNI mappings" editor and a "Test SNI handshake" button.
 >
-> ⚠️ Honest limitations: **ECH** is **not wired up at runtime** due to Dart TLS-stack limits — for restricted sites prefer no-SNI / custom SNI combined with Hosts, or a local ECH-capable proxy core (manual proxy, e.g. mihomo / sing-box).
+> ⚠️ ECH platform coverage: the native engine ships with the app on **Android (arm64 / armv7 / x86_64), HarmonyOS (arm64) and Windows desktop**; **macOS / Linux do not ship it** (drop the dynamic library in and it starts working), and **iOS / Web have none**. When the engine is unavailable the client silently falls back to direct connections without affecting other network settings; for restricted sites you can still prefer no-SNI / custom SNI with Hosts, or an ECH-capable local proxy core (manual proxy, e.g. mihomo / sing-box).
 
 ## 2.11 Collection groups, local ratings & comments (new in v0.4.0)
 

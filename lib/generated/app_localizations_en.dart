@@ -138,6 +138,129 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sortManual => 'Manual';
 
   @override
+  String get sourceSortCustom => 'Custom order';
+
+  @override
+  String get sourceSortWeight => 'By weight';
+
+  @override
+  String get sourceSortUpdated => 'By update time';
+
+  @override
+  String get sourceSortRespond => 'By response time';
+
+  @override
+  String get sourceProbe => 'Check availability';
+
+  @override
+  String sourceProbeRunning(int done, int total) {
+    return 'Checking $done/$total';
+  }
+
+  @override
+  String get sourceProbeStop => 'Stop';
+
+  @override
+  String get sourceProbeChecking => 'Checking';
+
+  @override
+  String sourceProbeMs(int ms) {
+    return '${ms}ms';
+  }
+
+  @override
+  String get sourceProbeEmpty => 'No results';
+
+  @override
+  String get sourceProbeFailed => 'Unavailable';
+
+  @override
+  String get sourceProbeReasonTimeout => 'Timed out';
+
+  @override
+  String get sourceProbeReasonVerification => 'Source site needs verification';
+
+  @override
+  String sourceProbeSummary(int ok, int empty, int failed) {
+    return 'Check finished: available $ok · no results $empty · failed $failed';
+  }
+
+  @override
+  String sourceProbeSingleOk(int ms, int count) {
+    return 'Available · ${ms}ms · $count results';
+  }
+
+  @override
+  String get sourceProbeSingleEmpty =>
+      'Reachable, but this keyword returned nothing';
+
+  @override
+  String sourceProbeSingleFailed(String reason) {
+    return 'Unavailable: $reason';
+  }
+
+  @override
+  String get sourceProbeDisableFailed => 'Disable failed sources';
+
+  @override
+  String get sourceProbeNoTarget => 'No source to check';
+
+  @override
+  String sourceProbeConfirmBody(int count) {
+    return 'One search request will be sent to each of the $count sources. It may take a while; you can stop at any time.';
+  }
+
+  @override
+  String get sourceProbeConfirmStart => 'Start';
+
+  @override
+  String get sourceProbeReportTitle => 'Check results';
+
+  @override
+  String sourceProbeReportSummary(int ok, int empty, int failed) {
+    return 'Available $ok · no results $empty · unavailable $failed';
+  }
+
+  @override
+  String get sourceProbeGroupOther => 'Other errors';
+
+  @override
+  String sourceProbeDisableSelected(int count) {
+    return 'Disable selected ($count)';
+  }
+
+  @override
+  String sourceProbeDeleteSelected(int count) {
+    return 'Delete selected ($count)';
+  }
+
+  @override
+  String sourceProbeDeleteConfirm(int count) {
+    return 'Delete the $count selected sources? This cannot be undone.';
+  }
+
+  @override
+  String sourceProbeDeleteDone(int count) {
+    return '$count sources deleted';
+  }
+
+  @override
+  String sourceProbeDisableDone(int count) {
+    return '$count sources disabled';
+  }
+
+  @override
+  String get sourceProbeStopped => 'Stopped';
+
+  @override
+  String get sourceProbeNoFailure => 'No unavailable source in this run';
+
+  @override
+  String sourceProbeCheckedAt(String time) {
+    return 'Last checked: $time';
+  }
+
+  @override
   String get sortDirector => 'Director';
 
   @override
@@ -629,6 +752,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteRecordAndFile => 'Delete record and files';
 
   @override
+  String get localDeleteRecordOnlyDone => 'Record removed (file kept)';
+
+  @override
+  String get localDeleteFileDone => 'Record and file deleted';
+
+  @override
+  String localDeleteFileFailed(String error) {
+    return 'Record removed, but deleting the file failed: $error';
+  }
+
+  @override
+  String get localDeleteSafManual =>
+      'Record removed; the file must be deleted manually due to system restrictions';
+
+  @override
   String get addSource => 'Add source';
 
   @override
@@ -902,6 +1040,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get novelParagraphSpacing => 'Paragraph spacing';
+
+  @override
+  String get novelParagraphIndent => 'First-line indent';
+
+  @override
+  String get novelParagraphIndentHint =>
+      'Indent the first line of each paragraph by two characters; applies to imported books too';
 
   @override
   String get novelMargin => 'Margin';
@@ -1235,6 +1380,46 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shareCopied => 'Copied to clipboard';
 
   @override
+  String get sourceCustomButton => 'Custom button';
+
+  @override
+  String get sourceCopyBookUrl => 'Copy book link';
+
+  @override
+  String get sourceCopyTocUrl => 'Copy table-of-contents link';
+
+  @override
+  String get sourceCopyPlayUrl => 'Copy playback link';
+
+  @override
+  String get sourceClearCache => 'Clear cache';
+
+  @override
+  String get sourceNoCustomButton =>
+      'The source did not handle the custom button';
+
+  @override
+  String get sourceWebFilesTitle => 'Files';
+
+  @override
+  String get sourceWebFileImporting => 'Downloading and importing…';
+
+  @override
+  String sourceWebFilesTitleWithCount(int count) {
+    return 'Files ($count)';
+  }
+
+  @override
+  String sourceWebFileDownloadPrompt(String fileName) {
+    return '$fileName hasn\'t been downloaded yet. Download it now to read offline?';
+  }
+
+  @override
+  String sourceWebFileDownloaded(String fileName) {
+    return 'Downloaded: $fileName';
+  }
+
+  @override
   String get browserTitle => 'Browser';
 
   @override
@@ -1312,6 +1497,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get favoriteRemoved => 'Removed from favorites';
+
+  @override
+  String get favoriteSaveFailed => 'Failed to save favorite. Please try again.';
 
   @override
   String get aboutApp => 'About App';
@@ -1471,6 +1659,42 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get articleReadingSettings => 'Reading Settings';
+
+  @override
+  String get articleSwipeDirection => 'Switch articles by';
+
+  @override
+  String get articleSwipeDirectionDesc =>
+      'Swipe to switch to the previous / next article';
+
+  @override
+  String get articleSwipeHorizontal => 'Swipe left/right';
+
+  @override
+  String get articleSwipeVertical => 'Swipe up/down';
+
+  @override
+  String get articleReaderSettingsDesc =>
+      'Article (RSS) typography, colors and switching';
+
+  @override
+  String get rssArticleReadingSettings => 'RSS reading settings';
+
+  @override
+  String rsshubMigratedSubscriptions(int count) {
+    return 'Moved $count RSSHub subscription(s) to the new instance';
+  }
+
+  @override
+  String rsshubAutoResolved(String url) {
+    return 'Will subscribe via your RSSHub instance: $url';
+  }
+
+  @override
+  String get copyArticleLink => 'Copy link';
+
+  @override
+  String get copiedToClipboard => 'Copied to clipboard';
 
   @override
   String get articleFontSize => 'Font Size';
@@ -1870,7 +2094,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rssNotificationEnabledSubtitle =>
-      'Poll subscriptions periodically while in foreground';
+      'Periodically check subscribed feeds for new content';
 
   @override
   String get rssUpdateInterval => 'Check interval';
@@ -1994,7 +2218,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get importData => 'Import Data';
 
   @override
-  String get importDataDesc => 'Import subscriptions, plugins and progress';
+  String get importDataDesc =>
+      'Import subscriptions, plugins and progress (JSON / ZIP)';
 
   @override
   String get exportData => 'Export Data';
@@ -2013,6 +2238,59 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exportPluginsDesc => 'Export plugin configurations';
+
+  @override
+  String get sourceExportScopeTitle => 'Choose export scope';
+
+  @override
+  String get sourceExportScopeAll => 'All sources';
+
+  @override
+  String get sourceExportScopeEnabled => 'Enabled sources only';
+
+  @override
+  String get sourceExportScopePick => 'Pick sources';
+
+  @override
+  String get sourceExportScopePickHint => 'Check from your imported sources';
+
+  @override
+  String get sourceExportPickTitle =>
+      'Choose sources to export (imported only)';
+
+  @override
+  String sourceExportPickConfirm(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return 'Export $_temp0';
+  }
+
+  @override
+  String sourceExportScopeHint(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources',
+      one: '1 source',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get sourceExportEmptyScope => 'No sources in this scope';
+
+  @override
+  String get sourceExport => 'Export sources';
+
+  @override
+  String get sourceExploreOn => 'Discover: on';
+
+  @override
+  String get sourceExploreOff => 'Discover: off';
 
   @override
   String get selectExportFolder => 'Select Export Folder';
@@ -2457,6 +2735,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerStallDetected => 'Playback stalled, reconnecting…';
 
   @override
+  String get playerLiveBadge => 'LIVE';
+
+  @override
   String get playerRetry => 'Retry';
 
   @override
@@ -2570,7 +2851,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerSettingsDesc =>
-      'Decode mode, aspect ratio, playback speed, etc.';
+      'Global player defaults: decode mode, aspect ratio, playback speed, etc.';
 
   @override
   String get playerDefaultDecodeMode => 'Default Decode Mode';
@@ -2586,6 +2867,40 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerDefaultAutoPlay => 'Default Auto-play Next';
+
+  @override
+  String get playerAudioGroup => 'Audio Playback';
+
+  @override
+  String get playerAudioGroupDesc =>
+      'Background style for audio-only playback.';
+
+  @override
+  String get audioBackgroundTitle => 'Background Style';
+
+  @override
+  String get audioBackgroundCover => 'Cover Colors';
+
+  @override
+  String get audioBackgroundTheme => 'App Theme';
+
+  @override
+  String get audioBackgroundSolid => 'Solid Color';
+
+  @override
+  String get audioBackgroundColorTitle => 'Background Color';
+
+  @override
+  String get audioPlayButtonColorTitle => 'Play Button Color';
+
+  @override
+  String get audioPlayButtonSolidColorTitle => 'Button Color';
+
+  @override
+  String get audioLyricsEmptyHint => 'No lyrics yet';
+
+  @override
+  String get audioEpisodesEmptyHint => 'No episodes yet';
 
   @override
   String get playerSubtitleFontSize => 'Subtitle Font Size';
@@ -2651,6 +2966,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subtitleShadowColorLabel => 'Shadow Color';
 
   @override
+  String get subtitleColors => 'Colors';
+
+  @override
   String get subtitlePosition => 'Position';
 
   @override
@@ -2682,7 +3000,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get comicReaderSettingsDesc =>
-      'Direction, tap zone, filter, zoom & gesture';
+      'Global comic reader defaults: direction, tap zone, filter, zoom & gesture';
 
   @override
   String get novelTypographyGroup => 'Novel Typography';
@@ -2871,6 +3189,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sourceTypeAnime => 'Anime';
 
   @override
+  String get sourceTypeVideo => 'Video';
+
+  @override
+  String get sourceTypeAudio => 'Audio';
+
+  @override
   String get sourceTypeManga => 'Manga';
 
   @override
@@ -2922,6 +3246,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'NexHub\'s novel paginator re-implements its ChapterProvider pagination algorithm as an independent Dart implementation (no source copied). The upstream repo ships no explicit open-source license; this credit is inspiration attribution only.';
 
   @override
+  String get acknowledgementsLegadoMd3 =>
+      'A Material Design 3 restyle of Legado whose book-source parsing rules informed NexHub\'s source parsing. Released under GPL-3.0 (© HapeLee); NexHub copied no source code and implemented independently from the rule designs.';
+
+  @override
   String get acknowledgementsMihon =>
       'Its extension-source architecture and comic-reader interaction informed NexHub\'s manga parsing and reading experience. Licensed under Apache License 2.0 (© Mihon contributors).';
 
@@ -2943,6 +3271,58 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get acknowledgementsMoreLibs =>
       'Other third-party libraries are listed under \"Open source licenses\".';
+
+  @override
+  String get sponsorSupport => 'Sponsor';
+
+  @override
+  String get sponsorSupportDesc => 'Buy the author a coffee — every bit helps';
+
+  @override
+  String get sponsorGoStar => 'Star on GitHub';
+
+  @override
+  String get sponsorIntroTitle => 'About sponsorship';
+
+  @override
+  String get sponsorIntro =>
+      'NexHub is free and open source forever, with every feature open to everyone. Sponsoring is entirely voluntary — any amount counts, and nothing is ever gated. Every donation directly supports the developer\'s ongoing work. Thank you 🧡';
+
+  @override
+  String get sponsorRoleDeveloper => 'Developer';
+
+  @override
+  String get sponsorRoleCollaborator => 'Collaborator';
+
+  @override
+  String get sponsorDevNote => 'Tips are voluntary — any amount counts.';
+
+  @override
+  String get sponsorSaveQr => 'Save QR code';
+
+  @override
+  String get sponsorSaveHint =>
+      'After saving, open WeChat\'s Scan → Album and pick this image to tip';
+
+  @override
+  String get sponsorSlotEmpty => 'Open slot';
+
+  @override
+  String get sponsorSlotBody =>
+      'Reserved for collaborators\nFuture authors can show their QR here';
+
+  @override
+  String get starPromptTitle => 'Enjoying NexHub?';
+
+  @override
+  String get starPromptBody =>
+      'You\'ve been using NexHub for a while now. If it has been helpful, a Star on GitHub ⭐ is the most direct way to support the author and help others discover the project.';
+
+  @override
+  String get starPromptLater => 'Maybe later';
+
+  @override
+  String get starPromptNever => 'Don\'t remind me';
 
   @override
   String get projectRepository => 'Project repository';
@@ -3245,18 +3625,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get cloudSyncFeatureSync =>
       'Sync favorites and progress across devices';
-
-  @override
-  String get enableRecommendedSources => 'Enable Recommended Sources';
-
-  @override
-  String get enableRecommendedSourcesHint =>
-      'Enable all available recommended sources at once';
-
-  @override
-  String recommendedSourcesEnabled(int count) {
-    return 'Enabled $count recommended sources';
-  }
 
   @override
   String get castToDevice => 'Cast to device';
@@ -3924,6 +4292,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchSelectSource => 'Select a source';
 
   @override
+  String get searchSourceVerifyPending =>
+      'Verification not passed or dismissed';
+
+  @override
+  String get searchFailedDetail => 'View details';
+
+  @override
+  String searchSourcesFailedSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sources failed',
+      one: '1 source failed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String searchAllSourcesFailed(int count) {
+    return 'All $count sources failed — this is not an empty result';
+  }
+
+  @override
+  String searchSourcesFailedFirst(String reason) {
+    return 'First error: $reason';
+  }
+
+  @override
   String get searchByWork => 'Search by title';
 
   @override
@@ -4277,16 +4673,39 @@ class AppLocalizationsEn extends AppLocalizations {
       'Restored this video to global defaults';
 
   @override
+  String get playerEpisodeScopeHint =>
+      'Audio/video changes here apply to this video only; global defaults are in Settings → Player';
+
+  @override
   String get playerCoreGroup => 'Playback Core';
+
+  @override
+  String get playerCoreGroupDesc =>
+      'Default decode mode, audio channel, aspect ratio, upscale shader, speed and auto-play.';
 
   @override
   String get playerSubtitleGroup => 'Subtitle';
 
   @override
+  String get playerSubtitleGroupDesc =>
+      'Subtitle font size, border, colors, position and offset defaults.';
+
+  @override
   String get playerGestureGroup => 'Gesture & Control';
 
   @override
+  String get playerGestureGroupDesc =>
+      'Screen orientation, seek multiplier, long-press speed-up and control bar defaults.';
+
+  @override
   String get playerScreenshotGroup => 'Screenshot';
+
+  @override
+  String get playerScreenshotGroupDesc => 'Where screenshots are saved.';
+
+  @override
+  String get playerResetConfirm =>
+      'Reset all player settings to default? This cannot be undone.';
 
   @override
   String get novelDefaultGroupTitle => 'Novel Defaults';
@@ -4764,6 +5183,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unitWordEpisode => 'episode';
+
+  @override
+  String get unitWordFile => 'file';
 
   @override
   String get prevPage => 'Previous page';
@@ -5333,6 +5755,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Positive writes to system brightness; negative dims system brightness and overlays a black mask';
 
   @override
+  String get readerBrightnessFollowSystem => 'Follow system brightness';
+
+  @override
+  String get readerBrightnessFollowSystemDesc =>
+      'Use the system screen brightness directly instead of a separate setting';
+
+  @override
   String get readerNightLight => 'Night light';
 
   @override
@@ -5722,6 +6151,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playerPip => 'Picture in picture';
 
   @override
+  String get playerLyric => 'Lyrics';
+
+  @override
   String get playerCast => 'Cast';
 
   @override
@@ -5822,6 +6254,90 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get novelContentEditRestored => 'Original content restored';
+
+  @override
+  String get novelReview => 'Paragraph comments';
+
+  @override
+  String get novelReviewEmpty => 'No paragraph comments on this chapter yet';
+
+  @override
+  String get novelReviewLoadFailed => 'Failed to load paragraph comments';
+
+  @override
+  String get novelReviewPostHint => 'Write a paragraph comment…';
+
+  @override
+  String get novelReviewReplyHint => 'Reply to this comment…';
+
+  @override
+  String get novelReviewSend => 'Send';
+
+  @override
+  String get novelReviewReply => 'Reply';
+
+  @override
+  String get novelReviewVoteUp => 'Like';
+
+  @override
+  String get novelReviewVoteDown => 'Dislike';
+
+  @override
+  String get novelReviewDelete => 'Delete';
+
+  @override
+  String get novelReviewDeleteConfirm => 'Delete this comment?';
+
+  @override
+  String get novelReviewPosted => 'Posted';
+
+  @override
+  String get novelReviewActionFailed => 'Action failed';
+
+  @override
+  String get novelReviewScopeChapter => 'Whole chapter';
+
+  @override
+  String novelReviewScopeParagraph(int index) {
+    return 'Paragraph $index';
+  }
+
+  @override
+  String novelReviewBubbleLabel(int count) {
+    return '$count paragraph comments';
+  }
+
+  @override
+  String novelReviewQuotesExpand(int count) {
+    return 'Show all $count replies';
+  }
+
+  @override
+  String get novelReviewQuotesCollapse => 'Collapse replies';
+
+  @override
+  String get novelReviewInThisParagraph => 'This paragraph';
+
+  @override
+  String get novelReviewLoadMore => 'Load more';
+
+  @override
+  String novelReviewQuotes(int count) {
+    return '$count replies';
+  }
+
+  @override
+  String get novelPayChapter => 'Buy chapter';
+
+  @override
+  String get novelPayChapterTitle => 'Chapter purchase';
+
+  @override
+  String get novelPayChapterConfirm =>
+      'Run the source\'s purchase action? The chapter will reload when it finishes.';
+
+  @override
+  String get novelPayChapterFailed => 'Purchase action failed';
 
   @override
   String novelSummaryProgress(int read, int total) {
@@ -5957,6 +6473,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get novelSettingsSearch => 'Search settings';
+
+  @override
+  String get novelSettingsScopeHint =>
+      'These settings apply to this novel only. For global defaults, go to Settings → Novel Reader.';
 
   @override
   String get novelSettingsCommon => 'Common';
@@ -6499,6 +7019,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get readerCommonSettings => 'Common';
+
+  @override
+  String get readerScopeHintComic =>
+      'These settings apply to this comic only. For global defaults, go to Settings → Comic Reader.';
 
   @override
   String get readerGroupPageTapDesc =>
@@ -7368,6 +7892,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourceNetworkOverride => 'Network override';
+
+  @override
+  String get sourceGroupAssignTitle => 'Move to group';
+
+  @override
+  String sourceGroupDeleteConfirm(String name) {
+    return 'Delete group \"$name\"? Its sources will move back to ungrouped; the sources themselves are kept.';
+  }
+
+  @override
+  String sourceGroupCount(int count) {
+    return '$count sources';
+  }
+
+  @override
+  String sourceGroupShowAll(int count) {
+    return 'Show all $count sources';
+  }
 
   @override
   String get sourceNetworkScopeNote =>
@@ -8280,6 +8822,41 @@ class AppLocalizationsEn extends AppLocalizations {
   String get onboardingThemePreviewLabel => 'Style preview';
 
   @override
+  String get onboardingDisclaimerTitle => 'Disclaimer';
+
+  @override
+  String get onboardingDisclaimerBody =>
+      'Please read the key points below, then check the box to start using the app.';
+
+  @override
+  String get onboardingDisclaimerPoint1 =>
+      'Technical demo: this app does not provide, store, or relay any content, and ships no site sources.';
+
+  @override
+  String get onboardingDisclaimerPoint2 =>
+      'Sources are your responsibility: all content comes from sources you import; legality, accuracy, and copyright status rest with the source provider and the user.';
+
+  @override
+  String get onboardingDisclaimerPoint3 =>
+      'Comply with the law: follow the laws of your jurisdiction, use the app only for personal study and technical research, and never for commercial use or illegal distribution.';
+
+  @override
+  String get onboardingDisclaimerPoint4 =>
+      'Provided as is: the app makes no express or implied warranty; any loss from using or being unable to use it is borne by the user.';
+
+  @override
+  String get onboardingDisclaimerPoint5 =>
+      'Minors: use the app under guardian supervision and avoid inappropriate content.';
+
+  @override
+  String get onboardingDisclaimerAgree =>
+      'I have read and agree to the statement above';
+
+  @override
+  String get onboardingDisclaimerRequired =>
+      'Check the box to start using the app';
+
+  @override
   String get privacySettingsTitle => 'Privacy Settings';
 
   @override
@@ -8361,6 +8938,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get logCopied => 'Log copied to clipboard';
+
+  @override
+  String get logExportFile => 'Export log file';
+
+  @override
+  String get logExportDone =>
+      'Log exported. Send it to the developer via the share sheet';
+
+  @override
+  String get logExportFailed => 'Export failed. Please try again';
 
   @override
   String get advancedCleanGroup => 'Data Cleanup';
@@ -9666,7 +10253,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get rssSystemNotificationSubtitle =>
-      'Send OS notification on new articles (Android/iOS/Linux/macOS)';
+      'Send an OS notification with article titles on new articles; also enables checking while the app is closed (Android/iOS/Linux/macOS; not on Windows)';
 
   @override
   String get articleMargin => 'Margin';
@@ -10612,4 +11199,300 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get novelPurgeRuleChapterEnd => 'Chapter-end marker';
+
+  @override
+  String get bookSourceManage => 'Book Sources';
+
+  @override
+  String get bookSourceTypeText => 'Text';
+
+  @override
+  String get bookSourceTypeComic => 'Comic';
+
+  @override
+  String get bookSourceTypeAudio => 'Audio';
+
+  @override
+  String get bookSourceTypeVideo => 'Video';
+
+  @override
+  String get bookSourceTypeOther => 'Other';
+
+  @override
+  String get bookSourceVarEdit => 'Variables';
+
+  @override
+  String get bookSourceVarAdd => 'Add variable';
+
+  @override
+  String get bookSourceVarKey => 'Key';
+
+  @override
+  String get bookSourceVarValue => 'Value';
+
+  @override
+  String get bookSourceVarSaved => 'Variables saved';
+
+  @override
+  String get bookSourceDeleteConfirm => 'Delete this book source?';
+
+  @override
+  String get bookSourceNoExplore =>
+      'This source has no explore page or categories. Use search instead.';
+
+  @override
+  String get exploreJumpPage => 'Jump to page';
+
+  @override
+  String get exploreJumpPageHint => 'Page number';
+
+  @override
+  String get bookSourceLogin => 'Source Login';
+
+  @override
+  String get bookSourceLoginNoForm =>
+      'This login script takes no form fields. Submit to run it.';
+
+  @override
+  String get bookSourceLoginSubmit => 'Login';
+
+  @override
+  String get bookSourceLoginSubmitted => 'Login script executed';
+
+  @override
+  String get bookSourceLoginMissingFunction =>
+      'Login script does not declare a login() function';
+
+  @override
+  String bookSourceLoginScriptError(String error) {
+    return 'Login script failed: $error';
+  }
+
+  @override
+  String get mediaChapterAudio => 'Audio chapter';
+
+  @override
+  String get mediaChapterVideo => 'Video chapter';
+
+  @override
+  String get mediaChapterPlay => 'Play';
+
+  @override
+  String get mediaChapterHint =>
+      'This chapter is a media stream from the source. Tap play to start playback.';
+
+  @override
+  String get verificationCodeTitle => 'Enter verification code';
+
+  @override
+  String get verificationCodeHint => 'Enter the code shown in the image';
+
+  @override
+  String get bookSourceLoginHeader => 'Login headers';
+
+  @override
+  String get bookSourceLoginHeaderEmpty => 'This source has no login headers';
+
+  @override
+  String get bookSourceLoginHeaderCleared => 'Login headers cleared';
+
+  @override
+  String sourceImportCancelled(String detail) {
+    return 'Import cancelled: $detail';
+  }
+
+  @override
+  String get sourceImportActionAdded => 'New';
+
+  @override
+  String get sourceImportActionUpdated => 'Update';
+
+  @override
+  String get sourceImportActionSkipped => 'Exists (skipped)';
+
+  @override
+  String get relatedBooksAuthorFallback =>
+      'Search by author when no related books';
+
+  @override
+  String get relatedBooksAuthorFallbackHint =>
+      'When the detail page has no related modules, search by the author once so the recommendation block does not disappear';
+
+  @override
+  String get chapterYieldEveryTitle => 'Source parsing';
+
+  @override
+  String get chapterYieldEvery => 'Chapter list yield batch';
+
+  @override
+  String get chapterYieldEveryDesc =>
+      'Yield once every N chapters while parsing the chapter list to avoid detail-page freezes';
+
+  @override
+  String get chapterYieldEveryHint => 'Enter an integer from 1 to 1000';
+
+  @override
+  String get chapterYieldEverySaved => 'Chapter parse yield batch updated';
+
+  @override
+  String get rssNewContentOne => '1 new item';
+
+  @override
+  String rssNewContentMany(int count) {
+    return '$count new items';
+  }
+
+  @override
+  String rssNewContentTitle(int count) {
+    return 'RSS updates: $count new items';
+  }
+
+  @override
+  String rssNewContentMore(int count) {
+    return '…and $count more';
+  }
+
+  @override
+  String get rssArticleUntitled => 'Untitled';
+
+  @override
+  String get rssNotificationChannelDesc =>
+      'Notify when subscribed feeds publish new content';
+
+  @override
+  String get rssNotificationHintBackground =>
+      'Checks on a timer while the app is open. In the background or when closed, the system wakes the app at the chosen interval to check and notify (battery savers may delay this). New items show an unread count on the feed card.';
+
+  @override
+  String get rssBackgroundStatus => 'Background check';
+
+  @override
+  String rssBackgroundScheduled(String interval) {
+    return 'Scheduled with the system, about every $interval';
+  }
+
+  @override
+  String get rssBackgroundOff =>
+      'Off: turn on “System notification” and subscribe to at least one feed';
+
+  @override
+  String get rssBackgroundFailed => 'Couldn\'t schedule — tap to retry';
+
+  @override
+  String rssBackgroundIntervalRaised(String interval) {
+    return 'The system requires an interval of at least $interval; that is now in effect';
+  }
+
+  @override
+  String rssLastCheckAt(String time, int count) {
+    return 'Last check: $time, $count new';
+  }
+
+  @override
+  String get rssLastCheckNever => 'Not checked yet';
+
+  @override
+  String rssIntervalMinutes(int count) {
+    return '$count minutes';
+  }
+
+  @override
+  String get cloudSyncOptionHighlights => 'Highlights & notes';
+
+  @override
+  String get cloudSyncOptionHighlightsDesc =>
+      'Merge highlights and notes with the cloud, book by book';
+
+  @override
+  String get localAutoBackup => 'Auto-backup to this device';
+
+  @override
+  String get localAutoBackupDesc =>
+      'Back up all data to this device at a set interval, no network needed';
+
+  @override
+  String get localBackupInterval => 'Backup interval';
+
+  @override
+  String get localBackupIntervalHour1 => 'Every hour';
+
+  @override
+  String get localBackupIntervalHours6 => 'Every 6 hours';
+
+  @override
+  String get localBackupIntervalHours12 => 'Every 12 hours';
+
+  @override
+  String get localBackupIntervalDay1 => 'Every day';
+
+  @override
+  String get localBackupIntervalDays3 => 'Every 3 days';
+
+  @override
+  String get localBackupIntervalWeek1 => 'Every week';
+
+  @override
+  String get localBackupKeep => 'Backups to keep';
+
+  @override
+  String localBackupKeepValue(int count) {
+    return '$count backups';
+  }
+
+  @override
+  String get localBackupNow => 'Back up now';
+
+  @override
+  String get localBackupInProgress => 'Backing up…';
+
+  @override
+  String localBackupLastAt(String time, int count) {
+    return 'Last backup: $time · $count items';
+  }
+
+  @override
+  String get localBackupNever => 'No backup yet';
+
+  @override
+  String get localBackupLastFailed =>
+      'Last backup failed; it will retry automatically';
+
+  @override
+  String localBackupDone(int count) {
+    return 'Backed up to this device ($count items)';
+  }
+
+  @override
+  String get localBackupFailed => 'Backup failed';
+
+  @override
+  String localBackupLocation(Object path) {
+    return 'Saved to: $path';
+  }
+
+  @override
+  String get localBackupHint =>
+      'Backups run at the interval while the app is open; a missed one is made up at the next launch';
+
+  @override
+  String get localBackupRestore => 'Restore from local backup';
+
+  @override
+  String get localBackupRestoreDesc =>
+      'Pick one of the auto-backups on this device to restore';
+
+  @override
+  String localBackupRestoreSummary(int count, String time) {
+    return '$count backups · latest $time';
+  }
+
+  @override
+  String get localBackupRestoreEmpty => 'No local backups yet';
+
+  @override
+  String get localBackupDeleteConfirm =>
+      'Delete this local backup? This can\'t be undone.';
+
+  @override
+  String get localBackupDeleteFailed => 'Failed to delete the backup';
 }

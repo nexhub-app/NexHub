@@ -322,4 +322,41 @@ void main() {
       work.readingMode,
     );
   });
+
+  test('brightness follow-system default, round-trip and merge', () {
+    const def = ReaderPreferences();
+    expect(def.readerBrightnessFollowSystem, false);
+
+    const custom = ReaderPreferences(
+      readerBrightness: 0.6,
+      readerBrightnessFollowSystem: true,
+    );
+    final back = ReaderPreferences.fromJson(custom.toJson());
+    expect(back.readerBrightnessFollowSystem, true);
+    expect(back.readerBrightness, 0.6);
+    expect(custom.copyWith(readerBrightnessFollowSystem: false)
+        .readerBrightnessFollowSystem, false);
+
+    const base = ReaderPreferences(
+      readerBrightnessFollowSystem: true,
+      readerBrightness: 0.4,
+    );
+    final customKeys = comicPrefsChangedKeys(def, custom);
+    expect(customKeys.contains('readerBrightnessFollowSystem'), true);
+    // 未单独设置跟随系统 → 回落全局默认（开启）。
+    expect(
+      const ReaderPreferences(readerBrightness: 0.2)
+          .mergedWithKeys(base, const <String>{})
+          .readerBrightnessFollowSystem,
+      true,
+    );
+    // 本书单独设置关闭 → 覆盖全局默认。
+    const work = ReaderPreferences(readerBrightnessFollowSystem: false);
+    expect(
+      work
+          .mergedWithKeys(base, const <String>{'readerBrightnessFollowSystem'})
+          .readerBrightnessFollowSystem,
+      false,
+    );
+  });
 }

@@ -65,9 +65,31 @@ class RssHubConfig {
       RssHubConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
 }
 
+/// 把用户粘贴的订阅输入规整为可抓取的地址。
+///
+/// - `rsshub://18comic/search/photos/xxx` → `<实例地址>/18comic/search/photos/xxx`
+///   （`rsshub://` 后面第一段是路由的首段，即 URI 的 authority，需并回路径）；
+/// - 其余输入（http(s) 地址、裸路径）原样返回，保持既有行为。
+///
+/// 返回 null 表示输入为空、拿不到可用地址。
+String? resolveRssHubInput(String input, String instanceUrl) {
+  final String raw = input.trim();
+  if (raw.isEmpty) return null;
+  if (!raw.toLowerCase().startsWith('rsshub://')) return raw;
+
+  final Uri? uri = Uri.tryParse(raw);
+  if (uri == null) return raw;
+  final StringBuffer path = StringBuffer();
+  if (uri.host.isNotEmpty) path.write('/${uri.host}');
+  path.write(uri.path.isEmpty ? '/' : uri.path);
+
+  final String base = instanceUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  final String query = uri.hasQuery ? '?${uri.query}' : '';
+  return '$base$path$query';
+}
+
 /// RSSHub 配置持久化存储（键 `rsshub_config`）。
-class RssHubConfigStore {
-  static const String _key = 'rsshub_config';
+class RssHubConfigStore {  static const String _key = 'rsshub_config';
 
   final PrefsBackend _backend;
 

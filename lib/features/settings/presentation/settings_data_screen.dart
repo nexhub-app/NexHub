@@ -10,6 +10,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../stats/presentation/stats_overview_screen.dart';
 import '../../manga/presentation/image_favorite_gallery_screen.dart';
+import '../../home/presentation/content_import_screen.dart';
 import '../../rss/presentation/rss_favorites_screen.dart';
 import './settings_categories_screen.dart';
 import './settings_download_screen.dart';
@@ -98,6 +99,15 @@ class SettingsDataScreen extends StatelessWidget {
             SettingsGroup(
               header: l10n.dataImportExport,
               children: <Widget>[
+                SettingsTile(
+                  icon: Icons.folder_open_rounded,
+                  title: l10n.contentImportHistory,
+                  onTap: () => Navigator.of(context).push(
+                    AppPageRoute<void>(
+                      builder: (_) => const ContentImportScreen(),
+                    ),
+                  ),
+                ),
                 SettingsTile(
                   icon: Icons.swap_vert_rounded,
                   title: l10n.dataImportExport,

@@ -25,6 +25,7 @@ class _FakeService extends MediaApiService {
     required String comicId,
     required String chapterId,
     String? renderedHtml,
+    String? renderedUrl,
   }) async {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     // 5 张图（末跨页单张）。
