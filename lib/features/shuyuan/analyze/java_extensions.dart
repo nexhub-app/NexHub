@@ -804,6 +804,32 @@ const String sourceContextJsPrelude = r'''
       },
     });
   });
+  // legado Book.useReplaceRule（可空 Boolean）：脚本用 `book.setUseReplaceRule(false)`
+  // 关掉本书替换规则。Kotlin 属性在 Rhino 里自动暴露 get/set 方法，NexHub 的
+  // book 是普通 JS 对象，必须显式补方法——缺失时规则脚本抛
+  // `TypeError: ... is not a function`，整段正文规则判空（源用该调用关闭
+  // 替换规则时，正文/图片规则全废）。
+  Object.defineProperty(book, 'useReplaceRule', {
+    get: function () {
+      var v = syCtx().bookInfo.useReplaceRule;
+      if (v == null || v === '') return null;
+      return String(v) === 'true';
+    },
+    set: function (v) {
+      var s = v == null ? '' : (v ? 'true' : 'false');
+      syCtx().bookInfo.useReplaceRule = s;
+      syOp('bookField', 'useReplaceRule', s);
+    },
+  });
+  book.setUseReplaceRule = function (v) {
+    book.useReplaceRule = v;
+    return null;
+  };
+  book.getUseReplaceRule = function () {
+    var v = syCtx().bookInfo.useReplaceRule;
+    if (v == null || v === '') return null;
+    return String(v) === 'true';
+  };
   // legado Book.type 是 Int（位掩码：4 视频 / 8 文本 / 32 音频 / 64 图片 /
   // 128 文件），脚本常做位比较；脚本也可写（`book.type = 8|128`）。
   Object.defineProperty(book, 'type', {

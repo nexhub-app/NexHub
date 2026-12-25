@@ -76,6 +76,56 @@ void main() {
     });
   });
 
+  group('book.useReplaceRule（legado Book 属性）', () {
+    XiaoshuoBook newBook() =>
+        XiaoshuoBook(bookUrl: 'https://bind.test/b/replace', name: '替换规则');
+
+    test('setUseReplaceRule 可调用不抛错，getUseReplaceRule 读回 false', () {
+      final ctx = ShuyuanSourceContext('bind-replace-set');
+      final rule = AnalyzeRule(book: newBook())..setContent('<i>x</i>');
+      final out = ShuyuanSourceContext.run(
+        ctx,
+        () => rule.getString(
+          "<js>book.setUseReplaceRule(false); "
+          "String(book.getUseReplaceRule()) + '|' + String(book.useReplaceRule)</js>",
+        ),
+      );
+      expect(out, 'false|false');
+    });
+
+    test('未设置时 getUseReplaceRule 为 null，属性赋值同样生效', () {
+      final ctx = ShuyuanSourceContext('bind-replace-default');
+      final rule = AnalyzeRule(book: newBook())..setContent('<i>x</i>');
+      final before = ShuyuanSourceContext.run(
+        ctx,
+        () => rule.getString(
+          "<js>book.getUseReplaceRule() === null ? 'null' : 'set'</js>",
+        ),
+      );
+      expect(before, 'null');
+      final after = ShuyuanSourceContext.run(
+        ctx,
+        () => rule.getString(
+          "<js>book.useReplaceRule = true; "
+          "String(book.getUseReplaceRule())</js>",
+        ),
+      );
+      expect(after, 'true');
+    });
+
+    test('正文规则脚本里调用后仍返回规则结果（不再整段判空）', () {
+      final ctx = ShuyuanSourceContext('bind-replace-content');
+      final rule = AnalyzeRule(book: newBook())..setContent('<p>正文</p>');
+      final out = ShuyuanSourceContext.run(
+        ctx,
+        () => rule.getString(
+          "<js>book.setUseReplaceRule(false); '内容OK'</js>",
+        ),
+      );
+      expect(out, '内容OK');
+    });
+  });
+
   group('列表阶段的 Book 播种', () {
     test('字段规则求值前就能读到 URL 阶段变量与来源元数据', () {
       final source = _source(<String, dynamic>{

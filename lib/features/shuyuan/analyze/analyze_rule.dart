@@ -2278,6 +2278,17 @@ class AnalyzeRule {
     return absoluteUrl(redirectUrl, trimmed);
   }
 
+  /// scheme 后紧邻 3 个以上斜杠（`https:////host/…`）：authority 为空，
+  /// Dart Uri / Dio 直接报「No host specified」，折叠回 `scheme://`。
+  /// 只收敛紧贴 scheme 的斜杠运行，不碰路径内部合法的 `//`。
+  static final RegExp _schemeSlashRun =
+      RegExp(r'^([a-zA-Z][a-zA-Z0-9+.-]*:)/{3,}');
+
+  static String _collapseSchemeSlashes(String url) {
+    if (!url.contains('://')) return url;
+    return url.replaceFirstMapped(_schemeSlashRun, (m) => '${m.group(1)}//');
+  }
+
   /// 对照 legado `NetworkUtils.getAbsoluteURL(baseURL, relativePath)`：
   /// 绝对 URL / `data:` 原样返回、`javascript:` 归空，相对路径按 [base]
   /// 解析；[base] 为空时原样返回。
@@ -2287,15 +2298,22 @@ class AnalyzeRule {
   /// 选项 → POST 退化为 GET → 空响应（百度小说等把目录/正文 POST 描述符
   /// 拼在 URL 里的 API 源，目录/正文恒为空）。
   static String absoluteUrl(String? base, String url) {
-    final trimmed = url.trim();
+    var trimmed = url.trim();
     if (trimmed.startsWith('data:')) return trimmed;
     if (trimmed.startsWith('javascript')) return '';
+    // 原始 JSON 文本里的转义斜杠 `\/`（正文规则失败走通用抽取时拿到的是
+    // 未解码 JSON，图床地址形如 `https:\/\/host\/2026\/a.jpg`）要先还原：
+    // 直接交给 Uri.resolve 会被当成 `https:` + 路径，拼出
+    // `https:////host//2026//a.jpg`（无 host、请求必败）。
+    if (trimmed.contains(r'\/')) {
+      trimmed = trimmed.replaceAll(r'\/', '/');
+    }
     // 绝对地址判定对齐 legado `String.isAbsUrl()`：只认 http:// / https://
     // （大小写不敏感）。旧实现 `startsWith('http')` 会把 `httpfoo:bar`、
     // `httpsx://…` 当成绝对地址原样返回。
     final lower = trimmed.toLowerCase();
     if (lower.startsWith('http://') || lower.startsWith('https://')) {
-      return trimmed;
+      return _collapseSchemeSlashes(trimmed);
     }
     if (base == null || base.isEmpty) return trimmed;
     var pathPart = trimmed;
@@ -2311,7 +2329,8 @@ class AnalyzeRule {
       final comma = base.indexOf(',');
       final baseForParse = comma >= 0 ? base.substring(0, comma) : base;
       final parsedBase = Uri.parse(baseForParse);
-      return '${parsedBase.resolve(pathPart)}$optionPart';
+      final resolved = _collapseSchemeSlashes('${parsedBase.resolve(pathPart)}');
+      return '$resolved$optionPart';
     } catch (_) {
       return trimmed;
     }
