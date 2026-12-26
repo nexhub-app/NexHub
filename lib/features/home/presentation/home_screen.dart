@@ -23,8 +23,9 @@ import 'browse_page.dart';
 /// 内容延伸到栏后，滚动时从玻璃底栏后穿透）+ [IndexedStack]。
 /// [IndexedStack] 保持所有 Tab 页面状态，避免切换时重建。
 ///
-/// 主框架最底层铺一层 [AppBackdrop]：默认是流动氛围底，用户开启背景图后
-/// 除滚动穿过的内容外，无内容处透出这层带主题色晕的底色，模糊后仍有层次。
+/// 主框架最底层铺一层 [AppBackdrop]：默认纯色底（跟随莫奈取色），也可切到
+/// 流动氛围底或自定义背景图；除滚动穿过的内容外，无内容处透出这层底色 /
+/// 色晕 / 背景图，模糊后仍有层次。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 

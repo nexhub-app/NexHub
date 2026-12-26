@@ -377,6 +377,14 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     }
   }
 
+  /// 背景样式显示名（设置行 subtitle 用）。
+  String _backgroundStyleLabel(AppLocalizations l10n, NexBackgroundMode m) =>
+      switch (m) {
+        NexBackgroundMode.solid => l10n.backgroundStyleSolid,
+        NexBackgroundMode.flow => l10n.backgroundStyleFlow,
+        NexBackgroundMode.image => l10n.backgroundStyleImage,
+      };
+
   /// 取路径最后一段作为背景图显示名。
   String _fileName(String path) {
     final List<String> parts = path.split(RegExp(r'[\\/]'));
@@ -545,7 +553,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                 ],
               ),
 
-              // ── 基础外观（P1）：外壳档位 / 背景图 / 取色 ──
+              // ── 基础外观（P1）：外壳档位 / 背景样式 / 取色 ──
               ListenableBuilder(
                 listenable: GeneralSettingsStore.instance,
                 builder: (context, _) {
@@ -553,10 +561,11 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                       GeneralSettingsStore.instance;
                   final NexChromeStyle style = store.chromeStyle;
                   final NexBackgroundMode bgMode = store.backgroundMode;
-                  final bool bgOn = bgMode == NexBackgroundMode.image;
+                  final bool imageMode = bgMode == NexBackgroundMode.image;
                   final String? bgPath = store.backgroundImagePath;
-                  final bool bgReady =
-                      bgOn && bgPath != null && bgPath.trim().isNotEmpty;
+                  final bool bgReady = imageMode &&
+                      bgPath != null &&
+                      bgPath.trim().isNotEmpty;
                   const Divider hairline = Divider(
                     height: 1,
                     thickness: 1,
@@ -591,98 +600,119 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         ),
                       ),
                       hairline,
+                      // 背景样式：纯色 / 流动（均跟随莫奈动态取色）/ 自定义背景图。
                       SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.backgroundStyle'),
                         icon: Icons.wallpaper_rounded,
-                        title: l10n.backgroundImageTitle,
-                        subtitle: bgOn && bgPath != null
-                            ? _fileName(bgPath)
-                            : l10n.backgroundImageDesc,
-                        trailing: Switch(
-                          value: bgOn,
-                          onChanged: (bool v) async {
-                            if (v) {
+                        title: l10n.backgroundStyleTitle,
+                        subtitle: _backgroundStyleLabel(l10n, bgMode),
+                        onTap: () => _showRadioSheet<NexBackgroundMode>(
+                          context: context,
+                          title: l10n.backgroundStyleTitle,
+                          options: <(NexBackgroundMode, String)>[
+                            (
+                              NexBackgroundMode.solid,
+                              l10n.backgroundStyleSolid
+                            ),
+                            (NexBackgroundMode.flow, l10n.backgroundStyleFlow),
+                            (
+                              NexBackgroundMode.image,
+                              l10n.backgroundStyleImage
+                            ),
+                          ],
+                          selected: bgMode,
+                          onSelected: (NexBackgroundMode m) async {
+                            if (m == NexBackgroundMode.image &&
+                                !store.hasReadableBackgroundImage) {
+                              // 还没选过图（或图已失效）：直接弹选图，
+                              // 选成功会自动切到自定义背景图；取消则保持原样。
                               await _pickBackgroundImage(context, store);
-                            } else {
-                              AppHaptics.toggleOff();
-                              store.setBackgroundMode(NexBackgroundMode.none);
+                              return;
                             }
+                            await store.setBackgroundMode(m);
                           },
                         ),
                       ),
-                      if (bgPath != null) ...<Widget>[
+                      // 图片相关项只在「自定义背景图」模式下展开。
+                      if (imageMode) ...<Widget>[
                         hairline,
                         SettingsTile(
                           icon: Icons.image_search_rounded,
                           title: l10n.backgroundImagePick,
-                          subtitle: _fileName(bgPath),
+                          subtitle: bgReady
+                              ? _fileName(bgPath)
+                              : l10n.backgroundImageNone,
                           onTap: () => _pickBackgroundImage(context, store),
+                        ),
+                        if (bgPath != null) ...<Widget>[
+                          hairline,
+                          SettingsTile(
+                            icon: Icons.hide_image_outlined,
+                            title: l10n.backgroundImageClear,
+                            onTap: () => _clearBackgroundImage(context, store),
+                          ),
+                        ],
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.brightness_low_rounded,
+                          title: l10n.backgroundDimTitle,
+                          subtitle: bgReady
+                              ? '${(store.backgroundDim * 100).round()}%'
+                              : l10n.backgroundNeedsImage,
+                          trailing: SizedBox(
+                            width: 160,
+                            child: Slider(
+                              min: kBackgroundDimMin,
+                              max: kBackgroundDimMax,
+                              divisions: 8,
+                              value: store.backgroundDim
+                                  .clamp(kBackgroundDimMin, kBackgroundDimMax),
+                              onChangeStart:
+                                  bgReady ? (_) => AppHaptics.light() : null,
+                              onChanged: bgReady ? store.setBackgroundDim : null,
+                            ),
+                          ),
                         ),
                         hairline,
                         SettingsTile(
-                          icon: Icons.hide_image_outlined,
-                          title: l10n.backgroundImageClear,
-                          onTap: () => _clearBackgroundImage(context, store),
+                          icon: Icons.blur_on_rounded,
+                          title: l10n.backgroundBlurTitle,
+                          subtitle: bgReady
+                              ? '${store.backgroundBlur.round()}'
+                              : l10n.backgroundNeedsImage,
+                          trailing: SizedBox(
+                            width: 160,
+                            child: Slider(
+                              min: kBackgroundBlurMin,
+                              max: kBackgroundBlurMax,
+                              divisions: 8,
+                              value: store.backgroundBlur
+                                  .clamp(kBackgroundBlurMin, kBackgroundBlurMax),
+                              onChangeStart:
+                                  bgReady ? (_) => AppHaptics.light() : null,
+                              onChanged: bgReady ? store.setBackgroundBlur : null,
+                            ),
+                          ),
+                        ),
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.color_lens_outlined,
+                          title: l10n.backgroundSeedTitle,
+                          subtitle: l10n.backgroundSeedDesc,
+                          trailing: Switch(
+                            value: store.backgroundSeedEnabled,
+                            onChanged: bgReady
+                                ? (bool v) {
+                                    v
+                                        ? AppHaptics.toggleOn()
+                                        : AppHaptics.toggleOff();
+                                    store.setBackgroundSeedEnabled(v);
+                                  }
+                                : null,
+                          ),
                         ),
                       ],
-                      hairline,
-                      SettingsTile(
-                        icon: Icons.brightness_low_rounded,
-                        title: l10n.backgroundDimTitle,
-                        subtitle: bgReady
-                            ? '${(store.backgroundDim * 100).round()}%'
-                            : l10n.backgroundNeedsImage,
-                        trailing: SizedBox(
-                          width: 160,
-                          child: Slider(
-                            min: kBackgroundDimMin,
-                            max: kBackgroundDimMax,
-                            divisions: 8,
-                            value: store.backgroundDim
-                                .clamp(kBackgroundDimMin, kBackgroundDimMax),
-                            onChangeStart:
-                                bgReady ? (_) => AppHaptics.light() : null,
-                            onChanged: bgReady ? store.setBackgroundDim : null,
-                          ),
-                        ),
-                      ),
-                      hairline,
-                      SettingsTile(
-                        icon: Icons.blur_on_rounded,
-                        title: l10n.backgroundBlurTitle,
-                        subtitle: bgReady
-                            ? '${store.backgroundBlur.round()}'
-                            : l10n.backgroundNeedsImage,
-                        trailing: SizedBox(
-                          width: 160,
-                          child: Slider(
-                            min: kBackgroundBlurMin,
-                            max: kBackgroundBlurMax,
-                            divisions: 8,
-                            value: store.backgroundBlur
-                                .clamp(kBackgroundBlurMin, kBackgroundBlurMax),
-                            onChangeStart:
-                                bgReady ? (_) => AppHaptics.light() : null,
-                            onChanged: bgReady ? store.setBackgroundBlur : null,
-                          ),
-                        ),
-                      ),
-                      hairline,
-                      SettingsTile(
-                        icon: Icons.color_lens_outlined,
-                        title: l10n.backgroundSeedTitle,
-                        subtitle: l10n.backgroundSeedDesc,
-                        trailing: Switch(
-                          value: store.backgroundSeedEnabled,
-                          onChanged: bgReady
-                              ? (bool v) {
-                                  v
-                                      ? AppHaptics.toggleOn()
-                                      : AppHaptics.toggleOff();
-                                  store.setBackgroundSeedEnabled(v);
-                                }
-                              : null,
-                        ),
-                      ),
                     ],
                   );
                 },

@@ -2,7 +2,8 @@
 //
 // 覆盖 docs/UI_EVOLUTION_ROADMAP.md P4-1 ~ P4-4 的验收点：
 // - 选图复制进应用私有目录，旧副本自动清理，损坏文件拒绝导入；
-// - 默认不设背景图时保持氛围底；开启后只在非 Focus 区域渲染；
+// - 默认不设背景图时渲染纯色底（跟随莫奈取色）；流动模式保留氛围底；
+// - 开启背景图后只在非 Focus 区域渲染；
 // - Focus 子树不出现背景图；图片缺失 / 损坏回退纯色；
 // - 压暗 / 模糊参数生效；取色开关默认关闭，开启后按图片指纹提取并缓存；
 // - 优先级：玄色 > 背景图 seed > 系统莫奈 > 用户自定义 seed；关闭开关回退原 seed。
@@ -39,7 +40,7 @@ File _writePng(Directory dir, String name) {
 }
 
 Future<GeneralSettingsStore> _store({
-  NexBackgroundMode mode = NexBackgroundMode.none,
+  NexBackgroundMode mode = NexBackgroundMode.solid,
   String? path,
   double dim = kBackgroundDimDefault,
   double blur = kBackgroundBlurDefault,
@@ -141,8 +142,29 @@ void main() {
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
-    testWidgets('默认：未设置背景图时保留流动氛围底', (tester) async {
+    testWidgets('默认：未设置背景图时渲染纯色底（无氛围光晕/图片）', (tester) async {
       final GeneralSettingsStore store = await _store();
+      await tester.pumpWidget(
+        _host(AppBackdrop(store: store, child: const SizedBox.expand())),
+      );
+      expect(find.byType(NexAmbientBackground), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      final ColorScheme cs =
+          Theme.of(tester.element(find.byType(AppBackdrop))).colorScheme;
+      final ColoredBox box = tester.widget<ColoredBox>(
+        find
+            .descendant(
+              of: find.byType(AppBackdrop),
+              matching: find.byType(ColoredBox),
+            )
+            .first,
+      );
+      expect(box.color, nexSolidBackgroundColor(cs));
+    });
+
+    testWidgets('流动模式：渲染流动氛围底，不渲染图片', (tester) async {
+      final GeneralSettingsStore store =
+          await _store(mode: NexBackgroundMode.flow);
       await tester.pumpWidget(
         _host(AppBackdrop(store: store, child: const SizedBox.expand())),
       );
@@ -184,8 +206,14 @@ void main() {
       await tester.pump();
       expect(find.byType(ImageFiltered), findsNothing);
 
-      // 关闭背景图：回到氛围底。
-      await store.setBackgroundMode(NexBackgroundMode.none);
+      // 切回纯色：回到纯色底，不再有图片或氛围光晕。
+      await store.setBackgroundMode(NexBackgroundMode.solid);
+      await tester.pump();
+      expect(find.byType(NexAmbientBackground), findsNothing);
+      expect(find.byType(Image), findsNothing);
+
+      // 切到流动：氛围底回归。
+      await store.setBackgroundMode(NexBackgroundMode.flow);
       await tester.pump();
       expect(find.byType(NexAmbientBackground), findsOneWidget);
       expect(find.byType(Image), findsNothing);
@@ -228,6 +256,23 @@ void main() {
       expect(tester.takeException(), isNull);
       // 背景层仍在，但解码失败时 errorBuilder 返回空，只剩 surface 纯色。
       expect(find.byType(Image), findsOneWidget);
+    });
+  });
+
+  group('nexSolidBackgroundColor 纯色底取色', () {
+    test('由 surface 与 primaryContainer 混合派生，随莫奈主题色变化', () {
+      final ColorScheme a =
+          ColorScheme.fromSeed(seedColor: const Color(0xFF0EA5E9));
+      final ColorScheme b =
+          ColorScheme.fromSeed(seedColor: const Color(0xFFB35C44));
+      expect(
+        nexSolidBackgroundColor(a),
+        Color.lerp(a.surface, a.primaryContainer, 0.10),
+      );
+      expect(
+        nexSolidBackgroundColor(a),
+        isNot(nexSolidBackgroundColor(b)),
+      );
     });
   });
 

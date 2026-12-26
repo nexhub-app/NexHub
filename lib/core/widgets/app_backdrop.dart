@@ -1,9 +1,12 @@
-/// 主界面背景层（P4）：默认保留现有流动氛围底，用户显式开启背景图后
-/// 在非 Focus 场景渲染 `surface → 背景图 → 压暗 → 模糊 → 页面内容`。
+/// 主界面背景层（P4）：按 [NexBackgroundMode] 渲染三种非 Focus 背景：
+/// - `solid`（默认）：纯色底，颜色由当前主题（莫奈动态取色 / 自定义主色）
+///   派生（见 [nexSolidBackgroundColor]）；
+/// - `flow`：流动氛围底（主题色光晕缓慢游走，见 [NexAmbientBackground]）；
+/// - `image`：`surface → 背景图 → 压暗 → 模糊 → 页面内容`。
 ///
 /// 约束：
-/// - 仅在表达性（非 Focus）作用域渲染背景图；阅读器 / 播放器等 Focus 子树
-///   直接返回不透明表面，背景图绝不透出；
+/// - 仅在表达性（非 Focus）作用域渲染背景；阅读器 / 播放器等 Focus 子树
+///   直接返回不透明表面，纯色 / 流动光晕 / 背景图绝不透出；
 /// - 背景图解码交给 Flutter `ImageCache`（同一 `FileImage` 只解码一次），
 ///   外层 `RepaintBoundary` 隔离背景重绘；
 /// - 文件丢失 / 无法解码时 `errorBuilder` 留空，画面自然回退为纯色 `surface`，
@@ -18,6 +21,18 @@ import 'package:material_ui/material_ui.dart';
 import '../settings/general_settings.dart';
 import '../theme/nex_surface_scope.dart';
 import 'nex_ambient_background.dart';
+
+/// 纯色背景配色（跟随莫奈动态取色 / 当前主题）。
+///
+/// 由 `surface` 混入 10% `primaryContainer`：整体偏白，只带一层很淡的主
+/// 题色倾向（浅色模式近白、深色模式近墨）；开启莫奈时随系统壁纸动态变化。
+/// 比设置卡片（`AppTheme.cardContainer`，primaryContainer 45% 叠在容器
+/// 底色上）更浅，卡片仍能从底色中分辨出来，正文对比度也足够。
+Color nexSolidBackgroundColor(ColorScheme scheme) => Color.lerp(
+      scheme.surface,
+      scheme.primaryContainer,
+      0.10,
+    )!;
 
 /// 沉浸（Focus）页面标记。
 ///
@@ -65,13 +80,20 @@ class AppBackdrop extends StatelessWidget {
         if (NexSurfaceScope.isFocus(context)) {
           return ColoredBox(color: cs.surface, child: child);
         }
+        final NexBackgroundMode mode = settingsStore.backgroundMode;
         final String? path = settingsStore.backgroundImagePath;
-        final bool imageOn = settingsStore.backgroundMode ==
-                NexBackgroundMode.image &&
+        final bool imageOn = mode == NexBackgroundMode.image &&
             path != null &&
             path.isNotEmpty;
         if (!imageOn) {
-          // 未开启背景图：维持既有流动氛围底（默认基础外观不变）。
+          if (mode == NexBackgroundMode.solid) {
+            // 纯色底：单一底色，无流动光晕；颜色跟随莫奈取色。
+            return ColoredBox(
+              color: nexSolidBackgroundColor(cs),
+              child: child,
+            );
+          }
+          // 流动：主题色光晕缓慢游走的氛围底。
           return NexAmbientBackground(child: child);
         }
         return Stack(

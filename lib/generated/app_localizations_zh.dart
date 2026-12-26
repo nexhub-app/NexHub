@@ -635,6 +635,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backgroundImageTitle => '背景图';
 
   @override
+  String get backgroundStyleTitle => '背景样式';
+
+  @override
+  String get backgroundStyleSolid => '纯色（跟随莫奈取色）';
+
+  @override
+  String get backgroundStyleFlow => '流动（跟随莫奈取色）';
+
+  @override
+  String get backgroundStyleImage => '自定义背景图';
+
+  @override
   String get backgroundImageDesc => '仅在非阅读/播放页面显示；默认关闭';
 
   @override

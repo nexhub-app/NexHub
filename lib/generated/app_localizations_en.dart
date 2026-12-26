@@ -652,6 +652,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backgroundImageTitle => 'Background image';
 
   @override
+  String get backgroundStyleTitle => 'Background style';
+
+  @override
+  String get backgroundStyleSolid => 'Solid (follows Monet colors)';
+
+  @override
+  String get backgroundStyleFlow => 'Flowing (follows Monet colors)';
+
+  @override
+  String get backgroundStyleImage => 'Custom background image';
+
+  @override
   String get backgroundImageDesc =>
       'Shown behind non-reading/playback pages; off by default';
 

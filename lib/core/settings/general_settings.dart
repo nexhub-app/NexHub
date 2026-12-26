@@ -84,8 +84,11 @@ enum NexChromeStyle {
 
 /// 主界面背景模式（P1）。
 enum NexBackgroundMode {
-  /// 默认：不使用背景图。
-  none,
+  /// 默认：纯色底，颜色随当前主题（莫奈动态取色 / 自定义主色）派生，无光晕。
+  solid,
+
+  /// 流动：主题色光晕缓慢游走的氛围底（原默认观感）。
+  flow,
 
   /// 使用本地图片作为主界面背景（仅非 Focus 页面渲染，见 P4）。
   image,
@@ -226,7 +229,7 @@ class GeneralSettings {
   /// 独立于底栏 / 侧栏的 [glassBlurSigma]，只作用于顶栏。
   final double topBarGlassBlurSigma;
 
-  /// 主界面背景模式（P1，默认 [NexBackgroundMode.none]）。
+  /// 主界面背景模式（P1，默认 [NexBackgroundMode.solid] 纯色底）。
   final NexBackgroundMode backgroundMode;
 
   /// 背景图路径（默认 null；`backgroundMode == image` 时要求存在且可读）。
@@ -272,7 +275,7 @@ class GeneralSettings {
     this.topBarGlassAlways = true,
     this.topBarGlassOpacity = 0.55,
     this.topBarGlassBlurSigma = 18.0,
-    this.backgroundMode = NexBackgroundMode.none,
+    this.backgroundMode = NexBackgroundMode.solid,
     this.backgroundImagePath,
     this.backgroundDim = 0.35,
     this.backgroundBlur = 0.0,
@@ -395,7 +398,7 @@ class GeneralSettings {
   ///
   /// [backgroundImageReadable] 用于校验 `backgroundMode == image` 时的背景图
   /// 路径是否可读；缺省走真实文件系统检查（[defaultBackgroundImageReadable]），
-  /// 不可读/缺失时回退 [NexBackgroundMode.none]。
+  /// 不可读/缺失时回退默认 [NexBackgroundMode.solid]。
   factory GeneralSettings.fromJson(
     Map<String, dynamic> json, {
     bool Function(String? path)? backgroundImageReadable,
@@ -426,13 +429,16 @@ class GeneralSettings {
     } else if (rawChrome == null && json['glassEffectEnabled'] == true) {
       chrome = NexChromeStyle.glass;
     }
-    // 背景模式与路径：缺失/非法回落 none；image 但路径缺失或不可读回退 none。
-    NexBackgroundMode bgMode = NexBackgroundMode.none;
+    // 背景模式与新版本默认值（纯色）；兼容旧版：
+    // - 'none' 是旧版「未开启背景图」，迁移到新版默认 solid；
+    // - 缺失 / 非法字符串回落 solid；
+    // - image 但路径缺失或不可读回退 solid。
+    NexBackgroundMode bgMode = NexBackgroundMode.solid;
     final Object? rawBgMode = json['backgroundMode'];
-    if (rawBgMode is String) {
+    if (rawBgMode is String && rawBgMode != 'none') {
       bgMode = NexBackgroundMode.values.firstWhere(
         (NexBackgroundMode e) => e.name == rawBgMode,
-        orElse: () => NexBackgroundMode.none,
+        orElse: () => NexBackgroundMode.solid,
       );
     }
     final Object? rawBgPath = json['backgroundImagePath'];
@@ -444,7 +450,7 @@ class GeneralSettings {
       final bool Function(String? path) readable =
           backgroundImageReadable ?? defaultBackgroundImageReadable;
       if (bgPath == null || !readable(bgPath)) {
-        bgMode = NexBackgroundMode.none;
+        bgMode = NexBackgroundMode.solid;
       }
     }
     return GeneralSettings(
@@ -678,16 +684,23 @@ class GeneralSettingsStore extends ChangeNotifier {
   /// 是否用背景图生成主题 seed。
   bool get backgroundSeedEnabled => _settings.backgroundSeedEnabled;
 
+  /// 当前是否已有可读的背景图文件（可直接切到 [NexBackgroundMode.image]）。
+  bool get hasReadableBackgroundImage {
+    final String? path = _settings.backgroundImagePath;
+    return path != null && path.isNotEmpty && _backgroundImageReadable(path);
+  }
+
   /// 设置主界面背景模式（持久化、广播）。
   ///
-  /// 选择 [NexBackgroundMode.image] 但当前路径缺失/不可读时回退 none。
+  /// 选择 [NexBackgroundMode.image] 但当前路径缺失 / 不可读时忽略本次切换
+  /// （保持原样式；原样式本身是 image 时回落默认 [NexBackgroundMode.solid]）。
   Future<void> setBackgroundMode(NexBackgroundMode value) async {
     NexBackgroundMode next = value;
-    if (next == NexBackgroundMode.image) {
-      final String? path = _settings.backgroundImagePath;
-      if (path == null || path.isEmpty || !_backgroundImageReadable(path)) {
-        next = NexBackgroundMode.none;
-      }
+    if (next == NexBackgroundMode.image && !hasReadableBackgroundImage) {
+      final NexBackgroundMode current = _settings.backgroundMode;
+      next = current == NexBackgroundMode.image
+          ? NexBackgroundMode.solid
+          : current;
     }
     if (next == _settings.backgroundMode) return;
     await save(_settings.copyWith(backgroundMode: next));
@@ -695,16 +708,15 @@ class GeneralSettingsStore extends ChangeNotifier {
 
   /// 设置背景图路径（持久化、广播）。
   ///
-  /// 传 null / 空串表示清除并回到 [NexBackgroundMode.none]；路径可读时自动
-  /// 启用 image 模式，不可读时保持 none（路径仍保留，便于界面提示）。
+  /// 传 null / 空串表示清除并回到默认 [NexBackgroundMode.solid]；路径可读时
+  /// 自动启用 image 模式，不可读时回退 solid（路径仍保留，便于界面提示）。
   Future<void> setBackgroundImagePath(String? path) async {
     final String? normalized =
         (path == null || path.trim().isEmpty) ? null : path.trim();
-    final NexBackgroundMode nextMode = normalized == null
-        ? NexBackgroundMode.none
-        : (_backgroundImageReadable(normalized)
-            ? NexBackgroundMode.image
-            : NexBackgroundMode.none);
+    final NexBackgroundMode nextMode = normalized != null &&
+            _backgroundImageReadable(normalized)
+        ? NexBackgroundMode.image
+        : NexBackgroundMode.solid;
     if (normalized == _settings.backgroundImagePath &&
         nextMode == _settings.backgroundMode) {
       return;

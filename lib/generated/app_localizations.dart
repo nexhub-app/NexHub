@@ -1274,6 +1274,30 @@ abstract class AppLocalizations {
   /// **'Background image'**
   String get backgroundImageTitle;
 
+  /// No description provided for @backgroundStyleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background style'**
+  String get backgroundStyleTitle;
+
+  /// No description provided for @backgroundStyleSolid.
+  ///
+  /// In en, this message translates to:
+  /// **'Solid (follows Monet colors)'**
+  String get backgroundStyleSolid;
+
+  /// No description provided for @backgroundStyleFlow.
+  ///
+  /// In en, this message translates to:
+  /// **'Flowing (follows Monet colors)'**
+  String get backgroundStyleFlow;
+
+  /// No description provided for @backgroundStyleImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom background image'**
+  String get backgroundStyleImage;
+
   /// No description provided for @backgroundImageDesc.
   ///
   /// In en, this message translates to:

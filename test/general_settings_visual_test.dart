@@ -1,10 +1,10 @@
 // P1 外观外壳/背景图设置：模型默认值、旧数据迁移、字段校验与持久化。
 //
 // 覆盖 docs/UI_EVOLUTION_ROADMAP.md §9.1 / §9.2 的验收点：
-// - 新装默认 surface / 背景图关闭；
+// - 新装默认 surface / 背景样式为纯色（solid）；
 // - 缺 chromeStyle 时由旧 glassEffectEnabled 迁移（true → glass，否则 surface）；
 // - 非法字符串与越界数值回落默认/裁剪；
-// - 背景图路径缺失或不可读时 mode 回落 none；
+// - 背景图路径缺失或不可读时 mode 回落默认 solid；旧版 none 迁移为 solid；
 // - 保存双写 chromeStyle + glassEffectEnabled（旧版本可读）；
 // - setter 即时广播（notifyListeners）；
 // - 不支持液态玻璃的平台静默回退 surface，不抛异常。
@@ -38,11 +38,11 @@ Future<GeneralSettingsStore> _storeWith(
 
 void main() {
   group('GeneralSettings 默认值', () {
-    test('新装（无持久化数据）默认实色表面、背景图关闭', () {
+    test('新装（无持久化数据）默认实色表面、背景样式为纯色', () {
       const GeneralSettings s = GeneralSettings();
       expect(s.chromeStyle, NexChromeStyle.surface);
       expect(s.glassEffectEnabled, isFalse);
-      expect(s.backgroundMode, NexBackgroundMode.none);
+      expect(s.backgroundMode, NexBackgroundMode.solid);
       expect(s.backgroundImagePath, isNull);
       expect(s.backgroundDim, kBackgroundDimDefault);
       expect(s.backgroundBlur, kBackgroundBlurDefault);
@@ -113,7 +113,25 @@ void main() {
         'backgroundMode': 'video',
       });
       expect(s.chromeStyle, NexChromeStyle.surface);
-      expect(s.backgroundMode, NexBackgroundMode.none);
+      expect(s.backgroundMode, NexBackgroundMode.solid);
+    });
+
+    test('旧数据 backgroundMode=none 迁移为新版默认纯色；solid/flow 往返', () {
+      final GeneralSettings legacy = GeneralSettings.fromJson(
+        <String, dynamic>{'backgroundMode': 'none'},
+      );
+      expect(legacy.backgroundMode, NexBackgroundMode.solid);
+
+      final GeneralSettings flow = GeneralSettings.fromJson(
+        <String, dynamic>{'backgroundMode': 'flow'},
+      );
+      expect(flow.backgroundMode, NexBackgroundMode.flow);
+      expect(flow.toJson()['backgroundMode'], 'flow');
+      expect(
+        const GeneralSettings(backgroundMode: NexBackgroundMode.solid)
+            .toJson()['backgroundMode'],
+        'solid',
+      );
     });
 
     test('数值越界被裁剪，非数值回落默认', () {
@@ -163,12 +181,12 @@ void main() {
       expect(bad.backgroundBlur, kBackgroundBlurDefault);
     });
 
-    test('backgroundMode=image 但路径缺失/不可读 → 回落 none', () {
+    test('backgroundMode=image 但路径缺失/不可读 → 回落默认纯色', () {
       final GeneralSettings missing =
           GeneralSettings.fromJson(<String, dynamic>{
         'backgroundMode': 'image',
       });
-      expect(missing.backgroundMode, NexBackgroundMode.none);
+      expect(missing.backgroundMode, NexBackgroundMode.solid);
 
       final GeneralSettings unreadable = GeneralSettings.fromJson(
         <String, dynamic>{
@@ -177,7 +195,7 @@ void main() {
         },
         backgroundImageReadable: (_) => false,
       );
-      expect(unreadable.backgroundMode, NexBackgroundMode.none);
+      expect(unreadable.backgroundMode, NexBackgroundMode.solid);
       expect(unreadable.backgroundImagePath, '/no/such/file.png');
 
       final GeneralSettings readable = GeneralSettings.fromJson(
@@ -302,7 +320,7 @@ void main() {
       expect(store.chromeStyle, NexChromeStyle.surface);
     });
 
-    test('背景图路径 setter：null/空清除；可读启用；不可读保持 none', () async {
+    test('背景图路径 setter：null/空清除回纯色；可读启用；不可读回退纯色', () async {
       final GeneralSettingsStore store = await _storeWith(
         null,
         readable: (String? p) => p == '/ok/bg.png',
@@ -317,23 +335,36 @@ void main() {
 
       await store.setBackgroundImagePath('/bad/bg.png');
       expect(store.backgroundImagePath, '/bad/bg.png');
-      expect(store.backgroundMode, NexBackgroundMode.none);
+      expect(store.backgroundMode, NexBackgroundMode.solid);
 
       await store.setBackgroundImagePath(null);
       expect(store.backgroundImagePath, isNull);
-      expect(store.backgroundMode, NexBackgroundMode.none);
+      expect(store.backgroundMode, NexBackgroundMode.solid);
     });
 
-    test('setBackgroundMode(image) 无可用路径时回退 none', () async {
+    test('背景样式 solid / flow 可切换，默认纯色', () async {
+      final GeneralSettingsStore store = await _storeWith(null);
+      expect(store.backgroundMode, NexBackgroundMode.solid);
+      await store.setBackgroundMode(NexBackgroundMode.flow);
+      expect(store.backgroundMode, NexBackgroundMode.flow);
+      await store.setBackgroundMode(NexBackgroundMode.solid);
+      expect(store.backgroundMode, NexBackgroundMode.solid);
+    });
+
+    test('setBackgroundMode(image) 无可用路径时保持原样式', () async {
       final GeneralSettingsStore store =
           await _storeWith(null, readable: (_) => true);
+      // 新装默认纯色：无图时切 image 被忽略，保持纯色。
       await store.setBackgroundMode(NexBackgroundMode.image);
-      expect(store.backgroundMode, NexBackgroundMode.none);
+      expect(store.backgroundMode, NexBackgroundMode.solid);
 
       await store.setBackgroundImagePath('/ok/bg.png');
-      await store.setBackgroundMode(NexBackgroundMode.none);
-      expect(store.backgroundMode, NexBackgroundMode.none);
-      // 路径保留，便于再次开启。
+      expect(store.backgroundMode, NexBackgroundMode.image);
+      expect(store.hasReadableBackgroundImage, isTrue);
+
+      await store.setBackgroundMode(NexBackgroundMode.flow);
+      expect(store.backgroundMode, NexBackgroundMode.flow);
+      // 路径保留，便于再次开启自定义背景图。
       expect(store.backgroundImagePath, '/ok/bg.png');
 
       await store.setBackgroundMode(NexBackgroundMode.image);
