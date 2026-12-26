@@ -33,6 +33,7 @@ import '../../../core/widgets/manga_upscaled_image.dart';
 import '../../../core/comic/reader_image_cache_policy.dart';
 import '../../../core/theme/reader_tokens.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/utils/volume_key_listener.dart';
 import '../../../core/platform/platform_service.dart';
@@ -176,7 +177,7 @@ List<int> webtoonMotionFlatIndices(
   return picked;
 }
 
-class ComicReaderScreen extends StatefulWidget {
+class ComicReaderScreen extends StatefulWidget implements FocusSurfacePage {
   final String comicId;
   final String title;
   final String sourceId;

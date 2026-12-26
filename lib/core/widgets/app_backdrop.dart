@@ -19,6 +19,32 @@ import '../settings/general_settings.dart';
 import '../theme/nex_surface_scope.dart';
 import 'nex_ambient_background.dart';
 
+/// 沉浸（Focus）页面标记。
+///
+/// 阅读器 / 播放器等自带不透明表面的页面实现本接口，路由包装据此跳过背景层，
+/// 避免在沉浸页下渲染背景图或维持氛围底动画。
+abstract interface class FocusSurfacePage {}
+
+/// 页面路由包装：为推入的页面铺一层 [AppBackdrop]，并把该页面的 Scaffold
+/// 默认底色设为透明，使背景图 / 氛围底能透出。每个路由各自持有一层，转场时
+/// 新页背景会盖住旧页，不会透出上一页内容。
+///
+/// 目标页面实现 [FocusSurfacePage] 时不包背景层（由页面自身不透明表面兜底）。
+WidgetBuilder appBackdropRouteBuilder(WidgetBuilder builder) {
+  return (BuildContext context) {
+    final Widget page = builder(context);
+    if (page is FocusSurfacePage) return page;
+    return AppBackdrop(
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          scaffoldBackgroundColor: Colors.transparent,
+        ),
+        child: page,
+      ),
+    );
+  };
+}
+
 /// 应用背景统一容器。
 class AppBackdrop extends StatelessWidget {
   const AppBackdrop({super.key, required this.child, this.store});

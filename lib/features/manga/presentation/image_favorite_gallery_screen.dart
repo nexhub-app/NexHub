@@ -23,6 +23,7 @@ import 'package:nexhub/core/comic/image_favorite_manager.dart';
 import 'package:nexhub/core/local/local_content_manager.dart' show isDocUri;
 import 'package:nexhub/core/local/saf_bridge.dart' show resolveSafUri;
 import 'package:nexhub/core/navigation/app_page_route.dart';
+import 'package:nexhub/core/widgets/app_backdrop.dart';
 import 'package:nexhub/core/settings/general_settings.dart';
 import 'package:nexhub/core/theme/app_tokens.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
@@ -46,7 +47,8 @@ enum _TimeRange { all, today, week, month, year, older }
 enum _GalleryLayout { grid, masonry }
 
 /// 图片收藏图库页。
-class ImageFavoriteGalleryScreen extends StatefulWidget {
+class ImageFavoriteGalleryScreen extends StatefulWidget
+    implements FocusSurfacePage {
   const ImageFavoriteGalleryScreen(
       {super.key, this.manager, this.sourceFilter});
 

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/nex_m3e.dart';
 import '../../../../core/theme/nex_surface_scope.dart';
+import '../../../../core/widgets/app_backdrop.dart';
 
 /// 弹簧折叠容器。
 ///
@@ -232,7 +233,7 @@ class NexM3ESettingsPageRoute<T> extends PageRouteBuilder<T> {
             Animation<double> animation,
             Animation<double> secondaryAnimation,
           ) =>
-              builder(context),
+              appBackdropRouteBuilder(builder)(context),
           transitionsBuilder: (
             BuildContext context,
             Animation<double> animation,

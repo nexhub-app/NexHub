@@ -43,6 +43,7 @@ import '../../../core/player/pip_actions_bridge.dart';
 import '../../../core/player/play_queue_store.dart';
 import '../../../core/player/subtitle_translation_controller.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/platform/harmony_continuation.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/player_settings.dart';
@@ -137,7 +138,7 @@ const List<Color> _danmakuPresetColors = <Color>[
 /// 下一集等在线专属按钮，保留弹幕（可选）、进度记忆（用 [itemId] =
 /// `'local_${file.path.hashCode}'`）、播放器设置。调用方需将 [itemId] 设为
 /// `'local_${file.path.hashCode}'`，[episode] 可用文件名构造占位 Episode。
-class VideoPlayerScreen extends StatefulWidget {
+class VideoPlayerScreen extends StatefulWidget implements FocusSurfacePage {
   final String title;
   final Episode episode;
   final String sourceId;

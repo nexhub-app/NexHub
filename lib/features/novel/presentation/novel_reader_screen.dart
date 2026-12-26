@@ -40,6 +40,7 @@ import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
 import '../../../features/player/presentation/video_player_screen.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/models/novel_block.dart';
 import '../../../core/models/source_review.dart';
 import '../../../core/utils/app_log.dart';
@@ -153,7 +154,7 @@ import 'package:nexhub/core/widgets/app_filter_chip.dart';
 /// 聚合本地模式（B 阶段）：传入 [localChapterPaths]（多文件绝对路径列表，每个文件 =
 /// 一章）时同样进入本地模式，但保留目录/上下章导航；[chapters] 为对应的合成章节列表
 /// （每文件一章），按索引读取对应文件。与单文件本地模式的区别仅在于支持多章节切换。
-class NovelReaderScreen extends StatefulWidget {
+class NovelReaderScreen extends StatefulWidget implements FocusSurfacePage {
   final String novelId;
   final String title;
   final String sourceId;
@@ -8926,7 +8927,7 @@ class _ReadingOverviewPanelState extends State<_ReadingOverviewPanel> {
   /// 跳转 AI 配置页（速览模式 / 通用与速览接口统一在 AI 配置页管理）。
   void _openAiSettings() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SettingsAiScreen()),
+      AppPageRoute<void>(builder: (_) => const SettingsAiScreen()),
     );
   }
 
@@ -12045,7 +12046,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         onTap: () async {
                           await Navigator.push(
                             context,
-                            MaterialPageRoute(
+                            AppPageRoute<void>(
                               builder: (_) => NovelReplaceRuleScreen(
                                 bookId: novelId,
                                 bookName: novelName,
@@ -14027,7 +14028,7 @@ class _NovelTranslationSheetState extends State<_NovelTranslationSheet> {
 
   Future<void> _openGlossary() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (_) => TranslationGlossaryScreen(workId: widget.novelId),
       ),
     );
