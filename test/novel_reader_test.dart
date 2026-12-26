@@ -13,6 +13,7 @@ import 'package:nexhub/core/models/plugin_config.dart';
 import 'package:nexhub/core/resolver/resolver_registry.dart';
 import 'package:nexhub/core/scraper/media_api_service.dart';
 import 'package:nexhub/core/services/source_repository.dart';
+import 'package:nexhub/core/theme/nex_surface_scope.dart';
 import 'package:nexhub/features/novel/presentation/novel_reader_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -156,7 +157,20 @@ void main() {
 
     // 等待异步加载完成。
     await tester.pumpAndSettle();
+    // focus 表面下加载指示器按规范保持静止，不再用动画帧推进假时钟；
+    // 显式推进假时间等待 Fake 服务的 20ms 延迟，再收敛到内容帧。
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
 
+    // P2：小说阅读器整体处于 focus 表面。
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is NexSurfaceScope && w.style == NexSurfaceStyle.focus,
+      ),
+      findsOneWidget,
+    );
     // 验证小说内容已加载（页面中应包含段落文字）。
     expect(find.textContaining('第一段文字'), findsOneWidget);
 

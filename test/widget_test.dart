@@ -10,7 +10,6 @@ import 'package:nexhub/core/local/local_content_manager.dart';
 import 'package:nexhub/core/locale/locale_controller.dart';
 import 'package:nexhub/core/models/plugin_config.dart';
 import 'package:nexhub/core/resolver/resolver_registry.dart';
-import 'package:nexhub/core/rss/browse_article_feed_manager.dart';
 import 'package:nexhub/core/rss/rss_manager.dart';
 import 'package:nexhub/core/scraper/media_api_service.dart';
 import 'package:nexhub/core/services/source_repository.dart';
@@ -62,9 +61,6 @@ void main() {
           ChangeNotifierProvider<RssManager>(
             create: (_) => RssManager(),
           ),
-          ChangeNotifierProvider<BrowseArticleFeedManager>(
-            create: (_) => BrowseArticleFeedManager(),
-          ),
         ],
         child: MaterialApp(
           locale: const Locale('zh'),
@@ -79,10 +75,16 @@ void main() {
       ),
     );
 
-    await tester.pumpAndSettle();
+    // 主框架背景是持续的流动氛围渐变，不能 pumpAndSettle（会一直等待下一帧）；
+    // 固定推进一段时间，等待首屏结构与入场动画稳定即可。
+    await tester.pump(const Duration(milliseconds: 600));
 
     // AppNavBar 替代裸 NavigationBar，移动端用自定义控件渲染。
     expect(find.byType(AppNavBar), findsOneWidget);
     expect(find.text('浏览'), findsWidgets);
+
+    // 消费 HomeScreen 启动后延迟 8 秒的 Star 提醒判定定时器，避免测试结束时留下 pending timer。
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pump();
   });
 }
