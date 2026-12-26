@@ -12,7 +12,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appTitle => 'NexHub';
 
   @override
-  String get navBrowse => '浏览';
+  String get navBrowse => '主页';
 
   @override
   String get navNovel => '小说';
@@ -27,7 +27,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navSettings => '设置';
 
   @override
-  String get homeTitle => '浏览';
+  String get homeTitle => '主页';
 
   @override
   String get settingsTitle => '设置';
@@ -97,6 +97,51 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get browseSniffSubtitle => '嗅探网页视频并在应用内播放';
+
+  @override
+  String get homeRecentReading => '最近阅读';
+
+  @override
+  String get homeRecentEmpty => '还没有阅读记录';
+
+  @override
+  String get homeRecentEmptyHint => '读过的作品会出现在这里，点一下就能接着看';
+
+  @override
+  String get homeTools => '工具栏';
+
+  @override
+  String get homeCustomize => '自定义';
+
+  @override
+  String get homeCustomizeTitle => '自定义主页';
+
+  @override
+  String get homeCustomizeDesc => '拖动右侧手柄调整位置，开关控制显示';
+
+  @override
+  String get homeCustomizeDone => '完成';
+
+  @override
+  String get homeEmptyWidgets => '所有小组件都已隐藏，点右上角「自定义」重新显示';
+
+  @override
+  String get homeWidgetRecentDesc => '横向滚动展示最近阅读的作品，点按直接打开';
+
+  @override
+  String get homeWidgetOverviewDesc => '总时长、作品数、会话次数（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetActivityDesc => '近 7 天 / 近 30 天活跃与活跃天数（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetPaceDesc => '平均会话时长、最长单日与当前连续（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetTrendDesc => '近 7 天 / 近 30 天阅读时长趋势（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetToolsDesc => '本地文件、网络文件、网页爬取、RSS 与嗅探';
 
   @override
   String get subTabLocal => '本地';
@@ -1989,7 +2034,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get browsePageTitle => '浏览';
+  String get browsePageTitle => '主页';
 
   @override
   String get rssSubscribeTitle => 'RSS 订阅';

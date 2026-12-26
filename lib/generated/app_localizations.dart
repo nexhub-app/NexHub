@@ -107,7 +107,7 @@ abstract class AppLocalizations {
   /// No description provided for @navBrowse.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get navBrowse;
 
   /// No description provided for @navNovel.
@@ -137,7 +137,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeTitle.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get homeTitle;
 
   /// No description provided for @settingsTitle.
@@ -277,6 +277,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sniff web videos and play them in-app'**
   String get browseSniffSubtitle;
+
+  /// No description provided for @homeRecentReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Read'**
+  String get homeRecentReading;
+
+  /// No description provided for @homeRecentEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing read yet'**
+  String get homeRecentEmpty;
+
+  /// No description provided for @homeRecentEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Works you open will appear here — tap one to jump right back in'**
+  String get homeRecentEmptyHint;
+
+  /// No description provided for @homeTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Toolbox'**
+  String get homeTools;
+
+  /// No description provided for @homeCustomize.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize'**
+  String get homeCustomize;
+
+  /// No description provided for @homeCustomizeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize Home'**
+  String get homeCustomizeTitle;
+
+  /// No description provided for @homeCustomizeDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag the handle to reorder; use the switch to show or hide'**
+  String get homeCustomizeDesc;
+
+  /// No description provided for @homeCustomizeDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get homeCustomizeDone;
+
+  /// No description provided for @homeEmptyWidgets.
+  ///
+  /// In en, this message translates to:
+  /// **'All widgets are hidden. Tap Customize at the top right to show them again'**
+  String get homeEmptyWidgets;
+
+  /// No description provided for @homeWidgetRecentDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently read works in a horizontal row; tap to open'**
+  String get homeWidgetRecentDesc;
+
+  /// No description provided for @homeWidgetOverviewDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Total time, works and sessions (novel + media + comic)'**
+  String get homeWidgetOverviewDesc;
+
+  /// No description provided for @homeWidgetActivityDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Active works in the last 7 / 30 days and active days (all modules)'**
+  String get homeWidgetActivityDesc;
+
+  /// No description provided for @homeWidgetPaceDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Average session, best day and current streak (all modules)'**
+  String get homeWidgetPaceDesc;
+
+  /// No description provided for @homeWidgetTrendDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading time trend over the last 7 / 30 days (all modules)'**
+  String get homeWidgetTrendDesc;
+
+  /// No description provided for @homeWidgetToolsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Local files, network files, web scrape, RSS and sniffer'**
+  String get homeWidgetToolsDesc;
 
   /// No description provided for @subTabLocal.
   ///
@@ -3881,7 +3971,7 @@ abstract class AppLocalizations {
   /// No description provided for @browsePageTitle.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get browsePageTitle;
 
   /// No description provided for @rssSubscribeTitle.

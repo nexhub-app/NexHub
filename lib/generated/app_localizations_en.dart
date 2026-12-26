@@ -12,7 +12,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'NexHub';
 
   @override
-  String get navBrowse => 'Browse';
+  String get navBrowse => 'Home';
 
   @override
   String get navNovel => 'Novel';
@@ -27,7 +27,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navSettings => 'Settings';
 
   @override
-  String get homeTitle => 'Browse';
+  String get homeTitle => 'Home';
 
   @override
   String get settingsTitle => 'Settings';
@@ -100,6 +100,60 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get browseSniffSubtitle => 'Sniff web videos and play them in-app';
+
+  @override
+  String get homeRecentReading => 'Recently Read';
+
+  @override
+  String get homeRecentEmpty => 'Nothing read yet';
+
+  @override
+  String get homeRecentEmptyHint =>
+      'Works you open will appear here — tap one to jump right back in';
+
+  @override
+  String get homeTools => 'Toolbox';
+
+  @override
+  String get homeCustomize => 'Customize';
+
+  @override
+  String get homeCustomizeTitle => 'Customize Home';
+
+  @override
+  String get homeCustomizeDesc =>
+      'Drag the handle to reorder; use the switch to show or hide';
+
+  @override
+  String get homeCustomizeDone => 'Done';
+
+  @override
+  String get homeEmptyWidgets =>
+      'All widgets are hidden. Tap Customize at the top right to show them again';
+
+  @override
+  String get homeWidgetRecentDesc =>
+      'Recently read works in a horizontal row; tap to open';
+
+  @override
+  String get homeWidgetOverviewDesc =>
+      'Total time, works and sessions (novel + media + comic)';
+
+  @override
+  String get homeWidgetActivityDesc =>
+      'Active works in the last 7 / 30 days and active days (all modules)';
+
+  @override
+  String get homeWidgetPaceDesc =>
+      'Average session, best day and current streak (all modules)';
+
+  @override
+  String get homeWidgetTrendDesc =>
+      'Reading time trend over the last 7 / 30 days (all modules)';
+
+  @override
+  String get homeWidgetToolsDesc =>
+      'Local files, network files, web scrape, RSS and sniffer';
 
   @override
   String get subTabLocal => 'Local';
@@ -2035,7 +2089,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get browsePageTitle => 'Browse';
+  String get browsePageTitle => 'Home';
 
   @override
   String get rssSubscribeTitle => 'RSS Subscriptions';

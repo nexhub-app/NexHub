@@ -14,9 +14,9 @@ import '../../manga/presentation/comic_home_screen.dart';
 import '../../media/presentation/media_home_screen.dart';
 import '../../novel/presentation/novel_home_screen.dart';
 import '../../settings/presentation/settings_screen.dart';
-import 'browse_page.dart';
+import 'home_page.dart';
 
-/// 底部导航顺序：浏览 → 小说 → 媒体 → 漫画 → 设置，默认浏览为首页。
+/// 底部导航顺序：主页 → 小说 → 媒体 → 漫画 → 设置，默认主页为首页。
 ///
 /// 桌面端（≥ [AppTokens.desktopBreakpoint]）为原版 [Row] + 侧栏 +
 /// [IndexedStack] 布局；移动端使用 [Scaffold] 玻璃底导（`extendBody`
@@ -64,7 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 所有 Tab 页面一次性构建，由 [IndexedStack] 保留状态。
   late final List<Widget> _pages = <Widget>[
-    const BrowsePage(),
+    const HomePage(),
     const NovelHomeScreen(),
     const MediaHomeScreen(),
     const ComicHomeScreen(),
@@ -161,7 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final double width = MediaQuery.sizeOf(context).width;
     final List<NavigationDestination> destinations = <NavigationDestination>[
       NavigationDestination(
-          icon: const Icon(Icons.explore_rounded), label: l10n.navBrowse),
+          icon: const Icon(Icons.home_rounded), label: l10n.navBrowse),
       NavigationDestination(
           icon: const Icon(Icons.menu_book_rounded), label: l10n.navNovel),
       NavigationDestination(

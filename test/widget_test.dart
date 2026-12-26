@@ -81,7 +81,7 @@ void main() {
 
     // AppNavBar 替代裸 NavigationBar，移动端用自定义控件渲染。
     expect(find.byType(AppNavBar), findsOneWidget);
-    expect(find.text('浏览'), findsWidgets);
+    expect(find.text('主页'), findsWidgets);
 
     // 消费 HomeScreen 启动后延迟 8 秒的 Star 提醒判定定时器，避免测试结束时留下 pending timer。
     await tester.pump(const Duration(seconds: 9));

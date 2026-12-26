@@ -11,8 +11,10 @@ import 'package:nexhub/core/widgets/app_chrome.dart';
 import 'package:nexhub/core/widgets/app_list_tile.dart';
 import 'package:nexhub/core/widgets/app_source_list_tile.dart';
 import 'package:nexhub/core/widgets/nex_ambient_background.dart';
-import 'package:nexhub/features/home/presentation/browse_page.dart';
+import 'package:nexhub/core/settings/home_layout_settings.dart';
+import 'package:nexhub/features/home/presentation/home_page.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _host(Widget home, {bool expressive = true}) {
   return NexSurfaceScope(
@@ -36,22 +38,22 @@ Widget _host(Widget home, {bool expressive = true}) {
 }
 
 void main() {
-  testWidgets('首页 expressive：主题渐变 Hero + 28 圆角大卡片，无溢出', (tester) async {
+  testWidgets('主页 expressive：最近阅读 + 统计小组件 + 工具栏 3 列，无溢出', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     tester.view.physicalSize = const Size(360 * 3, 640 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await tester.pumpWidget(_host(const BrowsePage()));
+    await tester.pumpWidget(_host(const HomePage()));
     await tester.pump(const Duration(milliseconds: 900));
     expect(tester.takeException(), isNull);
 
-    expect(find.text('NexHub'), findsOneWidget);
-    expect(find.text('Browse'), findsOneWidget);
-    expect(find.text('Craft your personal media space'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Recently Read'), findsOneWidget);
     expect(find.byType(CustomScrollView), findsOneWidget);
-    expect(find.byType(GridView), findsNothing);
 
+    // 首页各区块（28 圆角 M3E 卡片存在）。
     final Iterable<Material> cards = tester
         .widgetList<Material>(find.byType(Material))
         .where((Material m) =>
@@ -59,6 +61,48 @@ void main() {
             (m.shape! as RoundedRectangleBorder).borderRadius ==
                 BorderRadius.circular(28));
     expect(cards, isNotEmpty);
+
+    // 滚到底部：工具栏区块标题出现，移动端 3 列。
+    await tester.scrollUntilVisible(
+      find.text('Toolbox'),
+      320,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Toolbox'), findsOneWidget);
+    final GridView grid = tester.widget<GridView>(find.byType(GridView));
+    final SliverGridDelegateWithFixedCrossAxisCount delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.crossAxisCount, 3);
+  });
+
+  testWidgets('自定义主页：开关可隐藏小组件', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await HomeLayoutStore.instance.reset();
+    addTearDown(() => HomeLayoutStore.instance.reset());
+
+    await tester.pumpWidget(_host(const HomePage()));
+    await tester.pump(const Duration(milliseconds: 600));
+
+    tester.view.physicalSize = const Size(360 * 3, 640 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Customize'));
+    await tester.pumpAndSettle();
+    expect(find.text('Customize Home'), findsOneWidget);
+    expect(find.byType(ReorderableListView), findsOneWidget);
+
+    // 关闭第一项（最近阅读）的显示开关。
+    await tester.tap(find.byType(Switch).first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      HomeLayoutStore.instance.settings.isVisible(HomeSectionId.recent),
+      isFalse,
+    );
   });
 
   testWidgets('M3E 顶栏：expressive 下 AppTopBar 按主题 68 高完整渲染', (tester) async {
@@ -74,14 +118,12 @@ void main() {
     expect(tester.getSize(find.byType(AppBar)).height, 68);
   });
 
-  testWidgets('首页 focus：保留旧 AppBar + 紧凑宫格', (tester) async {
-    await tester.pumpWidget(_host(const BrowsePage(), expressive: false));
+  testWidgets('主页在没有 Provider 的独立子树下也不崩（空态兜底）', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await tester.pumpWidget(_host(const HomePage()));
     await tester.pump(const Duration(milliseconds: 900));
     expect(tester.takeException(), isNull);
-
-    expect(find.byType(AppBar), findsOneWidget);
-    expect(find.byType(GridView), findsOneWidget);
-    expect(find.text('Craft your personal media space'), findsNothing);
+    expect(find.text('Nothing read yet'), findsOneWidget);
   });
 
   testWidgets('氛围背景：允许动效时流动，减少动画时保持静态渐变', (tester) async {
