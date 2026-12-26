@@ -1075,6 +1075,14 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             color: scheme.surface,
             child: TabBar(
               controller: _modeTabCtrl,
+              // 保持原下划线文字页签样式，不跟随全局 M3E 药丸页签主题。
+              labelColor: scheme.primary,
+              unselectedLabelColor: scheme.onSurfaceVariant,
+              indicatorSize: TabBarIndicatorSize.label,
+              indicator: UnderlineTabIndicator(
+                borderSide: BorderSide(color: scheme.primary, width: 3),
+              ),
+              dividerColor: scheme.outlineVariant,
               onTap: (int i) {
                 AppHaptics.selectionClick();
                 if (_tab.index != i) {
