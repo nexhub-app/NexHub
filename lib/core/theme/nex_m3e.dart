@@ -14,6 +14,15 @@ abstract final class NexM3E {
   /// 大圆角：卡片、对话框、底部弹层。
   static const double radiusExtraLarge = 28;
 
+  /// 设置页分段列表：大外圆角（20–24 区间取 22）。
+  static const double settingsSegmentOuterRadius = 22;
+
+  /// 设置页分段列表：相邻中段保持极小的内圆角，让缝隙呈水平细条。
+  static const double settingsSegmentInnerRadius = 2;
+
+  /// 设置页分段列表：项与项之间的极窄水平缝隙（2–4px）。
+  static const double settingsSegmentGap = 3;
+
   /// 中等圆角：菜单、提示条、输入框。
   static const double radiusLarge = 16;
 
@@ -66,4 +75,30 @@ abstract final class NexM3E {
 
   /// M3E 空间弹簧曲线（带轻微回弹）。用于分段 / 导航指示器滑动。
   static const Curve spring = Cubic(0.34, 1.56, 0.64, 1.0);
+
+  /// M3E 强动效减速曲线：元素进入视野（无回弹）。
+  static const Curve emphasizedDecelerate = Cubic(0.05, 0.7, 0.1, 1.0);
+
+  /// M3E 强动效加速曲线：元素退出视野（无回弹）。
+  static const Curve emphasizedAccelerate = Cubic(0.3, 0.0, 0.8, 0.15);
+
+  /// M3E Expressive 默认空间弹簧（stiffness 380, ratio 0.8）。
+  ///
+  /// 折叠高度、内容展开与设置子页交互统一使用官方物理参数。
+  static final SpringDescription expressiveSpring =
+      SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 380.0,
+    ratio: 0.8,
+  );
+
+  /// M3E Expressive 快速空间弹簧（stiffness 800, ratio 0.6）。
+  ///
+  /// 用于弹窗 / 菜单这类需要更明显回弹的小尺度形变。
+  static final SpringDescription expressiveFastSpring =
+      SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 800.0,
+    ratio: 0.6,
+  );
 }
