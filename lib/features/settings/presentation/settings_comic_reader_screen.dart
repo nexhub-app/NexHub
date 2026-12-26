@@ -337,7 +337,8 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                     index: 1,
                     initiallyExpanded: false,
                     children: <Widget>[
-                      MotionEffectsAdjustments(
+                      ...MotionEffectsAdjustments.buildItems(
+                        context,
                         settings: _settings.comicMotionEffects,
                         onChanged: (next) => _update(
                             _settings.copyWith(comicMotionEffects: next)),

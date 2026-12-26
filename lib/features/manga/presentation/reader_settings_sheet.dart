@@ -1100,7 +1100,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       'motion',
                     ],
                     children: <Widget>[
-                      MotionEffectsAdjustments(
+                      ...MotionEffectsAdjustments.buildItems(
+                        context,
                         settings: _draft.motionEffects,
                         onChanged: (next) =>
                             _update(_draft.copyWith(motionEffects: next)),
@@ -1531,67 +1532,18 @@ Widget _buildSettingsGroup(
     ].join(' ').toLowerCase();
     if (!hay.contains(q)) return const SizedBox.shrink();
   }
-  // 搜索命中即展开：ExpansionTile 的 initiallyExpanded 只在首帧生效，
+  // 搜索命中即展开：SettingsCard 的 initiallyExpanded 只在首帧生效，
   // 因此用 Key 随搜索态变化来重建，确保命中项内容直接可见。
   final bool expanded = searching || initiallyExpanded;
-  final theme = Theme.of(context);
-  return Padding(
-    padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
-    child: Material(
-      color: AppTheme.cardContainer(theme.colorScheme),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: theme.copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey<String>('settings-group-$title-$expanded'),
-          tilePadding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd,
-            vertical: AppTokens.spaceXs,
-          ),
-          leading: leading == null
-              ? null
-              : Icon(leading, size: 22, color: theme.colorScheme.primary),
-          childrenPadding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            0,
-            AppTokens.spaceMd,
-            AppTokens.spaceMd,
-          ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          initiallyExpanded: expanded,
-          title: description == null || description.isEmpty
-              ? Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: AppTokens.spaceXxs),
-                    Text(
-                      description,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-          children: children,
-        ),
-      ),
-    ),
+  // 与设置详情页共用 SettingsCard：同一套首尾大外角 / 中间细缝、
+  // 同一套弹簧折叠与焦点表面回退，阅读器内联面板不再维护第二套
+  // ExpansionTile 折叠样式。
+  return SettingsCard(
+    key: ValueKey<String>('settings-group-$title-$expanded'),
+    title: title,
+    description: description,
+    leading: leading,
+    initiallyExpanded: expanded,
+    children: children,
   );
 }

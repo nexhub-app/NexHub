@@ -2597,6 +2597,44 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 启动自动连播倒计时：SnackBar 实时显示剩余秒数并提供「取消」，
   /// 归零后播放下一集。期间控制层常显，便于用户看清提示。
+  Widget _buildAutoNextCountdown({
+    required IconData icon,
+    required String Function(int left) labelBuilder,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    final TextStyle baseStyle =
+        (theme.textTheme.bodyMedium ?? const TextStyle())
+            .copyWith(color: theme.colorScheme.onInverseSurface);
+    return Row(
+      mainAxisSize: MainAxisSize.max,
+      children: <Widget>[
+        Icon(
+          icon,
+          size: 18,
+          color: baseStyle.color?.withValues(alpha: 0.72),
+        ),
+        const SizedBox(width: AppTokens.spaceSm),
+        Expanded(
+          child: ValueListenableBuilder<int>(
+            valueListenable: _autoNextCountdownLeft,
+            builder: (BuildContext ctx, int left, Widget? child) => Text(
+              labelBuilder(left),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.start,
+              style: baseStyle.copyWith(
+                // 等宽数字：每秒递减时文字宽度稳定，不带动操作区左右跳动。
+                fontFeatures: const <FontFeature>[
+                  FontFeature.tabularFigures(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   void _startAutoNextCountdown(int seconds) {
     _cancelAutoNextCountdown();
     _autoNextCountdownLeft.value = seconds;
@@ -2613,10 +2651,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
               // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
               persist: false,
-              content: ValueListenableBuilder<int>(
-                valueListenable: _autoNextCountdownLeft,
-                builder: (BuildContext ctx, int left, Widget? child) =>
-                    Text(l10n.playerAutoNextCountdown(left)),
+              content: _buildAutoNextCountdown(
+                icon: Icons.timer_outlined,
+                labelBuilder: (int left) => l10n.playerAutoNextCountdown(left),
               ),
               action: SnackBarAction(
                 label: l10n.cancel,
@@ -2759,10 +2796,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
               // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
               persist: false,
-              content: ValueListenableBuilder<int>(
-                valueListenable: _autoNextCountdownLeft,
-                builder: (BuildContext c, int left, Widget? child) =>
-                    Text('${l10n.playerAutoNextWork(next.title)} ($left)'),
+              content: _buildAutoNextCountdown(
+                icon: Icons.skip_next_rounded,
+                labelBuilder: (int left) =>
+                    '${l10n.playerAutoNextWork(next.title)} ($left)',
               ),
               action: SnackBarAction(
                 label: l10n.cancel,

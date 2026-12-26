@@ -77,7 +77,8 @@ class _SettingsMotionEffectsScreenState
                   description: l10n.motionEffectDesc,
                   index: 0,
                   children: <Widget>[
-                    MotionEffectsAdjustments(
+                    ...MotionEffectsAdjustments.buildItems(
+                      context,
                       settings: _settings.comicMotionEffects,
                       onChanged: (next) =>
                           _update(_settings.copyWith(comicMotionEffects: next)),

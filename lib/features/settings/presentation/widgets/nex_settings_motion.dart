@@ -218,7 +218,7 @@ class _NexM3ESpringRevealState extends State<NexM3ESpringReveal>
   }
 }
 
-/// 设置子页转场：M3E 强动效空间路由（淡入 + 轻微上移 + 弹簧缩放）。
+/// 设置子页转场：M3E 强动效空间路由（淡入 + 轻微上移 + 平滑缩放）。
 class NexM3ESettingsPageRoute<T> extends PageRouteBuilder<T> {
   NexM3ESettingsPageRoute({
     required WidgetBuilder builder,
@@ -256,7 +256,7 @@ class NexM3ESettingsPageRoute<T> extends PageRouteBuilder<T> {
               Tween<double>(
                 begin: 0.92,
                 end: 1.0,
-              ).chain(CurveTween(curve: NexM3E.spring)),
+              ).chain(CurveTween(curve: NexM3E.emphasizedDecelerate)),
             );
             return FadeTransition(
               opacity: fade,
@@ -286,17 +286,19 @@ AnimationStyle? nexM3ESettingsPopupStyle(BuildContext context) {
   );
 }
 
-/// 底部弹层的 M3E 弹簧路由样式。
+/// 底部弹层的 M3E 路由样式。
 ///
-/// sheet 的空间位移允许真实过冲（由 BottomSheet 布局吸收），因此直接使用
-/// [NexM3E.spring] 的 M3E 弹簧曲线；收起仍用 emphasizedAccelerate 快速退出。
+/// BottomSheet 路由曲线只允许返回 0..1：Material 的 sheet 位移直接消费这条
+/// 曲线，传入过冲弹簧会让整块面板先越过目标再回弹，和遮罩/圆角裁剪不同步，
+/// 产生明显跳跃。这里用强调减速完成顺滑进入，收起用强调加速快速退出；
+/// 面板内部的小尺度控件由各自的弹簧/脉冲负责。
 AnimationStyle? nexM3ESettingsSheetStyle(BuildContext context) {
   if (!NexSurfaceScope.isExpressive(context) ||
       !NexSurfaceScope.allowsExpressiveMotion(context)) {
     return null;
   }
   return const AnimationStyle(
-    curve: NexM3E.spring,
+    curve: NexM3E.emphasizedDecelerate,
     duration: Duration(milliseconds: 420),
     reverseCurve: NexM3E.emphasizedAccelerate,
     reverseDuration: Duration(milliseconds: 220),
@@ -330,7 +332,7 @@ Future<T?> showNexSettingsDialog<T>({
   );
 }
 
-/// 设置页底部弹层统一入口：M3E 弹簧 sheet 动效 + 大圆角 / 拖柄。
+/// 设置页底部弹层统一入口：M3E 强调减速路由动效 + 大圆角 / 拖柄。
 Future<T?> showNexSettingsSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,

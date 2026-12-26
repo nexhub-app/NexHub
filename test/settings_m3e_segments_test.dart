@@ -8,10 +8,13 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nexhub/core/comic/models/motion_effect_settings.dart';
 import 'package:nexhub/core/theme/nex_m3e.dart';
 import 'package:nexhub/core/theme/nex_surface_scope.dart';
+import 'package:nexhub/features/settings/presentation/widgets/motion_effects_adjustments.dart';
 import 'package:nexhub/features/settings/presentation/widgets/nex_settings_motion.dart';
 import 'package:nexhub/features/settings/presentation/widgets/settings_widgets.dart';
+import 'package:nexhub/generated/app_localizations.dart';
 
 Widget _host(Widget child) => MaterialApp(
       home: NexSurfaceScope.expressive(
@@ -108,7 +111,7 @@ void main() {
     expect(find.byKey(secondKey), findsOneWidget);
   });
 
-  testWidgets('设置弹窗使用 M3E 弹簧揭示与弹层弹簧样式', (WidgetTester tester) async {
+  testWidgets('设置弹窗使用 M3E 弹簧揭示与弹层减速路由样式', (WidgetTester tester) async {
     AnimationStyle? sheetStyle;
     await tester.pumpWidget(
       _host(
@@ -129,7 +132,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(sheetStyle?.curve, NexM3E.spring);
+    // 路由位移曲线必须单调（0..1），避免 BottomSheet 整体回弹跳跃；
+    // 弹簧感由弹窗内容自身的小尺度揭示动画负责。
+    expect(sheetStyle?.curve, NexM3E.emphasizedDecelerate);
     expect(sheetStyle?.duration, const Duration(milliseconds: 420));
 
     await tester.tap(find.text('打开设置弹窗'));
@@ -137,5 +142,103 @@ void main() {
     expect(find.byType(NexM3ESpringReveal), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('设置弹窗'), findsOneWidget);
+  });
+
+  testWidgets('卡片内的分段/芯片控件自动平铺，不再生成卡中卡', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      _host(
+        SettingsCard(
+          title: '阅读',
+          children: <Widget>[
+            SettingsChoiceChips<String>(
+              title: '翻页模式',
+              selected: 'horizontal',
+              onSelected: (_) {},
+              options: const <SettingsChoiceChipData<String>>[
+                SettingsChoiceChipData<String>(
+                  value: 'horizontal',
+                  label: '横向',
+                ),
+                SettingsChoiceChipData<String>(value: 'vertical', label: '纵向'),
+              ],
+            ),
+            SettingsSegmentedTile<String>(
+              title: '阅读方向',
+              selected: const <String>{'ltr'},
+              onSelectionChanged: (_) {},
+              segments: const <ButtonSegment<String>>[
+                ButtonSegment<String>(value: 'ltr', label: Text('从左到右')),
+                ButtonSegment<String>(value: 'rtl', label: Text('从右到左')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SettingsCard), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('settings-card-header')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('settings-card-segment-0')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('settings-card-segment-1')),
+        findsOneWidget);
+    expect(find.text('翻页模式'), findsOneWidget);
+    expect(find.text('阅读方向'), findsOneWidget);
+  });
+
+  testWidgets('动态效果复合面板摊平进外层卡片并保持分段顺序', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const <Locale>[Locale('zh'), Locale('en')],
+        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: NexSurfaceScope.expressive(
+          child: Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: SingleChildScrollView(
+                child: SettingsCard(
+                  title: '动态效果',
+                  leading: Icons.animation_rounded,
+                  children: MotionEffectsAdjustments.buildItems(
+                    context,
+                    settings: const MotionEffectSettings(enabled: true),
+                    onChanged: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SettingsCard), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey<String>('motion.enabled')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('motion.devStageBanner')),
+        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('motion.group.ambient')),
+      findsOneWidget,
+    );
+
+    Rect rectOf(String key) =>
+        tester.getRect(find.byKey(ValueKey<String>(key)));
+    final Rect header = rectOf('settings-card-header');
+    final Rect first = rectOf('settings-card-segment-0');
+    final Rect second = rectOf('settings-card-segment-1');
+    final Rect third = rectOf('settings-card-segment-2');
+    expect(first.top - header.bottom, closeTo(NexM3E.settingsSegmentGap, 0.01));
+    expect(second.top - first.bottom, closeTo(NexM3E.settingsSegmentGap, 0.01));
+    expect(third.top - second.bottom, closeTo(NexM3E.settingsSegmentGap, 0.01));
+    // 主开关 → 开发阶段警示 → 互动开关：顺序与旧面板一致。
+    expect(first.top, lessThan(second.top));
+    expect(second.top, lessThan(third.top));
   });
 }

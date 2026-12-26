@@ -102,6 +102,59 @@ class SettingsSection extends StatelessWidget {
   }
 }
 
+/// 可被 [SettingsCard] 摊平的分段子项列表。
+///
+/// 复合设置面板（例如动态效果调节）由多个逻辑项组成，直接返回 `Column`
+/// 会被卡片当成“一个大分段”，内部又只能靠嵌套卡片或分隔线区分。返回本
+/// 控件后，[SettingsCard] 会把 [children] 逐个纳入外层的分段半径与 3px
+/// 缝隙计算，既保留面板复用，也避免卡中卡。脱离卡片单独使用时按同样
+/// 的缝隙规则渲染为纵向列表。
+class SettingsSectionList extends StatelessWidget {
+  final List<Widget> children;
+
+  const SettingsSectionList({
+    super.key,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    final double gap =
+        expressive ? NexM3E.settingsSegmentGap : AppTokens.spaceSm;
+    final List<Widget> visible = <Widget>[
+      for (final Widget child in children)
+        if (child is! Divider && !(child is SizedBox && child.child == null))
+          child,
+    ];
+    if (visible.length == 1) return visible.single;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (var i = 0; i < visible.length; i++) ...<Widget>[
+          if (i > 0) SizedBox(height: gap),
+          visible[i],
+        ],
+      ],
+    );
+  }
+}
+
+/// 标记“已经处于某个分段内部”。嵌入卡片内的 [SettingsChoiceChips] /
+/// [SettingsSegmentedTile] 据此自动取消自带卡框，避免卡中卡与嵌套折叠。
+class _NexSettingsSegmentScope extends InheritedWidget {
+  const _NexSettingsSegmentScope({required super.child});
+
+  static bool of(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<_NexSettingsSegmentScope>() !=
+        null;
+  }
+
+  @override
+  bool updateShouldNotify(_NexSettingsSegmentScope oldWidget) => false;
+}
+
 /// 带标题的卡片容器。把所有同类设置项收进一个 [AppCard]，视觉分组更清晰。
 ///
 /// 支持可展开/折叠：传 [expandable] = true（默认）时，标题栏可点击切换
@@ -109,6 +162,7 @@ class SettingsSection extends StatelessWidget {
 class SettingsCard extends StatefulWidget {
   final String? title;
   final String? description;
+  final IconData? leading;
   final List<Widget> children;
   final EdgeInsetsGeometry? margin;
   final Color? backgroundColor;
@@ -126,6 +180,7 @@ class SettingsCard extends StatefulWidget {
     super.key,
     this.title,
     this.description,
+    this.leading,
     required this.children,
     this.margin,
     this.backgroundColor,
@@ -161,7 +216,7 @@ class _SettingsCardState extends State<SettingsCard> {
       duration: AppTokens.durSpring,
       child: Container(
         margin:
-            widget.margin ?? const EdgeInsets.only(bottom: AppTokens.spaceLg),
+            widget.margin ?? const EdgeInsets.only(bottom: AppTokens.spaceMd),
         child: expressive
             ? _buildExpressive(context, theme)
             : _buildLegacy(context, theme),
@@ -248,6 +303,10 @@ class _SettingsCardState extends State<SettingsCard> {
       ),
       child: Row(
         children: <Widget>[
+          if (widget.leading != null) ...<Widget>[
+            Icon(widget.leading, size: 22, color: scheme.primary),
+            const SizedBox(width: AppTokens.spaceMd),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,7 +315,7 @@ class _SettingsCardState extends State<SettingsCard> {
                   widget.title!,
                   style: theme.textTheme.titleMedium?.copyWith(
                     color: scheme.onSurface,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     letterSpacing: -0.1,
                   ),
                 ),
@@ -293,37 +352,44 @@ class _SettingsCardState extends State<SettingsCard> {
   }
 
   /// 将卡片 children 归并为语义分段：间距/分隔线丢弃；纯文字作为前导标签
-  /// 并入下一个控件；条件展开区并入其所属项（保持自身弹簧显隐）。
+  /// 并入下一个控件；条件展开区作为独立分段紧随所属项之后；[SettingsSectionList]
+  /// 递归摊平，保证复合面板内的每个逻辑项都参与外层缝隙与圆角计算。
   List<Widget> _buildCardContent(BuildContext context, ThemeData theme) {
     final List<List<Widget>> buckets = <List<Widget>>[];
     List<Widget>? pendingLabels;
 
-    for (final Widget child in widget.children) {
-      if (_isCardChrome(child)) continue;
+    void collect(Widget child) {
+      if (_isCardChrome(child)) return;
+
+      if (child is SettingsSectionList) {
+        for (final Widget nested in child.children) {
+          collect(nested);
+        }
+        return;
+      }
 
       if (child is SettingsExpand) {
-        if (!child.visible) continue;
-        if (pendingLabels != null && pendingLabels.isNotEmpty) {
-          buckets.add(<Widget>[...pendingLabels, child]);
-          pendingLabels = null;
-        } else if (buckets.isEmpty) {
-          buckets.add(<Widget>[child]);
-        } else {
-          buckets.last.add(child);
-        }
-        continue;
+        if (!child.visible) return;
+        buckets.add(<Widget>[...?pendingLabels, child]);
+        pendingLabels = null;
+        return;
       }
 
       if (child is Text || child is RichText || child is SelectableText) {
         (pendingLabels ??= <Widget>[]).add(child);
-        continue;
+        return;
       }
 
       buckets.add(<Widget>[...?pendingLabels, child]);
       pendingLabels = null;
     }
-    if (pendingLabels != null && pendingLabels.isNotEmpty) {
-      buckets.add(pendingLabels);
+
+    for (final Widget child in widget.children) {
+      collect(child);
+    }
+    final List<Widget>? trailingLabels = pendingLabels;
+    if (trailingLabels != null && trailingLabels.isNotEmpty) {
+      buckets.add(trailingLabels);
     }
 
     return <Widget>[
@@ -348,7 +414,7 @@ class _SettingsCardState extends State<SettingsCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         for (var i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(height: AppTokens.spaceSm),
+          if (i > 0) const SizedBox(height: AppTokens.spaceXs),
           _wrapCardSegmentChild(context, theme, items[i]),
         ],
       ],
@@ -712,8 +778,10 @@ class SettingsSegmentedTile<T extends Object> extends StatelessWidget {
             child: segmented,
           )
         : segmented;
-    // 非卡框模式：平铺（标题/说明由本控件渲染，无卡中卡）。
-    if (!boxed) {
+    // 非卡框模式：平铺（标题/说明由本控件渲染，无卡中卡）。已经位于
+    // SettingsCard / SettingsGroup 分段内部时自动降级为平铺，避免嵌套卡片。
+    final bool nested = _NexSettingsSegmentScope.of(context);
+    if (!boxed || nested) {
       return Padding(
         padding: const EdgeInsets.only(top: AppTokens.spaceXxs),
         child: Column(
@@ -721,10 +789,20 @@ class SettingsSegmentedTile<T extends Object> extends StatelessWidget {
           children: <Widget>[
             Text(
               title,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
             ),
+            if (description != null && description!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppTokens.spaceXxs),
+              Text(
+                description!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
             const SizedBox(height: AppTokens.spaceXs),
             segmentedView,
           ],
@@ -788,20 +866,34 @@ class SettingsChoiceChips<T> extends StatelessWidget {
           ),
       ],
     );
-    // 非卡框模式：裸 chips（标题/说明由外层容器负责），无卡中卡。
-    if (!boxed) {
-      if (title.isEmpty) return chips;
+    // 非卡框模式：自身渲染标题 + chips；位于分段内部时自动取消自带卡框。
+    final bool nested = _NexSettingsSegmentScope.of(context);
+    if (!boxed || nested) {
+      if (title.isEmpty && (description == null || description!.isEmpty)) {
+        return chips;
+      }
       return Padding(
         padding: const EdgeInsets.only(top: AppTokens.spaceXxs),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(
-              title,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
+            if (title.isNotEmpty)
+              Text(
+                title,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            if (description != null && description!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: AppTokens.spaceXxs),
+              Text(
+                description!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ],
             const SizedBox(height: AppTokens.spaceXs),
             chips,
           ],
@@ -852,7 +944,7 @@ class SettingsExpand extends StatelessWidget {
         fade: true,
         child: Padding(
           key: const ValueKey<String>('settings-expand-open'),
-          padding: padding ?? const EdgeInsets.only(top: AppTokens.spaceMd),
+          padding: padding ?? EdgeInsets.zero,
           child: child,
         ),
       );
@@ -1051,7 +1143,7 @@ class _SettingsSegment extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: child,
+      child: _NexSettingsSegmentScope(child: child),
     );
   }
 }
