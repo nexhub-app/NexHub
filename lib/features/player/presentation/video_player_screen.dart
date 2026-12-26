@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../core/async_session.dart';
+import '../../../core/widgets/app_filter_chip.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/danmaku/bilibili_danmaku_service.dart';
 import '../../../core/comic/image_favorite_manager.dart';
@@ -65,6 +66,7 @@ import '../../verification/presentation/webview_verification_screen.dart';
 import 'audio_lyrics_view.dart';
 import '../../../core/settings/danmaku_config.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/local/local_content_manager.dart' show isDocUri;
 import '../../../core/local/saf_bridge.dart' show resolveSafVideoFile;
@@ -312,10 +314,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<void>? _stallSub;
+
   /// 直播追回订阅：长暂停恢复 / 持续缓冲时由边缘监控触发，重开回直播
   /// 边缘（见 [PlayerController.liveRejoinStream]）。
   StreamSubscription<LiveRejoinReason>? _liveRejoinSub;
   StreamSubscription<String>? _decodeFallbackSub;
+
   /// 底层流错误订阅：mpv 端流死亡（连接中断 / 直播流到期）可能既不触发
   /// completed 也不满足 stall 检测条件（playing=false 时 stall 检测跳过），
   /// 此前没有任何恢复路径——「断流卡死不恢复」的缺口，统一路由到自动重连。
@@ -1999,7 +2003,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final opCtl = TextEditingController(text: _fmtMmSs(_skipOpEndSec));
     final edCtl = TextEditingController(text: _fmtMmSs(_skipEdStartSec));
     var auto = _skipAuto;
-    final saved = await showDialog<bool>(
+    final saved = await showNexFocusDialog<bool>(
       context: context,
       builder: (BuildContext dialogCtx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDlg) => AppAlertDialog(
@@ -2344,7 +2348,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       BuildContext ctx, AppLocalizations l10n) async {
     final settings = MediaServerPlaybackSettings.instance;
     await settings.load();
-    final picked = await showDialog<MediaServerBitrateTier>(
+    final picked = await showNexFocusDialog<MediaServerBitrateTier>(
       context: ctx,
       builder: (dialogCtx) => SimpleDialog(
         title: Text(l10n.mediaServerBitrateTier),
@@ -2406,7 +2410,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       final streams =
           _serverLastInfo?.audioStreams ?? const <ServerMediaStream>[];
       if (streams.isEmpty) return;
-      final picked = await showModalBottomSheet<int>(
+      final picked = await showNexFocusModalBottomSheet<int>(
         context: ctx,
         isScrollControlled: true,
         builder: (sheetCtx) => SafeArea(
@@ -2442,7 +2446,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         .toList();
     if (tracks.isEmpty) return;
     final current = _controller.currentAudioTrack;
-    final picked = await showModalBottomSheet<AudioTrack>(
+    final picked = await showNexFocusModalBottomSheet<AudioTrack>(
       context: ctx,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
@@ -2504,7 +2508,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 直播流不存在「播完」：媒体结束事件实为断流（mpv end-file），走
     // 自动重连从直播边缘续播，而不是清进度 / 推进集数 / 连播。
     if (_controller.isLive) {
-      if (!_reconnecting && !_reconnectExhausted &&
+      if (!_reconnecting &&
+          !_reconnectExhausted &&
           !_controller.isWithinSeekGrace) {
         AppLog.instance.w('[直播] 流结束事件，按断流自动重连');
         unawaited(_reconnect());
@@ -2892,7 +2897,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final queue = await _queueStore.getQueue();
     final current = await _queueStore.getCurrent();
     if (!mounted) return;
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -3121,6 +3126,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         unawaited(_reconnect());
     }
   }
+
   ///
   /// 瞬态错误（可恢复的 demuxer 抖动 / 单帧失败）下播放会自行恢复，不去
   /// 动播放器；真正断流时 mpv 进入 idle 态——此前这条路径上没有任何恢复
@@ -3138,8 +3144,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (_controller.isWithinSeekGrace) return;
       try {
         final idle = await _controller.backend.getProperty('idle-active');
-     // mpv 字符串格式布尔为 yes/no（media_kit 个别版本回传 true/false），二者
-     // 都认；其余值按瞬态处理，不冒险重连。
+        // mpv 字符串格式布尔为 yes/no（media_kit 个别版本回传 true/false），二者
+        // 都认；其余值按瞬态处理，不冒险重连。
         if (idle != 'yes' && idle != 'true') {
           return;
         }
@@ -4120,7 +4126,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
     // 面板打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -4168,9 +4174,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                                   '${s}x',
                                   style: s == current
                                       ? TextStyle(
-                                          color: Theme.of(ctx)
-                                              .colorScheme
-                                              .primary)
+                                          color:
+                                              Theme.of(ctx).colorScheme.primary)
                                       : null,
                                 ),
                               ),
@@ -4201,7 +4206,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 功能5：选择长按自定义倍速值（更多菜单入口）。
   Future<void> _pickLongPressSpeed(BuildContext ctx) async {
     const options = <double>[1.5, 2.0, 2.5, 3.0];
-    final selected = await showModalBottomSheet<double>(
+    final selected = await showNexFocusModalBottomSheet<double>(
       context: ctx,
       isScrollControlled: true,
       builder: (BuildContext sheetCtx) => SafeArea(
@@ -4220,9 +4225,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                           '${s}x',
                           style: s == _playerSettings.longPressSpeed
                               ? TextStyle(
-                                  color: Theme.of(sheetCtx)
-                                      .colorScheme
-                                      .primary)
+                                  color: Theme.of(sheetCtx).colorScheme.primary)
                               : null,
                         ),
                       ),
@@ -4402,66 +4405,68 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: FutureBuilder<void>(
-        future: _initFuture,
-        builder: (BuildContext c, AsyncSnapshot<void> snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            // 初始化转圈期间叠加解析进度条（功能3），让用户看到"找视频地址"的进度。
-            // 音频模式无画面可看，只保留顶部进度条，不弹全屏加载符号。
-            return Stack(
-              children: <Widget>[
-                if (!widget.isAudio)
-                  const Center(child: CircularProgressIndicator()),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: ValueListenableBuilder<double?>(
-                    valueListenable: _resolveProgress,
-                    builder: (BuildContext _, double? v, Widget? __) {
-                      if (v == null) return const SizedBox.shrink();
-                      return LinearProgressIndicator(
-                        value: v >= 0 ? v : null,
-                        minHeight: 3,
-                        backgroundColor: Colors.white24,
-                        valueColor:
-                            const AlwaysStoppedAnimation<Color>(Colors.white),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          }
-          if (snap.hasError || _videoController == null) {
-            // 本地 / 直链模式直接打开失败（如 media_kit 打开超时、文件不可读）
-            // 时，展示具体错误而非"视频已失效"，让用户能看懂原因并重试。
-            final bool unavailable = snap.error is PlayerUnavailableException;
-            final String msg = unavailable
-                ? l10n.playerOhosUnsupported
-                : (_isDirectMode && snap.error != null)
-                    ? snap.error.toString()
-                    : l10n.playerVideoExpired;
-            return _buildErrorPage(
-              AppErrorState(
-                message: msg,
-                // 注意：setState 的回调必须是 void，不能写 `() => _initFuture = _init()`
-                // （赋值表达式会返回 _init() 这个 Future，触发「setState callback returned a Future」崩溃）。
-                // 内核不可用（鸿蒙降级）时重试必然失败，不提供重试按钮。
-                onRetry: unavailable
-                    ? null
-                    : () {
-                        setState(() {
-                          _initFuture = _init();
-                        });
+    return NexSurfaceScope.focus(
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: FutureBuilder<void>(
+          future: _initFuture,
+          builder: (BuildContext c, AsyncSnapshot<void> snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              // 初始化转圈期间叠加解析进度条（功能3），让用户看到"找视频地址"的进度。
+              // 音频模式无画面可看，只保留顶部进度条，不弹全屏加载符号。
+              return Stack(
+                children: <Widget>[
+                  if (!widget.isAudio)
+                    const Center(child: CircularProgressIndicator()),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: ValueListenableBuilder<double?>(
+                      valueListenable: _resolveProgress,
+                      builder: (BuildContext _, double? v, Widget? __) {
+                        if (v == null) return const SizedBox.shrink();
+                        return LinearProgressIndicator(
+                          value: v >= 0 ? v : null,
+                          minHeight: 3,
+                          backgroundColor: Colors.white24,
+                          valueColor:
+                              const AlwaysStoppedAnimation<Color>(Colors.white),
+                        );
                       },
-              ),
-            );
-          }
-          return _buildPlayer(l10n);
-        },
+                    ),
+                  ),
+                ],
+              );
+            }
+            if (snap.hasError || _videoController == null) {
+              // 本地 / 直链模式直接打开失败（如 media_kit 打开超时、文件不可读）
+              // 时，展示具体错误而非"视频已失效"，让用户能看懂原因并重试。
+              final bool unavailable = snap.error is PlayerUnavailableException;
+              final String msg = unavailable
+                  ? l10n.playerOhosUnsupported
+                  : (_isDirectMode && snap.error != null)
+                      ? snap.error.toString()
+                      : l10n.playerVideoExpired;
+              return _buildErrorPage(
+                AppErrorState(
+                  message: msg,
+                  // 注意：setState 的回调必须是 void，不能写 `() => _initFuture = _init()`
+                  // （赋值表达式会返回 _init() 这个 Future，触发「setState callback returned a Future」崩溃）。
+                  // 内核不可用（鸿蒙降级）时重试必然失败，不提供重试按钮。
+                  onRetry: unavailable
+                      ? null
+                      : () {
+                          setState(() {
+                            _initFuture = _init();
+                          });
+                        },
+                ),
+              );
+            }
+            return _buildPlayer(l10n);
+          },
+        ),
       ),
     );
   }

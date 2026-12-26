@@ -12,6 +12,7 @@ import '../../../core/widgets/app_animations.dart';
 import '../../settings/presentation/widgets/settings_widgets.dart';
 import 'reader_image_filter.dart';
 import 'reader_tap_zones.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 漫画设置面板内容（[ReaderPreferences] 驱动），供阅读器以「内联面板」形式
 /// 直接嵌入阅读界面（桌面端右侧 / 移动端底部）。
@@ -81,7 +82,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
   /// 是否显示「音量键翻页」设置：Android / 鸿蒙手机（两端都有原生拦截通道，
   /// iOS / 桌面没有）。
   bool get _showVolumeKey =>
-      PlatformService.instance.isAndroid || PlatformService.instance.isOHOSPhone;
+      PlatformService.instance.isAndroid ||
+      PlatformService.instance.isOHOSPhone;
 
   // ──────────────────── 构建辅助 ────────────────────
 
@@ -242,7 +244,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReadingMode.values.map((m) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(m.l10nKey())),
           selected: _draft.readingMode == m,
           onSelected: (_) {
@@ -264,7 +266,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderBackgroundColor.values.map((b) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(b.l10nKey())),
           selected: _draft.background == b,
           onSelected: (_) => _update(_draft.copyWith(background: b)),
@@ -278,7 +280,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ScreenOrientation.values.map((o) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(o.l10nKey())),
           selected: _draft.orientation == o,
           onSelected: (_) => _update(_draft.copyWith(orientation: o)),
@@ -302,7 +304,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
             ReaderTapZoneLayout.bothSides,
             ReaderTapZoneLayout.off,
           ].map((t) {
-            return ChoiceChip(
+            return AppFilterChip(
               label: Text(_l(t.l10nKey())),
               selected: _draft.tapZoneLayout == t,
               onSelected: (_) => _update(_draft.copyWith(tapZoneLayout: t)),
@@ -339,7 +341,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: TapZoneInvert.values.map((t) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(t.l10nKey())),
           selected: _draft.tapZoneInvert == t,
           onSelected: (_) => _update(_draft.copyWith(tapZoneInvert: t)),
@@ -353,7 +355,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderInitialZoom.values.map((z) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(z.l10nKey())),
           selected: _draft.initialZoom == z,
           onSelected: (_) => _update(_draft.copyWith(initialZoom: z)),
@@ -368,7 +370,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ZoomStart.values.map((z) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(z.l10nKey())),
           selected: _draft.zoomStart == z,
           onSelected: (_) => _update(_draft.copyWith(zoomStart: z)),
@@ -383,7 +385,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: LongPressZoomPosition.values.map((p) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(p.l10nKey())),
           selected: _draft.longPressZoomPosition == p,
           onSelected: (_) => _update(_draft.copyWith(longPressZoomPosition: p)),
@@ -398,7 +400,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderPageAnimation.values.map((a) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(a.l10nKey())),
           selected: _draft.pageAnimation == a,
           onSelected: (_) => _update(_draft.copyWith(pageAnimation: a)),
@@ -626,7 +628,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
             spacing: AppTokens.spaceSm,
             runSpacing: AppTokens.spaceSm,
             children: ClockBatteryPosition.values.map((p) {
-              return ChoiceChip(
+              return AppFilterChip(
                 label: Text(_l(p.l10nKey())),
                 selected: _draft.clockBatteryPosition == p,
                 onSelected: (_) =>
@@ -812,7 +814,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                         MangaUpscaleMode.resample,
                         MangaUpscaleMode.sharpen,
                       ].map((MangaUpscaleMode m) {
-                        return ChoiceChip(
+                        return AppFilterChip(
                           label: Text(_l(m.l10nKey())),
                           selected: _draft.upscaleMode == m,
                           onSelected: (_) {
@@ -839,7 +841,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderColorProfile.values.map((c) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(c.l10nKey())),
           selected: _draft.colorProfile == c,
           onSelected: (_) => _update(_draft.copyWith(colorProfile: c)),
@@ -1163,8 +1165,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                         child: _switchTile(
                           l10n.readerBrightnessFollowSystem,
                           _draft.readerBrightnessFollowSystem,
-                          (v) => _update(_draft.copyWith(
-                              readerBrightnessFollowSystem: v)),
+                          (v) => _update(
+                              _draft.copyWith(readerBrightnessFollowSystem: v)),
                           subtitle: l10n.readerBrightnessFollowSystemDesc,
                         ),
                       ),
@@ -1305,8 +1307,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       _switchTile(
                           l10n.readerAutoDoublePageOnWide,
                           _draft.autoDoublePageOnWide,
-                          (v) =>
-                              _update(_draft.copyWith(autoDoublePageOnWide: v))),
+                          (v) => _update(
+                              _draft.copyWith(autoDoublePageOnWide: v))),
                       // 首屏单图：双页模式第一章首页单独显示，其后恢复双页。
                       _switchTile(
                           l10n.readerShowSingleImageOnFirstPage,

@@ -41,7 +41,7 @@ extension _VideoDanmakuInput on _VideoPlayerScreenState {
                 (cd.DanmakuItemType.top, l10n.danmakuStyleTop),
                 (cd.DanmakuItemType.bottom, l10n.danmakuStyleBottom),
               ])
-                ChoiceChip(
+                AppFilterChip(
                   label: Text(label),
                   selected: selectedType == type,
                   onSelected: (_) {

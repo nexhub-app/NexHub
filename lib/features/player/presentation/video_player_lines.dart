@@ -302,7 +302,7 @@ extension _VideoLines on _VideoPlayerScreenState {
                                   final line = _controller.lines[i];
                                   final active =
                                       i == _controller.currentLineIndex;
-                                  return ChoiceChip(
+                                  return AppFilterChip(
                                     label: Text(line.name),
                                     selected: active,
                                     onSelected: (bool _) async {
@@ -401,7 +401,7 @@ extension _VideoLines on _VideoPlayerScreenState {
                               final displayName =
                                   rawLine.isEmpty ? _lineName(i) : rawLine;
                               final selected = rawLine == selectedLine;
-                              return ChoiceChip(
+                              return AppFilterChip(
                                 label: Text(displayName),
                                 selected: selected,
                                 onSelected: (bool selected) {

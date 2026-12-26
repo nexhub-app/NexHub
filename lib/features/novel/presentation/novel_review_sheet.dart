@@ -19,6 +19,7 @@ import '../../../core/widgets/source_image.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import '../../shuyuan/model/rule_review.dart';
 import '../../shuyuan/presentation/shuyuan_callback_host.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 打开段评面板。[source] 必须是声明了 `ruleReview.reviewUrl` 的书源。
 ///
@@ -108,6 +109,7 @@ class NovelReviewController extends ChangeNotifier {
     quotes.clear();
     await load();
   }
+
   bool loading = false;
   bool posting = false;
   String? error;
@@ -185,7 +187,9 @@ class NovelReviewController extends ChangeNotifier {
     final targets = reviews.take(kQuotePrefetchLimit).toList();
     for (final r in targets) {
       if (_disposed) return;
-      if (quotes.containsKey(r.index) || loadingQuotes.contains(r.index)) continue;
+      if (quotes.containsKey(r.index) || loadingQuotes.contains(r.index)) {
+        continue;
+      }
       await refreshQuotes(r);
     }
   }
@@ -463,13 +467,13 @@ class _NovelReviewSheetState extends State<NovelReviewSheet> {
           horizontal: AppTokens.spaceMd, vertical: AppTokens.spaceXs),
       child: Row(
         children: <Widget>[
-          ChoiceChip(
+          AppFilterChip(
             label: Text(l10n.novelReviewScopeChapter),
             selected: c.paragraph == null,
             onSelected: (_) => c.setScope(null),
           ),
           const SizedBox(width: AppTokens.spaceSm),
-          ChoiceChip(
+          AppFilterChip(
             // 从段落进入时段号固定为入口段；源声明 paragraphRule 时也允许
             // 直接按段查看（段号来自入口/默认 0）。
             label: Text(l10n.novelReviewScopeParagraph(
@@ -655,7 +659,8 @@ class _NovelReviewSheetState extends State<NovelReviewSheet> {
                             label: l10n.novelReviewDelete,
                             onTap: c.posting
                                 ? null
-                                : () => _confirmDelete(context, c, review, l10n),
+                                : () =>
+                                    _confirmDelete(context, c, review, l10n),
                           ),
                       ],
                     ),
