@@ -1376,6 +1376,24 @@ abstract class AppLocalizations {
   /// **'Bar opacity'**
   String get glassBarOpacity;
 
+  /// No description provided for @topBarGlassAlways.
+  ///
+  /// In en, this message translates to:
+  /// **'Always show top bar glass'**
+  String get topBarGlassAlways;
+
+  /// No description provided for @topBarGlassAlwaysDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it'**
+  String get topBarGlassAlwaysDesc;
+
+  /// No description provided for @topBarGlassOpacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Top bar opacity'**
+  String get topBarGlassOpacity;
+
   /// No description provided for @customColor.
   ///
   /// In en, this message translates to:

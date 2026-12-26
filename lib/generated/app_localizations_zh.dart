@@ -686,6 +686,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get glassBarOpacity => '栏位不透明度';
 
   @override
+  String get topBarGlassAlways => '顶栏常显毛玻璃';
+
+  @override
+  String get topBarGlassAlwaysDesc => '开启后顶栏始终半透明模糊，可单独调节通透度；关闭则仅滚动穿透时模糊';
+
+  @override
+  String get topBarGlassOpacity => '顶栏不透明度';
+
+  @override
   String get customColor => '自定义颜色';
 
   @override

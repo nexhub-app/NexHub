@@ -117,6 +117,7 @@ class AppChrome extends StatelessWidget {
     this.border,
     this.store,
     this.forceOpaque = false,
+    this.opacityOverride,
   });
 
   final Widget child;
@@ -130,6 +131,12 @@ class AppChrome extends StatelessWidget {
   /// true 时强制实色（顶栏内容未滚过其下方 / 需要绝对对比度）。
   final bool forceOpaque;
 
+  /// 玻璃底色不透明度覆盖值（null 时用全局 `glassBarOpacity`）。
+  ///
+  /// 顶栏使用独立的 [GeneralSettings.topBarGlassOpacity]，默认更通透，
+  /// 让背景透过顶栏的效果明显且可自定义。
+  final double? opacityOverride;
+
   @override
   Widget build(BuildContext context) {
     final GeneralSettingsStore settingsStore =
@@ -139,8 +146,10 @@ class AppChrome extends StatelessWidget {
       builder: (BuildContext context, Widget? _) {
         final ColorScheme cs = Theme.of(context).colorScheme;
         final double sigma = settingsStore.glassBlurSigma;
-        final double tint =
-            nexChromeTintOpacity(cs, settingsStore.glassBarOpacity);
+        final double tint = nexChromeTintOpacity(
+          cs,
+          opacityOverride ?? settingsStore.glassBarOpacity,
+        );
         final NexChromeStyle style = resolveNexChromeStyle(
           context,
           requested: settingsStore.chromeStyle,
@@ -198,11 +207,11 @@ class AppChrome extends StatelessWidget {
 
 /// 顶栏统一入口（替代页面里手写的 `AppBar` + 自绘玻璃）。
 ///
-/// 行为（P3-2）：
-/// - 顶部静止（[scrolledUnder] 为 false）：保持不透明表面，标题 / 状态栏图标
-///   对比度最高，也不触发 `BackdropFilter`；
-/// - 内容滚过顶栏下方：`glass` / `liquidGlass` 档位才启用模糊 + 半透明；
-///   其余档位仍为实色，仅加一条发丝底边区分层次；
+/// 行为：
+/// - `glass` / `liquidGlass` 档位 + 顶栏常显（默认）：静止即半透明模糊，
+///   底色不透明度走独立的 `topBarGlassOpacity`（默认更通透），可在外观设置自定义；
+/// - 顶栏常显关闭时：静止保持不透明表面，内容滚过顶栏下方才启用模糊；
+///   两种情况下 `surface` 档位与 Focus / 高对比 / 低性能回退始终实色；
 /// - 滑动过程中只在「越过 / 回落」翻转时重建一次，不逐帧重建顶栏，
 ///   避免滚动时重复嵌套 `BackdropFilter`。
 class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
@@ -253,33 +262,44 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return AppChrome(
-      store: store,
-      forceOpaque: !scrolledUnder,
-      border: scrolledUnder
-          ? Border(
-              bottom: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.4),
-              ),
-            )
-          : null,
-      child: AppBar(
-        title: title,
-        leading: leading,
-        actions: actions,
-        bottom: bottom,
-        centerTitle: centerTitle,
-        foregroundColor: foregroundColor,
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        shadowColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        toolbarHeight: toolbarHeight,
-        leadingWidth: leadingWidth,
-        titleSpacing: titleSpacing,
-      ),
+    final GeneralSettingsStore settingsStore =
+        store ?? GeneralSettingsStore.instance;
+    return ListenableBuilder(
+      listenable: settingsStore,
+      builder: (BuildContext context, Widget? _) {
+        final ColorScheme cs = Theme.of(context).colorScheme;
+        // 顶栏常显玻璃（默认）：开启玻璃档位即半透明模糊，可自定义通透度；
+        // 关闭后仅在内容滚过顶栏下方时启用（滚动穿透）。
+        final bool frosted = scrolledUnder || settingsStore.topBarGlassAlways;
+        return AppChrome(
+          store: settingsStore,
+          opacityOverride: settingsStore.topBarGlassOpacity,
+          forceOpaque: !frosted,
+          border: scrolledUnder
+              ? Border(
+                  bottom: BorderSide(
+                    color: cs.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                )
+              : null,
+          child: AppBar(
+            title: title,
+            leading: leading,
+            actions: actions,
+            bottom: bottom,
+            centerTitle: centerTitle,
+            foregroundColor: foregroundColor,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            toolbarHeight: toolbarHeight,
+            leadingWidth: leadingWidth,
+            titleSpacing: titleSpacing,
+          ),
+        );
+      },
     );
   }
 }

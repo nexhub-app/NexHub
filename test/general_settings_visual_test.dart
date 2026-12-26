@@ -49,19 +49,25 @@ void main() {
       expect(s.backgroundSeedEnabled, isFalse);
       expect(s.glassBlurSigma, kGlassBlurSigmaDefault);
       expect(s.glassBarOpacity, kGlassBarOpacityDefault);
+      // 顶栏常显玻璃默认开启，独立通透度更低（透过效果直接可见）。
+      expect(s.topBarGlassAlways, isTrue);
+      expect(s.topBarGlassOpacity, kTopBarGlassOpacityDefault);
     });
 
     test('构造时显式 chromeStyle 与旧开关互相同步', () {
-      const GeneralSettings glass = GeneralSettings(chromeStyle: NexChromeStyle.glass);
+      const GeneralSettings glass =
+          GeneralSettings(chromeStyle: NexChromeStyle.glass);
       expect(glass.glassEffectEnabled, isTrue);
 
       const GeneralSettings surface = GeneralSettings();
       expect(surface.glassEffectEnabled, isFalse);
 
       // 仅传旧开关：true → glass，false → surface。
-      const GeneralSettings legacyOn = GeneralSettings(glassEffectEnabled: true);
+      const GeneralSettings legacyOn =
+          GeneralSettings(glassEffectEnabled: true);
       expect(legacyOn.chromeStyle, NexChromeStyle.glass);
-      const GeneralSettings legacyOff = GeneralSettings(glassEffectEnabled: false);
+      const GeneralSettings legacyOff =
+          GeneralSettings(glassEffectEnabled: false);
       expect(legacyOff.chromeStyle, NexChromeStyle.surface);
     });
   });
@@ -81,7 +87,8 @@ void main() {
 
     test('缺 chromeStyle：旧 glassEffectEnabled=false 或缺失 → surface', () {
       expect(
-        GeneralSettings.fromJson(<String, dynamic>{'glassEffectEnabled': false}).chromeStyle,
+        GeneralSettings.fromJson(<String, dynamic>{'glassEffectEnabled': false})
+            .chromeStyle,
         NexChromeStyle.surface,
       );
       expect(
@@ -112,39 +119,46 @@ void main() {
       final GeneralSettings high = GeneralSettings.fromJson(<String, dynamic>{
         'glassBlurSigma': 999,
         'glassBarOpacity': 5.0,
+        'topBarGlassOpacity': 5.0,
         'backgroundDim': 9.0,
         'backgroundBlur': 500,
       });
       expect(high.glassBlurSigma, kGlassBlurSigmaMax);
       expect(high.glassBarOpacity, kGlassBarOpacityMax);
+      expect(high.topBarGlassOpacity, kTopBarGlassOpacityMax);
       expect(high.backgroundDim, kBackgroundDimMax);
       expect(high.backgroundBlur, kBackgroundBlurMax);
 
       final GeneralSettings low = GeneralSettings.fromJson(<String, dynamic>{
         'glassBlurSigma': -5,
         'glassBarOpacity': 0.0,
+        'topBarGlassOpacity': 0.0,
         'backgroundDim': -1,
         'backgroundBlur': -3,
       });
       expect(low.glassBlurSigma, kGlassBlurSigmaMin);
       expect(low.glassBarOpacity, kGlassBarOpacityMin);
+      expect(low.topBarGlassOpacity, kTopBarGlassOpacityMin);
       expect(low.backgroundDim, kBackgroundDimMin);
       expect(low.backgroundBlur, kBackgroundBlurMin);
 
       final GeneralSettings bad = GeneralSettings.fromJson(<String, dynamic>{
         'glassBlurSigma': 'abc',
         'glassBarOpacity': double.nan,
+        'topBarGlassOpacity': 'abc',
         'backgroundDim': null,
         'backgroundBlur': 'x',
       });
       expect(bad.glassBlurSigma, kGlassBlurSigmaDefault);
+      expect(bad.topBarGlassOpacity, kTopBarGlassOpacityDefault);
       expect(bad.glassBarOpacity, kGlassBarOpacityDefault);
       expect(bad.backgroundDim, kBackgroundDimDefault);
       expect(bad.backgroundBlur, kBackgroundBlurDefault);
     });
 
     test('backgroundMode=image 但路径缺失/不可读 → 回落 none', () {
-      final GeneralSettings missing = GeneralSettings.fromJson(<String, dynamic>{
+      final GeneralSettings missing =
+          GeneralSettings.fromJson(<String, dynamic>{
         'backgroundMode': 'image',
       });
       expect(missing.backgroundMode, NexBackgroundMode.none);
@@ -179,7 +193,8 @@ void main() {
       expect(glass['glassEffectEnabled'], isTrue);
 
       final Map<String, dynamic> liquid =
-          const GeneralSettings(chromeStyle: NexChromeStyle.liquidGlass).toJson();
+          const GeneralSettings(chromeStyle: NexChromeStyle.liquidGlass)
+              .toJson();
       expect(liquid['chromeStyle'], 'liquidGlass');
       expect(liquid['glassEffectEnabled'], isTrue);
 

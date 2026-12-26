@@ -243,6 +243,8 @@ void main() {
     testWidgets('顶栏未滚动穿透时实色，滚过后才启用模糊', (tester) async {
       final GeneralSettingsStore store =
           await _store(style: NexChromeStyle.glass);
+      // 关闭顶栏常显：回到「仅滚动穿透时模糊」。
+      await store.setTopBarGlassAlways(false);
       Widget host(bool scrolledUnder) => _host(
             Scaffold(
               appBar: AppTopBar(
@@ -258,6 +260,43 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
 
       await tester.pumpWidget(host(true));
+      expect(find.byType(BackdropFilter), findsOneWidget);
+    });
+
+    testWidgets('顶栏常显玻璃默认开启，独立不透明度可自定义', (tester) async {
+      final GeneralSettingsStore store =
+          await _store(style: NexChromeStyle.glass);
+      await tester.pumpWidget(_host(
+        Scaffold(
+          appBar: AppTopBar(
+            store: store,
+            title: const Text('标题'),
+            scrolledUnder: false,
+          ),
+        ),
+      ));
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      Material glassMaterial() => tester.widget<Material>(
+            find
+                .descendant(
+                  of: find.byType(AppChrome),
+                  matching: find.byType(Material),
+                )
+                .first,
+          );
+      expect(
+          glassMaterial().color!.a, closeTo(kTopBarGlassOpacityDefault, 0.01));
+
+      await store.setTopBarGlassOpacity(0.32);
+      await tester.pump();
+      expect(glassMaterial().color!.a, closeTo(0.32, 0.01));
+
+      await store.setTopBarGlassAlways(false);
+      await tester.pump();
+      expect(find.byType(BackdropFilter), findsNothing);
+
+      await store.setTopBarGlassAlways(true);
+      await tester.pump();
       expect(find.byType(BackdropFilter), findsOneWidget);
     });
 
@@ -329,6 +368,8 @@ void main() {
       ));
       await tester.pump();
       expect(find.byType(AppTopBar), findsOneWidget);
+      // 顶栏标题「书架 / 媒体库」居中显示。
+      expect(tester.widget<AppBar>(find.byType(AppBar)).centerTitle, isTrue);
       expect(
         tester.widget<AppTopBar>(find.byType(AppTopBar)).scrolledUnder,
         isFalse,

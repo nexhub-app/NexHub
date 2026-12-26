@@ -403,7 +403,9 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     if (copied == null) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(AppLocalizations.of(context).backgroundImageImportFailed)),
+          SnackBar(
+              content: Text(
+                  AppLocalizations.of(context).backgroundImageImportFailed)),
         );
       }
       return;
@@ -744,6 +746,49 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                                 glassOn ? (_) => AppHaptics.light() : null,
                             onChanged:
                                 glassOn ? store.setGlassBarOpacity : null,
+                          ),
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.vertical_align_top_rounded,
+                        title: l10n.topBarGlassAlways,
+                        subtitle: glassOn
+                            ? l10n.topBarGlassAlwaysDesc
+                            : l10n.glassNeedsChromeStyle,
+                        trailing: Switch(
+                          value: store.topBarGlassAlways,
+                          onChanged: glassOn
+                              ? (bool v) {
+                                  v
+                                      ? AppHaptics.toggleOn()
+                                      : AppHaptics.toggleOff();
+                                  store.setTopBarGlassAlways(v);
+                                }
+                              : null,
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.gradient_rounded,
+                        title: l10n.topBarGlassOpacity,
+                        subtitle: glassOn
+                            ? '${(store.topBarGlassOpacity * 100).round()}%'
+                            : l10n.glassNeedsChromeStyle,
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kTopBarGlassOpacityMin,
+                            max: kTopBarGlassOpacityMax,
+                            divisions: 14,
+                            value: store.topBarGlassOpacity.clamp(
+                              kTopBarGlassOpacityMin,
+                              kTopBarGlassOpacityMax,
+                            ),
+                            onChangeStart:
+                                glassOn ? (_) => AppHaptics.light() : null,
+                            onChanged:
+                                glassOn ? store.setTopBarGlassOpacity : null,
                           ),
                         ),
                       ),

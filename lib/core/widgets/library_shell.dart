@@ -17,6 +17,7 @@ import 'app_segmented_tabs.dart';
 import 'bookshelf_filter_sheet.dart';
 import 'favorite_group_bar.dart';
 import 'layout_picker_button.dart';
+import 'layout_picker_dialog.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 
 /// Unified library shell shared by the media / manga / novel modules.
@@ -162,8 +163,8 @@ class _LibraryShellState extends State<LibraryShell> {
           // expressive 顶栏高度 68：显式透传主题高度，避免被 Scaffold 按
           // 默认 56 压缩（标题/图标挤在一起就不像 M3E 顶栏了）。
           toolbarHeight: Theme.of(context).appBarTheme.toolbarHeight,
-          // M3E 顶栏标题贴左放大显示；Focus / 旧版仍居中。
-          centerTitle: !expressive,
+          // 顶栏标题「书架 / 媒体库」居中（M3E 顶栏居中大标题）。
+          centerTitle: true,
           leadingWidth: 96,
           title: ValueListenableBuilder<double>(
             valueListenable: _titleShrink,
@@ -181,6 +182,8 @@ class _LibraryShellState extends State<LibraryShell> {
                     AppIconButton(
                       icon: Icons.search_rounded,
                       tooltip: l10n.search,
+                      filled: expressive,
+                      compact: expressive,
                       onPressed: () {
                         AppHaptics.selectionClick();
                         widget.onSearch();
@@ -191,6 +194,8 @@ class _LibraryShellState extends State<LibraryShell> {
                       AppIconButton(
                         icon: Icons.add_rounded,
                         tooltip: widget.emptyActionLabel ?? l10n.import,
+                        filled: expressive,
+                        compact: expressive,
                         onPressed: () {
                           AppHaptics.selectionClick();
                           widget.onEmptyAction!();
@@ -201,6 +206,8 @@ class _LibraryShellState extends State<LibraryShell> {
                       AppIconButton(
                         icon: Icons.delete_sweep_rounded,
                         tooltip: l10n.clearHistory,
+                        filled: expressive,
+                        compact: expressive,
                         onPressed: _confirmClearHistory,
                       ),
                   ],
@@ -213,8 +220,20 @@ class _LibraryShellState extends State<LibraryShell> {
                 tooltip: l10n.filter,
                 onPressed: _openFilterSheet,
                 color: _filter.isDefault ? null : scheme.primary,
+                filled: expressive,
+                compact: expressive,
               ),
-              const LayoutPickerButton(),
+              // 布局入口：expressive 下也用 M3E 色调药丸图标按钮。
+              if (expressive)
+                AppIconButton(
+                  icon: Icons.view_module_rounded,
+                  tooltip: l10n.layoutOpenSettings,
+                  filled: true,
+                  compact: true,
+                  onPressed: () => showLayoutPickerDialog(context),
+                )
+              else
+                const LayoutPickerButton(),
             ],
           ],
         ),

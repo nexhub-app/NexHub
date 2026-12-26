@@ -708,6 +708,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get glassBarOpacity => 'Bar opacity';
 
   @override
+  String get topBarGlassAlways => 'Always show top bar glass';
+
+  @override
+  String get topBarGlassAlwaysDesc =>
+      'Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it';
+
+  @override
+  String get topBarGlassOpacity => 'Top bar opacity';
+
+  @override
   String get customColor => 'Custom Color';
 
   @override
