@@ -100,7 +100,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
     _exportSaveDebounce?.cancel();
     _exportCssController.dispose();
     _exportIntroController.dispose();
-    _stopVoicePreview();
+    unawaited(_stopVoicePreview(notify: false));
     super.dispose();
   }
 
@@ -221,10 +221,14 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
   String? _previewingVoice;
 
   /// 停止并清理当前试听（切音色 / 离开页面时调用）。
-  Future<void> _stopVoicePreview() async {
+  Future<void> _stopVoicePreview({bool notify = true}) async {
     final p = _previewPlayer;
     _previewPlayer = null;
-    if (mounted) setState(() => _previewingVoice = null);
+    if (notify) {
+      if (mounted) setState(() => _previewingVoice = null);
+    } else {
+      _previewingVoice = null;
+    }
     if (p != null) {
       try {
         await p.dispose();
@@ -253,7 +257,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
         role: 'preview',
       );
       final bytes = result.bytes;
-      if (bytes == null || !mounted) {
+      if (!mounted) return;
+      if (bytes == null) {
         setState(() => _previewingVoice = null);
         return;
       }
@@ -909,6 +914,134 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           ),
                         ],
                       ),
+                      // 加粗字重滑块（100–900）：仅加粗开启时显示并生效。
+                      // divisions 取 8 使滑块停在 100/200/.../900 整百档位，
+                      // 与 resolveBodyTextStyle 的 switch 精确匹配，避免 150/250 等
+                      // 中间值落到 default 的 w900 导致字重忽粗忽细。
+                      SettingsExpand(
+                        visible: _settings.novelFontBold,
+                        padding: const EdgeInsets.only(
+                            top: AppTokens.spaceXs),
+                        child: SettingsSliderTile(
+                          key: const ValueKey<String>('novel.fontWeightFine'),
+                          label: l10n.novelFontWeightFine,
+                          value: _settings.novelFontWeightValue.toDouble(),
+                          min: 100,
+                          max: 900,
+                          divisions: 8,
+                          display: '${_settings.novelFontWeightValue}',
+                          onChanged: (v) => _update(_settings.copyWith(
+                              novelFontWeightValue: v.round())),
+                        ),
+                      ),
+                      // 下划线参数紧跟下划线开关，自上而下展开；不再散落到
+                      // 「排版增强」和「阴影」两张卡片里。
+                      SettingsExpand(
+                        visible: _settings.novelFontUnderline,
+                        padding: const EdgeInsets.only(
+                            top: AppTokens.spaceXs),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(l10n.novelUnderlineStyle,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(fontWeight: FontWeight.w500)),
+                            const SizedBox(height: AppTokens.spaceXs),
+                            Wrap(
+                              spacing: AppTokens.spaceSm,
+                              runSpacing: AppTokens.spaceSm,
+                              children: <Widget>[
+                                for (final s in NovelUnderlineStyle.values)
+                                  AppValuePulse(
+                                    trigger:
+                                        _settings.novelUnderlineStyle ==
+                                            s.name,
+                                    from: 0.9,
+                                    child: AppFilterChip(
+                                      label: Text(switch (s) {
+                                        NovelUnderlineStyle.solid =>
+                                          l10n.novelUnderlineStyleSolid,
+                                        NovelUnderlineStyle.dashed =>
+                                          l10n.novelUnderlineStyleDashed,
+                                        NovelUnderlineStyle.wavy =>
+                                          l10n.novelUnderlineStyleWavy,
+                                        NovelUnderlineStyle.dotted =>
+                                          l10n.novelUnderlineStyleDotted,
+                                      }),
+                                      selected:
+                                          _settings.novelUnderlineStyle ==
+                                              s.name,
+                                      onSelected: (_) {
+                                        AppHaptics.selectionClick();
+                                        _update(_settings.copyWith(
+                                            novelUnderlineStyle: s.name));
+                                      },
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            _colorTile(
+                              context: context,
+                              l10n: l10n,
+                              title: l10n.novelUnderlineColor,
+                              subtitle: _settings.novelUnderlineColor == null
+                                  ? l10n.novelUnderlineColorAuto
+                                  : null,
+                              current: _settings.novelUnderlineColor,
+                              fallback: const Color(0xFF1A1A1A),
+                              onPicked: (c) => _update(
+                                  _settings.copyWith(novelUnderlineColor: c)),
+                              onClear: () => _update(_settings.copyWith(
+                                  novelUnderlineColor: null)),
+                              clearTooltip: l10n.novelUnderlineColorAuto,
+                            ),
+                            SettingsSliderTile(
+                              label: l10n.novelUnderlineThickness,
+                              value: _settings.novelUnderlineThickness,
+                              min: 0.5,
+                              max: 6,
+                              divisions: 22,
+                              display:
+                                  '${_settings.novelUnderlineThickness.toStringAsFixed(1)} px',
+                              onChanged: (v) => _update(_settings.copyWith(
+                                  novelUnderlineThickness: v)),
+                            ),
+                            SettingsExpand(
+                              visible: _settings.novelUnderlineStyle ==
+                                  NovelUnderlineStyle.dashed.name,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  SettingsSliderTile(
+                                    label: l10n.novelUnderlineDashLength,
+                                    value: _settings.novelUnderlineDashLength,
+                                    min: 1,
+                                    max: 16,
+                                    divisions: 30,
+                                    display:
+                                        '${_settings.novelUnderlineDashLength.toStringAsFixed(0)} px',
+                                    onChanged: (v) => _update(_settings
+                                        .copyWith(novelUnderlineDashLength: v)),
+                                  ),
+                                  SettingsSliderTile(
+                                    label: l10n.novelUnderlineDashGap,
+                                    value: _settings.novelUnderlineDashGap,
+                                    min: 0,
+                                    max: 16,
+                                    divisions: 32,
+                                    display:
+                                        '${_settings.novelUnderlineDashGap.toStringAsFixed(0)} px',
+                                    onChanged: (v) => _update(_settings
+                                        .copyWith(novelUnderlineDashGap: v)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: AppTokens.spaceMd),
                       // 正文字体族（与阅读器面板对齐：系统 / 衬线 / 等宽）
                       Text(l10n.customFont,
@@ -967,25 +1100,6 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         context: context,
                         l10n: l10n,
                         isTitle: false,
-                      ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      // 加粗字重滑块（100–900）：仅加粗开启时显示并生效。
-                      // divisions 取 8 使滑块停在 100/200/.../900 整百档位，
-                      // 与 resolveBodyTextStyle 的 switch 精确匹配，避免 150/250 等
-                      // 中间值落到 default 的 w900 导致字重忽粗忽细。
-                      SettingsExpand(
-                        visible: _settings.novelFontBold,
-                        child: SettingsSliderTile(
-                          key: const ValueKey<String>('novel.fontWeightFine'),
-                          label: l10n.novelFontWeightFine,
-                          value: _settings.novelFontWeightValue.toDouble(),
-                          min: 100,
-                          max: 900,
-                          divisions: 8,
-                          display: '${_settings.novelFontWeightValue}',
-                          onChanged: (v) => _update(_settings.copyWith(
-                              novelFontWeightValue: v.round())),
-                        ),
                       ),
                     ],
                   ),
@@ -1053,44 +1167,6 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                                   AppHaptics.selectionClick();
                                   _update(_settings.copyWith(
                                       novelLineBreakMode: m.name));
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      // 下划线样式。
-                      Text(l10n.novelUnderlineStyle,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontWeight: FontWeight.w500)),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Wrap(
-                        spacing: AppTokens.spaceSm,
-                        runSpacing: AppTokens.spaceSm,
-                        children: <Widget>[
-                          for (final s in NovelUnderlineStyle.values)
-                            AppValuePulse(
-                              trigger: _settings.novelUnderlineStyle == s.name,
-                              from: 0.9,
-                              child: AppFilterChip(
-                                label: Text(switch (s) {
-                                  NovelUnderlineStyle.solid =>
-                                    l10n.novelUnderlineStyleSolid,
-                                  NovelUnderlineStyle.dashed =>
-                                    l10n.novelUnderlineStyleDashed,
-                                  NovelUnderlineStyle.wavy =>
-                                    l10n.novelUnderlineStyleWavy,
-                                  NovelUnderlineStyle.dotted =>
-                                    l10n.novelUnderlineStyleDotted,
-                                }),
-                                selected:
-                                    _settings.novelUnderlineStyle == s.name,
-                                onSelected: (_) {
-                                  AppHaptics.selectionClick();
-                                  _update(_settings.copyWith(
-                                      novelUnderlineStyle: s.name));
                                 },
                               ),
                             ),
@@ -1303,12 +1379,12 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                     ],
                   ),
 
-                  // ── 4. 阴影与下划线 ──
+                  // ── 4. 阴影 ──
                   SettingsCard(
                     key: const ValueKey<String>('novel.shadowUnderline'),
                     initiallyExpanded: false,
                     index: 3,
-                    title: l10n.novelSectionShadowUnderline,
+                    title: l10n.novelSectionShadow,
                     children: <Widget>[
                       SettingsSwitchTile(
                         title: l10n.novelTextShadow,
@@ -1368,85 +1444,6 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                                   '${_settings.novelShadowOffsetY.toStringAsFixed(1)} px',
                               onChanged: (v) => _update(
                                   _settings.copyWith(novelShadowOffsetY: v)),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Divider(height: 1),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      SettingsExpand(
-                        visible: _settings.novelFontUnderline,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            _colorTile(
-                              context: context,
-                              l10n: l10n,
-                              title: l10n.novelUnderlineColor,
-                              subtitle: _settings.novelUnderlineColor == null
-                                  ? l10n.novelUnderlineColorAuto
-                                  : null,
-                              current: _settings.novelUnderlineColor,
-                              fallback: const Color(0xFF1A1A1A),
-                              onPicked: (c) => _update(
-                                  _settings.copyWith(novelUnderlineColor: c)),
-                              onClear: () => _update(_settings.copyWith(
-                                  novelUnderlineColor: null)),
-                              clearTooltip: l10n.novelUnderlineColorAuto,
-                            ),
-                            SettingsSliderTile(
-                              label: l10n.novelUnderlineThickness,
-                              value: _settings.novelUnderlineThickness,
-                              min: 0.5,
-                              max: 6,
-                              divisions: 22,
-                              display:
-                                  '${_settings.novelUnderlineThickness.toStringAsFixed(1)} px',
-                              onChanged: (v) => _update(_settings.copyWith(
-                                  novelUnderlineThickness: v)),
-                            ),
-                            // 「虚线」开关直接改写下划线样式：勾选切到 dashed、取消回到
-                            // solid。旧 bool 字段 underlineDashed 已是死副本（渲染只认
-                            // style），仅保留兼容读取，不再写入。
-                            SettingsSwitchTile(
-                              title: l10n.novelUnderlineDashed,
-                              value: _settings.novelUnderlineStyle ==
-                                  NovelUnderlineStyle.dashed.name,
-                              onChanged: (v) => _update(_settings.copyWith(
-                                  novelUnderlineStyle: v
-                                      ? NovelUnderlineStyle.dashed.name
-                                      : NovelUnderlineStyle.solid.name)),
-                            ),
-                            SettingsExpand(
-                              visible: _settings.novelUnderlineStyle ==
-                                  NovelUnderlineStyle.dashed.name,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  SettingsSliderTile(
-                                    label: l10n.novelUnderlineDashLength,
-                                    value: _settings.novelUnderlineDashLength,
-                                    min: 1,
-                                    max: 16,
-                                    divisions: 30,
-                                    display:
-                                        '${_settings.novelUnderlineDashLength.toStringAsFixed(0)} px',
-                                    onChanged: (v) => _update(_settings
-                                        .copyWith(novelUnderlineDashLength: v)),
-                                  ),
-                                  SettingsSliderTile(
-                                    label: l10n.novelUnderlineDashGap,
-                                    value: _settings.novelUnderlineDashGap,
-                                    min: 0,
-                                    max: 16,
-                                    divisions: 32,
-                                    display:
-                                        '${_settings.novelUnderlineDashGap.toStringAsFixed(0)} px',
-                                    onChanged: (v) => _update(_settings
-                                        .copyWith(novelUnderlineDashGap: v)),
-                                  ),
-                                ],
-                              ),
                             ),
                           ],
                         ),

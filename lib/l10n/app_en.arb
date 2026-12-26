@@ -3653,6 +3653,7 @@
   "novelClearFontFile": "Clear font file",
   "novelEmphasisColor": "Emphasis color",
   "novelEmphasisColorAuto": "Auto (title color)",
+  "novelSectionShadow": "Shadow",
   "novelSectionShadowUnderline": "Shadow & underline",
   "novelShadowBlur": "Shadow blur radius",
   "novelShadowOffsetX": "Shadow horizontal offset",

@@ -1415,6 +1415,13 @@ List<NovelBottomTool> _parseBottomToolbarSlots(Object? raw) {
 /// 新语义下 fontWeightValue 仅是加粗开启时的滑块值，这里把旧数据统一
 /// 折算：权重 >=600 视为加粗，<600 视为未加粗。
 bool _legacyFontBold(Map<String, dynamic> json) {
+  final int schema = (json['schema'] as num?)?.toInt() ?? 1;
+  // schema 2 起 fontWeightValue 只是「加粗开启时」的滑块值，不能再拿它
+  // 反向推断加粗状态；否则 mergedWithKeys 用 toJson 的默认 700 重新解析时，
+  // 会把全局/本书明确关闭的 fontBold 误改回 true。
+  if (schema >= kNovelPrefsSchema) {
+    return json['fontBold'] as bool? ?? false;
+  }
   final rawWeight = (json['fontWeightValue'] as num?)?.toInt();
   if (rawWeight == null) return json['fontBold'] as bool? ?? false;
   return rawWeight >= 600;

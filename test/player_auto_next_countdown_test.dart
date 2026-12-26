@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nexhub/core/theme/app_tokens.dart';
 import 'package:nexhub/features/player/presentation/video_auto_next_countdown.dart';
 
 void main() {
@@ -100,5 +101,48 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('player_auto_next_countdown')), findsNothing);
+  });
+
+  testWidgets('播放器 Stack 定位只约束左边距：窄屏下仍左贴边且不铺满整行',
+      (WidgetTester tester) async {
+    final ValueNotifier<int> left = ValueNotifier<int>(8);
+    addTearDown(left.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 640,
+            child: Stack(
+              children: <Widget>[
+                Positioned(
+                  left: AppTokens.spaceLg,
+                  bottom: 28,
+                  child: PlayerAutoNextCountdown(
+                    leftListenable: left,
+                    totalSeconds: 8,
+                    labelBuilder: (int value) => '$value 秒后自动播放下一集',
+                    cancelLabel: '取消',
+                    onCancel: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Rect pillRect = tester.getRect(
+      find.byKey(const Key('player_auto_next_countdown')),
+    );
+    expect(pillRect.left, closeTo(AppTokens.spaceLg, 0.5));
+    expect(pillRect.right, lessThan(360 - AppTokens.spaceLg));
+    expect(pillRect.width, lessThan(320));
+    // 紧凑条的中心位于屏幕中线左侧，不存在居中观感。
+    expect(pillRect.center.dx, lessThan(180));
   });
 }

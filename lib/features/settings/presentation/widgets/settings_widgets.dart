@@ -353,7 +353,7 @@ class _SettingsCardState extends State<SettingsCard> {
 
   /// 将卡片 children 归并为语义分段：间距/分隔线丢弃；纯文字作为前导标签
   /// 并入下一个控件；条件展开区并入前一个控件所在分段并始终保持挂载，
-  /// 由 [SettingsExpand] 自身的弹簧折叠完成自上而下展开/收起；
+  /// 由 [SettingsExpand] 按源顺序即时显隐，不播放弹出动画；
   /// [SettingsSectionList] 递归摊平，保证复合面板内的每个逻辑项都参与外层
   /// 缝隙与圆角计算。
   List<Widget> _buildCardContent(BuildContext context, ThemeData theme) {
@@ -378,8 +378,7 @@ class _SettingsCardState extends State<SettingsCard> {
         } else if (buckets.isEmpty) {
           buckets.add(<Widget>[child]);
         } else {
-          // 始终挂载：visible=false 时由 SettingsExpand 内部弹簧动画把高度
-          // 收到 0，避免父级直接卸载导致瞬间跳位、后续分段索引重排。
+          // 始终挂载：visible=false 时仅收缩为无高度占位，避免分段索引重排。
           buckets.last.add(child);
         }
         return;
@@ -715,21 +714,16 @@ class SettingsSwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 切换时整行轻微弹性脉冲（力度收敛，避免大面积晃动）。
-    return AppValuePulse(
-      trigger: value,
-      from: 0.94,
-      child: SwitchListTile(
-        title: Text(title),
-        subtitle: subtitle != null ? Text(subtitle!) : null,
-        value: value,
-        // MD3「Toggle on/off」：开强关弱，与官方开关触感一致。
-        onChanged: (v) {
-          v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
-          onChanged(v);
-        },
-        contentPadding: EdgeInsets.zero,
-      ),
+    return SwitchListTile(
+      title: Text(title),
+      subtitle: subtitle != null ? Text(subtitle!) : null,
+      value: value,
+      // MD3「Toggle on/off」：开强关弱，与官方开关触感一致。
+      onChanged: (v) {
+        v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+        onChanged(v);
+      },
+      contentPadding: EdgeInsets.zero,
     );
   }
 }
@@ -931,9 +925,9 @@ class SettingsChoiceChipData<T> {
 
 /// 条件展开区域：依赖开关/选项显隐的子设置项组。
 ///
-/// 包住「开启某开关后才会出现」的一组设置项，[visible] 变化时高度平滑
-/// 过渡（[AnimatedSize]）+ 内容淡入上滑（[AnimatedSwitcher]），避免生硬
-/// 地"啪"一下出现/消失，与卡片折叠手感一致。
+/// 包住「开启某开关后才会出现」的一组设置项。开关项不播放弹出/展开动画，
+/// [visible] 变化时按源码自上而下即时显隐，并始终让子项占满可用宽度、保持
+/// 左对齐，避免窄内容被居中显示。
 class SettingsExpand extends StatelessWidget {
   final bool visible;
   final Widget child;
@@ -950,50 +944,16 @@ class SettingsExpand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool expressive = NexSurfaceScope.isExpressive(context);
-    if (expressive) {
-      return NexM3ESpringFold(
-        expanded: visible,
-        fade: true,
-        child: Padding(
-          key: const ValueKey<String>('settings-expand-open'),
-          padding: padding ?? EdgeInsets.zero,
-          child: child,
-        ),
+    if (!visible) {
+      return const SizedBox(
+        key: ValueKey<String>('settings-expand-closed'),
+        width: double.infinity,
       );
     }
-    return AnimatedSize(
-      duration: AppTokens.durBase,
-      curve: AppCurves.smooth,
-      alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: AppTokens.durBase,
-        switchInCurve: AppCurves.smooth,
-        switchOutCurve: Curves.easeOutCubic,
-        transitionBuilder: (Widget child, Animation<double> animation) {
-          return FadeTransition(
-            opacity: animation,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, -0.04),
-                end: Offset.zero,
-              ).animate(animation),
-              child: child,
-            ),
-          );
-        },
-        child: visible
-            ? Padding(
-                key: const ValueKey<String>('settings-expand-open'),
-                padding:
-                    padding ?? const EdgeInsets.only(top: AppTokens.spaceMd),
-                child: child,
-              )
-            : const SizedBox(
-                key: ValueKey<String>('settings-expand-closed'),
-                width: double.infinity,
-              ),
-      ),
+    return Padding(
+      key: const ValueKey<String>('settings-expand-open'),
+      padding: padding ?? EdgeInsets.zero,
+      child: SizedBox(width: double.infinity, child: child),
     );
   }
 }

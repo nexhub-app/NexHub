@@ -10363,6 +10363,18 @@ const List<String> _kNovelSecFontTerms = <String>[
   '粗体',
   '斜体',
   '下划线',
+  '下划线样式',
+  '下划线颜色',
+  '下划线线宽',
+  '实线',
+  '虚线',
+  '波浪',
+  '点线',
+  '线宽',
+  '颜色',
+  '实线段长',
+  '间隙',
+  '比例',
   '字体',
   '字体文件',
   '字族',
@@ -10380,11 +10392,6 @@ const List<String> _kNovelSecTypographyTerms = <String>[
   '断行',
   '中文',
   '禁则',
-  '下划线',
-  '实线',
-  '虚线',
-  '波浪',
-  '点线',
   '插图',
   '滚动',
   '图片',
@@ -10399,8 +10406,6 @@ const List<String> _kNovelSecTypographyTerms = <String>[
   '靠右',
   '卡片式',
   '对齐方式',
-  '下划线样式',
-  '波浪线',
   '自然',
   '接续',
   '下一章',
@@ -10442,22 +10447,17 @@ const List<String> _kNovelSecHeaderFooterTerms = <String>[
   '颜色',
   '边距',
 ];
-const List<String> _kNovelSecShadowUnderlineTerms = <String>[
+const List<String> _kNovelSecShadowTerms = <String>[
   '阴影',
-  '下划线',
   '颜色',
-  '虚线',
   '阴影色',
+  '阴影颜色',
   '文字阴影',
   '模糊',
   '半径',
   '偏移',
   '水平',
   '垂直',
-  '线宽',
-  '实线段长',
-  '间隙',
-  '比例',
   '自动',
   '半透明',
 ];
@@ -10615,8 +10615,7 @@ class _NovelInlineSettings extends StatelessWidget {
         groupMatches(l10n.novelSectionTitle, _kNovelSecTitleTerms) ||
         groupMatches(
             l10n.novelSectionHeaderFooter, _kNovelSecHeaderFooterTerms) ||
-        groupMatches(
-            l10n.novelSectionShadowUnderline, _kNovelSecShadowUnderlineTerms) ||
+        groupMatches(l10n.novelSectionShadow, _kNovelSecShadowTerms) ||
         groupMatches(l10n.novelSectionPage, _kNovelSecPageTerms) ||
         groupMatches(l10n.novelSectionTts, _kNovelSecTtsTerms) ||
         groupMatches(l10n.novelSectionMisc, _kNovelSecMiscTerms) ||
@@ -11057,6 +11056,90 @@ class _NovelInlineSettings extends StatelessWidget {
                               prefs.copyWith(fontWeightValue: v.round())),
                         ),
                       ],
+                      // 下划线参数紧跟下划线开关，自上而下展开；样式选择、
+                      // 颜色、线宽与虚线段参数统一收拢在字体样式组。
+                      if (prefs.fontUnderline) ...<Widget>[
+                        const SizedBox(height: AppTokens.spaceMd),
+                        Text(l10n.novelUnderlineStyle,
+                            style: Theme.of(context).textTheme.bodyMedium),
+                        const SizedBox(height: AppTokens.spaceXs),
+                        Wrap(
+                          spacing: AppTokens.spaceSm,
+                          runSpacing: AppTokens.spaceSm,
+                          children: <Widget>[
+                            for (final s in NovelUnderlineStyle.values)
+                              AppFilterChip(
+                                label: Text(switch (s) {
+                                  NovelUnderlineStyle.solid =>
+                                    l10n.novelUnderlineStyleSolid,
+                                  NovelUnderlineStyle.dashed =>
+                                    l10n.novelUnderlineStyleDashed,
+                                  NovelUnderlineStyle.wavy =>
+                                    l10n.novelUnderlineStyleWavy,
+                                  NovelUnderlineStyle.dotted =>
+                                    l10n.novelUnderlineStyleDotted,
+                                }),
+                                selected: prefs.underlineStyle == s,
+                                onSelected: (_) => onChanged(
+                                    prefs.copyWith(underlineStyle: s)),
+                              ),
+                          ],
+                        ),
+                        _colorTile(
+                          context: context,
+                          l10n: l10n,
+                          title: l10n.novelUnderlineColor,
+                          subtitle: prefs.underlineColor == null
+                              ? l10n.novelUnderlineColorAuto
+                              : null,
+                          current: prefs.underlineColor,
+                          fallback: const Color(0xFF1A1A1A),
+                          onPicked: (c) =>
+                              onChanged(prefs.copyWith(underlineColor: c)),
+                          onClear: () =>
+                              onChanged(prefs.copyWith(underlineColor: null)),
+                          clearTooltip: l10n.novelUnderlineColorAuto,
+                        ),
+                        _SliderRow(
+                          label: l10n.novelUnderlineThickness,
+                          value: prefs.underlineThickness,
+                          min: 0.5,
+                          max: 6,
+                          divisions: 22,
+                          unit: 'px',
+                          onChanged: (v) => onPreview
+                              ?.call(prefs.copyWith(underlineThickness: v)),
+                          onChangeEnd: (v) =>
+                              onChanged(prefs.copyWith(underlineThickness: v)),
+                        ),
+                        if (prefs.underlineStyle ==
+                            NovelUnderlineStyle.dashed) ...<Widget>[
+                          _SliderRow(
+                            label: l10n.novelUnderlineDashLength,
+                            value: prefs.underlineDashLength,
+                            min: 1,
+                            max: 16,
+                            divisions: 30,
+                            unit: 'px',
+                            onChanged: (v) => onPreview
+                                ?.call(prefs.copyWith(underlineDashLength: v)),
+                            onChangeEnd: (v) => onChanged(
+                                prefs.copyWith(underlineDashLength: v)),
+                          ),
+                          _SliderRow(
+                            label: l10n.novelUnderlineDashGap,
+                            value: prefs.underlineDashGap,
+                            min: 0,
+                            max: 16,
+                            divisions: 32,
+                            unit: 'px',
+                            onChanged: (v) => onPreview
+                                ?.call(prefs.copyWith(underlineDashGap: v)),
+                            onChangeEnd: (v) =>
+                                onChanged(prefs.copyWith(underlineDashGap: v)),
+                          ),
+                        ],
+                      ],
                       // 自定义字体
                       const SizedBox(height: AppTokens.spaceMd),
                       Text(l10n.customFont,
@@ -11150,33 +11233,6 @@ class _NovelInlineSettings extends StatelessWidget {
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 lineBreakMode: NovelLineBreakMode.cjkStrict)),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      // 下划线样式
-                      Text(l10n.novelUnderlineStyle,
-                          style: Theme.of(context).textTheme.bodyMedium),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Wrap(
-                        spacing: AppTokens.spaceSm,
-                        runSpacing: AppTokens.spaceSm,
-                        children: <Widget>[
-                          for (final s in NovelUnderlineStyle.values)
-                            AppFilterChip(
-                              label: Text(switch (s) {
-                                NovelUnderlineStyle.solid =>
-                                  l10n.novelUnderlineStyleSolid,
-                                NovelUnderlineStyle.dashed =>
-                                  l10n.novelUnderlineStyleDashed,
-                                NovelUnderlineStyle.wavy =>
-                                  l10n.novelUnderlineStyleWavy,
-                                NovelUnderlineStyle.dotted =>
-                                  l10n.novelUnderlineStyleDotted,
-                              }),
-                              selected: prefs.underlineStyle == s,
-                              onSelected: (_) =>
-                                  onChanged(prefs.copyWith(underlineStyle: s)),
-                            ),
                         ],
                       ),
                       const SizedBox(height: AppTokens.spaceMd),
@@ -11559,13 +11615,13 @@ class _NovelInlineSettings extends StatelessWidget {
                       ),
                     ],
                   ),
-                  // ── 阴影与下划线组 ──
+                  // ── 阴影组 ──
                   _buildSettingsGroup(
                     context,
-                    l10n.novelSectionShadowUnderline,
+                    l10n.novelSectionShadow,
                     searchQuery: searchController.text,
                     leading: Icons.format_color_text_rounded,
-                    searchTerms: _kNovelSecShadowUnderlineTerms,
+                    searchTerms: _kNovelSecShadowTerms,
                     children: <Widget>[
                       // 文字阴影开关（从「颜色与背景」组移入）
                       SwitchListTile(
@@ -11701,67 +11757,6 @@ class _NovelInlineSettings extends StatelessWidget {
                           onChangeEnd: (v) =>
                               onChanged(prefs.copyWith(shadowOffsetY: v)),
                         ),
-                      ],
-                      const Divider(height: 1),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      // fontUnderline 开关已移至「字体样式」组，
-                      // 这里保留下划线颜色 / 线宽 / 段长 / 间隙；
-                      // 下划线样式（solid/dashed/wavy/dotted）已独立到「排版样式」组。
-                      if (prefs.fontUnderline) ...<Widget>[
-                        _colorTile(
-                          context: context,
-                          l10n: l10n,
-                          title: l10n.novelUnderlineColor,
-                          subtitle: prefs.underlineColor == null
-                              ? l10n.novelUnderlineColorAuto
-                              : null,
-                          current: prefs.underlineColor,
-                          fallback: const Color(0xFF1A1A1A),
-                          onPicked: (c) =>
-                              onChanged(prefs.copyWith(underlineColor: c)),
-                          onClear: () =>
-                              onChanged(prefs.copyWith(underlineColor: null)),
-                          clearTooltip: l10n.novelUnderlineColorAuto,
-                        ),
-                        _SliderRow(
-                          label: l10n.novelUnderlineThickness,
-                          value: prefs.underlineThickness,
-                          min: 0.5,
-                          max: 6,
-                          divisions: 22,
-                          unit: 'px',
-                          onChanged: (v) => onPreview
-                              ?.call(prefs.copyWith(underlineThickness: v)),
-                          onChangeEnd: (v) =>
-                              onChanged(prefs.copyWith(underlineThickness: v)),
-                        ),
-                        if (prefs.underlineStyle ==
-                            NovelUnderlineStyle.dashed) ...<Widget>[
-                          _SliderRow(
-                            label: l10n.novelUnderlineDashLength,
-                            value: prefs.underlineDashLength,
-                            min: 1,
-                            max: 16,
-                            divisions: 30,
-                            unit: 'px',
-                            onChanged: (v) => onPreview
-                                ?.call(prefs.copyWith(underlineDashLength: v)),
-                            onChangeEnd: (v) => onChanged(
-                                prefs.copyWith(underlineDashLength: v)),
-                          ),
-                          _SliderRow(
-                            label: l10n.novelUnderlineDashGap,
-                            value: prefs.underlineDashGap,
-                            min: 0,
-                            max: 16,
-                            divisions: 32,
-                            unit: 'px',
-                            onChanged: (v) => onPreview
-                                ?.call(prefs.copyWith(underlineDashGap: v)),
-                            onChangeEnd: (v) =>
-                                onChanged(prefs.copyWith(underlineDashGap: v)),
-                          ),
-                        ],
                       ],
                     ],
                   ),

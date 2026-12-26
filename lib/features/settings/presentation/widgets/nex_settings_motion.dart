@@ -114,9 +114,9 @@ class _NexM3ESpringFoldState extends State<NexM3ESpringFold>
         final double height = raw.clamp(0.0, 1.0);
         Widget content = ClipRect(
           child: Align(
-            alignment: Alignment.topCenter,
+            alignment: Alignment.topLeft,
             heightFactor: height,
-            child: child,
+            child: SizedBox(width: double.infinity, child: child),
           ),
         );
         if (widget.fade) {

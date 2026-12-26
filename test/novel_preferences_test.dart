@@ -70,6 +70,14 @@ void main() {
     expect(stored.mergedWithKeys(global, const <String>{}).fontSize, 24.0);
   });
 
+  test('mergedWithKeys keeps inherited fontBold in schema v2', () {
+    const global = NovelReaderPreferences(fontBold: false);
+    const stored = NovelReaderPreferences(fontSize: 20.0);
+    final merged = stored.mergedWithKeys(global, <String>{'fontSize'});
+    // v2 的 fontWeightValue 只是加粗开启时的滑块值，不能反向把 fontBold 误判为开。
+    expect(merged.fontBold, isFalse);
+  });
+
   test('novelPrefsChangedKeys diffs changed fields only', () {
     const a = NovelReaderPreferences();
     final b = a.copyWith(fontSize: 22.0, fontBold: true);
@@ -116,7 +124,8 @@ void main() {
 
   test('resolveTextColor adapts to background luminance', () {
     const darkBg = NovelReaderPreferences(bgPresetIndex: 0);
-    final darkColor = darkBg.resolveTextColor(darkBg.resolveBackgroundColor(true));
+    final darkColor =
+        darkBg.resolveTextColor(darkBg.resolveBackgroundColor(true));
     expect(darkColor.computeLuminance(), greaterThan(0.5));
 
     const lightBg = NovelReaderPreferences(bgPresetIndex: 2);

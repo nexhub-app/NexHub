@@ -12266,6 +12266,12 @@ abstract class AppLocalizations {
   /// **'Auto (title color)'**
   String get novelEmphasisColorAuto;
 
+  /// No description provided for @novelSectionShadow.
+  ///
+  /// In en, this message translates to:
+  /// **'Shadow'**
+  String get novelSectionShadow;
+
   /// No description provided for @novelSectionShadowUnderline.
   ///
   /// In en, this message translates to:

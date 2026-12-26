@@ -6569,6 +6569,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get novelEmphasisColorAuto => 'Auto (title color)';
 
   @override
+  String get novelSectionShadow => 'Shadow';
+
+  @override
   String get novelSectionShadowUnderline => 'Shadow & underline';
 
   @override

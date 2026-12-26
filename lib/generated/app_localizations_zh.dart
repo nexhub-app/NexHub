@@ -6401,6 +6401,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get novelEmphasisColorAuto => '自动（标题色）';
 
   @override
+  String get novelSectionShadow => '阴影';
+
+  @override
   String get novelSectionShadowUnderline => '阴影与下划线';
 
   @override

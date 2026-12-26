@@ -4903,22 +4903,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
               if (!_controller.isLocked && !pipMode)
                 Positioned(
                   left: AppTokens.spaceLg,
-                  right: AppTokens.spaceLg,
                   bottom: _uiVisible ? 96 : 28,
-                  child: Align(
-                    alignment: Alignment.bottomLeft,
-                    child: PlayerAutoNextCountdown(
-                      leftListenable: _autoNextCountdownLeft,
-                      totalSeconds: _autoNextCountdownTotal,
-                      cancelLabel: l10n.cancel,
-                      labelBuilder: (int left) {
-                        final String? workTitle = _autoNextWorkTitle;
-                        return workTitle == null
-                            ? l10n.playerAutoNextCountdown(left)
-                            : '${l10n.playerAutoNextWork(workTitle)} ($left)';
-                      },
-                      onCancel: _cancelAutoNextCountdown,
-                    ),
+                  child: PlayerAutoNextCountdown(
+                    leftListenable: _autoNextCountdownLeft,
+                    totalSeconds: _autoNextCountdownTotal,
+                    cancelLabel: l10n.cancel,
+                    labelBuilder: (int left) {
+                      final String? workTitle = _autoNextWorkTitle;
+                      return workTitle == null
+                          ? l10n.playerAutoNextCountdown(left)
+                          : '${l10n.playerAutoNextWork(workTitle)} ($left)';
+                    },
+                    onCancel: _cancelAutoNextCountdown,
                   ),
                 ),
             ],
