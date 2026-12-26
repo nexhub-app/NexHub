@@ -194,7 +194,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
                       if (layout.layoutMode == LayoutMode.list) {
                         // 列表模式：横向卡片
                         return ListView.separated(
-                          padding: context.pageInset(AppTokens.spaceMd),
+                          padding: context.contentPageInset(AppTokens.spaceMd),
                           itemCount: groups.length,
                           separatorBuilder: (_, __) =>
                               const SizedBox(height: AppTokens.spaceSm),
@@ -209,7 +209,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
                       }
                       // 网格模式：按设置列数/间距渲染，高宽比跟随标题/作者开关
                       return GridView.builder(
-                        padding: context.pageInset(AppTokens.spaceMd),
+                        padding: context.contentPageInset(AppTokens.spaceMd),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: layout.gridColumns.clamp(1, 8),
                           childAspectRatio: _gridAspectRatio(layout),

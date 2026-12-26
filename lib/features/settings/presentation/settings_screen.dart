@@ -84,8 +84,7 @@ class SettingsScreen extends StatelessWidget {
       // Legado MD3 观感：分类入口合并进一张连体卡（组内发丝分隔线）。
       body: ListView(
         // 文字列表：移动端避让玻璃底栏。
-        padding:
-            const EdgeInsets.all(AppTokens.spaceLg) + context.glassBarInset,
+        padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[
           const _HeroSection(),
           const SizedBox(height: AppTokens.spaceLg),

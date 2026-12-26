@@ -173,7 +173,7 @@ class _CollectApiImportScreenState extends State<CollectApiImportScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.collectApiImportTitle)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           AppUrlInputBar(
             controller: _urlController,

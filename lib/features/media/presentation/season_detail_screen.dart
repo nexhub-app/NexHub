@@ -244,7 +244,7 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
   Widget _buildEpisodeGrid(BuildContext context, List<Episode> episodes) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return GridView.builder(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 140,
         childAspectRatio: 2.0,

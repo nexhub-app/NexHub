@@ -460,7 +460,7 @@ class _BrowseNetworkScreenState extends State<BrowseNetworkScreen> {
       return AppEmptyState(icon: Icons.folder_open_rounded, message: l10n.browseNetworkEmpty);
     }
     return ListView.separated(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: _entries.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (ctx, i) {

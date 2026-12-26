@@ -648,7 +648,7 @@ class _BrowseLocalScreenState extends State<BrowseLocalScreen> {
             child: _files.isEmpty
                 ? AppEmptyState(icon: Icons.folder_open_rounded, message: l10n.browseLocalEmpty)
                 : GridView.builder(
-                    padding: context.pageInset(AppTokens.spaceLg),
+                    padding: context.contentPageInset(AppTokens.spaceLg),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
                       mainAxisSpacing: AppTokens.spaceMd,

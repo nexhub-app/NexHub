@@ -590,7 +590,7 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
     final pages = <Widget>[
       for (final t in types)
         ListView(
-          padding: context.pageInset(AppTokens.spaceMd),
+          padding: context.contentPageInset(AppTokens.spaceMd),
           children: <Widget>[
             AppCard(
               padding: EdgeInsets.zero,

@@ -169,7 +169,7 @@ class _RssDiscoveryScreenState extends State<RssDiscoveryScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.rssDiscoverTitle)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         children: <Widget>[
           AppListTile(
             leading: const SettingsLeadingIcon(icon: Icons.language_rounded),

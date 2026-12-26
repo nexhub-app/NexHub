@@ -831,7 +831,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     // 每篇文章独立的滚动位置（PageStorageKey）：切回来还停在原处。
     final Widget list = ListView(
       key: PageStorageKey<String>('rss-article:${item.url}'),
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
               if (item.author != null || item.publishedAt != null)
                 Row(

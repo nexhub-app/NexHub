@@ -172,7 +172,7 @@ class _RssOpmlScreenState extends State<RssOpmlScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.rssOpmlTitle)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         children: <Widget>[
           Entrance(
             index: 0,

@@ -371,6 +371,23 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
     });
 
+    testWidgets('AppShrinkTitleScaffold 页面 pageInset 顶部含顶栏高度', (tester) async {
+      late EdgeInsets inset;
+      late double barHeight;
+      await tester.pumpWidget(_host(
+        Builder(builder: (BuildContext context) {
+          barHeight =
+              Theme.of(context).appBarTheme.toolbarHeight ?? kToolbarHeight;
+          inset = context.pageInset(16);
+          return const AppShrinkTitleScaffold(
+            title: Text('设置'),
+            body: SizedBox.shrink(),
+          );
+        }),
+      ));
+      expect(inset.top, 16 + barHeight);
+    });
+
     testWidgets('LibraryShell 主页顶栏接入 AppTopBar，滚动后进入穿透态', (tester) async {
       await tester.pumpWidget(MaterialApp(
         theme: ThemeData(useMaterial3: true),

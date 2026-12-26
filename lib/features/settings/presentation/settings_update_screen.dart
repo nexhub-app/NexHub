@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -384,7 +385,7 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
                 // 底部留出系统手势条/导航条空间，避免「检查更新」按钮被遮挡。
                 padding: EdgeInsets.fromLTRB(
                   AppTokens.spaceLg,
-                  AppTokens.spaceLg + MediaQuery.paddingOf(context).top,
+                  AppTokens.spaceLg + context.pageInset(0).top,
                   AppTokens.spaceLg,
                   MediaQuery.of(context).padding.bottom + AppTokens.spaceXl,
                 ),

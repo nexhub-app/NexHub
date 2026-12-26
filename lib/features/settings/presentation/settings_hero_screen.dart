@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -110,7 +111,7 @@ class _SettingsHeroScreenState extends State<SettingsHeroScreen> {
                   : ReorderableListView(
                       padding: EdgeInsets.fromLTRB(
                         AppTokens.spaceLg,
-                        AppTokens.spaceLg + MediaQuery.paddingOf(context).top,
+                        AppTokens.spaceLg + context.pageInset(0).top,
                         AppTokens.spaceLg,
                         AppTokens.spaceLg,
                       ),

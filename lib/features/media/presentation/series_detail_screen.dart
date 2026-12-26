@@ -43,7 +43,7 @@ class SeriesDetailScreen extends StatelessWidget {
       body: seasons.isEmpty
           ? AppEmptyState(icon: Icons.tv_off_rounded, message: l10n.emptyContent)
           : GridView.builder(
-              padding: context.pageInset(AppTokens.spaceLg),
+              padding: context.contentPageInset(AppTokens.spaceLg),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3,
                 childAspectRatio: 0.52,

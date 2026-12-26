@@ -299,7 +299,7 @@ class _SourceEditScreenState extends State<SourceEditScreen>
         ],
       ),
       body: Padding(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[

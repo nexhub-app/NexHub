@@ -1879,7 +1879,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (isUrlOnly) {
       return Center(
         child: Padding(
-          padding: context.pageInset(AppTokens.spaceLg),
+          padding: context.contentPageInset(AppTokens.spaceLg),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -2024,7 +2024,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   ) {
     final enabled = !_webFavoriteFoldersLoading;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         _WebFavoriteFolderTile(
           title: l10n.imageFavoriteAllFolders,
@@ -2330,14 +2330,14 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         if (itemW < 96) itemW = 96;
         if (layout.layoutMode == LayoutMode.list) {
           return ListView.builder(
-            padding: context.pageInset(AppTokens.spaceLg),
+            padding: context.contentPageInset(AppTokens.spaceLg),
             itemCount: items.length,
             itemBuilder: (BuildContext c, int i) =>
                 _buildListItem(l10n, items[i]),
           );
         }
         return GridView.builder(
-          padding: context.pageInset(AppTokens.spaceLg),
+          padding: context.contentPageInset(AppTokens.spaceLg),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cross,
             mainAxisSpacing: spacing,
@@ -2447,7 +2447,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   }) {
     final showDiag = ParseDiagnostics.lastLog?.isNotEmpty == true;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         if (failure != null) ...<Widget>[
           const SizedBox(height: AppTokens.spaceLg),
@@ -2523,7 +2523,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         ParseDiagnostics.lastLog != null &&
         ParseDiagnostics.lastLog!.isNotEmpty;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         AppEmptyState(
           icon: widget.emptyIcon,
@@ -2602,7 +2602,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             ..removeListener(state.scrollListener)
             ..addListener(
                 state.scrollListener = () => _onCategoryScroll(state)),
-          padding: context.pageInset(AppTokens.spaceLg),
+          padding: context.contentPageInset(AppTokens.spaceLg),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cross,
             mainAxisSpacing: spacing,
@@ -2645,7 +2645,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       controller: state.scroll
         ..removeListener(state.scrollListener)
         ..addListener(state.scrollListener = () => _onCategoryScroll(state)),
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: state.items.length + (state.hasMore ? 1 : 0),
       itemBuilder: (BuildContext c, int i) {
         if (i >= state.items.length) {
@@ -2826,7 +2826,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       );
     }
     return ListView.separated(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: _rankItems.length,
       separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceMd),
       itemBuilder: (BuildContext c, int i) {

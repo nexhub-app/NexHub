@@ -336,7 +336,7 @@ class _SourceNetworkOverrideScreenState
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.sourceNetworkOverride)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           _buildInfoCard(l10n),
           _buildProxyCard(l10n),

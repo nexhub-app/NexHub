@@ -1028,7 +1028,7 @@ class _ImageFavoriteGalleryScreenState
     } else if (_groupByWork) {
       final List<List<ImageFavorite>> groups = _groups;
       child = ListView.separated(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         itemCount: groups.length,
         separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceMd),
         itemBuilder: (BuildContext ctx, int index) {
@@ -1056,7 +1056,7 @@ class _ImageFavoriteGalleryScreenState
       );
     } else {
       child = GridView.builder(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: _columns,
           mainAxisSpacing: AppTokens.spaceSm,

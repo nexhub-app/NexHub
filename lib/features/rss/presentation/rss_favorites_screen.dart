@@ -99,7 +99,7 @@ class _RssFavoritesScreenState extends State<RssFavoritesScreen> {
               ? AppEmptyState(
                   icon: Icons.bookmark_rounded, message: l10n.rssFavoritesEmpty)
               : ListView.separated(
-                  padding: context.pageInset(AppTokens.spaceMd),
+                  padding: context.contentPageInset(AppTokens.spaceMd),
                   itemCount: _items.length,
                   separatorBuilder: (_, __) =>
                       _listLayout == RssListLayoutMode.list

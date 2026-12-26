@@ -145,7 +145,7 @@ class _SourceLoginScreenState extends State<SourceLoginScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(widget.source.name)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           // 登录状态卡片
           AppCard(

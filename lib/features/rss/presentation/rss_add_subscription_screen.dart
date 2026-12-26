@@ -99,7 +99,7 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.addSubscription)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           // ── 订阅地址区域 ──
           Text(l10n.subscribeAddressLabel,

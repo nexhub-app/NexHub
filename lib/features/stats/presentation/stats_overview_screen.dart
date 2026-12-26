@@ -547,7 +547,7 @@ class _StatsOverviewScreenState extends State<StatsOverviewScreen> {
             Padding(
               padding: EdgeInsets.fromLTRB(
                 AppTokens.spaceLg,
-                AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
+                AppTokens.spaceSm + context.pageInset(0).top,
                 AppTokens.spaceLg,
                 0,
               ),

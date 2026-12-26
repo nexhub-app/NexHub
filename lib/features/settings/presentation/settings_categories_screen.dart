@@ -51,7 +51,7 @@ class _SettingsCategoriesScreenState extends State<SettingsCategoriesScreen> {
           Padding(
             padding: EdgeInsets.fromLTRB(
               AppTokens.spaceLg,
-              AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
+              AppTokens.spaceSm + context.pageInset(0).top,
               AppTokens.spaceLg,
               0,
             ),

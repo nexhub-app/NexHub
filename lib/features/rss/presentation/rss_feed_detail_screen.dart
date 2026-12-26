@@ -572,7 +572,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
         children: <Widget>[
           header,
           Padding(
-            padding: context.pageInset(AppTokens.spaceMd),
+            padding: context.contentPageInset(AppTokens.spaceMd),
             child: AppErrorState(
               message: l10n.loadFailed,
               onRetry: _loadFeed,

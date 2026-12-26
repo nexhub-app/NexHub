@@ -248,7 +248,7 @@ class _ContentImportScreenState extends State<ContentImportScreen> {
         ],
       ),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           Card(
             elevation: 0,

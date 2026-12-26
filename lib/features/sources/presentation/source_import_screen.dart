@@ -346,7 +346,7 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.importSource)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           AppSegmentedTabs<_ImportTab>(
             selected: <_ImportTab>{_tab},

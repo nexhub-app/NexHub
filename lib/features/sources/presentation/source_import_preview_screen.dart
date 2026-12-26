@@ -167,7 +167,7 @@ class _SourceImportPreviewScreenState extends State<SourceImportPreviewScreen> {
           const Divider(height: 1),
           Expanded(
             child: ListView.builder(
-              padding: context.pageInset(AppTokens.spaceSm),
+              padding: context.contentPageInset(AppTokens.spaceSm),
               itemCount: widget.items.length,
               itemBuilder: (context, i) {
                 final item = widget.items[i];
@@ -239,7 +239,7 @@ class _SourceImportPreviewScreenState extends State<SourceImportPreviewScreen> {
           ),
           // 底部操作栏
           Container(
-            padding: context.pageInset(AppTokens.spaceMd),
+            padding: context.contentPageInset(AppTokens.spaceMd),
             decoration: BoxDecoration(
               border: Border(
                 top: BorderSide(

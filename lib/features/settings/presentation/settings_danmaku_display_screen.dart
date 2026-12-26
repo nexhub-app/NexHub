@@ -92,7 +92,7 @@ class _SettingsDanmakuDisplayScreenState
               child: ListView(
                 padding: EdgeInsets.fromLTRB(
                   AppTokens.spaceLg,
-                  AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
+                  AppTokens.spaceSm + context.pageInset(0).top,
                   AppTokens.spaceLg,
                   AppTokens.spaceSm + context.glassBarBottomInset,
                 ),

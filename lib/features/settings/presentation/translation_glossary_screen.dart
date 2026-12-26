@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/ai/glossary_manager.dart';
 import 'package:nexhub/core/theme/app_tokens.dart';
@@ -434,7 +435,7 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
           Padding(
             padding: EdgeInsets.fromLTRB(
                 AppTokens.spaceLg,
-                AppTokens.spaceMd + MediaQuery.paddingOf(context).top,
+                AppTokens.spaceMd + context.pageInset(0).top,
                 AppTokens.spaceLg,
                 0),
             child: Row(

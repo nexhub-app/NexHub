@@ -172,7 +172,7 @@ class _DownloadListScreenState extends State<DownloadListScreen> {
                     message: l10n.noDownloads,
                   )
                 : ListView.separated(
-                    padding: context.pageInset(AppTokens.spaceMd),
+                    padding: context.contentPageInset(AppTokens.spaceMd),
                     itemCount: filteredTasks.length,
                     separatorBuilder: (_, __) =>
                         const SizedBox(height: AppTokens.spaceSm),

@@ -482,7 +482,7 @@ class _SourceMirrorScreenState extends State<SourceMirrorScreen> {
           ? AppEmptyState(
               icon: Icons.dns_rounded, message: l10n.mirrorNoMirrors)
           : ListView(
-              padding: context.pageInset(AppTokens.spaceLg),
+              padding: context.contentPageInset(AppTokens.spaceLg),
               children: <Widget>[
                 entries,
                 const SizedBox(height: AppTokens.spaceLg),

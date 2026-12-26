@@ -27,7 +27,7 @@ class DownloadSettingsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppTopBar(title: Text(l10n.downloadSettings)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         children: <Widget>[
           // ── 漫画格式 ──
           _SectionHeader(

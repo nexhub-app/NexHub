@@ -206,7 +206,7 @@ class _BrowseWebScrapeScreenState extends State<BrowseWebScrapeScreen> {
     final title = result.pageTitle ?? l10n.scrapeResultTitle;
 
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         if (result.pageTitle != null)
           Text(result.pageTitle!, style: Theme.of(context).textTheme.titleLarge),

@@ -68,16 +68,27 @@ extension GlassBarInset on BuildContext {
   double get glassBarBottomInset => MediaQuery.paddingOf(this).bottom;
 
   /// 推入的二级路由页主列表的标准四边 padding：
-  /// [all] 为设计留白，顶部叠加顶栏穿透注入的顶部避让，底部叠加系统
-  /// 导航条高度——edge-to-edge 下内容延伸到手势条后面，收尾条目须能完整
-  /// 滚出遮挡区。未开启顶栏穿透的页面顶部避让为 0，观感不变。
+  /// [all] 为设计留白，顶部叠加顶栏高度（内容从顶栏后滚过时的初始避让），
+  /// 底部叠加系统导航条高度。若调用处已经在 `extendBodyBehindAppBar` 的
+  /// body 内（MediaQuery 顶部已注入顶栏高度），不会重复叠加。
   EdgeInsets pageInset(double all) {
     final EdgeInsets padding = MediaQuery.paddingOf(this);
+    final double barHeight =
+        Theme.of(this).appBarTheme.toolbarHeight ?? kToolbarHeight;
+    final double topInset = padding.top >= barHeight
+        ? padding.top
+        : padding.top + barHeight;
     return EdgeInsets.fromLTRB(
       all,
-      all + padding.top,
+      all + topInset,
       all,
       all + padding.bottom,
     );
+  }
+
+  /// 未启用顶栏穿透的普通页面主列表留白（顶部仅 [all]，不叠加顶栏高度）。
+  EdgeInsets contentPageInset(double all) {
+    final EdgeInsets padding = MediaQuery.paddingOf(this);
+    return EdgeInsets.fromLTRB(all, all, all, all + padding.bottom);
   }
 }
