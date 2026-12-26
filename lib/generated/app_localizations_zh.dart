@@ -695,6 +695,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get topBarGlassOpacity => '顶栏不透明度';
 
   @override
+  String get topBarGlassBlurStrength => '顶栏模糊强度';
+
+  @override
   String get customColor => '自定义颜色';
 
   @override

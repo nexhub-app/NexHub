@@ -263,7 +263,7 @@ void main() {
       expect(find.byType(BackdropFilter), findsOneWidget);
     });
 
-    testWidgets('顶栏常显玻璃默认开启，独立不透明度可自定义', (tester) async {
+    testWidgets('顶栏常显玻璃默认开启，独立不透明度与模糊强度可自定义', (tester) async {
       final GeneralSettingsStore store =
           await _store(style: NexChromeStyle.glass);
       await tester.pumpWidget(_host(
@@ -286,10 +286,29 @@ void main() {
           );
       expect(
           glassMaterial().color!.a, closeTo(kTopBarGlassOpacityDefault, 0.01));
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
+        ImageFilter.blur(
+          sigmaX: kTopBarGlassBlurSigmaDefault,
+          sigmaY: kTopBarGlassBlurSigmaDefault,
+        ),
+      );
 
       await store.setTopBarGlassOpacity(0.32);
+      await store.setTopBarGlassBlurSigma(30);
       await tester.pump();
       expect(glassMaterial().color!.a, closeTo(0.32, 0.01));
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
+        ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+      );
+      // 全局模糊强度变化不影响顶栏自己的模糊强度。
+      await store.setGlassBlurSigma(8);
+      await tester.pump();
+      expect(
+        tester.widget<BackdropFilter>(find.byType(BackdropFilter)).filter,
+        ImageFilter.blur(sigmaX: 30, sigmaY: 30),
+      );
 
       await store.setTopBarGlassAlways(false);
       await tester.pump();

@@ -52,6 +52,7 @@ void main() {
       // 顶栏常显玻璃默认开启，独立通透度更低（透过效果直接可见）。
       expect(s.topBarGlassAlways, isTrue);
       expect(s.topBarGlassOpacity, kTopBarGlassOpacityDefault);
+      expect(s.topBarGlassBlurSigma, kTopBarGlassBlurSigmaDefault);
     });
 
     test('构造时显式 chromeStyle 与旧开关互相同步', () {
@@ -120,12 +121,14 @@ void main() {
         'glassBlurSigma': 999,
         'glassBarOpacity': 5.0,
         'topBarGlassOpacity': 5.0,
+        'topBarGlassBlurSigma': 999,
         'backgroundDim': 9.0,
         'backgroundBlur': 500,
       });
       expect(high.glassBlurSigma, kGlassBlurSigmaMax);
       expect(high.glassBarOpacity, kGlassBarOpacityMax);
       expect(high.topBarGlassOpacity, kTopBarGlassOpacityMax);
+      expect(high.topBarGlassBlurSigma, kTopBarGlassBlurSigmaMax);
       expect(high.backgroundDim, kBackgroundDimMax);
       expect(high.backgroundBlur, kBackgroundBlurMax);
 
@@ -133,12 +136,14 @@ void main() {
         'glassBlurSigma': -5,
         'glassBarOpacity': 0.0,
         'topBarGlassOpacity': 0.0,
+        'topBarGlassBlurSigma': -5,
         'backgroundDim': -1,
         'backgroundBlur': -3,
       });
       expect(low.glassBlurSigma, kGlassBlurSigmaMin);
       expect(low.glassBarOpacity, kGlassBarOpacityMin);
       expect(low.topBarGlassOpacity, kTopBarGlassOpacityMin);
+      expect(low.topBarGlassBlurSigma, kTopBarGlassBlurSigmaMin);
       expect(low.backgroundDim, kBackgroundDimMin);
       expect(low.backgroundBlur, kBackgroundBlurMin);
 
@@ -146,11 +151,13 @@ void main() {
         'glassBlurSigma': 'abc',
         'glassBarOpacity': double.nan,
         'topBarGlassOpacity': 'abc',
+        'topBarGlassBlurSigma': 'abc',
         'backgroundDim': null,
         'backgroundBlur': 'x',
       });
       expect(bad.glassBlurSigma, kGlassBlurSigmaDefault);
       expect(bad.topBarGlassOpacity, kTopBarGlassOpacityDefault);
+      expect(bad.topBarGlassBlurSigma, kTopBarGlassBlurSigmaDefault);
       expect(bad.glassBarOpacity, kGlassBarOpacityDefault);
       expect(bad.backgroundDim, kBackgroundDimDefault);
       expect(bad.backgroundBlur, kBackgroundBlurDefault);

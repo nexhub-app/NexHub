@@ -118,6 +118,7 @@ class AppChrome extends StatelessWidget {
     this.store,
     this.forceOpaque = false,
     this.opacityOverride,
+    this.blurSigmaOverride,
   });
 
   final Widget child;
@@ -137,6 +138,11 @@ class AppChrome extends StatelessWidget {
   /// 让背景透过顶栏的效果明显且可自定义。
   final double? opacityOverride;
 
+  /// 玻璃模糊强度覆盖值（sigma，null 时用全局 `glassBlurSigma`）。
+  ///
+  /// 顶栏使用独立的 [GeneralSettings.topBarGlassBlurSigma]。
+  final double? blurSigmaOverride;
+
   @override
   Widget build(BuildContext context) {
     final GeneralSettingsStore settingsStore =
@@ -145,7 +151,7 @@ class AppChrome extends StatelessWidget {
       listenable: settingsStore,
       builder: (BuildContext context, Widget? _) {
         final ColorScheme cs = Theme.of(context).colorScheme;
-        final double sigma = settingsStore.glassBlurSigma;
+        final double sigma = blurSigmaOverride ?? settingsStore.glassBlurSigma;
         final double tint = nexChromeTintOpacity(
           cs,
           opacityOverride ?? settingsStore.glassBarOpacity,
@@ -209,7 +215,8 @@ class AppChrome extends StatelessWidget {
 ///
 /// 行为：
 /// - `glass` / `liquidGlass` 档位 + 顶栏常显（默认）：静止即半透明模糊，
-///   底色不透明度走独立的 `topBarGlassOpacity`（默认更通透），可在外观设置自定义；
+///   底色不透明度与模糊强度分别走独立的 `topBarGlassOpacity` /
+///   `topBarGlassBlurSigma`，可在外观设置自定义；
 /// - 顶栏常显关闭时：静止保持不透明表面，内容滚过顶栏下方才启用模糊；
 ///   两种情况下 `surface` 档位与 Focus / 高对比 / 低性能回退始终实色；
 /// - 滑动过程中只在「越过 / 回落」翻转时重建一次，不逐帧重建顶栏，
@@ -274,6 +281,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         return AppChrome(
           store: settingsStore,
           opacityOverride: settingsStore.topBarGlassOpacity,
+          blurSigmaOverride: settingsStore.topBarGlassBlurSigma,
           forceOpaque: !frosted,
           border: scrolledUnder
               ? Border(

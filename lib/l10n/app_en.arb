@@ -421,6 +421,7 @@
   "topBarGlassAlways": "Always show top bar glass",
   "topBarGlassAlwaysDesc": "Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it",
   "topBarGlassOpacity": "Top bar opacity",
+  "topBarGlassBlurStrength": "Top bar blur strength",
   "customColor": "Custom Color",
   "presetColor": "Preset colors",
   "paletteStyleTitle": "Palette style",

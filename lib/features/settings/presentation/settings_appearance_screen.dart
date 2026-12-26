@@ -793,6 +793,30 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         ),
                       ),
                       hairline,
+                      SettingsTile(
+                        icon: Icons.blur_on_rounded,
+                        title: l10n.topBarGlassBlurStrength,
+                        subtitle: glassOn
+                            ? '${store.topBarGlassBlurSigma.round()}'
+                            : l10n.glassNeedsChromeStyle,
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kTopBarGlassBlurSigmaMin,
+                            max: kTopBarGlassBlurSigmaMax,
+                            divisions: 8,
+                            value: store.topBarGlassBlurSigma.clamp(
+                              kTopBarGlassBlurSigmaMin,
+                              kTopBarGlassBlurSigmaMax,
+                            ),
+                            onChangeStart:
+                                glassOn ? (_) => AppHaptics.light() : null,
+                            onChanged:
+                                glassOn ? store.setTopBarGlassBlurSigma : null,
+                          ),
+                        ),
+                      ),
+                      hairline,
                       Opacity(
                         opacity: liquidSupported ? 1.0 : 0.5,
                         child: SettingsTile(

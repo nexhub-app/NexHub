@@ -1394,6 +1394,12 @@ abstract class AppLocalizations {
   /// **'Top bar opacity'**
   String get topBarGlassOpacity;
 
+  /// No description provided for @topBarGlassBlurStrength.
+  ///
+  /// In en, this message translates to:
+  /// **'Top bar blur strength'**
+  String get topBarGlassBlurStrength;
+
   /// No description provided for @customColor.
   ///
   /// In en, this message translates to:

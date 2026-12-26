@@ -17,7 +17,6 @@ import 'app_segmented_tabs.dart';
 import 'bookshelf_filter_sheet.dart';
 import 'favorite_group_bar.dart';
 import 'layout_picker_button.dart';
-import 'layout_picker_dialog.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 
 /// Unified library shell shared by the media / manga / novel modules.
@@ -182,8 +181,6 @@ class _LibraryShellState extends State<LibraryShell> {
                     AppIconButton(
                       icon: Icons.search_rounded,
                       tooltip: l10n.search,
-                      filled: expressive,
-                      compact: expressive,
                       onPressed: () {
                         AppHaptics.selectionClick();
                         widget.onSearch();
@@ -194,8 +191,6 @@ class _LibraryShellState extends State<LibraryShell> {
                       AppIconButton(
                         icon: Icons.add_rounded,
                         tooltip: widget.emptyActionLabel ?? l10n.import,
-                        filled: expressive,
-                        compact: expressive,
                         onPressed: () {
                           AppHaptics.selectionClick();
                           widget.onEmptyAction!();
@@ -206,8 +201,6 @@ class _LibraryShellState extends State<LibraryShell> {
                       AppIconButton(
                         icon: Icons.delete_sweep_rounded,
                         tooltip: l10n.clearHistory,
-                        filled: expressive,
-                        compact: expressive,
                         onPressed: _confirmClearHistory,
                       ),
                   ],
@@ -220,20 +213,8 @@ class _LibraryShellState extends State<LibraryShell> {
                 tooltip: l10n.filter,
                 onPressed: _openFilterSheet,
                 color: _filter.isDefault ? null : scheme.primary,
-                filled: expressive,
-                compact: expressive,
               ),
-              // 布局入口：expressive 下也用 M3E 色调药丸图标按钮。
-              if (expressive)
-                AppIconButton(
-                  icon: Icons.view_module_rounded,
-                  tooltip: l10n.layoutOpenSettings,
-                  filled: true,
-                  compact: true,
-                  onPressed: () => showLayoutPickerDialog(context),
-                )
-              else
-                const LayoutPickerButton(),
+              const LayoutPickerButton(),
             ],
           ],
         ),

@@ -116,6 +116,11 @@ const double kTopBarGlassOpacityMin = 0.20;
 const double kTopBarGlassOpacityMax = 0.90;
 const double kTopBarGlassOpacityDefault = 0.55;
 
+/// 顶栏玻璃模糊强度合法范围与默认值（sigma，0–40，0 表示仅半透明）。
+const double kTopBarGlassBlurSigmaMin = 0.0;
+const double kTopBarGlassBlurSigmaMax = 40.0;
+const double kTopBarGlassBlurSigmaDefault = 18.0;
+
 /// 液态玻璃默认平台范围（D6 定案前）：仅 iOS / macOS 候选启用；
 /// 其余平台（Android / Windows / Linux / 鸿蒙）一律回退，不弹阻塞对话框。
 bool get defaultLiquidGlassSupported =>
@@ -217,6 +222,10 @@ class GeneralSettings {
   /// 比底栏 / 侧栏更通透，让背景图与氛围底色能明显透过顶栏。
   final double topBarGlassOpacity;
 
+  /// 顶栏玻璃模糊强度（sigma，0–40，默认 18，0 表示仅半透明不模糊）。
+  /// 独立于底栏 / 侧栏的 [glassBlurSigma]，只作用于顶栏。
+  final double topBarGlassBlurSigma;
+
   /// 主界面背景模式（P1，默认 [NexBackgroundMode.none]）。
   final NexBackgroundMode backgroundMode;
 
@@ -262,6 +271,7 @@ class GeneralSettings {
     this.glassBarOpacity = 0.78,
     this.topBarGlassAlways = true,
     this.topBarGlassOpacity = 0.55,
+    this.topBarGlassBlurSigma = 18.0,
     this.backgroundMode = NexBackgroundMode.none,
     this.backgroundImagePath,
     this.backgroundDim = 0.35,
@@ -293,6 +303,7 @@ class GeneralSettings {
     double? glassBarOpacity,
     bool? topBarGlassAlways,
     double? topBarGlassOpacity,
+    double? topBarGlassBlurSigma,
     NexBackgroundMode? backgroundMode,
     String? backgroundImagePath,
     bool clearBackgroundImagePath = false,
@@ -335,6 +346,7 @@ class GeneralSettings {
       glassBarOpacity: glassBarOpacity ?? this.glassBarOpacity,
       topBarGlassAlways: topBarGlassAlways ?? this.topBarGlassAlways,
       topBarGlassOpacity: topBarGlassOpacity ?? this.topBarGlassOpacity,
+      topBarGlassBlurSigma: topBarGlassBlurSigma ?? this.topBarGlassBlurSigma,
       backgroundMode: backgroundMode ?? this.backgroundMode,
       // 传 null 默认表示「保持不变」；显式清除走 clearBackgroundImagePath。
       backgroundImagePath: clearBackgroundImagePath
@@ -367,6 +379,7 @@ class GeneralSettings {
         'glassBarOpacity': glassBarOpacity,
         'topBarGlassAlways': topBarGlassAlways,
         'topBarGlassOpacity': topBarGlassOpacity,
+        'topBarGlassBlurSigma': topBarGlassBlurSigma,
         'backgroundMode': backgroundMode.name,
         'backgroundImagePath': backgroundImagePath,
         'backgroundDim': backgroundDim,
@@ -470,6 +483,12 @@ class GeneralSettings {
         kTopBarGlassOpacityDefault,
         kTopBarGlassOpacityMin,
         kTopBarGlassOpacityMax,
+      ),
+      topBarGlassBlurSigma: _clampedDoubleOr(
+        json['topBarGlassBlurSigma'],
+        kTopBarGlassBlurSigmaDefault,
+        kTopBarGlassBlurSigmaMin,
+        kTopBarGlassBlurSigmaMax,
       ),
       backgroundMode: bgMode,
       backgroundImagePath: bgPath,
@@ -578,6 +597,9 @@ class GeneralSettingsStore extends ChangeNotifier {
   /// 顶栏玻璃不透明度（0.20–0.90）。
   double get topBarGlassOpacity => _settings.topBarGlassOpacity;
 
+  /// 顶栏玻璃模糊强度（sigma，0–40）。
+  double get topBarGlassBlurSigma => _settings.topBarGlassBlurSigma;
+
   /// 设置外壳档位（持久化、广播）。
   ///
   /// 平台不支持液态玻璃时静默回退到 [NexChromeStyle.surface]，不弹阻塞对话框。
@@ -631,6 +653,14 @@ class GeneralSettingsStore extends ChangeNotifier {
         value.clamp(kTopBarGlassOpacityMin, kTopBarGlassOpacityMax);
     if (clamped == _settings.topBarGlassOpacity) return;
     await save(_settings.copyWith(topBarGlassOpacity: clamped));
+  }
+
+  /// 设置顶栏玻璃模糊强度（sigma，0–40，持久化、广播）。
+  Future<void> setTopBarGlassBlurSigma(double value) async {
+    final double clamped =
+        value.clamp(kTopBarGlassBlurSigmaMin, kTopBarGlassBlurSigmaMax);
+    if (clamped == _settings.topBarGlassBlurSigma) return;
+    await save(_settings.copyWith(topBarGlassBlurSigma: clamped));
   }
 
   /// 主界面背景模式。

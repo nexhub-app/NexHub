@@ -412,6 +412,7 @@
   "topBarGlassAlways": "顶栏常显毛玻璃",
   "topBarGlassAlwaysDesc": "开启后顶栏始终半透明模糊，可单独调节通透度；关闭则仅滚动穿透时模糊",
   "topBarGlassOpacity": "顶栏不透明度",
+  "topBarGlassBlurStrength": "顶栏模糊强度",
   "customColor": "自定义颜色",
   "presetColor": "预设颜色",
   "paletteStyleTitle": "调色板风格",
