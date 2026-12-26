@@ -16,6 +16,8 @@ import './widgets/settings_widgets.dart';
 import './settings_announcements_screen.dart';
 import './settings_update_screen.dart';
 import './sponsor_screen.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 致谢条目数据模型（文件作用域）。
 class _AcknowledgementCredit {
@@ -163,13 +165,11 @@ class _AboutScreenState extends State<AboutScreen> {
         ? ''
         : '${_packageInfo!.version}+${_packageInfo!.buildNumber}';
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.aboutAppTitle),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
-        ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.aboutAppTitle),
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.maybePop(context),
       ),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
@@ -302,7 +302,7 @@ class _AboutScreenState extends State<AboutScreen> {
   void _openAnnouncements() {
     AppHaptics.selectionClick();
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      NexM3ESettingsPageRoute<void>(
         builder: (_) => const SettingsAnnouncementsScreen(),
       ),
     );
@@ -312,7 +312,7 @@ class _AboutScreenState extends State<AboutScreen> {
   void _openUpdateSettings() {
     AppHaptics.selectionClick();
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      NexM3ESettingsPageRoute<void>(
         builder: (_) => const SettingsUpdateScreen(),
       ),
     );
@@ -322,7 +322,7 @@ class _AboutScreenState extends State<AboutScreen> {
   void _openSponsor() {
     AppHaptics.selectionClick();
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      NexM3ESettingsPageRoute<void>(
         builder: (_) => const SponsorScreen(),
       ),
     );
@@ -363,7 +363,7 @@ class _AboutScreenState extends State<AboutScreen> {
       ),
     ];
     if (!mounted) return;
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (BuildContext ctx) => AppAlertDialog(
         title: Text(l10n.acknowledgements),

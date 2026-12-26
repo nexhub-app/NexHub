@@ -24,6 +24,8 @@ import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import './widgets/settings_search_target.dart';
 import './widgets/settings_widgets.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 自定义镜像地址归一化：补末尾斜杠（漏写会拼接出非法下载 URL）。
 String _normalizeMirrorBaseUrl(String url) {
@@ -198,7 +200,7 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
   void _addCustomMirror() {
     final TextEditingController nameCtrl = TextEditingController();
     final TextEditingController urlCtrl = TextEditingController();
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(_l10n().updateAddMirror),
@@ -322,7 +324,7 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
     AppHaptics.medium();
     final l10n = _l10n();
     if (!mounted) return;
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => AppAlertDialog(
@@ -351,7 +353,7 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
     if (!mounted) return;
     if (newer) {
       _updateDialogVisible = true;
-      await showDialog<void>(
+      await showNexSettingsDialog<void>(
         context: context,
         builder: (ctx) => _UpdateDialog(
           release: release,
@@ -369,13 +371,11 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = _l10n();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.updateSettings),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
-        ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.updateSettings),
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.maybePop(context),
       ),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
@@ -503,100 +503,103 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
 
                   // 鸿蒙已移除内置更新：镜像相关设置整体隐藏。
                   if (_manager.supportsInAppUpdate) ...<Widget>[
-                  const SizedBox(height: AppTokens.spaceLg),
+                    const SizedBox(height: AppTokens.spaceLg),
 
-                  // ── 镜像设置 ──
-                  Text(
-                    l10n.updateMirrorSection,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.primary,
-                          fontWeight: FontWeight.w600,
+                    // ── 镜像设置 ──
+                    Text(
+                      l10n.updateMirrorSection,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceXs),
+                    // 社区镜像致谢（折叠区也始终展示）。
+                    Text(
+                      l10n.updateMirrorCommunityThanks,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceSm),
+                    SettingsGroup(
+                      children: <Widget>[
+                        SettingsTile(
+                          key:
+                              const ValueKey<String>('update.mirrorAutoSwitch'),
+                          icon: Icons.bolt_rounded,
+                          title: l10n.updateAutoSwitchMirror,
+                          subtitle: l10n.updateAutoSwitchMirrorDesc,
+                          trailing: Switch(
+                            value: _settings.autoSwitchMirror,
+                            onChanged: (v) {
+                              v == true
+                                  ? AppHaptics.toggleOn()
+                                  : AppHaptics.toggleOff();
+                              _save(_settings.copyWith(autoSwitchMirror: v));
+                            },
+                          ),
                         ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceXs),
-                  // 社区镜像致谢（折叠区也始终展示）。
-                  Text(
-                    l10n.updateMirrorCommunityThanks,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        _buildMirrorTiles(l10n),
+                      ],
+                    ),
+                    const SizedBox(height: AppTokens.spaceMd),
+                    // 自定义镜像
+                    Text(
+                      l10n.updateCustomMirrors,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: AppTokens.spaceSm),
+                    if (_settings.customMirrors.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: AppTokens.spaceSm),
+                        child: Text(
+                          l10n.updateNoCustomMirrors,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceSm),
-                  SettingsGroup(
-                    children: <Widget>[
-                      SettingsTile(
-                        key: const ValueKey<String>('update.mirrorAutoSwitch'),
-                        icon: Icons.bolt_rounded,
-                        title: l10n.updateAutoSwitchMirror,
-                        subtitle: l10n.updateAutoSwitchMirrorDesc,
-                        trailing: Switch(
-                          value: _settings.autoSwitchMirror,
-                          onChanged: (v) {
-                            v == true
-                                ? AppHaptics.toggleOn()
-                                : AppHaptics.toggleOff();
-                            _save(_settings.copyWith(autoSwitchMirror: v));
-                          },
-                        ),
-                      ),
-                      _buildMirrorTiles(l10n),
-                    ],
-                  ),
-                  const SizedBox(height: AppTokens.spaceMd),
-                  // 自定义镜像
-                  Text(
-                    l10n.updateCustomMirrors,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: Theme.of(context).colorScheme.primary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  const SizedBox(height: AppTokens.spaceSm),
-                  if (_settings.customMirrors.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                          vertical: AppTokens.spaceSm),
-                      child: Text(
-                        l10n.updateNoCustomMirrors,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    )
-                  else
-                    ..._settings.customMirrors.asMap().entries.map((e) {
-                      final int idx = e.key;
-                      final UpdateMirror m = e.value;
-                      return ListTile(
-                        leading: const Icon(Icons.dns_rounded),
-                        title: Text(m.name),
-                        subtitle: Text(
-                          m.baseUrl,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_rounded),
-                          tooltip: l10n.delete,
-                          onPressed: () => _removeCustomMirror(idx),
-                        ),
-                      );
-                    }),
-                  const SizedBox(height: AppTokens.spaceSm),
-                  OutlinedButton.icon(
-                    onPressed: _addCustomMirror,
-                    icon: const Icon(Icons.add_rounded),
-                    label: Text(l10n.updateAddMirror),
-                  ),
-                  const SizedBox(height: AppTokens.spaceMd),
-                  OutlinedButton.icon(
-                    onPressed: _probeAllMirrors,
-                    icon: const Icon(Icons.speed_rounded),
-                    label: Text(l10n.updateTestMirrors),
-                  ),
-                  const SizedBox(height: AppTokens.spaceXl),
+                      )
+                    else
+                      ..._settings.customMirrors.asMap().entries.map((e) {
+                        final int idx = e.key;
+                        final UpdateMirror m = e.value;
+                        return ListTile(
+                          leading: const Icon(Icons.dns_rounded),
+                          title: Text(m.name),
+                          subtitle: Text(
+                            m.baseUrl,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_rounded),
+                            tooltip: l10n.delete,
+                            onPressed: () => _removeCustomMirror(idx),
+                          ),
+                        );
+                      }),
+                    const SizedBox(height: AppTokens.spaceSm),
+                    OutlinedButton.icon(
+                      onPressed: _addCustomMirror,
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(l10n.updateAddMirror),
+                    ),
+                    const SizedBox(height: AppTokens.spaceMd),
+                    OutlinedButton.icon(
+                      onPressed: _probeAllMirrors,
+                      icon: const Icon(Icons.speed_rounded),
+                      label: Text(l10n.updateTestMirrors),
+                    ),
+                    const SizedBox(height: AppTokens.spaceXl),
                   ],
 
                   // ── 检查更新 ──
@@ -844,43 +847,43 @@ class _UpdateDialogState extends State<_UpdateDialog> {
                 ),
               // 鸿蒙无内置更新：只展示更新内容，不展示镜像、进度与下载状态。
               if (supportsInApp) ...<Widget>[
-              const SizedBox(height: AppTokens.spaceMd),
-              Row(
-                children: <Widget>[
-                  Icon(Icons.cloud_download_rounded,
-                      size: 18, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: AppTokens.spaceXs),
-                  Text(
-                    '${l10n.updateMirror}: $mirrorName',
-                    style: textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppTokens.spaceSm),
-              if (_downloading) ...<Widget>[
-                LinearProgressIndicator(value: _progress),
-                const SizedBox(height: AppTokens.spaceXs),
-                Text(
-                  '$percent%',
-                  style: textTheme.bodySmall?.copyWith(color: scheme.primary),
-                  textAlign: TextAlign.right,
-                ),
-                const SizedBox(height: AppTokens.spaceSm),
-              ],
-              if (_downloaded) ...<Widget>[
+                const SizedBox(height: AppTokens.spaceMd),
                 Row(
                   children: <Widget>[
-                    Icon(Icons.check_circle_rounded,
-                        color: scheme.primary, size: 20),
+                    Icon(Icons.cloud_download_rounded,
+                        size: 18, color: scheme.onSurfaceVariant),
                     const SizedBox(width: AppTokens.spaceXs),
                     Text(
-                      l10n.updateDownloaded,
-                      style: textTheme.bodyMedium,
+                      '${l10n.updateMirror}: $mirrorName',
+                      style: textTheme.bodySmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ],
                 ),
-              ],
+                const SizedBox(height: AppTokens.spaceSm),
+                if (_downloading) ...<Widget>[
+                  LinearProgressIndicator(value: _progress),
+                  const SizedBox(height: AppTokens.spaceXs),
+                  Text(
+                    '$percent%',
+                    style: textTheme.bodySmall?.copyWith(color: scheme.primary),
+                    textAlign: TextAlign.right,
+                  ),
+                  const SizedBox(height: AppTokens.spaceSm),
+                ],
+                if (_downloaded) ...<Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(Icons.check_circle_rounded,
+                          color: scheme.primary, size: 20),
+                      const SizedBox(width: AppTokens.spaceXs),
+                      Text(
+                        l10n.updateDownloaded,
+                        style: textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ],
           ),

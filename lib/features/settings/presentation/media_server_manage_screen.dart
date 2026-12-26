@@ -15,15 +15,17 @@ import 'package:provider/provider.dart';
 import '../../../core/history/history_manager.dart';
 import '../../../core/history/media_playback_position_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
-import '../../../core/navigation/app_page_route.dart';
 import '../../../core/services/media_server/media_server_auth.dart';
 import '../../../core/services/media_server/media_server_models.dart';
 import '../../../core/services/media_server/media_server_settings.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_m3e.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'media_server_add_screen.dart';
 import 'widgets/settings_widgets.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 class MediaServerManageScreen extends StatefulWidget {
   const MediaServerManageScreen({super.key});
@@ -61,17 +63,15 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final auth = context.watch<MediaServerAuth>();
     _refreshStatuses(auth.servers);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.mediaServerSettings),
-        actions: <Widget>[
-          IconButton(
-            tooltip: l10n.mediaServerAddServer,
-            icon: const Icon(Icons.add_rounded),
-            onPressed: _openAdd,
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.mediaServerSettings),
+      actions: <Widget>[
+        IconButton(
+          tooltip: l10n.mediaServerAddServer,
+          icon: const Icon(Icons.add_rounded),
+          onPressed: _openAdd,
+        ),
+      ],
       body: auth.servers.isEmpty
           ? _EmptyState(onAdd: _openAdd)
           : ListView(
@@ -111,9 +111,8 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
     final account = s.loggedIn
         ? l10n.mediaServerLoggedInAs(s.username)
         : l10n.mediaServerNotLoggedIn;
-    final address = s.urls.length > 1
-        ? '${s.baseUrl} (+${s.urls.length - 1})'
-        : s.baseUrl;
+    final address =
+        s.urls.length > 1 ? '${s.baseUrl} (+${s.urls.length - 1})' : s.baseUrl;
     return SettingsTile(
       icon: Icons.dns_rounded,
       title: s.name,
@@ -125,6 +124,8 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
           const SizedBox(width: AppTokens.spaceXs),
           PopupMenuButton<String>(
             onSelected: (v) => _onMenu(v, s),
+            shape: NexM3E.menuShape,
+            popUpAnimationStyle: nexM3ESettingsPopupStyle(context),
             itemBuilder: (ctx) => <PopupMenuEntry<String>>[
               PopupMenuItem<String>(
                 value: 'rename',
@@ -251,7 +252,7 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
   Future<void> _editAddresses(MediaServerInfo s) async {
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController(text: s.urls.join('\n'));
-    final raw = await showDialog<String>(
+    final raw = await showNexSettingsDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.mediaServerAddresses),
@@ -292,20 +293,22 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
   Future<void> _openAdd() async {
     AppHaptics.selectionClick();
     await Navigator.of(context).push(
-      AppPageRoute<void>(builder: (_) => const MediaServerAddScreen()),
+      NexM3ESettingsPageRoute<void>(
+          builder: (_) => const MediaServerAddScreen()),
     );
   }
 
   Future<void> _openRelogin(MediaServerInfo s) async {
     await Navigator.of(context).push(
-      AppPageRoute<void>(builder: (_) => MediaServerAddScreen(existing: s)),
+      NexM3ESettingsPageRoute<void>(
+          builder: (_) => MediaServerAddScreen(existing: s)),
     );
   }
 
   Future<void> _rename(MediaServerInfo s) async {
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController(text: s.name);
-    final name = await showDialog<String>(
+    final name = await showNexSettingsDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.mediaServerRenameTitle),
@@ -338,7 +341,7 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
   Future<void> _delete(MediaServerInfo s) async {
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    final ok = await showDialog<bool>(
+    final ok = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.mediaServerDeleteTitle),
@@ -413,7 +416,7 @@ class _MediaServerManageScreenState extends State<MediaServerManageScreen> {
     final settings = MediaServerPlaybackSettings.instance;
     await settings.load();
     if (!mounted) return;
-    final picked = await showDialog<MediaServerBitrateTier>(
+    final picked = await showNexSettingsDialog<MediaServerBitrateTier>(
       context: context,
       builder: (dialogCtx) => SimpleDialog(
         title: Text(l10n.mediaServerBitrateTier),
@@ -457,7 +460,8 @@ class _EmptyState extends StatelessWidget {
           children: <Widget>[
             Icon(Icons.dns_rounded, size: 56, color: theme.colorScheme.outline),
             const SizedBox(height: AppTokens.spaceMd),
-            Text(l10n.mediaServerEmptyTitle, style: theme.textTheme.titleMedium),
+            Text(l10n.mediaServerEmptyTitle,
+                style: theme.textTheme.titleMedium),
             const SizedBox(height: AppTokens.spaceSm),
             Text(
               l10n.mediaServerEmptyHint,

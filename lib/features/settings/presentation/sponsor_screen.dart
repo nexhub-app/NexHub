@@ -21,6 +21,7 @@ import '../../../core/platform/image_saver.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 作者卡数据：[qrAsset] 为空表示占位空位（协作者等后续补齐）。
 class _SponsorAuthor {
@@ -86,8 +87,7 @@ class _SponsorScreenState extends State<SponsorScreen> {
       final Uint8List bytes = data.buffer.asUint8List();
       final String savedTo = await ImageSaver.saveImage(
         bytes: bytes,
-        fileName:
-            'nexhub_sponsor_${DateTime.now().millisecondsSinceEpoch}.png',
+        fileName: 'nexhub_sponsor_${DateTime.now().millisecondsSinceEpoch}.png',
       );
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.imageSavedTo(savedTo))),
@@ -106,13 +106,11 @@ class _SponsorScreenState extends State<SponsorScreen> {
     // 第 0 页 = 赞助说明，跟随横滑；其后为作者卡。
     final int pageCount = authors.length + 1;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.sponsorSupport),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
-        ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.sponsorSupport),
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.maybePop(context),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

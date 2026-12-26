@@ -13,6 +13,8 @@ import '../../../core/services/media_server/media_server_auth.dart';
 import '../../../core/services/media_server/media_server_models.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_animations.dart';
+import 'widgets/settings_widgets.dart';
 
 class MediaServerAddScreen extends StatefulWidget {
   const MediaServerAddScreen({super.key, this.existing});
@@ -49,49 +51,48 @@ class _MediaServerAddScreenState extends State<MediaServerAddScreen> {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _relogin
-              ? l10n.mediaServerReloginTitle(_existing!.name)
-              : l10n.mediaServerAddServer,
-        ),
+    return AppShrinkTitleScaffold(
+      title: Text(
+        _relogin
+            ? l10n.mediaServerReloginTitle(_existing!.name)
+            : l10n.mediaServerAddServer,
       ),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[
           if (_relogin) ...<Widget>[
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(AppTokens.spaceMd),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.dns_rounded,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: AppTokens.spaceMd),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          Text(
-                            _existing!.name,
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          Text(
-                            '${_existing.baseUrl} · ${_existing.type.name}',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ],
+            SettingsCard(
+              margin: const EdgeInsets.only(bottom: AppTokens.spaceLg),
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.dns_rounded,
+                        color: theme.colorScheme.primary,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: AppTokens.spaceMd),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              _existing!.name,
+                              style: theme.textTheme.titleSmall,
+                            ),
+                            Text(
+                              '${_existing.baseUrl} · ${_existing.type.name}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: AppTokens.spaceLg),
           ] else ...<Widget>[
             TextField(
               controller: _address,
@@ -122,9 +123,8 @@ class _MediaServerAddScreenState extends State<MediaServerAddScreen> {
                 ),
               ],
               selected: <ServerType>{_type},
-              onSelectionChanged: _submitting
-                  ? null
-                  : (s) => setState(() => _type = s.first),
+              onSelectionChanged:
+                  _submitting ? null : (s) => setState(() => _type = s.first),
             ),
             const SizedBox(height: AppTokens.spaceMd),
             OutlinedButton.icon(
