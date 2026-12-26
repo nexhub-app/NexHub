@@ -150,9 +150,9 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
               message: l10n.emptyRssSubscribe,
             )
           : ListView.separated(
-              // 文字列表：移动端避让玻璃底栏。
-              padding: const EdgeInsets.all(AppTokens.spaceMd) +
-                  context.glassBarInset,
+              // 文字列表：顶部仅设计留白（不叠加状态栏高度，Scaffold 已让出
+              // 顶栏），底部避让玻璃底栏 / 系统导航条。
+              padding: context.contentPageInset(AppTokens.spaceMd),
               itemCount: feedsToShow.length + (canShowGroupBar ? 1 : 0),
               separatorBuilder: (_, __) =>
                   const SizedBox(height: AppTokens.spaceSm),
