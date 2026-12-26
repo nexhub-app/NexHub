@@ -23,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _EchoAdapter implements HttpClientAdapter {
   final List<String> systemPrompts = <String>[];
+  final List<String> userPrompts = <String>[];
 
   @override
   void close({bool force = false}) {}
@@ -38,6 +39,7 @@ class _EchoAdapter implements HttpClientAdapter {
     final String userContent = (data['messages'] as List<dynamic>)
         .cast<Map<dynamic, dynamic>>()
         .lastWhere((m) => m['role'] == 'user')['content'] as String;
+    userPrompts.add(userContent);
     final matches =
         RegExp(r'<<<\s*(\d+)\s*>>>').allMatches(userContent).toList();
     final buf = StringBuffer();
@@ -107,7 +109,9 @@ void main() {
       expect(done, <int>[8, 10]);
       expect(totals.every((t) => t == 10), isTrue);
       expect(adapter.systemPrompts, hasLength(2)); // 分块 8 → 两批请求。
-      expect(adapter.systemPrompts.first, contains('共 8 段'));
+      // 前缀缓存不变量：跨块 system 恒定，段数声明落在 user。
+      expect(adapter.systemPrompts[0], adapter.systemPrompts[1]);
+      expect(adapter.userPrompts.first, contains('共 8 段'));
     });
 
     test('原文译文长度不一致直接拒绝', () async {

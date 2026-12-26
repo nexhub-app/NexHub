@@ -13,6 +13,8 @@ import '../../../core/ai/batch_protocol.dart';
 import '../../../core/ai/glossary_manager.dart';
 import '../../../core/ai/glossary_matcher.dart';
 import '../../../core/ai/prompt_builder.dart';
+import '../../../core/ai/ruby_text_helper.dart';
+import '../../../core/ai/token_budget.dart';
 import '../../../core/ai/translation_exception.dart';
 import '../../../core/utils/app_log.dart';
 import 'novel_summary_service.dart' show NovelSummaryConfig;
@@ -28,65 +30,123 @@ class NovelPolishService {
 
   /// 润色整章译文；返回与 [translations] 等长的润色结果。
   ///
-  /// [onProgress] 回调 (已完成段数, 总数)；[glossary] 注入术语约束。
+  /// [onProgress] 回调 (已完成段数, 总数)；[glossary] 注入术语约束；
+  /// [style]/[styleGuide] 注入风格约束。system 提示词跨块恒定以复用前缀缓存。
   Future<List<String>> polishParagraphs({
     required NovelSummaryConfig cfg,
     required String lang,
     required List<String> sources,
     required List<String> translations,
     List<GlossaryEntry> glossary = const <GlossaryEntry>[],
+    TranslationStyle style = TranslationStyle.standard,
+    String? styleGuide,
     void Function(int done, int total)? onProgress,
   }) async {
     if (sources.length != translations.length) {
       throw const TranslationException('润色输入原文与译文长度不一致');
     }
+    final hasJapaneseSource = RubyTextHelper.looksJapaneseSource(sources);
     final result = List<String>.of(translations);
     for (var start = 0; start < translations.length; start += kPolishChunkSize) {
       final end = (start + kPolishChunkSize).clamp(0, translations.length);
-      final srcChunk = sources.sublist(start, end);
-      final trChunk = translations.sublist(start, end);
-      final user = StringBuffer();
-      for (var i = 0; i < trChunk.length; i++) {
-        user.writeln('<<<${i + 1}>>>');
-        user.writeln('【原文】${srcChunk[i]}');
-        user.writeln('【初译】${trChunk[i]}');
+      final pendingIdx = <int>[];
+      final srcChunk = <String>[];
+      final trChunk = <String>[];
+      for (var i = start; i < end; i++) {
+        if (!TranslationTokenBudget.needsTranslation(sources[i])) {
+          result[i] = sources[i];
+          continue;
+        }
+        pendingIdx.add(i);
+        srcChunk.add(sources[i]);
+        trChunk.add(translations[i]);
       }
-      final raw = await _requestBatch(
-        cfg,
-        lang,
-        user.toString(),
-        trChunk.length,
-        glossary: GlossaryMatcher.entriesInTexts(glossary, srcChunk),
-        nextSource: _nextNonEmpty(sources, end),
-      );
-      final parsed = BatchProtocol.decode(raw, trChunk.length);
-      if (parsed == null) {
-        throw const TranslationException('润色返回格式异常');
-      }
-      for (var i = 0; i < trChunk.length; i++) {
-        result[start + i] = parsed[i];
+      if (srcChunk.isNotEmpty) {
+        final scopedGlossary = GlossaryMatcher.entriesInTexts(glossary, srcChunk);
+        final user = PromptBuilder.polishUserPrompt(
+          sources: srcChunk,
+          translations: trChunk,
+          lang: lang,
+          glossary: scopedGlossary,
+          style: style,
+          styleGuide: styleGuide,
+          nextSource: _nextTranslatable(sources, end),
+          hasJapaneseSource: hasJapaneseSource,
+        );
+        final parsed = await _requestAndDecode(
+          cfg: cfg,
+          lang: lang,
+          user: user,
+          sources: srcChunk,
+          hasJapaneseSource: hasJapaneseSource,
+        );
+        for (var i = 0; i < srcChunk.length; i++) {
+          result[pendingIdx[i]] = RubyTextHelper.stripMarkers(parsed[i]);
+        }
       }
       onProgress?.call(end, translations.length);
     }
     return result;
   }
 
-  static String? _nextNonEmpty(List<String> sources, int from) {
+  Future<List<String>> _requestAndDecode({
+    required NovelSummaryConfig cfg,
+    required String lang,
+    required String user,
+    required List<String> sources,
+    required bool hasJapaneseSource,
+  }) async {
+    final system = PromptBuilder.polishStaticSystemPrompt(lang: lang);
+    final firstRaw = await _postMessages(
+      cfg,
+      <Map<String, String>>[
+        <String, String>{'role': 'system', 'content': system},
+        <String, String>{'role': 'user', 'content': user},
+      ],
+    );
+    final parsed = BatchProtocol.decode(firstRaw, sources.length);
+    if (parsed != null &&
+        !TranslationTokenBudget.hasNeighborRepeat(sources, parsed)) {
+      return parsed;
+    }
+    // HTTP 200 协议异常或邻段重复：追加 1 轮带反馈纠错重试。
+    final found = RegExp(r'<<<\s*\d+\s*>>>').allMatches(firstRaw).length;
+    final secondRaw = await _postMessages(
+      cfg,
+      <Map<String, String>>[
+        <String, String>{'role': 'system', 'content': system},
+        <String, String>{'role': 'user', 'content': user},
+        <String, String>{'role': 'assistant', 'content': firstRaw},
+        <String, String>{
+          'role': 'user',
+          'content': '上一次润色输出未通过格式校验（期望 ${sources.length} 段，'
+              '检测到 $found 个编号段）。请严格按 <<<1>>> 到 <<<${sources.length}>>> '
+              '输出与原文一一对应的 ${sources.length} 段译文，不要合并、遗漏或重复相邻段。',
+        },
+      ],
+    );
+    final retried = BatchProtocol.decode(secondRaw, sources.length);
+    if (retried != null &&
+        !TranslationTokenBudget.hasNeighborRepeat(sources, retried)) {
+      return retried;
+    }
+    throw const TranslationException('润色返回格式异常');
+  }
+
+  static String? _nextTranslatable(List<String> sources, int from) {
     for (var i = from; i < sources.length; i++) {
       final text = sources[i].trim();
-      if (text.isNotEmpty) return text;
+      if (text.isNotEmpty && TranslationTokenBudget.needsTranslation(text)) {
+        return text;
+      }
     }
     return null;
   }
 
-  Future<String> _requestBatch(
+  Future<String> _postMessages(
     NovelSummaryConfig cfg,
-    String lang,
-    String user,
-    int count, {
-    List<GlossaryEntry> glossary = const <GlossaryEntry>[],
-    String? nextSource,
-  }) async {
+    List<Map<String, String>> messages,
+  ) async {
     final trimmedBase = cfg.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     try {
       final resp = await _dio.post<Map<String, dynamic>>(
@@ -104,18 +164,7 @@ class NovelPolishService {
           'model': cfg.model.trim().isNotEmpty
               ? cfg.model.trim()
               : 'gpt-3.5-turbo',
-          'messages': <Map<String, dynamic>>[
-            <String, dynamic>{
-              'role': 'system',
-              'content': PromptBuilder.polishSystemPrompt(
-                lang: lang,
-                paragraphCount: count,
-                glossary: glossary,
-                nextSource: nextSource,
-              ),
-            },
-            <String, dynamic>{'role': 'user', 'content': user},
-          ],
+          'messages': messages,
           'temperature': 0.3,
         },
       );
@@ -123,7 +172,14 @@ class NovelPolishService {
       if (choices == null || choices.isEmpty) {
         throw const TranslationException('AI 返回内容为空');
       }
-      final content = (choices.first['message'] as Map?)?['content'] as String?;
+      final first = choices.first as Map?;
+      if (first?['finish_reason'] == 'length') {
+        throw const TranslationException(
+          '模型输出被截断，请缩小分块后重试',
+          kind: TranslationKind.truncated,
+        );
+      }
+      final content = (first?['message'] as Map?)?['content'] as String?;
       if (content == null || content.trim().isEmpty) {
         throw const TranslationException('AI 返回内容为空');
       }

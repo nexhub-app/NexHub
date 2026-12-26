@@ -6,6 +6,7 @@
 library;
 
 import 'glossary_manager.dart';
+import 'ruby_text_helper.dart';
 
 abstract final class GlossaryMatcher {
   /// 只按完整词条匹配的类型：称谓、敬称、口癖、固定表达。
@@ -21,11 +22,12 @@ abstract final class GlossaryMatcher {
   static const int defaultMaxEntries = 80;
   static const int defaultMaxChars = 4000;
 
-  /// NFKC 近似归一：全角 ASCII → 半角、统一小写。
+  /// NFKC 近似归一：先剥离 `〘…〙` 注音提示，再做全角 ASCII → 半角、统一小写。
   /// 片假名/汉字不在全角 ASCII 区间，保持原样（CJK 走子串匹配）。
   static String normalize(String text) {
+    final stripped = RubyTextHelper.stripMarkers(text);
     final buf = StringBuffer();
-    for (final rune in text.runes) {
+    for (final rune in stripped.runes) {
       if (rune >= 0xFF01 && rune <= 0xFF5E) {
         buf.writeCharCode(rune - 0xFEE0);
       } else if (rune == 0x3000) {

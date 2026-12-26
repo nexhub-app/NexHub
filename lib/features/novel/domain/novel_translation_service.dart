@@ -30,6 +30,8 @@ import '../../../core/ai/glossary_manager.dart';
 import '../../../core/ai/glossary_matcher.dart';
 import '../../../core/ai/prompt_builder.dart';
 import '../../../core/ai/rolling_context.dart';
+import '../../../core/ai/ruby_text_helper.dart';
+import '../../../core/ai/token_budget.dart';
 import '../../../core/ai/translation_engine_policy.dart';
 import '../../../core/ai/translation_exception.dart';
 import '../../../core/ai/translation_feature_flags.dart';
@@ -37,7 +39,7 @@ import '../../../core/ai/translation_language.dart';
 import '../../../core/ai/translation_options_store.dart';
 import '../../../core/ai/vision_translation_client.dart' show TranslationContextPair;
 import '../../../core/utils/app_log.dart';
-import '../../../../core/novel/novel_translation_manager.dart';
+import '../../../core/novel/novel_translation_manager.dart';
 import 'novel_summary_settings.dart';
 
 /// 段落翻译服务。
@@ -90,13 +92,112 @@ class NovelTranslationService {
   static List<String>? parseBatched(String raw, int expected) =>
       BatchProtocol.decode(raw, expected);
 
+  /// 翻译章节标题列表（专用标题提示词 + 术语一致 + 按 token 预算分批）。
+  ///
+  /// 无需翻译或纯符号标题直接原样保留；单批最多 40 条 / 4000 token。
+  Future<List<String>> translateTitles(
+    List<String> titles, {
+    String? workId,
+    int? batchSize,
+  }) async {
+    if (titles.isEmpty) return const <String>[];
+    final lang =
+        _targetLanguage ?? await _settings.getTranslationTargetLanguage();
+    final result = List<String>.of(titles);
+    final pendingIdx = <int>[];
+    final pendingTexts = <String>[];
+    for (var i = 0; i < titles.length; i++) {
+      final t = titles[i].trim();
+      if (t.isEmpty || !TranslationLanguage.shouldTranslate(t, lang, label: true)) {
+        continue;
+      }
+      pendingIdx.add(i);
+      pendingTexts.add(t);
+    }
+    if (pendingTexts.isEmpty) return result;
+
+    var glossary = const <GlossaryEntry>[];
+    try {
+      glossary = await _glossary.effectiveEntries(workId, lang);
+    } on Object {
+      // 术语表读取失败不影响标题翻译。
+    }
+    final endpointCfgs = await _settings.getTranslationEndpoints();
+    final endpoints = <AiEndpointConfig>[
+      for (final c in endpointCfgs)
+        if (c.baseUrl.trim().isNotEmpty)
+          AiEndpointConfig(
+            baseUrl: c.baseUrl,
+            apiKey: c.apiKey,
+            model: c.model,
+          ),
+    ];
+    if (endpoints.isEmpty) {
+      throw const TranslationException('未配置云端 AI 接口');
+    }
+
+    final hasJapaneseSource = RubyTextHelper.looksJapaneseSource(pendingTexts);
+    final groups = TranslationTokenBudget.groupIndicesByTokenBudget(
+      pendingTexts,
+      maxItems: batchSize ?? TranslationTokenBudget.titleBatchMaxItems,
+      maxTokens: TranslationTokenBudget.titleBatchMaxTokens,
+    );
+    for (final group in groups) {
+      final batchTexts = <String>[
+        for (final idx in group) pendingTexts[idx],
+      ];
+      final scopedGlossary = _selectGlossaryForPrompt(glossary, batchTexts);
+      final parsed = await _requestBatchWithRecovery(
+        batchTexts,
+        endpoints,
+        lang,
+        systemOverride: PromptBuilder.titleSystemPrompt(lang: lang),
+        userOverride: _buildTitleUserPrompt(batchTexts, scopedGlossary,
+            hasJapaneseSource: hasJapaneseSource),
+        glossary: scopedGlossary,
+        hasJapaneseSource: hasJapaneseSource,
+        checkNeighborRepeat: false,
+      );
+      for (var i = 0; i < group.length; i++) {
+        final translated = parsed[i].trim();
+        result[pendingIdx[group[i]]] =
+            translated.isEmpty ? pendingTexts[group[i]] : translated;
+      }
+    }
+    return result;
+  }
+
+  static String _buildTitleUserPrompt(
+    List<String> titles,
+    List<GlossaryEntry> glossary, {
+    required bool hasJapaneseSource,
+  }) {
+    final buf = StringBuffer();
+    final glossaryText = PromptBuilder.glossarySection(
+      glossary,
+      includeJapaneseReading: hasJapaneseSource,
+    );
+    if (glossaryText.isNotEmpty) buf.write(glossaryText);
+    if (buf.isNotEmpty) buf.writeln();
+    buf.writeln('【待译章节标题】（共 ${titles.length} 条，'
+        '请按 <<<序号>>> 输出 ${titles.length} 条译文）：');
+    for (var i = 0; i < titles.length; i++) {
+      buf
+        ..writeln('<<<${i + 1}>>>')
+        ..writeln(titles[i]);
+    }
+    return buf.toString();
+  }
+
   /// 翻译整个段落列表。返回与输入等长的译文列表（失败抛异常，由 UI 展示）。
   ///
   /// [onProgress] 回调 (已完成段数, 总数)，供长章节显示进度；
   /// [workId] 用于术语表 / 风格的作品级配置（null 时用全局）；
   /// [existing] 为断点续译的已完成译文（与 [paragraphs] 等长，
   /// 空串表示待译）；[onChunkPersisted] 在每个分块完成后回调当前完整
-  /// 译文快照，供调用方落盘检查点；[bookContext] 为 全书概述注入；
+  /// 译文快照，供调用方落盘检查点；[bookContext] 为兼容旧调用的合并背景，
+  /// 新调用可分别传入 [bookOverview]（全书概述）、[chapterDigest]（本章前情）
+  /// 与 [styleGuide]（全书文风观察），以获得最佳前缀缓存命中；
   /// [previousChapterContext] 为前一章尾部原文+译文（跨章衔接，可空）。
   ///
   /// 自动术语提取仅在 [workId] 非空且设置开启时运行：每块翻译完成后
@@ -111,6 +212,9 @@ class NovelTranslationService {
     List<String> existing = const <String>[],
     void Function(List<String> translatedSoFar)? onChunkPersisted,
     String? bookContext,
+    String? bookOverview,
+    String? chapterDigest,
+    String? styleGuide,
     List<TranslationContextPair> previousChapterContext =
         const <TranslationContextPair>[],
     String? chapterId,
@@ -202,9 +306,12 @@ class NovelTranslationService {
           hasPartial: hasPartial || _doneCount(paragraphs, result) > 0,
           glossary: glossary,
           style: style,
+          styleGuide: styleGuide,
           cot: cot,
           refined: refined,
           bookContext: bookContext,
+          bookOverview: bookOverview,
+          chapterDigest: chapterDigest,
           previousChapterContext: previousChapterContext,
           workId: extractScope,
           autoExtract: autoExtract,
@@ -323,7 +430,7 @@ class NovelTranslationService {
   }
 
   /// AI pass：保留原有 one-shot / 分块回退 / 术语与语境注入逻辑，
-  /// 只对未完成段落发请求；精译开启时逐块走三稿合成。
+  /// 只对未完成段落发请求；纯数字/符号段直接原样保留；精译开启时逐块走三稿合成。
   Future<void> _aiPass({
     required List<String> paragraphs,
     required List<String> result,
@@ -334,9 +441,12 @@ class NovelTranslationService {
     required bool hasPartial,
     required List<GlossaryEntry> glossary,
     required TranslationStyle style,
+    String? styleGuide,
     required bool cot,
     required bool refined,
     required String? bookContext,
+    String? bookOverview,
+    String? chapterDigest,
     List<TranslationContextPair> previousChapterContext =
         const <TranslationContextPair>[],
     String? workId,
@@ -348,142 +458,175 @@ class NovelTranslationService {
     void Function(int done, int total)? onProgress,
     void Function(List<String> translatedSoFar)? onChunkPersisted,
   }) async {
+    // 纯数字/分隔线/标点段落不含自然语言文字，直接原样保留不发模型，
+    // 避免模型返回空串破坏对齐并节省 token。
+    for (var i = 0; i < paragraphs.length; i++) {
+      if (!_isDone(paragraphs, result, i) &&
+          !TranslationTokenBudget.needsTranslation(paragraphs[i])) {
+        result[i] = paragraphs[i];
+      }
+    }
+    if (_allDone(paragraphs, result)) {
+      onProgress?.call(paragraphs.length, paragraphs.length);
+      onChunkPersisted?.call(List<String>.of(result));
+      return;
+    }
+
     var currentGlossary = glossary;
+    final effectiveOverview = (bookOverview?.trim().isNotEmpty == true)
+        ? bookOverview
+        : bookContext;
+    final effectiveDigest =
+        (bookOverview?.trim().isNotEmpty == true) ? chapterDigest : null;
+    final hasJapaneseSource = RubyTextHelper.looksJapaneseSource(paragraphs);
+
     // 精译按固定小块发三稿并发，块上限收紧；整章 one-shot 跳过。
     final effectiveChunk =
         refined && chunkSize > _kRefinedMaxChunk ? _kRefinedMaxChunk : chunkSize;
-    // 1) 整章一次批量（最省 token）；超大章或已有断点直接跳过，
+    // 1) 整章一次批量（最省 token）；超大章、超 token 预算或已有断点直接跳过，
     //    必然截断的请求不值得先付一次 token/延迟；失败/解析不齐 → 分块回退。
+    final int totalTokens = paragraphs.fold<int>(
+      0,
+      (sum, p) => sum + TranslationTokenBudget.estimateTokens(p),
+    );
     final bool tryOneShot = !refined &&
         allowOneShot &&
         paragraphs.length <= _kOneShotMaxParagraphs &&
+        totalTokens <= TranslationTokenBudget.defaultBatchMaxTokens &&
         !hasPartial &&
         !_allDone(paragraphs, result);
     if (tryOneShot) {
       try {
-        final oneShot = await _requestBatch(
+        final parsed = await _requestBatchWithRecovery(
           paragraphs,
           endpoints,
           lang,
-          glossary: currentGlossary,
+          glossary: _selectGlossaryForPrompt(currentGlossary, paragraphs),
           style: style,
+          styleGuide: styleGuide,
           cot: cot,
-          bookContext: bookContext,
+          bookOverview: effectiveOverview,
+          chapterDigest: effectiveDigest,
           recentTranslations: previousChapterContext,
+          hasJapaneseSource: hasJapaneseSource,
         );
-        final parsed = parseBatched(oneShot, paragraphs.length);
-        if (parsed != null) {
-          _detectGlossaryConflicts(currentGlossary, paragraphs, parsed);
-          for (var i = 0; i < result.length; i++) {
-            if (!_isDone(paragraphs, result, i)) result[i] = parsed[i];
-          }
-          final summary = await _maybeExtract(
-            endpoints: endpoints,
-            lang: lang,
-            workId: workId,
-            autoExtract: autoExtract,
-            sources: paragraphs,
-            translations: parsed,
-            glossary: currentGlossary,
-            chapterId: chapterId,
-            chapterTitle: chapterTitle,
-            chapterIndex: chapterIndex,
-          );
-          if (summary != null) {
-            onGlossaryExtracted?.call(summary);
-            if (summary.changed > 0) {
-              currentGlossary = await _reloadGlossary(
-                workId,
-                lang,
-                fallback: currentGlossary,
-              );
-            }
-          }
-          onProgress?.call(paragraphs.length, paragraphs.length);
-          onChunkPersisted?.call(List<String>.of(result));
-          return;
+        _detectGlossaryConflicts(currentGlossary, paragraphs, parsed);
+        for (var i = 0; i < result.length; i++) {
+          if (!_isDone(paragraphs, result, i)) result[i] = parsed[i];
         }
+        final summary = await _maybeExtract(
+          endpoints: endpoints,
+          lang: lang,
+          workId: workId,
+          autoExtract: autoExtract,
+          sources: paragraphs,
+          translations: parsed,
+          glossary: currentGlossary,
+          chapterId: chapterId,
+          chapterTitle: chapterTitle,
+          chapterIndex: chapterIndex,
+        );
+        if (summary != null) {
+          onGlossaryExtracted?.call(summary);
+          if (summary.changed > 0) {
+            currentGlossary = await _reloadGlossary(
+              workId,
+              lang,
+              fallback: currentGlossary,
+            );
+          }
+        }
+        onProgress?.call(paragraphs.length, paragraphs.length);
+        onChunkPersisted?.call(List<String>.of(result));
+        return;
       } on Object catch (e) {
         AppLog.instance.w('[小说翻译] 整章批量失败，转入分块回退: $e');
       }
     }
 
-    // 2) 分块翻译（每块 effectiveChunk 段，块内仍走批量协议）。
+    // 2) 分块翻译（按条数 + 估算 token 双上限切分，块内走批量协议）。
     // 整块已完成直接跳过，不重复请求；滚动上下文含前章尾部与本章已译段。
     final rolling = RollingContext(seed: previousChapterContext);
     var contextCursor = 0;
-    for (var start = 0;
-        start < paragraphs.length;
-        start += effectiveChunk) {
-      final end = (start + effectiveChunk).clamp(0, paragraphs.length);
+    final groups = TranslationTokenBudget.groupIndicesByTokenBudget(
+      paragraphs,
+      maxItems: effectiveChunk,
+      maxTokens: TranslationTokenBudget.defaultBatchMaxTokens,
+    );
+    for (final group in groups) {
+      final start = group.first;
+      final end = group.last + 1;
       for (; contextCursor < start; contextCursor++) {
-        rolling.add(paragraphs[contextCursor], result[contextCursor]);
-      }
-      final fullyDone = <bool>[
-        for (var i = start; i < end; i++) _isDone(paragraphs, result, i),
-      ].every((done) => done);
-      if (!fullyDone) {
-        final pendingIndexes = <int>[];
-        final pendingTexts = <String>[];
-        for (var i = start; i < end; i++) {
-          if (_isDone(paragraphs, result, i)) continue;
-          pendingIndexes.add(i);
-          pendingTexts.add(paragraphs[i]);
+        if (TranslationTokenBudget.needsTranslation(paragraphs[contextCursor])) {
+          rolling.add(paragraphs[contextCursor], result[contextCursor]);
         }
-        if (pendingTexts.isNotEmpty) {
-          final recent = rolling.render();
-          final nextSource = _nextNonEmpty(paragraphs, end);
-          // 精译：三稿并发 + 合成；草稿全败返回 null 走普通单译。
-          List<String>? parsed = refined
-              ? await _refinedChunk(
-                  texts: pendingTexts,
-                  endpoints: endpoints,
-                  lang: lang,
-                  glossary: currentGlossary,
-                  style: style,
-                  cot: cot,
-                  bookContext: bookContext,
-                  recentTranslations: recent,
-                  nextSource: nextSource,
-                )
-              : null;
-          parsed ??= await _plainChunk(
-            pendingTexts,
-            endpoints,
-            lang,
-            glossary: currentGlossary,
-            style: style,
-            cot: cot,
-            bookContext: bookContext,
-            recentTranslations: recent,
-            nextSource: nextSource,
-          );
-          _detectGlossaryConflicts(currentGlossary, pendingTexts, parsed);
-          for (var i = 0; i < pendingTexts.length; i++) {
-            result[pendingIndexes[i]] = parsed[i];
-          }
-          // 术语提取在本块落盘前完成：后续块立即使用新词，冲突进待裁决。
-          final summary = await _maybeExtract(
-            endpoints: endpoints,
-            lang: lang,
-            workId: workId,
-            autoExtract: autoExtract,
-            sources: pendingTexts,
-            translations: parsed,
-            glossary: currentGlossary,
-            chapterId: chapterId,
-            chapterTitle: chapterTitle,
-            chapterIndex: chapterIndex,
-          );
-          if (summary != null) {
-            onGlossaryExtracted?.call(summary);
-            if (summary.changed > 0) {
-              currentGlossary = await _reloadGlossary(
-                workId,
-                lang,
-                fallback: currentGlossary,
-              );
-            }
+      }
+      final pendingIndexes = <int>[];
+      final pendingTexts = <String>[];
+      for (final i in group) {
+        if (_isDone(paragraphs, result, i)) continue;
+        pendingIndexes.add(i);
+        pendingTexts.add(paragraphs[i]);
+      }
+      if (pendingTexts.isNotEmpty) {
+        final recent = rolling.render();
+        final nextSource = _nextTranslatable(paragraphs, end);
+        // 精译：三稿并发 + 去重合成；草稿全败返回 null 走普通单译。
+        List<String>? parsed = refined
+            ? await _refinedChunk(
+                texts: pendingTexts,
+                endpoints: endpoints,
+                lang: lang,
+                glossary: _selectGlossaryForPrompt(currentGlossary, pendingTexts),
+                style: style,
+                styleGuide: styleGuide,
+                cot: cot,
+                bookOverview: effectiveOverview,
+                chapterDigest: effectiveDigest,
+                recentTranslations: recent,
+                nextSource: nextSource,
+                hasJapaneseSource: hasJapaneseSource,
+              )
+            : null;
+        parsed ??= await _plainChunk(
+          pendingTexts,
+          endpoints,
+          lang,
+          glossary: _selectGlossaryForPrompt(currentGlossary, pendingTexts),
+          style: style,
+          styleGuide: styleGuide,
+          cot: cot,
+          bookOverview: effectiveOverview,
+          chapterDigest: effectiveDigest,
+          recentTranslations: recent,
+          nextSource: nextSource,
+          hasJapaneseSource: hasJapaneseSource,
+        );
+        _detectGlossaryConflicts(currentGlossary, pendingTexts, parsed);
+        for (var i = 0; i < pendingTexts.length; i++) {
+          result[pendingIndexes[i]] = parsed[i];
+        }
+        // 术语提取在本块落盘前完成：后续块立即使用新词，冲突进待裁决。
+        final summary = await _maybeExtract(
+          endpoints: endpoints,
+          lang: lang,
+          workId: workId,
+          autoExtract: autoExtract,
+          sources: pendingTexts,
+          translations: parsed,
+          glossary: currentGlossary,
+          chapterId: chapterId,
+          chapterTitle: chapterTitle,
+          chapterIndex: chapterIndex,
+        );
+        if (summary != null) {
+          onGlossaryExtracted?.call(summary);
+          if (summary.changed > 0) {
+            currentGlossary = await _reloadGlossary(
+              workId,
+              lang,
+              fallback: currentGlossary,
+            );
           }
         }
       }
@@ -492,47 +635,66 @@ class NovelTranslationService {
     }
   }
 
-  /// 普通单译块：批量协议请求 + 解析（解析失败抛异常走外层回退）。
+  /// 前缀缓存友好的术语选择：80 条以内保持完整插入顺序（相邻批次前缀逐字节一致）；
+  /// 超过 80 条时回落为本批原文命中子集，避免长术语表截断漏词。
+  static List<GlossaryEntry> _selectGlossaryForPrompt(
+    List<GlossaryEntry> glossary,
+    List<String> texts,
+  ) {
+    if (glossary.length <= GlossaryMatcher.defaultMaxEntries) {
+      return glossary;
+    }
+    return GlossaryMatcher.entriesInTexts(glossary, texts);
+  }
+
+  /// 普通单译块：批量协议请求 + 有界对齐纠错重试（失败抛异常走外层回退）。
   Future<List<String>> _plainChunk(
     List<String> texts,
     List<AiEndpointConfig> endpoints,
     String lang, {
     required List<GlossaryEntry> glossary,
     required TranslationStyle style,
+    String? styleGuide,
     required bool cot,
-    required String? bookContext,
+    required String? bookOverview,
+    required String? chapterDigest,
     required List<TranslationContextPair> recentTranslations,
     required String? nextSource,
-  }) async {
-    final raw = await _requestBatch(
-      texts,
-      endpoints,
-      lang,
-      glossary: glossary,
-      style: style,
-      cot: cot,
-      bookContext: bookContext,
-      recentTranslations: recentTranslations,
-      nextSource: nextSource,
-    );
-    return parseBatched(raw, texts.length) ??
-        (throw const TranslationException('翻译返回格式异常'));
-  }
+    required bool hasJapaneseSource,
+  }) =>
+      _requestBatchWithRecovery(
+        texts,
+        endpoints,
+        lang,
+        glossary: glossary,
+        style: style,
+        styleGuide: styleGuide,
+        cot: cot,
+        bookOverview: bookOverview,
+        chapterDigest: chapterDigest,
+        recentTranslations: recentTranslations,
+        nextSource: nextSource,
+        hasJapaneseSource: hasJapaneseSource,
+        throwOnFailure: true,
+      );
 
-  /// 精译单块：三路草稿并发（不同温度）→ 综合合成。
+  /// 精译单块：三路草稿并发（不同温度）→ 去重相同草稿 → 综合合成。
   ///
-  /// 降级链：部分草稿失败 → 用剩余草稿合成；仅剩一稿 → 直接采用不合成；
-  /// 草稿全败 → 返回 null 由调用方走普通单译；合成失败/不可解析 → 取第一稿。
+  /// 降级链：部分草稿失败 → 用剩余草稿合成；去重后仅剩一份独立草稿 → 直接采用；
+  /// 草稿全败 → 返回 null 由调用方走普通单译；合成失败/不可解析/邻段重复 → 取第一稿。
   Future<List<String>?> _refinedChunk({
     required List<String> texts,
     required List<AiEndpointConfig> endpoints,
     required String lang,
     required List<GlossaryEntry> glossary,
     required TranslationStyle style,
+    String? styleGuide,
     required bool cot,
-    required String? bookContext,
+    required String? bookOverview,
+    required String? chapterDigest,
     required List<TranslationContextPair> recentTranslations,
     required String? nextSource,
+    required bool hasJapaneseSource,
   }) async {
     final drafts = await Future.wait<List<String>?>(<Future<List<String>?>>[
       for (final temp in _kRefinedTemperatures)
@@ -543,10 +705,13 @@ class NovelTranslationService {
           temperature: temp,
           glossary: glossary,
           style: style,
+          styleGuide: styleGuide,
           cot: cot,
-          bookContext: bookContext,
+          bookOverview: bookOverview,
+          chapterDigest: chapterDigest,
           recentTranslations: recentTranslations,
           nextSource: nextSource,
+          hasJapaneseSource: hasJapaneseSource,
         ),
     ]);
     final ok = <List<String>>[
@@ -555,25 +720,42 @@ class NovelTranslationService {
     ];
     if (ok.isEmpty) return null;
     if (ok.length == 1) return ok.first;
+    // 相同草稿不构成额外证据，去重后仅余一稿直接采用、省一次合成请求。
+    final distinct = _deduplicateDrafts(ok);
+    if (distinct.length == 1) return distinct.first;
     try {
       final raw = await _requestSynthesis(
         texts: texts,
-        drafts: ok,
+        drafts: distinct,
         endpoints: endpoints,
         lang: lang,
         glossary: glossary,
         style: style,
+        hasJapaneseSource: hasJapaneseSource,
       );
       final parsed = parseBatched(raw, texts.length);
-      if (parsed != null) return parsed;
-      AppLog.instance.w('[小说翻译][精译] 合成输出格式异常，取第一稿');
+      if (parsed != null &&
+          !TranslationTokenBudget.hasNeighborRepeat(texts, parsed)) {
+        return _stripRubyAll(parsed);
+      }
+      AppLog.instance.w('[小说翻译][精译] 合成输出格式异常或邻段重复，取第一稿');
     } on Object {
       AppLog.instance.w('[小说翻译][精译] 合成失败，取第一稿');
     }
     return ok.first;
   }
 
-  /// 单路草稿：请求 + 解析；任一环节失败返回 null（不中断其他草稿）。
+  static List<List<String>> _deduplicateDrafts(List<List<String>> drafts) {
+    final seen = <String>{};
+    final distinct = <List<String>>[];
+    for (final d in drafts) {
+      final key = d.join('\u0000');
+      if (seen.add(key)) distinct.add(d);
+    }
+    return distinct;
+  }
+
+  /// 单路草稿：请求 + 对齐校验 + 邻段重复拦截；任一环节失败返回 null（不中断其他草稿）。
   Future<List<String>?> _draftChunk(
     List<String> texts,
     List<AiEndpointConfig> endpoints,
@@ -581,31 +763,37 @@ class NovelTranslationService {
     required double temperature,
     required List<GlossaryEntry> glossary,
     required TranslationStyle style,
+    String? styleGuide,
     required bool cot,
-    required String? bookContext,
+    required String? bookOverview,
+    required String? chapterDigest,
     required List<TranslationContextPair> recentTranslations,
     required String? nextSource,
+    required bool hasJapaneseSource,
   }) async {
     try {
-      final raw = await _requestBatch(
+      return await _requestBatchWithRecovery(
         texts,
         endpoints,
         lang,
         glossary: glossary,
         style: style,
+        styleGuide: styleGuide,
         cot: cot,
-        bookContext: bookContext,
+        bookOverview: bookOverview,
+        chapterDigest: chapterDigest,
         recentTranslations: recentTranslations,
         nextSource: nextSource,
         temperature: temperature,
+        hasJapaneseSource: hasJapaneseSource,
+        throwOnFailure: false,
       );
-      return parseBatched(raw, texts.length);
     } on Object {
       return null;
     }
   }
 
-  /// 精译合成请求：原文 + 各候选草稿，按批量协议回合成结果。
+  /// 精译合成请求：原文 + 去重后的候选草稿，按批量协议回合成结果。
   Future<String> _requestSynthesis({
     required List<String> texts,
     required List<List<String>> drafts,
@@ -613,21 +801,23 @@ class NovelTranslationService {
     required String lang,
     required List<GlossaryEntry> glossary,
     required TranslationStyle style,
+    required bool hasJapaneseSource,
   }) async {
-    final scopedGlossary = GlossaryMatcher.entriesInTexts(glossary, texts);
+    final scopedGlossary = _selectGlossaryForPrompt(glossary, texts);
     final system = PromptBuilder.refineSynthesisSystemPrompt(
       lang: lang,
       paragraphCount: texts.length,
       draftCount: drafts.length,
       glossary: scopedGlossary,
       style: style,
+      hasJapaneseSource: hasJapaneseSource,
     );
     const labels = <String>['一', '二', '三'];
     final user = StringBuffer()..writeln('【原文】');
     for (var i = 0; i < texts.length; i++) {
       user
         ..writeln('<<<${i + 1}>>>')
-        ..writeln(texts[i]);
+        ..writeln(RubyTextHelper.prepareForModel(texts[i]).text);
     }
     for (var d = 0; d < drafts.length; d++) {
       user
@@ -709,11 +899,13 @@ class NovelTranslationService {
     }
   }
 
-  /// [from] 之后第一段非空原文（lookahead 断句参考）。
-  static String? _nextNonEmpty(List<String> paragraphs, int from) {
+  /// [from] 之后第一段可翻译正文（lookahead 断句参考；跳过空段与纯符号分隔线）。
+  static String? _nextTranslatable(List<String> paragraphs, int from) {
     for (var i = from; i < paragraphs.length; i++) {
       final text = paragraphs[i].trim();
-      if (text.isNotEmpty) return text;
+      if (text.isNotEmpty && TranslationTokenBudget.needsTranslation(text)) {
+        return text;
+      }
     }
     return null;
   }
@@ -736,33 +928,117 @@ class NovelTranslationService {
     }
   }
 
-  Future<String> _requestBatch(
+  static List<String> _stripRubyAll(List<String> texts) => <String>[
+        for (final t in texts) RubyTextHelper.stripMarkers(t),
+      ];
+
+  /// 构造前缀缓存友好的小说批量请求消息，并在 HTTP 200 协议/对齐失败或
+  /// 命中邻段重复译文时，最多追加一轮带纠错反馈的重试（截断错误不追加历史）。
+  Future<List<String>> _requestBatchWithRecovery(
     List<String> paragraphs,
     List<AiEndpointConfig> endpoints,
     String lang, {
+    String? systemOverride,
+    String? userOverride,
     List<GlossaryEntry> glossary = const <GlossaryEntry>[],
     TranslationStyle style = TranslationStyle.standard,
+    String? styleGuide,
     bool cot = false,
-    String? bookContext,
+    String? bookOverview,
+    String? chapterDigest,
     List<TranslationContextPair> recentTranslations =
         const <TranslationContextPair>[],
     String? nextSource,
     double temperature = 0.2,
+    required bool hasJapaneseSource,
+    bool checkNeighborRepeat = true,
+    bool throwOnFailure = false,
   }) async {
-    // 只注入本批原文确实出现的词条，避免长术语表挤占提示词预算。
-    final scopedGlossary = GlossaryMatcher.entriesInTexts(glossary, paragraphs);
-    final system = PromptBuilder.novelSystemPrompt(
-      lang: lang,
-      paragraphCount: paragraphs.length,
-      glossary: scopedGlossary,
-      style: style,
-      cot: cot,
-      bookContext: bookContext,
-      recentTranslations: recentTranslations,
-      nextSource: nextSource,
+    final prepared = <String>[
+      for (final p in paragraphs) RubyTextHelper.prepareForModel(p).text,
+    ];
+    final hasRubyHints =
+        prepared.any((p) => p.contains(RubyTextHelper.markLeft));
+    final system = systemOverride ??
+        PromptBuilder.novelStaticSystemPrompt(
+          lang: lang,
+          cot: cot,
+          hasJapaneseSource: hasJapaneseSource,
+        );
+    final user = userOverride ??
+        PromptBuilder.novelUserPrompt(
+          paragraphs: prepared,
+          lang: lang,
+          glossary: glossary,
+          style: style,
+          styleGuide: styleGuide,
+          bookOverview: bookOverview,
+          chapterDigest: chapterDigest,
+          recentTranslations: recentTranslations,
+          nextSource: nextSource,
+          hasJapaneseSource: hasJapaneseSource,
+          hasRubyHints: hasRubyHints,
+        );
+
+    String? rejectReason(String raw) {
+      final parsed = parseBatched(raw, paragraphs.length);
+      if (parsed == null) {
+        final found = RegExp(r'<<<\s*\d+\s*>>>').allMatches(raw).length;
+        return '未能按 <<<序号>>> 解析出完整 ${paragraphs.length} 段译文'
+            '（检测到 $found 个编号段）';
+      }
+      if (checkNeighborRepeat &&
+          TranslationTokenBudget.hasNeighborRepeat(prepared, parsed)) {
+        return '检测到相邻不同原文产出了完全重复的译文，疑似段号错位或复读';
+      }
+      return null;
+    }
+
+    final firstRaw = await _postChat(
+      endpoints,
+      system,
+      user,
+      temperature: temperature,
     );
-    return _postChat(endpoints, system, encodeBatch(paragraphs),
-        temperature: temperature);
+    final firstReason = rejectReason(firstRaw);
+    if (firstReason == null) {
+      return _stripRubyAll(parseBatched(firstRaw, paragraphs.length)!);
+    }
+
+    // 仅对 HTTP 200 协议/对齐异常追加 1 轮带反馈的重试（截断异常已由 _postChat 上抛）。
+    try {
+      final retryMessages = <Map<String, String>>[
+        <String, String>{'role': 'system', 'content': system},
+        <String, String>{'role': 'user', 'content': user},
+        <String, String>{'role': 'assistant', 'content': firstRaw},
+        <String, String>{
+          'role': 'user',
+          'content': '上一次回复未通过格式校验：$firstReason。'
+              '请严格重新输出完整的 ${paragraphs.length} 段译文：'
+              '每段前单独一行 <<<序号>>>（从 <<<1>>> 到 <<<$paragraphs>>>），'
+              '与原文一一对应，不要合并、拆分、省略、重复相邻段或添加解释。',
+        },
+      ];
+      final secondRaw = await _postMessages(
+        endpoints,
+        retryMessages,
+        temperature: temperature,
+      );
+      final secondReason = rejectReason(secondRaw);
+      if (secondReason == null) {
+        return _stripRubyAll(parseBatched(secondRaw, paragraphs.length)!);
+      }
+      AppLog.instance.w('[小说翻译] 对齐纠错重试仍未通过: $secondReason');
+    } on Object catch (e) {
+      AppLog.instance.w('[小说翻译] 对齐纠错重试失败: $e');
+      if (throwOnFailure && e is TranslationException) {
+        rethrow;
+      }
+    }
+    if (throwOnFailure) {
+      throw const TranslationException('翻译返回格式异常');
+    }
+    throw const TranslationException('翻译返回格式异常');
   }
 
   /// 主 → 备 失败路由的 chat/completions 请求（仅连接/超时/429 可切换；
@@ -771,6 +1047,20 @@ class NovelTranslationService {
     List<AiEndpointConfig> endpoints,
     String system,
     String user, {
+    double temperature = 0.2,
+  }) =>
+      _postMessages(
+        endpoints,
+        <Map<String, String>>[
+          <String, String>{'role': 'system', 'content': system},
+          <String, String>{'role': 'user', 'content': user},
+        ],
+        temperature: temperature,
+      );
+
+  Future<String> _postMessages(
+    List<AiEndpointConfig> endpoints,
+    List<Map<String, String>> messages, {
     double temperature = 0.2,
   }) async {
     try {
@@ -794,10 +1084,7 @@ class NovelTranslationService {
               'model': cfg.model.trim().isNotEmpty
                   ? cfg.model.trim()
                   : 'gpt-3.5-turbo',
-              'messages': <Map<String, dynamic>>[
-                <String, dynamic>{'role': 'system', 'content': system},
-                <String, dynamic>{'role': 'user', 'content': user},
-              ],
+              'messages': messages,
               'temperature': temperature,
             },
           );
@@ -805,8 +1092,15 @@ class NovelTranslationService {
           if (choices == null || choices.isEmpty) {
             throw const TranslationException('AI 返回内容为空');
           }
-          final content =
-              (choices.first['message'] as Map?)?['content'] as String?;
+          final first = choices.first as Map?;
+          final finishReason = first?['finish_reason'] as String?;
+          if (finishReason == 'length') {
+            throw const TranslationException(
+              '模型输出被截断，请缩小分块后重试',
+              kind: TranslationKind.truncated,
+            );
+          }
+          final content = (first?['message'] as Map?)?['content'] as String?;
           if (content == null || content.trim().isEmpty) {
             throw const TranslationException('AI 返回内容为空');
           }

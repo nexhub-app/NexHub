@@ -42,6 +42,9 @@ class GlossaryEntry {
   /// 性别（人名条目可选，供译文选词参考；空串表示未标注）。
   final String gender;
 
+  /// 日文假名读音（仅日文来源且原文有明确假名依据时填写；空串表示无）。
+  final String reading;
+
   /// 首次出现章节序号（提取时记录；null 表示手工条目或未知）。
   final int? firstChapter;
 
@@ -60,6 +63,7 @@ class GlossaryEntry {
     this.note = '',
     this.type = typeTerm,
     this.gender = '',
+    this.reading = '',
     this.firstChapter,
     this.status = statusOk,
   });
@@ -72,6 +76,7 @@ class GlossaryEntry {
         if (note.isNotEmpty) 'note': note,
         if (type != typeTerm) 'type': type,
         if (gender.isNotEmpty) 'gender': gender,
+        if (reading.isNotEmpty) 'reading': reading,
         if (firstChapter != null) 'firstChapter': firstChapter,
         if (status != statusOk) 'status': status,
       };
@@ -87,6 +92,7 @@ class GlossaryEntry {
         note: json['note'] as String? ?? '',
         type: json['type'] as String? ?? typeTerm,
         gender: json['gender'] as String? ?? '',
+        reading: json['reading'] as String? ?? '',
         firstChapter: json['firstChapter'] is num
             ? (json['firstChapter'] as num).toInt()
             : null,
@@ -101,6 +107,7 @@ class GlossaryEntry {
     String? note,
     String? type,
     String? gender,
+    String? reading,
     int? firstChapter,
     String? status,
   }) =>
@@ -112,6 +119,7 @@ class GlossaryEntry {
         note: note ?? this.note,
         type: type ?? this.type,
         gender: gender ?? this.gender,
+        reading: reading ?? this.reading,
         firstChapter: firstChapter ?? this.firstChapter,
         status: status ?? this.status,
       );
@@ -518,6 +526,8 @@ class GlossaryManager {
           aliases: candidate.aliases,
           note: candidate.note,
           type: candidate.type,
+          gender: candidate.gender,
+          reading: candidate.reading,
           firstChapter: chapterIndex,
         );
         workList.add(entry);
@@ -530,7 +540,8 @@ class GlossaryManager {
 
       final accepted = <String>{existing.preferred, ...existing.aliases};
       if (accepted.contains(preferred)) {
-        // 同译：只合并新别名与类型信息；命中全局条目时无需重复落作品级。
+        // 同译：保持已有别名顺序不变、仅末尾追加新别名（前缀缓存友好），
+        // 并补齐缺失的性别/日文读音元数据；命中全局条目时无需重复落作品级。
         if (workIdx < 0) continue;
         final current = workList[workIdx];
         final aliases = <String>{...current.aliases, ...candidate.aliases}
@@ -541,6 +552,8 @@ class GlossaryManager {
           type: current.type == GlossaryEntry.typeTerm
               ? candidate.type
               : current.type,
+          gender: current.gender.isEmpty ? candidate.gender : current.gender,
+          reading: current.reading.isEmpty ? candidate.reading : current.reading,
           note: current.note.isEmpty ? candidate.note : current.note,
         );
         if (jsonEncode(next.toJson()) != jsonEncode(current.toJson())) {

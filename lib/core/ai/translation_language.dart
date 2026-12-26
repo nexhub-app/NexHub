@@ -13,6 +13,71 @@ abstract final class TranslationLanguage {
     'uk', 'vi', 'zh-Hans', 'zh-Hant',
   };
 
+  /// 常见 ISO 639-1/2/3 别名 → 规范 BCP-47 基础码（保留文字与地区子标签由
+  /// [canonicalTag] 统一附加，绝不把繁体折叠为简体）。
+  static const Map<String, String> _isoAliases = <String, String>{
+    'zh': 'zh-Hans',
+    'chs': 'zh-Hans',
+    'zho': 'zh-Hans',
+    'zho-hans': 'zh-Hans',
+    'zho-hant': 'zh-Hant',
+    'cht': 'zh-Hant',
+    'cmn': 'zh-Hans',
+    'cmn-hans': 'zh-Hans',
+    'cmn-hant': 'zh-Hant',
+    'eng': 'en',
+    'jpn': 'ja',
+    'kor': 'ko',
+    'rus': 'ru',
+    'ara': 'ar',
+    'tha': 'th',
+    'fra': 'fr',
+    'fre': 'fr',
+    'deu': 'de',
+    'ger': 'de',
+    'spa': 'es',
+    'por': 'pt',
+    'ita': 'it',
+    'vie': 'vi',
+    'ind': 'id',
+    'tur': 'tr',
+    'hin': 'hi',
+    'pol': 'pl',
+    'nld': 'nl',
+    'dut': 'nl',
+    'swe': 'sv',
+    'ukr': 'uk',
+    'ces': 'cs',
+    'cze': 'cs',
+    'ell': 'el',
+    'gre': 'el',
+    'heb': 'he',
+    'dan': 'da',
+    'fin': 'fi',
+    'nor': 'no',
+    'nob': 'no',
+    'nno': 'no',
+    'ron': 'ro',
+    'rum': 'ro',
+    'hun': 'hu',
+    'slk': 'sk',
+    'bul': 'bg',
+    'hrv': 'hr',
+    'msa': 'ms',
+    'may': 'ms',
+    'fas': 'fa',
+    'per': 'fa',
+    'cat': 'ca',
+    'est': 'et',
+    'lat': 'lv',
+    'lit': 'lt',
+    'slv': 'sl',
+    'srp': 'sr',
+  };
+
+  static final RegExp _bcp47Pattern =
+      RegExp(r'^([a-z]{2,3})(?:-([a-z]{4}))?(?:-([a-z]{2}|\d{3}))?$');
+
   static const Map<String, String> _names = <String, String>{
     '中文': 'zh-Hans',
     '简体中文': 'zh-Hans',
@@ -84,19 +149,64 @@ abstract final class TranslationLanguage {
     '印地语': 'hi',
     '印地語': 'hi',
     'hindi': 'hi',
+    '波兰语': 'pl',
+    '波蘭語': 'pl',
+    'polish': 'pl',
+    '荷兰语': 'nl',
+    '荷蘭語': 'nl',
+    'dutch': 'nl',
+    '瑞典语': 'sv',
+    '瑞典語': 'sv',
+    'swedish': 'sv',
+    '乌克兰语': 'uk',
+    '烏克蘭語': 'uk',
+    'ukrainian': 'uk',
+    '捷克语': 'cs',
+    '捷克語': 'cs',
+    'czech': 'cs',
+    '希腊语': 'el',
+    '希臘語': 'el',
+    'greek': 'el',
+    '希伯来语': 'he',
+    '希伯來語': 'he',
+    'hebrew': 'he',
+    '丹麦语': 'da',
+    '丹麥語': 'da',
+    'danish': 'da',
+    '芬兰语': 'fi',
+    '芬蘭語': 'fi',
+    'finnish': 'fi',
+    '挪威语': 'no',
+    '挪威語': 'no',
+    'norwegian': 'no',
+    '罗马尼亚语': 'ro',
+    '羅馬尼亞語': 'ro',
+    'romanian': 'ro',
+    '匈牙利语': 'hu',
+    '匈牙利語': 'hu',
+    'hungarian': 'hu',
+    '马来语': 'ms',
+    '馬來語': 'ms',
+    'malay': 'ms',
+    '波斯语': 'fa',
+    '波斯語': 'fa',
+    'persian': 'fa',
   };
 
   static final RegExp _urlPattern = RegExp(r'https?://\S+');
   static final RegExp _han = RegExp(r'[\u3400-\u4dbf\u4e00-\u9fff]');
   static final RegExp _kana = RegExp(r'[\u3040-\u30ff]');
   static final RegExp _hangul = RegExp(r'[\u1100-\u11ff\uac00-\ud7af]');
-  static final RegExp _latin = RegExp(r'[A-Za-z]');
+  static final RegExp _latin = RegExp(r'[A-Za-z\u00C0-\u024F]');
 
   /// 英文单词（≥2 个字母，避免把 "a" / 单个字母算作外文片段）。
   static final RegExp _latinWord = RegExp(r"[A-Za-z][A-Za-z'’-]+");
   static final RegExp _cyrillic = RegExp(r'[\u0400-\u04ff]');
   static final RegExp _arabic = RegExp(r'[\u0600-\u06ff]');
   static final RegExp _thai = RegExp(r'[\u0e00-\u0e7f]');
+  static final RegExp _greek = RegExp(r'[\u0370-\u03ff]');
+  static final RegExp _hebrew = RegExp(r'[\u0590-\u05ff]');
+  static final RegExp _devanagari = RegExp(r'[\u0900-\u097f]');
   static final RegExp _englishStopword = RegExp(
     r"\b(the|a|an|and|or|of|to|in|is|are|was|were|be|been|it|this|that|with|"
     r"for|on|as|at|by|from|you|your|we|our|they|their|he|she|his|her|i|my|"
@@ -105,40 +215,81 @@ abstract final class TranslationLanguage {
     caseSensitive: false,
   );
 
-  /// 用户填写的目标语言 / 语言码 → Bing 码；无法映射返回 null。
-  static String? bingCode(String raw) {
+  /// 规范化 BCP-47 / ISO 639 语言标签（保留文字与地区子标签，绝不把繁体或
+  /// 地区变体粗暴折叠为简体，如 `zh-Hant-HK`、`es-MX`、`pt-BR`、`sr-Latn`）。
+  ///
+  /// 无法识别为合法语言标签时返回 null。
+  static String? canonicalTag(String raw) {
     final s = raw.trim();
     if (s.isEmpty) return null;
     final lower = s.toLowerCase().replaceAll('_', '-');
     final named = _names[lower];
     if (named != null) return named;
-    if (lower == 'zh' ||
-        lower == 'zh-hans' ||
-        lower == 'zh-cn' ||
-        lower == 'zh-sg' ||
-        lower == 'chs') {
+    final alias = _isoAliases[lower];
+    if (alias != null) return alias;
+    final match = _bcp47Pattern.firstMatch(lower);
+    if (match != null) {
+      final rawLang = match.group(1)!;
+      final script = match.group(2);
+      final region = match.group(3);
+      final base = _isoAliases[rawLang] ??
+          (_bingCodes.contains(rawLang) ? rawLang : null);
+      if (base == null) return null;
+      if (base == 'zh-Hans' || base == 'zh-Hant') {
+        final isHant = base == 'zh-Hant' ||
+            script == 'hant' ||
+            region == 'tw' ||
+            region == 'hk' ||
+            region == 'mo';
+        final canonicalBase = isHant ? 'zh-Hant' : 'zh-Hans';
+        final parts = <String>[
+          canonicalBase,
+          if (region != null && region != 'cn') region.toUpperCase(),
+        ];
+        return parts.join('-');
+      }
+      if (base.startsWith('zh-')) {
+        final parts = base.split('-');
+        return <String>[
+          parts.first,
+          parts[1].toLowerCase() == 'hant' ? 'Hant' : 'Hans',
+          if (region != null) region.toUpperCase(),
+        ].join('-');
+      }
+      return <String>[
+        base,
+        if (script != null) _titleCase(script),
+        if (region != null) region.toUpperCase(),
+      ].join('-');
+    }
+    return null;
+  }
+
+  /// 目标语言是否为简体中文（用于决定是否注入大陆全角标点规范）。
+  static bool isSimplifiedChinese(String raw) {
+    final tag = canonicalTag(raw);
+    return tag == 'zh-Hans' || (tag != null && tag.startsWith('zh-Hans-'));
+  }
+
+  /// 目标语言是否为繁体中文。
+  static bool isTraditionalChinese(String raw) {
+    final tag = canonicalTag(raw);
+    return tag == 'zh-Hant' || (tag != null && tag.startsWith('zh-Hant-'));
+  }
+
+  /// 用户填写的目标语言 / 语言码 → Bing 码；无法映射返回 null。
+  static String? bingCode(String raw) {
+    final canonical = canonicalTag(raw);
+    if (canonical == null) return null;
+    if (canonical == 'zh-Hans' || canonical.startsWith('zh-Hans-')) {
       return 'zh-Hans';
     }
-    if (lower == 'zh-hant' ||
-        lower == 'zh-tw' ||
-        lower == 'zh-hk' ||
-        lower == 'zh-mo' ||
-        lower == 'cht') {
+    if (canonical == 'zh-Hant' || canonical.startsWith('zh-Hant-')) {
       return 'zh-Hant';
     }
-    if (lower.startsWith('zh')) {
-      return lower.contains('hant') ||
-              lower.contains('tw') ||
-              lower.contains('hk') ||
-              lower.contains('mo')
-          ? 'zh-Hant'
-          : 'zh-Hans';
-    }
-    final base = lower.split('-').first;
-    for (final code in _bingCodes) {
-      final c = code.toLowerCase();
-      if (c == lower || c == base) return code;
-    }
+    final base = canonical.split('-').first;
+    if (_bingCodes.contains(canonical)) return canonical;
+    if (_bingCodes.contains(base)) return base;
     return null;
   }
 
@@ -180,6 +331,20 @@ abstract final class TranslationLanguage {
       'id' => '印尼语',
       'tr' => '土耳其语',
       'hi' => '印地语',
+      'pl' => '波兰语',
+      'nl' => '荷兰语',
+      'sv' => '瑞典语',
+      'uk' => '乌克兰语',
+      'cs' => '捷克语',
+      'el' => '希腊语',
+      'he' => '希伯来语',
+      'da' => '丹麦语',
+      'fi' => '芬兰语',
+      'no' => '挪威语',
+      'ro' => '罗马尼亚语',
+      'hu' => '匈牙利语',
+      'ms' => '马来语',
+      'fa' => '波斯语',
       _ => raw.trim().isEmpty ? '英文' : raw.trim(),
     };
   }
@@ -207,7 +372,19 @@ abstract final class TranslationLanguage {
     final cyrillic = _count(cleaned, _cyrillic);
     final arabic = _count(cleaned, _arabic);
     final thai = _count(cleaned, _thai);
-    final total = han + kana + hangul + latin + cyrillic + arabic + thai;
+    final greek = _count(cleaned, _greek);
+    final hebrew = _count(cleaned, _hebrew);
+    final devanagari = _count(cleaned, _devanagari);
+    final total = han +
+        kana +
+        hangul +
+        latin +
+        cyrillic +
+        arabic +
+        thai +
+        greek +
+        hebrew +
+        devanagari;
     if (total == 0) return false;
     double ratio(int n) => n / total;
     switch (code) {
@@ -229,15 +406,27 @@ abstract final class TranslationLanguage {
         }
         return true;
       case 'ru':
+      case 'uk':
+      case 'bg':
         return ratio(cyrillic) < 0.5;
       case 'ar':
+      case 'fa':
         return ratio(arabic) < 0.5;
       case 'th':
         return ratio(thai) < 0.5;
+      case 'el':
+        return ratio(greek) < 0.5;
+      case 'he':
+        return ratio(hebrew) < 0.5;
+      case 'hi':
+        return ratio(devanagari) < 0.5;
       default:
         return true;
     }
   }
+
+  static String _titleCase(String s) =>
+      s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1).toLowerCase()}';
 
   /// 目标语言之外是否夹带「成句的双语片段」。
   ///

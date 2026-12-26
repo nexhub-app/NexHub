@@ -49,6 +49,11 @@ class NovelPrescanData {
 
   /// 全书概述；null = 尚未生成（章节全部完成后汇总）。
   final String? overview;
+
+  /// 全书写作文风观察（仅叙事视角/语气/节奏/用词，不含人物或命名规则）；
+  /// 旧缓存无此字段时为 null。
+  final String? styleGuide;
+
   final int updatedAt;
 
   const NovelPrescanData({
@@ -57,6 +62,7 @@ class NovelPrescanData {
     required this.novelTitle,
     required this.chapters,
     this.overview,
+    this.styleGuide,
     required this.updatedAt,
   });
 
@@ -78,6 +84,8 @@ class NovelPrescanData {
           for (final c in chapters) c.toJson(),
         ],
         if (overview != null) 'overview': overview,
+        if (styleGuide != null && styleGuide!.trim().isNotEmpty)
+          'styleGuide': styleGuide,
         'updatedAt': updatedAt,
       };
 
@@ -93,6 +101,7 @@ class NovelPrescanData {
               NovelPrescanChapterSummary.fromJson(c),
         ],
         overview: json['overview'] as String?,
+        styleGuide: json['styleGuide'] as String?,
         updatedAt: (json['updatedAt'] as num?)?.toInt() ?? 0,
       );
 
@@ -101,6 +110,8 @@ class NovelPrescanData {
     List<NovelPrescanChapterSummary>? chapters,
     String? overview,
     bool clearOverview = false,
+    String? styleGuide,
+    bool clearStyleGuide = false,
     int? updatedAt,
   }) =>
       NovelPrescanData(
@@ -109,6 +120,8 @@ class NovelPrescanData {
         novelTitle: novelTitle ?? this.novelTitle,
         chapters: chapters ?? this.chapters,
         overview: clearOverview ? null : (overview ?? this.overview),
+        styleGuide:
+            clearStyleGuide ? null : (styleGuide ?? this.styleGuide),
         updatedAt: updatedAt ?? this.updatedAt,
       );
 }
@@ -177,28 +190,45 @@ class NovelPrescanManager extends ChangeNotifier {
       novelTitle: novelTitle,
       chapters: kept,
       clearOverview: true,
+      clearStyleGuide: true,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
   }
 
+  /// 全书概述（全书稳定前缀，独立于章节摘要与术语表）。
+  static String? novelOverview(NovelPrescanData? data) {
+    final overview = data?.overview?.trim();
+    if (data == null || overview == null || overview.isEmpty) return null;
+    return '《${data.novelTitle}》概述：$overview';
+  }
+
+  /// 本章前情摘要（单章稳定前缀，独立于全书概述与术语表）。
+  static String? chapterDigest(NovelPrescanData? data, String chapterId) {
+    final chapter = data?.summaryFor(chapterId);
+    final summary = chapter?.summary.trim();
+    if (summary == null || summary.isEmpty) return null;
+    return summary;
+  }
+
+  /// 全书文风分析指导（仅写作风格观察，不含人物表/命名指令）。
+  static String? styleGuideOf(NovelPrescanData? data) {
+    final guide = data?.styleGuide?.trim();
+    if (guide == null || guide.isEmpty) return null;
+    return guide;
+  }
+
   /// 组装注入提示词的作品语境：《书名》概述 + 本章摘要。
-  /// 无可用语境时返回 null。
+  /// 无可用语境时返回 null（保留兼容旧调用方）。
   static String? novelBookContext(
     NovelPrescanData? data,
     String chapterId,
   ) {
     if (data == null) return null;
-    final buf = StringBuffer();
-    final overview = data.overview?.trim();
-    if (overview != null && overview.isNotEmpty) {
-      buf.write('《${data.novelTitle}》概述：$overview');
-    }
-    final chapter = data.summaryFor(chapterId);
-    if (chapter != null && chapter.summary.trim().isNotEmpty) {
-      if (buf.isNotEmpty) buf.write('。');
-      buf.write('本章前情：${chapter.summary.trim()}');
-    }
-    final s = buf.toString();
-    return s.isEmpty ? null : s;
+    final overview = novelOverview(data);
+    final digest = chapterDigest(data, chapterId);
+    if (overview == null && digest == null) return null;
+    if (overview == null) return '本章前情：$digest';
+    if (digest == null) return overview;
+    return '$overview。本章前情：$digest';
   }
 }
