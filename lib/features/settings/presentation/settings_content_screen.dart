@@ -5,7 +5,6 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_animations.dart';
 import './widgets/settings_widgets.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../sources/presentation/source_manager_screen.dart';
 import '../../home/presentation/browse_web_scrape_screen.dart';
 import '../../rss/presentation/rss_feed_list_screen.dart';
@@ -15,6 +14,7 @@ import './settings_rss_notifications_screen.dart';
 import './settings_network_screen.dart';
 import './settings_ai_screen.dart';
 import './media_server_manage_screen.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 配置与网络汇总页：源管理 / RSS 订阅 / 网页爬取 / AI 配置 / 网络设置入口。
 ///
@@ -42,7 +42,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.sourceManagementTitle,
                   subtitle: l10n.sourceManagementDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SourceManagerScreen(),
                     ),
                   ),
@@ -53,7 +53,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.mediaServerSettings,
                   subtitle: l10n.mediaServerSettingsDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const MediaServerManageScreen(),
                     ),
                   ),
@@ -64,7 +64,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.rssFeedListTitle,
                   subtitle: l10n.rssGlobalSubscriptionDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const RssFeedListScreen(moduleType: null),
                     ),
                   ),
@@ -74,7 +74,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.rsshubSettingsTitle,
                   subtitle: l10n.rsshubSettingsDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsRssHubScreen(),
                     ),
                   ),
@@ -84,7 +84,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.rssNotificationsTitle,
                   subtitle: l10n.rssNotificationEnabledSubtitle,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsRssNotificationsScreen(),
                     ),
                   ),
@@ -94,7 +94,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.webScrapeSetting,
                   subtitle: l10n.webScrapeSettingSameAsBrowse,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const BrowseWebScrapeScreen(),
                     ),
                   ),
@@ -109,7 +109,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.aiSettingsEntry,
                   subtitle: l10n.aiSettingsEntryDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsAiScreen(),
                     ),
                   ),
@@ -120,7 +120,7 @@ class SettingsContentScreen extends StatelessWidget {
                   title: l10n.networkSettingsTitle,
                   subtitle: l10n.networkSettingsDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsNetworkScreen(),
                     ),
                   ),

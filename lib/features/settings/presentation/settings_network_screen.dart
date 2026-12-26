@@ -26,6 +26,7 @@ import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// DoH 预设端点。
 const Map<String, String> _dohPresets = <String, String>{
@@ -195,7 +196,7 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
   }
 
   Future<void> _reset(AppLocalizations l10n) async {
-    final ok = await showDialog<bool>(
+    final ok = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.networkResetTitle),
@@ -334,8 +335,8 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.networkSettingsTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.networkSettingsTitle),
       body: SettingsAutoScroll(
         child: ListView(
           padding: context.pageInset(AppTokens.spaceLg),
@@ -634,7 +635,7 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
   Future<void> _addHost(AppLocalizations l10n) async {
     final ipCtrl = TextEditingController();
     final hostCtrl = TextEditingController();
-    final entry = await showDialog<HostsEntry>(
+    final entry = await showNexSettingsDialog<HostsEntry>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.networkAddHost),
@@ -794,7 +795,7 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
   Future<void> _addSniMapping(AppLocalizations l10n) async {
     final hostCtrl = TextEditingController();
     final valueCtrl = TextEditingController();
-    final added = await showDialog<MapEntry<String, String>>(
+    final added = await showNexSettingsDialog<MapEntry<String, String>>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.networkSniAddDomain),
@@ -938,7 +939,7 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
           child: OutlinedButton.icon(
             onPressed: () async {
               final ctrl = TextEditingController();
-              final added = await showDialog<String>(
+              final added = await showNexSettingsDialog<String>(
                 context: context,
                 builder: (ctx) => AppAlertDialog(
                   title: Text(addLabel),

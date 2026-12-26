@@ -7,7 +7,6 @@ import '../../../core/services/cloud_sync_service.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/services/bangumi/bangumi_sync_service.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../stats/presentation/stats_overview_screen.dart';
 import '../../manga/presentation/image_favorite_gallery_screen.dart';
 import '../../home/presentation/content_import_screen.dart';
@@ -20,6 +19,7 @@ import './settings_bangumi_screen.dart';
 import './settings_dandanplay_account_screen.dart';
 import '../../../core/danmaku/dandanplay_auth.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 数据与账户汇总页：统计 / 分类 / 下载 / 备份 / 云同步 / Bangumi。
 ///
@@ -50,7 +50,7 @@ class SettingsDataScreen extends StatelessWidget {
                   icon: Icons.bar_chart_rounded,
                   title: l10n.statsOverviewTitle,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const StatsOverviewScreen(),
                     ),
                   ),
@@ -60,7 +60,7 @@ class SettingsDataScreen extends StatelessWidget {
                   title: l10n.categoriesManageTitle,
                   subtitle: l10n.categoriesManageDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsCategoriesScreen(),
                     ),
                   ),
@@ -69,7 +69,7 @@ class SettingsDataScreen extends StatelessWidget {
                   icon: Icons.download_rounded,
                   title: l10n.downloadManagementTitle,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsDownloadScreen(),
                     ),
                   ),
@@ -79,7 +79,7 @@ class SettingsDataScreen extends StatelessWidget {
                   title: l10n.imageFavoriteGalleryTitle,
                   subtitle: l10n.imageFavoriteGalleryDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const ImageFavoriteGalleryScreen(),
                     ),
                   ),
@@ -89,7 +89,7 @@ class SettingsDataScreen extends StatelessWidget {
                   title: l10n.rssFavorites,
                   subtitle: l10n.rssFavoritesDesc,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const RssFavoritesScreen(),
                     ),
                   ),
@@ -103,7 +103,7 @@ class SettingsDataScreen extends StatelessWidget {
                   icon: Icons.folder_open_rounded,
                   title: l10n.contentImportHistory,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const ContentImportScreen(),
                     ),
                   ),
@@ -112,28 +112,28 @@ class SettingsDataScreen extends StatelessWidget {
                   icon: Icons.swap_vert_rounded,
                   title: l10n.dataImportExport,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsImportExportScreen(),
                     ),
                   ),
                 ),
                 _CloudSyncTile(
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsCloudSyncScreen(),
                     ),
                   ),
                 ),
                 _BangumiTile(
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsBangumiScreen(),
                     ),
                   ),
                 ),
                 _DandanplayTile(
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsDandanplayAccountScreen(),
                     ),
                   ),

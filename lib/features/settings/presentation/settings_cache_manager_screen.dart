@@ -23,6 +23,7 @@ import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 类别 → 图标。
 IconData _categoryIcon(CacheCategory c) => switch (c) {
@@ -76,8 +77,7 @@ class _SettingsCacheManagerScreenState
     AdvancedSettingsStore.instance.save(next);
   }
 
-  String _categoryLabel(AppLocalizations l10n, CacheCategory c) =>
-      switch (c) {
+  String _categoryLabel(AppLocalizations l10n, CacheCategory c) => switch (c) {
         CacheCategory.images => l10n.cacheCatImages,
         CacheCategory.danmaku => l10n.cacheCatDanmaku,
         CacheCategory.translations => l10n.cacheCatTranslations,
@@ -93,7 +93,7 @@ class _SettingsCacheManagerScreenState
   }
 
   Future<bool> _confirm(String title) async {
-    return await showDialog<bool>(
+    return await showNexSettingsDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(title),
@@ -115,8 +115,8 @@ class _SettingsCacheManagerScreenState
 
   Future<void> _clearCategory(CacheCategory c) async {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    final bool ok = await _confirm(l10n.cacheClearCategoryConfirm(
-        _categoryLabel(l10n, c)));
+    final bool ok =
+        await _confirm(l10n.cacheClearCategoryConfirm(_categoryLabel(l10n, c)));
     if (!ok || !mounted) return;
     setState(() => _clearing.add(c));
     try {
@@ -230,8 +230,8 @@ class _SettingsCacheManagerScreenState
               title: l10n.cacheManagerTotal,
               description: snap == null
                   ? l10n.imageCacheCalculating
-                  : l10n.cacheManagerTotalDesc(
-                      formatCacheBytes(snap.totalBytes)),
+                  : l10n
+                      .cacheManagerTotalDesc(formatCacheBytes(snap.totalBytes)),
               index: 0,
               children: <Widget>[
                 Padding(
@@ -256,8 +256,8 @@ class _SettingsCacheManagerScreenState
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: _cleaningAll ? null : _clearAll,
-                          icon: const Icon(Icons.delete_sweep_rounded,
-                              size: 18),
+                          icon:
+                              const Icon(Icons.delete_sweep_rounded, size: 18),
                           label: Text(l10n.cacheClearAll),
                         ),
                       ),

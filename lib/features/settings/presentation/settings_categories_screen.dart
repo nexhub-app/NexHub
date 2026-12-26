@@ -23,6 +23,7 @@ import '../../../core/widgets/app_glass_bar.dart';
 import '../../../core/widgets/app_segmented_tabs.dart';
 import '../../../core/widgets/favorite_group_manage_sheet.dart'
     show promptGroupName;
+import 'widgets/nex_settings_motion.dart';
 
 /// 分类管理页（从设置主页「分类管理」入口进入）。
 class SettingsCategoriesScreen extends StatefulWidget {
@@ -42,8 +43,8 @@ class _SettingsCategoriesScreenState extends State<SettingsCategoriesScreen> {
     final manager = context.watch<FavoritesManager>();
     final groups = manager.groupsFor(_type, includeHidden: true);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.categoriesManageTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.categoriesManageTitle),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -52,7 +53,7 @@ class _SettingsCategoriesScreenState extends State<SettingsCategoriesScreen> {
               AppTokens.spaceLg,
               AppTokens.spaceSm,
               AppTokens.spaceLg,
-               0,
+              0,
             ),
             child: AppSegmentedTabs<SourceType>(
               selected: <SourceType>{_type},
@@ -86,7 +87,7 @@ class _SettingsCategoriesScreenState extends State<SettingsCategoriesScreen> {
                 : ReorderableListView.builder(
                     buildDefaultDragHandles: false,
                     onReorderStart: (_) => AppHaptics.thunk(),
-padding: EdgeInsets.fromLTRB(
+                    padding: EdgeInsets.fromLTRB(
                       AppTokens.spaceLg,
                       AppTokens.spaceXs,
                       AppTokens.spaceLg,
@@ -143,8 +144,8 @@ padding: EdgeInsets.fromLTRB(
                                 tooltip: g.hidden
                                     ? l10n.showCategory
                                     : l10n.hideCategory,
-                                onPressed: () => manager
-                                    .setGroupHidden(g.id, !g.hidden),
+                                onPressed: () =>
+                                    manager.setGroupHidden(g.id, !g.hidden),
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
@@ -211,7 +212,7 @@ padding: EdgeInsets.fromLTRB(
   Future<void> _delete(BuildContext context, FavoriteGroup group) async {
     final l10n = AppLocalizations.of(context);
     final manager = context.read<FavoritesManager>();
-    final ok = await showDialog<bool>(
+    final ok = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.deleteGroup),
