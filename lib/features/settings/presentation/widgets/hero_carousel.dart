@@ -66,8 +66,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
 
   ImageProvider _imageProvider(String url) {
     if (_isLocalPath(url)) {
-      final String path =
-          url.startsWith('file://') ? url.substring(7) : url;
+      final String path = url.startsWith('file://') ? url.substring(7) : url;
       return FileImage(File(path));
     }
     return NetworkImage(url);
@@ -119,8 +118,7 @@ class _HeroCarouselState extends State<HeroCarousel> {
             image: _imageProvider(urls.first),
             fit: BoxFit.cover,
             width: double.infinity,
-            errorBuilder: (_, __, ___) =>
-                _ErrorPlaceholder(scheme: scheme),
+            errorBuilder: (_, __, ___) => _ErrorPlaceholder(scheme: scheme),
           ),
         ),
       );
