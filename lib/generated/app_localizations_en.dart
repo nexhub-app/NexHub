@@ -661,6 +661,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backgroundImageClear => 'Clear background image';
 
   @override
+  String get backgroundImageImportFailed =>
+      'Could not read this image; keeping the current background';
+
+  @override
   String get backgroundImageNone => 'Not set';
 
   @override

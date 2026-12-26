@@ -644,6 +644,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backgroundImageClear => '清除背景图';
 
   @override
+  String get backgroundImageImportFailed => '无法读取该图片，已保持原背景';
+
+  @override
   String get backgroundImageNone => '未设置';
 
   @override

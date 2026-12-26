@@ -1292,6 +1292,12 @@ abstract class AppLocalizations {
   /// **'Clear background image'**
   String get backgroundImageClear;
 
+  /// No description provided for @backgroundImageImportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read this image; keeping the current background'**
+  String get backgroundImageImportFailed;
+
   /// No description provided for @backgroundImageNone.
   ///
   /// In en, this message translates to:
