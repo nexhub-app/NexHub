@@ -10,6 +10,8 @@ import 'core/navigation/app_navigator.dart';
 import 'core/platform/harmony_continuation.dart';
 import 'core/platform/platform_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/nex_expressive_theme.dart';
+import 'core/theme/nex_surface_scope.dart';
 import 'core/theme/system_wallpaper_color.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/download/download_manager.dart';
@@ -87,36 +89,45 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     final LocaleController localeController = context.watch<LocaleController>();
     return DynamicColorBuilder(
       builder: (ColorScheme? lightDynamic, ColorScheme? darkDynamic) {
-        return MaterialApp(
-          title: 'nexhub',
-          debugShowCheckedModeBanner: false,
-          navigatorKey: AppNavigator.key,
-          scrollBehavior: const AppScrollBehavior(),
-          // 桥接仍基于框架 flutter/material 的第三方包（flutter_js / inappwebview / media_kit）
-          builder: (BuildContext context, Widget? child) {
-            // 全局系统栏兜底：导航栏透明 + 图标亮度随主题（详见
-            // AppTheme.systemOverlayStyle）。放在 Navigator 之下，
-            // 无 AppBar 的页面也能生效；主题切换即时跟随。
-            return AnnotatedRegion<SystemUiOverlayStyle>(
-              value: AppTheme.systemOverlayStyle(Theme.of(context)),
-              child: StatusBarTapToTop(
-                child: MaterialUiCompatibilityBridge(child: child!),
-              ),
-            );
-          },
-          theme: controller.lightTheme(lightDynamic),
-          darkTheme: controller.darkTheme(darkDynamic),
-          themeMode: controller.mode,
-          locale: localeController.effectiveLocale,
-          localizationsDelegates: const [
-            AppLocalizations.delegate,
-            ...GlobalMaterialLocalizations.delegates,
-          ],
-          supportedLocales: const <Locale>[
-            Locale('zh'),
-            Locale('en'),
-          ],
-          home: const _AppBootstrap(),
+        return NexSurfaceScope.expressive(
+          child: MaterialApp(
+            title: 'nexhub',
+            debugShowCheckedModeBanner: false,
+            navigatorKey: AppNavigator.key,
+            scrollBehavior: const AppScrollBehavior(),
+            // 桥接仍基于框架 flutter/material 的第三方包（flutter_js / inappwebview / media_kit）
+            builder: (BuildContext context, Widget? child) {
+              // 全局系统栏兜底：导航栏透明 + 图标亮度随主题（详见
+              // AppTheme.systemOverlayStyle）。放在 Navigator 之下，
+              // 无 AppBar 的页面也能生效；主题切换即时跟随。
+              final ThemeData baseTheme = Theme.of(context);
+              return Theme(
+                data: NexExpressiveTheme.resolve(
+                  baseTheme,
+                  expressive: NexSurfaceScope.isExpressive(context),
+                ),
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: AppTheme.systemOverlayStyle(baseTheme),
+                  child: StatusBarTapToTop(
+                    child: MaterialUiCompatibilityBridge(child: child!),
+                  ),
+                ),
+              );
+            },
+            theme: controller.lightTheme(lightDynamic),
+            darkTheme: controller.darkTheme(darkDynamic),
+            themeMode: controller.mode,
+            locale: localeController.effectiveLocale,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: const <Locale>[
+              Locale('zh'),
+              Locale('en'),
+            ],
+            home: const _AppBootstrap(),
+          ),
         );
       },
     );
