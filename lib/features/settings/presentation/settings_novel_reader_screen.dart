@@ -33,6 +33,7 @@ import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 小说阅读器默认设置页面。
 class SettingsNovelReaderScreen extends StatefulWidget {
@@ -417,7 +418,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
 
   Future<int?> _pickColor(BuildContext context, Color initial, String title) {
     Color? picked;
-    return showDialog<int>(
+    return showNexSettingsDialog<int>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx2, setDialogState) => AppAlertDialog(
@@ -575,7 +576,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
       title: label,
       trailing: Text(_hfContentLabel(l10n, value)),
       onTap: () async {
-        final picked = await showDialog<NovelHeaderFooterContent>(
+        final picked = await showNexSettingsDialog<NovelHeaderFooterContent>(
           context: context,
           builder: (ctx) => AppAlertDialog(
             title: Text(label),
@@ -609,17 +610,15 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.novelReaderSettingsTitle),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.restore_rounded),
-            tooltip: l10n.restoreDefault,
-            onPressed: _confirmReset,
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.novelReaderSettingsTitle),
+      actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.restore_rounded),
+          tooltip: l10n.restoreDefault,
+          onPressed: _confirmReset,
+        ),
+      ],
       body: _loaded
           ? SettingsAutoScroll(
               child: ListView(
@@ -2373,7 +2372,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         trailing: const Icon(Icons.chevron_right_rounded),
                         onTap: () => Navigator.push(
                           context,
-                          MaterialPageRoute(
+                          NexM3ESettingsPageRoute(
                             builder: (_) => const NovelReplaceRuleScreen(),
                           ),
                         ),
@@ -2470,7 +2469,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
       (e) => e.name == _settings.novelTapZoneLayout,
       orElse: () => ReaderTapZoneLayout.lShape,
     );
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.tapZonePreview),
@@ -2497,7 +2496,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
 
   void _confirmReset() {
     final l10n = AppLocalizations.of(context);
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.restoreDefault),

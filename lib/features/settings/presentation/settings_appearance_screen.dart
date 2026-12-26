@@ -24,12 +24,12 @@ import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import './widgets/settings_widgets.dart';
 import './widgets/settings_search_target.dart';
 import './settings_hero_screen.dart';
 import './settings_widget_screen.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'widgets/nex_settings_motion.dart';
 
 class SettingsAppearanceScreen extends StatefulWidget {
   const SettingsAppearanceScreen({super.key});
@@ -62,7 +62,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
   void _openColorPicker(
       BuildContext context, ThemeController c, AppLocalizations l10n) {
     Color pickerColor = c.seed;
-    showDialog(
+    showNexSettingsDialog(
       context: context,
       builder: (BuildContext ctx) => AppAlertDialog(
         title: Text(l10n.customColor),
@@ -106,7 +106,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     required ValueChanged<T> onSelected,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    return showModalBottomSheet<void>(
+    return showNexSettingsSheet<void>(
       context: context,
       builder: (BuildContext ctx) => SafeArea(
         child: Column(
@@ -231,7 +231,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final String currentId = controller.appFontId;
-    return showModalBottomSheet<void>(
+    return showNexSettingsSheet<void>(
       context: context,
       builder: (BuildContext ctx) => SafeArea(
         child: Column(
@@ -761,7 +761,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     onTap: () {
                       AppHaptics.selectionClick();
                       Navigator.of(context).push(
-                        AppPageRoute<void>(
+                        NexM3ESettingsPageRoute<void>(
                           builder: (_) => const SettingsWidgetScreen(),
                         ),
                       );
@@ -1001,7 +1001,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     title: l10n.heroSettingsTitle,
                     subtitle: l10n.heroEmptyHint,
                     onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                         builder: (_) => const SettingsHeroScreen(),
                       ),
                     ),

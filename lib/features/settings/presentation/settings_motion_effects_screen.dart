@@ -16,6 +16,7 @@ import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/motion_effects_adjustments.dart';
 import 'widgets/settings_widgets.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 页面动态效果设置页面。
 class SettingsMotionEffectsScreen extends StatefulWidget {
@@ -55,18 +56,16 @@ class _SettingsMotionEffectsScreenState
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.motionEffectTitle),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.restore_rounded),
-            tooltip: l10n.restoreDefault,
-            onPressed: () => _update(_settings.copyWith(
-                comicMotionEffects: const MotionEffectSettings())),
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.motionEffectTitle),
+      actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.restore_rounded),
+          tooltip: l10n.restoreDefault,
+          onPressed: () => _update(_settings.copyWith(
+              comicMotionEffects: const MotionEffectSettings())),
+        ),
+      ],
       body: !_loaded
           ? const Center(child: AppLoadingIndicator())
           : ListView(

@@ -19,6 +19,8 @@ import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 播放器设置页面。
 ///
@@ -218,7 +220,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
         : kind == 1
             ? l10n.subtitleBorderColorLabel
             : l10n.subtitleShadowColorLabel;
-    final selected = await showDialog<String>(
+    final selected = await showNexSettingsDialog<String>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(label),
@@ -273,7 +275,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
       0xFF000000,
     ];
     final l10n = AppLocalizations.of(context);
-    final int? selected = await showDialog<int>(
+    final int? selected = await showNexSettingsDialog<int>(
       context: context,
       builder: (ctx) => _RgbColorDialog(
         title: l10n.audioBackgroundColorTitle,
@@ -292,7 +294,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
     final int initial = _settings.audioPlayButtonColor == 0
         ? scheme.primaryContainer.toARGB32()
         : _settings.audioPlayButtonColor;
-    final int? selected = await showDialog<int>(
+    final int? selected = await showNexSettingsDialog<int>(
       context: context,
       builder: (ctx) => _RgbColorDialog(
         title: l10n.audioPlayButtonSolidColorTitle,
@@ -306,7 +308,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
   /// 恢复默认（与漫画阅读器设置页同款：AppBar 按钮 → 确认弹窗 → 整体回默认）。
   Future<void> _confirmReset() async {
     final l10n = AppLocalizations.of(context);
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.restoreDefault),
@@ -363,17 +365,15 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.playerSettingsTitle),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.restore_rounded),
-            tooltip: l10n.restoreDefault,
-            onPressed: _confirmReset,
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.playerSettingsTitle),
+      actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.restore_rounded),
+          tooltip: l10n.restoreDefault,
+          onPressed: _confirmReset,
+        ),
+      ],
       body: _loaded
           ? SettingsAutoScroll(
               child: ListView(
