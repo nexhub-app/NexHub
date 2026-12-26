@@ -8,6 +8,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/nex_m3e.dart';
 import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/widgets/app_animations.dart';
+import '../../../core/widgets/app_chrome.dart';
 
 import 'browse_local_screen.dart';
 import 'browse_network_screen.dart';
@@ -452,7 +453,7 @@ class BrowsePage extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.browsePageTitle),
       ),
       body: GridView.builder(

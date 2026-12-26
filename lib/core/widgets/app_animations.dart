@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/nex_surface_scope.dart';
@@ -501,15 +500,19 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
 
   @override
   Widget build(BuildContext context) {
+    // 主题 expressive 顶栏高度（68）；显式传给 AppTopBar，让 scaffold 按
+    // 同一高度布局并把 M3E 标题 / 图标完整撑开。
+    final double? toolbarHeight = Theme.of(context).appBarTheme.toolbarHeight;
     return Scaffold(
       backgroundColor: widget.backgroundColor,
-      appBar: _ScrolledAppTopBar(
+      appBar: ScrolledAppTopBar(
         scrolledUnder: _scrolledUnder,
         builder: (bool scrolledUnder) => AppTopBar(
           leading: widget.leading,
           centerTitle: widget.centerTitle,
           actions: widget.actions,
           scrolledUnder: scrolledUnder,
+          toolbarHeight: toolbarHeight,
           title: ValueListenableBuilder<double>(
             valueListenable: _shrink,
             builder: (context, t, child) => Opacity(
@@ -525,26 +528,6 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
         onNotification: _onScroll,
         child: widget.body,
       ),
-    );
-  }
-}
-
-/// 只在「滚过 / 回落」翻转时重建的顶栏容器（保持 [PreferredSizeWidget]
-/// 契约，Scaffold.appBar 不因滚动逐帧重建）。
-class _ScrolledAppTopBar extends StatelessWidget implements PreferredSizeWidget {
-  const _ScrolledAppTopBar({required this.scrolledUnder, required this.builder});
-
-  final ValueListenable<bool> scrolledUnder;
-  final PreferredSizeWidget Function(bool scrolledUnder) builder;
-
-  @override
-  Size get preferredSize => builder(false).preferredSize;
-
-  @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: scrolledUnder,
-      builder: (BuildContext context, bool value, Widget? _) => builder(value),
     );
   }
 }

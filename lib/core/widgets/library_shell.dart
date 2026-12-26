@@ -9,6 +9,7 @@ import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
 import '../theme/nex_surface_scope.dart';
 import 'app_animations.dart';
+import 'app_chrome.dart';
 import '../utils/app_haptics.dart';
 import 'app_empty_state.dart';
 import 'app_icon_button.dart';
@@ -125,9 +126,13 @@ class _LibraryShellState extends State<LibraryShell> {
   /// 用 ValueNotifier 仅重建标题本身，避免每帧滚动 setState 整页。
   final ValueNotifier<double> _titleShrink = ValueNotifier<double>(0);
 
+  /// 主滚动是否已越过顶栏下方：翻转时驱动 [AppTopBar] 从实色切到玻璃。
+  final ValueNotifier<bool> _scrolledUnder = ValueNotifier<bool>(false);
+
   @override
   void dispose() {
     _titleShrink.dispose();
+    _scrolledUnder.dispose();
     super.dispose();
   }
 
@@ -135,6 +140,8 @@ class _LibraryShellState extends State<LibraryShell> {
   bool _onScroll(ScrollNotification n) {
     if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
       _titleShrink.value = (n.metrics.pixels / 64).clamp(0.0, 1.0);
+      final bool under = n.metrics.pixels > 0.5;
+      if (under != _scrolledUnder.value) _scrolledUnder.value = under;
     }
     return false;
   }
@@ -148,61 +155,69 @@ class _LibraryShellState extends State<LibraryShell> {
     return Scaffold(
       // Expressive 表面透出 HomeScreen 的主题色氛围底。
       backgroundColor: expressive ? Colors.transparent : null,
-      appBar: AppBar(
-        title: ValueListenableBuilder<double>(
-          valueListenable: _titleShrink,
-          builder: (context, t, child) => Opacity(
-            // 下滚时标题淡至 60% 并轻微缩小，形成层次感；回到顶部还原。
-            opacity: 1.0 - 0.4 * t,
-            child: Transform.scale(scale: 1.0 - 0.08 * t, child: child),
+      appBar: ScrolledAppTopBar(
+        scrolledUnder: _scrolledUnder,
+        builder: (bool scrolledUnder) => AppTopBar(
+          scrolledUnder: scrolledUnder,
+          // expressive 顶栏高度 68：显式透传主题高度，避免被 Scaffold 按
+          // 默认 56 压缩（标题/图标挤在一起就不像 M3E 顶栏了）。
+          toolbarHeight: Theme.of(context).appBarTheme.toolbarHeight,
+          // M3E 顶栏标题贴左放大显示；Focus / 旧版仍居中。
+          centerTitle: !expressive,
+          leadingWidth: 96,
+          title: ValueListenableBuilder<double>(
+            valueListenable: _titleShrink,
+            builder: (context, t, child) => Opacity(
+              // 下滚时标题淡至 60% 并轻微缩小，形成层次感；回到顶部还原。
+              opacity: 1.0 - 0.4 * t,
+              child: Transform.scale(scale: 1.0 - 0.08 * t, child: child),
+            ),
+            child: Text(_topTabLabel(l10n)),
           ),
-          child: Text(_topTabLabel(l10n)),
-        ),
-        centerTitle: true,
-        leadingWidth: 96,
-        leading: _currentTopTab == LibraryTopTab.library
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  IconButton(
-                    icon: const Icon(Icons.search_rounded),
-                    tooltip: l10n.search,
-                    onPressed: () {
-                      AppHaptics.selectionClick();
-                      widget.onSearch();
-                    },
-                  ),
-                  if (widget.onEmptyAction != null &&
-                      _sub.first == LibrarySubTab.local)
-                    IconButton(
-                      icon: const Icon(Icons.add_rounded),
-                      tooltip: widget.emptyActionLabel ?? l10n.import,
+          leading: _currentTopTab == LibraryTopTab.library
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    AppIconButton(
+                      icon: Icons.search_rounded,
+                      tooltip: l10n.search,
                       onPressed: () {
                         AppHaptics.selectionClick();
-                        widget.onEmptyAction!();
+                        widget.onSearch();
                       },
                     ),
-                  if (widget.historySourceType != null &&
-                      _sub.first == LibrarySubTab.history)
-                    IconButton(
-                      icon: const Icon(Icons.delete_sweep_rounded),
-                      tooltip: l10n.clearHistory,
-                      onPressed: _confirmClearHistory,
-                    ),
-                ],
-              )
-            : null,
-        actions: <Widget>[
-          if (_currentTopTab == LibraryTopTab.library) ...[
-            AppIconButton(
-              icon: Icons.filter_list_rounded,
-              tooltip: l10n.filter,
-              onPressed: _openFilterSheet,
-              color: _filter.isDefault ? null : scheme.primary,
-            ),
-            const LayoutPickerButton(),
+                    if (widget.onEmptyAction != null &&
+                        _sub.first == LibrarySubTab.local)
+                      AppIconButton(
+                        icon: Icons.add_rounded,
+                        tooltip: widget.emptyActionLabel ?? l10n.import,
+                        onPressed: () {
+                          AppHaptics.selectionClick();
+                          widget.onEmptyAction!();
+                        },
+                      ),
+                    if (widget.historySourceType != null &&
+                        _sub.first == LibrarySubTab.history)
+                      AppIconButton(
+                        icon: Icons.delete_sweep_rounded,
+                        tooltip: l10n.clearHistory,
+                        onPressed: _confirmClearHistory,
+                      ),
+                  ],
+                )
+              : null,
+          actions: <Widget>[
+            if (_currentTopTab == LibraryTopTab.library) ...[
+              AppIconButton(
+                icon: Icons.filter_list_rounded,
+                tooltip: l10n.filter,
+                onPressed: _openFilterSheet,
+                color: _filter.isDefault ? null : scheme.primary,
+              ),
+              const LayoutPickerButton(),
+            ],
           ],
-        ],
+        ),
       ),
       body: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
@@ -500,8 +515,9 @@ class _LibraryShellState extends State<LibraryShell> {
       );
 
   void _selectTop(LibraryTopTab tab) {
-    // 切换顶部页签后新页从顶部开始 → 标题还原为完整状态。
+    // 切换顶部页签后新页从顶部开始 → 标题还原为完整状态、顶栏回到实色。
     _titleShrink.value = 0;
+    _scrolledUnder.value = false;
     setState(() => _currentTopTab = tab);
   }
 }

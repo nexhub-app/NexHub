@@ -15,6 +15,7 @@ library;
 
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../settings/general_settings.dart';
@@ -131,13 +132,15 @@ class AppChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final GeneralSettingsStore settingsStore = store ?? GeneralSettingsStore.instance;
+    final GeneralSettingsStore settingsStore =
+        store ?? GeneralSettingsStore.instance;
     return ListenableBuilder(
       listenable: settingsStore,
       builder: (BuildContext context, Widget? _) {
         final ColorScheme cs = Theme.of(context).colorScheme;
         final double sigma = settingsStore.glassBlurSigma;
-        final double tint = nexChromeTintOpacity(cs, settingsStore.glassBarOpacity);
+        final double tint =
+            nexChromeTintOpacity(cs, settingsStore.glassBarOpacity);
         final NexChromeStyle style = resolveNexChromeStyle(
           context,
           requested: settingsStore.chromeStyle,
@@ -213,6 +216,9 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.scrolledUnder = false,
     this.foregroundColor,
     this.store,
+    this.toolbarHeight,
+    this.leadingWidth,
+    this.titleSpacing,
   });
 
   final Widget? title;
@@ -229,9 +235,20 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   /// 设置存储（测试注入；默认全局单例）。
   final GeneralSettingsStore? store;
 
+  /// 顶栏高度。显式传入主题的 `appBarTheme.toolbarHeight`（expressive 68），
+  /// 否则 [preferredSize] 只能按框架默认 56 计算，Scaffold 会把 M3E 顶栏
+  /// 压回 56 高导致标题/图标拥挤、无法真正 M3E 化。null 时按框架默认值。
+  final double? toolbarHeight;
+
+  /// 前置区宽度（顶栏左侧并排多个图标按钮时放大）。
+  final double? leadingWidth;
+
+  /// 标题起始间距（留空走主题默认）。
+  final double? titleSpacing;
+
   @override
   Size get preferredSize => Size.fromHeight(
-        kToolbarHeight + (bottom?.preferredSize.height ?? 0),
+        (toolbarHeight ?? kToolbarHeight) + (bottom?.preferredSize.height ?? 0),
       );
 
   @override
@@ -259,7 +276,37 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         shadowColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        toolbarHeight: toolbarHeight,
+        leadingWidth: leadingWidth,
+        titleSpacing: titleSpacing,
       ),
+    );
+  }
+}
+
+/// 只在「滚过 / 回落」翻转时重建 [AppTopBar] 的随动容器。
+///
+/// 保持 [PreferredSizeWidget] 契约：`builder` 返回的顶栏 `preferredSize`
+/// 只取决于主题高度 / bottom，不随 `scrolledUnder` 变化。滚动过程中只通知
+/// 翻转一次，避免逐帧重建顶栏与重复挂载 `BackdropFilter`。
+class ScrolledAppTopBar extends StatelessWidget implements PreferredSizeWidget {
+  const ScrolledAppTopBar({
+    super.key,
+    required this.scrolledUnder,
+    required this.builder,
+  });
+
+  final ValueListenable<bool> scrolledUnder;
+  final PreferredSizeWidget Function(bool scrolledUnder) builder;
+
+  @override
+  Size get preferredSize => builder(false).preferredSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: scrolledUnder,
+      builder: (BuildContext context, bool value, Widget? _) => builder(value),
     );
   }
 }

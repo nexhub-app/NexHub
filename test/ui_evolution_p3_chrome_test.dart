@@ -13,11 +13,14 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/core/comic/models/reader_preferences.dart';
+import 'package:nexhub/core/models/bookshelf_filter.dart';
 import 'package:nexhub/core/settings/general_settings.dart';
 import 'package:nexhub/core/theme/nex_surface_scope.dart';
 import 'package:nexhub/core/widgets/app_animations.dart';
 import 'package:nexhub/core/widgets/app_chrome.dart';
 import 'package:nexhub/core/widgets/app_glass_bar.dart';
+import 'package:nexhub/core/widgets/library_shell.dart';
+import 'package:nexhub/generated/app_localizations.dart';
 
 Future<GeneralSettingsStore> _store({
   NexChromeStyle style = NexChromeStyle.surface,
@@ -77,9 +80,13 @@ void main() {
       ));
       expect(find.byType(BackdropFilter), findsNothing);
       final Material material = tester.widget<Material>(
-        find.descendant(of: find.byType(AppChrome), matching: find.byType(Material)).first,
+        find
+            .descendant(
+                of: find.byType(AppChrome), matching: find.byType(Material))
+            .first,
       );
-      final ColorScheme cs = Theme.of(tester.element(find.byType(AppChrome))).colorScheme;
+      final ColorScheme cs =
+          Theme.of(tester.element(find.byType(AppChrome))).colorScheme;
       expect(material.color, cs.surface);
       expect(material.color!.a, 1.0);
     });
@@ -96,7 +103,10 @@ void main() {
       expect(filter.filter, ImageFilter.blur(sigmaX: 18.0, sigmaY: 18.0));
 
       final Material glassMaterial = tester.widget<Material>(
-        find.descendant(of: find.byType(AppChrome), matching: find.byType(Material)).first,
+        find
+            .descendant(
+                of: find.byType(AppChrome), matching: find.byType(Material))
+            .first,
       );
       expect(glassMaterial.color!.a, closeTo(0.78, 0.01));
 
@@ -128,7 +138,10 @@ void main() {
       ));
       expect(find.byType(BackdropFilter), findsNothing);
       final Material material = tester.widget<Material>(
-        find.descendant(of: find.byType(AppChrome), matching: find.byType(Material)).first,
+        find
+            .descendant(
+                of: find.byType(AppChrome), matching: find.byType(Material))
+            .first,
       );
       expect(material.color!.a, 1.0);
     });
@@ -158,8 +171,7 @@ void main() {
       expect(find.byType(BackdropFilter), findsNothing);
     });
 
-    testWidgets('liquidGlass：未接入适配器 / 减少动效回退普通玻璃，接入后走适配器',
-        (tester) async {
+    testWidgets('liquidGlass：未接入适配器 / 减少动效回退普通玻璃，接入后走适配器', (tester) async {
       NexChromeCapabilities.supportsLiquidGlass = true;
       final GeneralSettingsStore store =
           await _store(style: NexChromeStyle.liquidGlass);
@@ -186,7 +198,8 @@ void main() {
       await tester.pumpWidget(_host(
         AppChrome(store: store, child: const SizedBox(height: 56)),
       ));
-      expect(find.byKey(const ValueKey<String>('liquid-glass')), findsOneWidget);
+      expect(
+          find.byKey(const ValueKey<String>('liquid-glass')), findsOneWidget);
       expect(find.byType(BackdropFilter), findsNothing);
 
       // 适配器返回 null（初始化失败）→ 回退普通玻璃。
@@ -214,8 +227,7 @@ void main() {
   });
 
   group('AppGlassBar / AppTopBar', () {
-    testWidgets('AppGlassBar 复用 AppChrome 档位（默认实色，开启玻璃出现模糊）',
-        (tester) async {
+    testWidgets('AppGlassBar 复用 AppChrome 档位（默认实色，开启玻璃出现模糊）', (tester) async {
       final GeneralSettingsStore store = await _store();
       await tester.pumpWidget(_host(
         AppGlassBar(store: store, child: const SizedBox(height: 56)),
@@ -255,7 +267,8 @@ void main() {
           title: const Text('列表'),
           body: ListView.builder(
             itemCount: 40,
-            itemBuilder: (_, int i) => SizedBox(height: 48, child: Text('行 $i')),
+            itemBuilder: (_, int i) =>
+                SizedBox(height: 48, child: Text('行 $i')),
           ),
         ),
       ));
@@ -289,6 +302,44 @@ void main() {
         style: NexSurfaceStyle.focus,
       ));
       expect(find.byType(BackdropFilter), findsNothing);
+    });
+
+    testWidgets('LibraryShell 主页顶栏接入 AppTopBar，滚动后进入穿透态', (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(useMaterial3: true),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: NexSurfaceScope.expressive(
+          child: LibraryShell(
+            title: '书架',
+            emptyIcon: Icons.menu_book_rounded,
+            emptyMessage: '空',
+            onSearch: () {},
+            libraryBodyBuilder: (
+              LibrarySubTab subTab,
+              BookshelfFilter filter,
+            ) =>
+                ListView.builder(
+              itemCount: 40,
+              itemBuilder: (_, int i) =>
+                  SizedBox(height: 48, child: Text('行 $i')),
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(find.byType(AppTopBar), findsOneWidget);
+      expect(
+        tester.widget<AppTopBar>(find.byType(AppTopBar)).scrolledUnder,
+        isFalse,
+      );
+
+      await tester.drag(find.byType(ListView).first, const Offset(0, -160));
+      await tester.pump();
+      expect(
+        tester.widget<AppTopBar>(find.byType(AppTopBar)).scrolledUnder,
+        isTrue,
+      );
     });
   });
 }
