@@ -20,6 +20,10 @@ analyzer:
     - node_modules/**
     - reference/**
     - scripts_tmp/**
+    # 鸿蒙 fork 补丁包（third_party/patched）：面向 OHOS Flutter fork 的
+    # TargetPlatform.ohos 打补丁，官方 Flutter SDK 下必然报未定义枚举，
+    # 且官方平台构建从不编译它们；不纳入官方 analyze 门禁。
+    - third_party/**
 include: package:flutter_lints/flutter.yaml
 
 # 设计系统治理规则见 docs/DESIGN_SYSTEM.md。
