@@ -602,6 +602,69 @@ class AppLocalizationsZh extends AppLocalizations {
   String get glassEffectDesc => '侧栏/底栏半透明模糊，内容从栏后滚过；低端设备可关闭';
 
   @override
+  String get appearanceBasicSection => '基础外观';
+
+  @override
+  String get appearanceEnhancedSection => '增强外观（可能影响性能）';
+
+  @override
+  String get chromeStyleTitle => '界面外壳';
+
+  @override
+  String get chromeStyleSurface => '实色表面（默认）';
+
+  @override
+  String get chromeStyleGlass => '毛玻璃';
+
+  @override
+  String get chromeStyleLiquidGlass => '液态玻璃';
+
+  @override
+  String get chromeStyleSurfaceDesc => '实色表面，无模糊；默认';
+
+  @override
+  String get chromeStyleGlassDesc => '侧栏/底栏半透明模糊，内容从栏后滚过';
+
+  @override
+  String get chromeStyleLiquidGlassDesc => '折射玻璃效果，仅支持的平台可用';
+
+  @override
+  String get liquidGlassUnsupported => '当前平台暂未启用，将回退为实色表面';
+
+  @override
+  String get backgroundImageTitle => '背景图';
+
+  @override
+  String get backgroundImageDesc => '仅在非阅读/播放页面显示；默认关闭';
+
+  @override
+  String get backgroundImagePick => '选择背景图';
+
+  @override
+  String get backgroundImageClear => '清除背景图';
+
+  @override
+  String get backgroundImageNone => '未设置';
+
+  @override
+  String get backgroundDimTitle => '背景压暗强度';
+
+  @override
+  String get backgroundBlurTitle => '背景模糊';
+
+  @override
+  String get backgroundSeedTitle => '背景图取色';
+
+  @override
+  String get backgroundSeedDesc => '用背景图生成主题取色；关闭时保持当前主题';
+
+  @override
+  String get glassNeedsChromeStyle => '请先在基础外观中选择毛玻璃或液态玻璃';
+
+  @override
+  String get backgroundNeedsImage => '需要先设置背景图';
+
+  @override
   String get sourceDragSplitTitle => '拖动排序断开动效';
 
   @override

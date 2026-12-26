@@ -1208,6 +1208,132 @@ abstract class AppLocalizations {
   /// **'Translucent blurred nav rail/bar with content scrolling behind; turn off on low-end devices'**
   String get glassEffectDesc;
 
+  /// No description provided for @appearanceBasicSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Basic appearance'**
+  String get appearanceBasicSection;
+
+  /// No description provided for @appearanceEnhancedSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Enhanced appearance (may affect performance)'**
+  String get appearanceEnhancedSection;
+
+  /// No description provided for @chromeStyleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface surface'**
+  String get chromeStyleTitle;
+
+  /// No description provided for @chromeStyleSurface.
+  ///
+  /// In en, this message translates to:
+  /// **'Solid surface (default)'**
+  String get chromeStyleSurface;
+
+  /// No description provided for @chromeStyleGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Frosted glass'**
+  String get chromeStyleGlass;
+
+  /// No description provided for @chromeStyleLiquidGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Liquid glass'**
+  String get chromeStyleLiquidGlass;
+
+  /// No description provided for @chromeStyleSurfaceDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Opaque surface, no blur; default'**
+  String get chromeStyleSurfaceDesc;
+
+  /// No description provided for @chromeStyleGlassDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Translucent blurred nav rail/bar with content scrolling behind'**
+  String get chromeStyleGlassDesc;
+
+  /// No description provided for @chromeStyleLiquidGlassDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Refractive glass effect, only on supported platforms'**
+  String get chromeStyleLiquidGlassDesc;
+
+  /// No description provided for @liquidGlassUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Not enabled on this platform yet; falls back to solid surface'**
+  String get liquidGlassUnsupported;
+
+  /// No description provided for @backgroundImageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background image'**
+  String get backgroundImageTitle;
+
+  /// No description provided for @backgroundImageDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown behind non-reading/playback pages; off by default'**
+  String get backgroundImageDesc;
+
+  /// No description provided for @backgroundImagePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose background image'**
+  String get backgroundImagePick;
+
+  /// No description provided for @backgroundImageClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear background image'**
+  String get backgroundImageClear;
+
+  /// No description provided for @backgroundImageNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get backgroundImageNone;
+
+  /// No description provided for @backgroundDimTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background dim'**
+  String get backgroundDimTitle;
+
+  /// No description provided for @backgroundBlurTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background blur'**
+  String get backgroundBlurTitle;
+
+  /// No description provided for @backgroundSeedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Color from background image'**
+  String get backgroundSeedTitle;
+
+  /// No description provided for @backgroundSeedDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Derive the theme color from the background image; off keeps the current theme'**
+  String get backgroundSeedDesc;
+
+  /// No description provided for @glassNeedsChromeStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose frosted glass or liquid glass first in Basic appearance'**
+  String get glassNeedsChromeStyle;
+
+  /// No description provided for @backgroundNeedsImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs a background image first'**
+  String get backgroundNeedsImage;
+
   /// No description provided for @sourceDragSplitTitle.
   ///
   /// In en, this message translates to:

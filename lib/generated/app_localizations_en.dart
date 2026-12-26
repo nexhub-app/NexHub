@@ -614,6 +614,76 @@ class AppLocalizationsEn extends AppLocalizations {
       'Translucent blurred nav rail/bar with content scrolling behind; turn off on low-end devices';
 
   @override
+  String get appearanceBasicSection => 'Basic appearance';
+
+  @override
+  String get appearanceEnhancedSection =>
+      'Enhanced appearance (may affect performance)';
+
+  @override
+  String get chromeStyleTitle => 'Interface surface';
+
+  @override
+  String get chromeStyleSurface => 'Solid surface (default)';
+
+  @override
+  String get chromeStyleGlass => 'Frosted glass';
+
+  @override
+  String get chromeStyleLiquidGlass => 'Liquid glass';
+
+  @override
+  String get chromeStyleSurfaceDesc => 'Opaque surface, no blur; default';
+
+  @override
+  String get chromeStyleGlassDesc =>
+      'Translucent blurred nav rail/bar with content scrolling behind';
+
+  @override
+  String get chromeStyleLiquidGlassDesc =>
+      'Refractive glass effect, only on supported platforms';
+
+  @override
+  String get liquidGlassUnsupported =>
+      'Not enabled on this platform yet; falls back to solid surface';
+
+  @override
+  String get backgroundImageTitle => 'Background image';
+
+  @override
+  String get backgroundImageDesc =>
+      'Shown behind non-reading/playback pages; off by default';
+
+  @override
+  String get backgroundImagePick => 'Choose background image';
+
+  @override
+  String get backgroundImageClear => 'Clear background image';
+
+  @override
+  String get backgroundImageNone => 'Not set';
+
+  @override
+  String get backgroundDimTitle => 'Background dim';
+
+  @override
+  String get backgroundBlurTitle => 'Background blur';
+
+  @override
+  String get backgroundSeedTitle => 'Color from background image';
+
+  @override
+  String get backgroundSeedDesc =>
+      'Derive the theme color from the background image; off keeps the current theme';
+
+  @override
+  String get glassNeedsChromeStyle =>
+      'Choose frosted glass or liquid glass first in Basic appearance';
+
+  @override
+  String get backgroundNeedsImage => 'Needs a background image first';
+
+  @override
   String get sourceDragSplitTitle => 'Reorder split effect';
 
   @override
