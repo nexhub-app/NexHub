@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
