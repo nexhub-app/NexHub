@@ -14,7 +14,6 @@ import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/platform/platform_service.dart';
 import './widgets/hero_carousel.dart';
@@ -59,6 +58,7 @@ import '../../sources/presentation/source_manager_screen.dart';
 import '../../home/presentation/browse_web_scrape_screen.dart';
 import '../../stats/presentation/stats_overview_screen.dart';
 import './widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -104,7 +104,8 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () {
                       AppHaptics.selectionClick();
                       Navigator.of(context).push(
-                        AppPageRoute<void>(builder: (_) => c.builder()),
+                        NexM3ESettingsPageRoute<void>(
+                            builder: (_) => c.builder()),
                       );
                     },
                   ),
@@ -162,7 +163,7 @@ class SettingsScreen extends StatelessWidget {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final List<_SettingEntry> entries = _buildSettingsRegistry(l10n);
     final bool expressive = NexSurfaceScope.isExpressive(context);
-    showModalBottomSheet<void>(
+    showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: expressive,
@@ -4675,7 +4676,7 @@ class _SettingsSearchSheetState extends State<_SettingsSearchSheet> {
                               }
                               Navigator.of(ctx).pop();
                               Navigator.of(context).push(
-                                AppPageRoute<void>(
+                                NexM3ESettingsPageRoute<void>(
                                   builder: e.builder,
                                 ),
                               );
@@ -4740,7 +4741,7 @@ class _HeroSection extends StatelessWidget {
                 tooltip: l10n.heroSettingsTitle,
                 onTap: () {
                   Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsHeroScreen(),
                     ),
                   );
