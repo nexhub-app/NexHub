@@ -2,7 +2,8 @@
 ///
 /// 监听通用设置：用户开启「背景图取色」且背景图有效时，按图片指纹
 /// （路径 + 修改时间 + 大小）提取一次主色注入 [ThemeController]；
-/// 切换图片才重算，关闭开关立即清除（回到用户自定义 seed / 系统莫奈）。
+/// 切换图片才重算，关闭开关立即清除（回到系统莫奈 / 用户自定义 seed）。
+/// 该 seed 的优先级高于系统莫奈（见 [ThemeController] 类注释）。
 ///
 /// 提取复用既有降采样统计 [extractAccentColor]（`material_ui` 当前版本
 /// 未提供 `ColorScheme.fromImageProvider`，故沿用本地实现，鸿蒙同样可用）。

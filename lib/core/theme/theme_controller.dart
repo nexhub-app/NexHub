@@ -22,15 +22,20 @@ import 'palette_style.dart';
 /// )
 /// ```
 ///
-/// 莫奈取色（Monet / Material You）：当 [useMonet] 为 true 且系统提供了动态
-/// ColorScheme 时，以系统动态色为准——风格为 [PaletteStyle.tonalSpot] 时
-/// 直接使用系统 scheme；其余风格取系统 scheme 的 primary 作 seed，按所选
-/// [PaletteStyle] 重新 `fromSeed`，实现「壁纸 + 风格」组合。
-/// 鸿蒙（`dynamic_color` 无 ohos 实现）改由 [setSystemDynamicSeed] 注入
-/// 壁纸主色，视同系统 scheme 的 primary 参与上述组合。
-/// 否则回退到 [seed] 生成的浅蓝主题。
+/// 莫奈取色（Monet / Material You）：
+/// 1. 用户开启「背景图取色」且成功从背景图提取到 seed 时，以背景图 seed
+///    作为动态取色来源，按所选 [PaletteStyle] `fromSeed` 生成配色；这一层
+///    优先于系统动态色（否则安卓 / 鸿蒙上系统莫奈会盖掉背景图取色，表现为
+///    开关「没作用」）。
+/// 2. 未开启背景图取色时，[useMonet] 为 true 且系统提供了动态 ColorScheme：
+///    风格为 [PaletteStyle.tonalSpot] 直接使用系统 scheme；其余风格取系统
+///    scheme 的 primary 作 seed，按所选 [PaletteStyle] 重新 `fromSeed`。
+///    鸿蒙（`dynamic_color` 无 ohos 实现）改由 [setSystemDynamicSeed] 注入
+///    壁纸主色，视同系统 scheme 的 primary 参与上述组合。
+/// 3. 以上都不可用时回退到 [seed]（用户自定义主色 / 默认浅蓝）。
 ///
-/// 优先级（从高到低）：玄色手工主题 > 莫奈动态色 > 自定义 seed。
+/// 优先级（从高到低）：玄色手工主题 > 背景图取色 > 系统莫奈动态色 >
+/// 自定义 seed。
 /// 玄色是唯一的手工主题，一旦选中即覆盖前两者（历史 bug：莫奈分支在前，
 /// 导致「选玄色 + 开莫奈」时玄色不生效）。
 ///
@@ -355,14 +360,33 @@ class ThemeController extends ChangeNotifier {
   /// 当前是否选中「玄色」专属主题（近黑底 + 赤强调色）。
   bool get isXuanSe => _seed == AppTokens.seedXuanSe;
 
-  /// 非系统莫奈路径下的有效 seed：开启背景图取色且取到色时优先背景图 seed，
-  /// 否则回落到用户自定义 seed。
-  Color get _effectiveSeed => _backgroundSeed ?? _seed;
+  /// 背景图 seed 驱动动态取色（莫奈风格）：按用户所选调色板风格 `fromSeed`。
+  ///
+  /// 不受 [useMonet] 开关限制——用户主动开启「背景图取色」即应生效；也不
+  /// 使用系统给的 `systemScheme`（那一套是系统壁纸色，会盖掉背景图取色）。
+  ThemeData _backgroundSeedTheme(Color seed, {required bool dark}) {
+    return dark
+        ? AppTheme.dark(
+            seed: seed,
+            variant: _paletteStyle.variant,
+            fontFamily: appFontFamily,
+          )
+        : AppTheme.light(
+            seed: seed,
+            variant: _paletteStyle.variant,
+            fontFamily: appFontFamily,
+          );
+  }
 
   ThemeData lightTheme([ColorScheme? systemScheme]) {
-    // 玄色优先：显式手工主题不被莫奈动态色覆盖。
+    // 玄色优先：显式手工主题不被任何动态取色覆盖。
     if (isXuanSe) return AppTheme.xuanSe(fontFamily: appFontFamily);
-    // 系统动态色优先；鸿蒙无 system scheme 时用壁纸主色兜底。
+    // 背景图取色优先于系统莫奈：开启后按背景图 seed 生成动态主题。
+    final Color? backgroundSeed = _backgroundSeed;
+    if (backgroundSeed != null) {
+      return _backgroundSeedTheme(backgroundSeed, dark: false);
+    }
+    // 系统动态色；鸿蒙无 system scheme 时用壁纸主色兜底。
     final Color? dynamicSeed = systemScheme?.primary ?? _systemDynamicSeed;
     if (_useMonet && dynamicSeed != null) {
       if (_paletteStyle == PaletteStyle.tonalSpot && systemScheme != null) {
@@ -379,7 +403,7 @@ class ThemeController extends ChangeNotifier {
       );
     }
     return AppTheme.light(
-      seed: _effectiveSeed,
+      seed: _seed,
       variant: _paletteStyle.variant,
       fontFamily: appFontFamily,
     );
@@ -387,6 +411,10 @@ class ThemeController extends ChangeNotifier {
 
   ThemeData darkTheme([ColorScheme? systemScheme]) {
     if (isXuanSe) return AppTheme.xuanSe(fontFamily: appFontFamily);
+    final Color? backgroundSeed = _backgroundSeed;
+    if (backgroundSeed != null) {
+      return _backgroundSeedTheme(backgroundSeed, dark: true);
+    }
     final Color? dynamicSeed = systemScheme?.primary ?? _systemDynamicSeed;
     if (_useMonet && dynamicSeed != null) {
       if (_paletteStyle == PaletteStyle.tonalSpot && systemScheme != null) {
@@ -399,7 +427,7 @@ class ThemeController extends ChangeNotifier {
       );
     }
     return AppTheme.dark(
-      seed: _effectiveSeed,
+      seed: _seed,
       variant: _paletteStyle.variant,
       fontFamily: appFontFamily,
     );

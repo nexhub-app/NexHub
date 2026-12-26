@@ -5,7 +5,7 @@
 // - 默认不设背景图时保持氛围底；开启后只在非 Focus 区域渲染；
 // - Focus 子树不出现背景图；图片缺失 / 损坏回退纯色；
 // - 压暗 / 模糊参数生效；取色开关默认关闭，开启后按图片指纹提取并缓存；
-// - 优先级：系统莫奈 > 背景图 seed > 用户自定义 seed；关闭开关回退原 seed。
+// - 优先级：玄色 > 背景图 seed > 系统莫奈 > 用户自定义 seed；关闭开关回退原 seed。
 
 import 'dart:convert';
 import 'dart:io';
@@ -297,7 +297,7 @@ void main() {
       controller.dispose();
     });
 
-    test('系统莫奈优先于背景图 seed', () async {
+    test('背景图 seed 优先于系统莫奈（浅 / 深色与系统 scheme 均不覆盖）', () async {
       final File img = _writePng(tmp, 'bg.png');
       final GeneralSettingsStore store = await _store(
         mode: NexBackgroundMode.image,
@@ -311,6 +311,9 @@ void main() {
       const Color extracted = Color(0xFF00897B);
       const Color dynamicSeed = Color(0xFF6750A4);
       theme.setSystemDynamicSeed(dynamicSeed);
+      final ColorScheme systemScheme = ColorScheme.fromSeed(
+        seedColor: dynamicSeed,
+      );
       final BackgroundSeedController controller = BackgroundSeedController(
         theme: theme,
         store: store,
@@ -318,11 +321,18 @@ void main() {
       )..attach();
       await Future<void>.delayed(Duration.zero);
       expect(theme.backgroundSeed, extracted);
-      // 莫奈在背景图 seed 之前生效。
+      // 背景图取色兼容莫奈风格：按所选调色板风格从背景图 seed 重建配色。
       expect(
-        theme.lightTheme().colorScheme.primary,
+        theme.lightTheme(systemScheme).colorScheme.primary,
         AppTheme.light(
-          seed: dynamicSeed,
+          seed: extracted,
+          variant: theme.paletteStyle.variant,
+        ).colorScheme.primary,
+      );
+      expect(
+        theme.darkTheme(systemScheme).colorScheme.primary,
+        AppTheme.dark(
+          seed: extracted,
           variant: theme.paletteStyle.variant,
         ).colorScheme.primary,
       );
