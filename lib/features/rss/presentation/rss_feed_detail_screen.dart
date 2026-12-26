@@ -31,6 +31,7 @@ import '../../../core/widgets/scrolling_title.dart';
 import '../../home/presentation/browse_article_detail_screen.dart';
 import 'rss_article_tiles.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 enum _RssFilter { all, unread, favorites }
 
@@ -533,7 +534,8 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
             // 芯片按下缩一下、松手弹回，切换筛选有手感。
             scale: 0.92,
             duration: AppTokens.durFast,
-            child: FilterChip(
+            child: AppFilterChip(
+              multiSelect: true,
               label: Text(entry.value),
               selected: selected,
               onSelected: (_) => setState(() => _filter = entry.key),

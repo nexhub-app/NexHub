@@ -16,6 +16,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/reader_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class ArticleReadingSettingsPanel extends StatelessWidget {
   const ArticleReadingSettingsPanel({super.key});
@@ -193,23 +194,27 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
               spacing: AppTokens.spaceXs,
               runSpacing: 4,
               children: <Widget>[
-                FilterChip(
+                AppFilterChip(
+                  multiSelect: true,
                   label: Text(l10n.fontBold),
                   selected: prefs.fontBold,
                   onSelected: notifier.setFontBold,
                 ),
-                FilterChip(
+                AppFilterChip(
+                  multiSelect: true,
                   label: Text(l10n.fontItalic),
                   selected: prefs.fontItalic,
                   onSelected: notifier.setFontItalic,
                 ),
-                FilterChip(
+                AppFilterChip(
+                  multiSelect: true,
                   label: Text(l10n.articleFontUnderline),
                   selected: prefs.fontUnderline,
                   onSelected: notifier.setFontUnderline,
                 ),
                 if (prefs.fontUnderline)
-                  FilterChip(
+                  AppFilterChip(
+                    multiSelect: true,
                     label: Text(l10n.articleUnderlineDashed),
                     selected: prefs.underlineDashed,
                     onSelected: notifier.setUnderlineDashed,
@@ -234,8 +239,8 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
                 title: Text(l10n.articleUnderlineColor),
                 trailing: const Icon(Icons.palette_rounded),
                 onTap: () async {
-                  final int? v =
-                      await _pickArticleColor(context, title: l10n.articleUnderlineColor);
+                  final int? v = await _pickArticleColor(context,
+                      title: l10n.articleUnderlineColor);
                   if (v == null || !context.mounted) return;
                   notifier.setUnderlineColor(v == -1 ? null : v);
                 },
@@ -282,8 +287,8 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
               subtitle: Text(l10n.articleBackground),
               trailing: const Icon(Icons.palette_rounded),
               onTap: () async {
-                final int? v =
-                    await _pickArticleColor(context, title: l10n.articleBackground);
+                final int? v = await _pickArticleColor(context,
+                    title: l10n.articleBackground);
                 if (v == null || !context.mounted) return;
                 notifier.setCustomBgColor(v == -1 ? null : v);
               },
@@ -294,8 +299,8 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
               title: Text(l10n.articleTextColor),
               trailing: const Icon(Icons.palette_rounded),
               onTap: () async {
-                final int? v =
-                    await _pickArticleColor(context, title: l10n.articleTextColor);
+                final int? v = await _pickArticleColor(context,
+                    title: l10n.articleTextColor);
                 if (v == null || !context.mounted) return;
                 notifier.setCustomTextColor(v == -1 ? null : v);
               },
@@ -306,8 +311,8 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
               title: Text(l10n.articleEmphasisColor),
               trailing: const Icon(Icons.palette_rounded),
               onTap: () async {
-                final int? v =
-                    await _pickArticleColor(context, title: l10n.articleEmphasisColor);
+                final int? v = await _pickArticleColor(context,
+                    title: l10n.articleEmphasisColor);
                 if (v == null || !context.mounted) return;
                 notifier.setEmphasisColor(v == -1 ? null : v);
               },
@@ -444,8 +449,8 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
               title: Text(l10n.articleTitleColor),
               trailing: const Icon(Icons.palette_rounded),
               onTap: () async {
-                final int? v =
-                    await _pickArticleColor(context, title: l10n.articleTitleColor);
+                final int? v = await _pickArticleColor(context,
+                    title: l10n.articleTitleColor);
                 if (v == null || !context.mounted) return;
                 notifier.setTitleColor(v == -1 ? null : v);
               },

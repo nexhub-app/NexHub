@@ -37,12 +37,14 @@ import 'package:nexhub/core/download/download_file_system.dart'
     show defaultDownloadPath, resolveDownloadPath;
 import 'package:nexhub/core/download/download_manager.dart';
 import 'package:nexhub/core/download/download_settings.dart';
-import 'package:nexhub/core/platform/ohos_public_storage.dart' show isOhosDocPath;
+import 'package:nexhub/core/platform/ohos_public_storage.dart'
+    show isOhosDocPath;
 import 'package:nexhub/core/platform/ohos_storage_location_sheet.dart';
 import 'package:nexhub/core/utils/app_haptics.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:saf/saf.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final VoidCallback onDone;
@@ -389,8 +391,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                   const Spacer(),
                   FilledButton(
-                    onPressed:
-                        isLast && !_disclaimerAgreed ? null : _goNext,
+                    onPressed: isLast && !_disclaimerAgreed ? null : _goNext,
                     child: Text(isLast
                         ? l10n.onboardingGetStarted
                         : l10n.onboardingNext),
@@ -979,7 +980,7 @@ class _OnboardingChoiceRow<T> extends StatelessWidget {
       children: <Widget>[
         for (int i = 0; i < options.length; i++) ...<Widget>[
           Expanded(
-            child: ChoiceChip(
+            child: AppFilterChip(
               avatar: options[i].icon == null
                   ? null
                   : Icon(options[i].icon, size: 16),

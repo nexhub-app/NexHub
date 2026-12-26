@@ -29,6 +29,7 @@ import '../../core/widgets/app_animations.dart';
 import '../../core/widgets/app_shimmer.dart';
 import '../../core/widgets/translatable_text.dart';
 import 'media_server_widgets.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class MediaServerDetailScreen extends StatefulWidget {
   final MediaServerClientBase client;
@@ -204,8 +205,7 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
   Future<void> _recordHistory(ServerMediaItem detail) async {
     try {
       final history = context.read<HistoryManager>();
-      final localCover =
-          await widget.client.downloadCoverToHistory(detail.id);
+      final localCover = await widget.client.downloadCoverToHistory(detail.id);
       final entry = HistoryEntry(
         id: widget.client.contentIdFor(detail),
         title: detail.name,
@@ -275,8 +275,8 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
     target ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
     setState(() {
       _detail = detail.copyWith(
-        userData: (detail.userData ?? const ServerUserData(played: false))
-            .copyWith(
+        userData:
+            (detail.userData ?? const ServerUserData(played: false)).copyWith(
           played: target,
           playbackPositionTicks: target ? null : 0,
         ),
@@ -292,8 +292,8 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
       if (!mounted) return;
       setState(() {
         _detail = detail.copyWith(
-          userData: (detail.userData ?? const ServerUserData(played: false))
-              .copyWith(
+          userData:
+              (detail.userData ?? const ServerUserData(played: false)).copyWith(
             played: current,
             playbackPositionTicks: detail.userData?.playbackPositionTicks,
           ),
@@ -317,8 +317,8 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
         for (final e in episodes)
           if (e.id == ep.id)
             e.copyWith(
-              userData: (e.userData ?? const ServerUserData(played: false))
-                  .copyWith(
+              userData:
+                  (e.userData ?? const ServerUserData(played: false)).copyWith(
                 played: target,
                 playbackPositionTicks: target ? null : 0,
               ),
@@ -445,16 +445,19 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
                         BilingualTranslatedText(
                           text: detail.overview!,
                           kind: TranslatableTextKind.summary,
-                          style: Theme.of(context).textTheme.bodyMedium
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
                               ?.copyWith(height: 1.5),
                         ),
                       ],
-                      if (_isBoxSet) ..._boxSetSectionStatic(
-                        context,
-                        widget.client,
-                        _boxSetChildren,
-                        _boxSetError,
-                      ),
+                      if (_isBoxSet)
+                        ..._boxSetSectionStatic(
+                          context,
+                          widget.client,
+                          _boxSetChildren,
+                          _boxSetError,
+                        ),
                       if (_isSeries) ..._seriesSection(context, l10n),
                       const SizedBox(height: AppTokens.spaceXl),
                     ],
@@ -559,7 +562,7 @@ class _MediaServerDetailScreenState extends State<MediaServerDetailScreen> {
               for (final s in seasons)
                 Padding(
                   padding: const EdgeInsets.only(right: AppTokens.spaceSm),
-                  child: ChoiceChip(
+                  child: AppFilterChip(
                     label: Text(s.name),
                     selected: s.id == _selectedSeasonId,
                     onSelected: (_) {
@@ -625,7 +628,8 @@ class _ImmersiveHeader extends StatelessWidget {
         l10n.mediaServerTypeSeries
       else if (detail.type == 'BoxSet')
         l10n.mediaServerTypeBoxSet
-      else if (runtime != null && runtime > 0) _formatRuntime(context, runtime),
+      else if (runtime != null && runtime > 0)
+        _formatRuntime(context, runtime),
     ];
     return Stack(
       children: <Widget>[
@@ -959,7 +963,8 @@ class _EpisodeCard extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.6),
-                          borderRadius: BorderRadius.circular(AppTokens.radiusXs),
+                          borderRadius:
+                              BorderRadius.circular(AppTokens.radiusXs),
                         ),
                         child: Text(
                           'E${episode.indexNumber}',
@@ -1073,7 +1078,8 @@ class _DetailSkeleton extends StatelessWidget {
               SizedBox(height: AppTokens.spaceSm),
               AppShimmer(width: 120, height: 14, phase: 0.35),
               SizedBox(height: AppTokens.spaceLg),
-              AppShimmer(height: 44, borderRadius: AppTokens.radiusSm, phase: 0.5),
+              AppShimmer(
+                  height: 44, borderRadius: AppTokens.radiusSm, phase: 0.5),
               SizedBox(height: AppTokens.spaceMd),
               AppShimmer(height: 14, phase: 0.65),
               SizedBox(height: AppTokens.spaceSm),

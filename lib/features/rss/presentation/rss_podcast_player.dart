@@ -25,6 +25,7 @@ import '../../../core/player/player_runtime.dart';
 import '../../../core/rss/rss_feed.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 文章内的播客音频播放控件。
 class RssPodcastPlayer extends StatefulWidget {
@@ -240,8 +241,9 @@ class _RssPodcastPlayerState extends State<RssPodcastPlayer> {
                   children: <Widget>[
                     for (int i = 0; i < list.length; i++)
                       Padding(
-                        padding: const EdgeInsets.only(right: AppTokens.spaceXs),
-                        child: ChoiceChip(
+                        padding:
+                            const EdgeInsets.only(right: AppTokens.spaceXs),
+                        child: AppFilterChip(
                           label: Text(list[i].title ?? '音频 ${i + 1}'),
                           selected: i == _index,
                           onSelected: (_) => _select(i),
@@ -285,8 +287,8 @@ class _RssPodcastPlayerState extends State<RssPodcastPlayer> {
                             _player.seek(Duration(seconds: v.toInt())),
                       ),
                       Padding(
-                        padding:
-                            const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: AppTokens.spaceMd),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: <Widget>[

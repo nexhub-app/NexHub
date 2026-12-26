@@ -31,6 +31,7 @@ import 'rss_discovery_screen.dart';
 import 'rss_search_screen.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class RssFeedListScreen extends StatefulWidget {
   /// 绑定的模块类型（null = 浏览页全局 RSS）。
@@ -149,8 +150,7 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
             )
           : ListView.separated(
               // 文字列表：移动端避让玻璃底栏。
-              padding:
-                  const EdgeInsets.all(AppTokens.spaceMd) +
+              padding: const EdgeInsets.all(AppTokens.spaceMd) +
                   context.glassBarInset,
               itemCount: feedsToShow.length + (canShowGroupBar ? 1 : 0),
               separatorBuilder: (_, __) =>
@@ -659,7 +659,8 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
       child: AppTapScale(
         scale: 0.94,
         duration: AppTokens.durFast,
-        child: FilterChip(
+        child: AppFilterChip(
+          multiSelect: true,
           label: Text(label),
           selected: selected,
           onSelected: (_) => onTap(),
@@ -730,7 +731,8 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
                             runSpacing: AppTokens.spaceXs,
                             children: <Widget>[
                               for (final g in groups)
-                                FilterChip(
+                                AppFilterChip(
+                                  multiSelect: true,
                                   label: Text(g),
                                   selected: selected.contains(g),
                                   onSelected: (on) => setSheet(() {
@@ -868,8 +870,7 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
                                     index: i < 8 ? i : 8,
                                     onceKey: 'mgrp:$g',
                                     child: ListTile(
-                                      leading:
-                                          const Icon(Icons.folder_rounded),
+                                      leading: const Icon(Icons.folder_rounded),
                                       title: Text(g),
                                       subtitle:
                                           Text(l10n.rssGroupFeedCount(count)),
