@@ -8,6 +8,7 @@ import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/app_animations.dart';
+import '../../../core/widgets/nex_ambient_background.dart';
 import '../../../core/widgets/two_pane_detail.dart';
 import '../../manga/presentation/comic_home_screen.dart';
 import '../../media/presentation/media_home_screen.dart';
@@ -22,7 +23,7 @@ import 'browse_page.dart';
 /// 内容延伸到栏后，滚动时从玻璃底栏后穿透）+ [IndexedStack]。
 /// [IndexedStack] 保持所有 Tab 页面状态，避免切换时重建。
 ///
-/// 移动端主框架最底层铺一层 [_AmbientSurface] 氛围底：玻璃底栏后面
+/// 移动端主框架最底层铺一层 [NexAmbientBackground] 氛围底：玻璃底栏后面
 /// 除滚动穿过的内容外，无内容处透出这层带主题色晕的底色，模糊后仍有层次。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -143,7 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // （列表 | 详情 同屏），列表区随栏打开自动收窄；系统返回先关栏。
     // 承载逻辑集中在 [TwoPaneDetailHost]（作用域 + 收窄 + 返回关栏）。
     if (width >= AppTokens.desktopBreakpoint) {
-      return _AmbientSurface(
+      return NexAmbientBackground(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: TwoPaneDetailHost(
@@ -171,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // 移动端：玻璃底导 + IndexedStack。extendBody 让内容延伸到底栏后面
     // （底栏高度经 MediaQuery 注入 body），滚动时封面等内容从玻璃底栏后
     // 穿过，模糊透视；收尾条目靠各列表的底部避让滚出遮挡区。
-    return _AmbientSurface(
+    return NexAmbientBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
@@ -185,40 +186,6 @@ class _HomeScreenState extends State<HomeScreen> {
           destinations: destinations,
         ),
       ),
-    );
-  }
-}
-
-/// 玻璃栏位的氛围底色。
-///
-/// 毛玻璃的本质是「模糊栏位身后已有的像素」：若栏后是单一 surface 纯色，
-/// 模糊结果与实色无异。这里在主框架最底层铺一条纵向渐变——主题 surface
-/// 上叠加两段主题色晕（上段 primary、下段 tertiary 的淡化过渡），
-/// 侧栏通高与移动端底栏都能透出清晰的色彩层次。各 Tab 页面自身不透明，
-/// 内容区视觉与原来完全一致。
-class _AmbientSurface extends StatelessWidget {
-  const _AmbientSurface({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            cs.surface,
-            Color.lerp(cs.surface, cs.primaryContainer, 0.5)!,
-            cs.surface,
-            Color.lerp(cs.surface, cs.tertiaryContainer, 0.45)!,
-          ],
-          stops: const <double>[0.0, 0.18, 0.5, 1.0],
-        ),
-      ),
-      child: child,
     );
   }
 }
