@@ -241,4 +241,98 @@ void main() {
     expect(first.top, lessThan(second.top));
     expect(second.top, lessThan(third.top));
   });
+
+  testWidgets('条件展开区保持挂载：自上而下展开与收起，分段索引不跳变', (WidgetTester tester) async {
+    bool enabled = false;
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (BuildContext context, StateSetter setState) {
+            return SettingsCard(
+              title: '自动连播',
+              children: <Widget>[
+                const SettingsTile(
+                  key: ValueKey<String>('order.before'),
+                  title: '前置项',
+                ),
+                SettingsSwitchTile(
+                  key: const ValueKey<String>('order.toggle'),
+                  title: '显示更多',
+                  value: enabled,
+                  onChanged: (bool value) {
+                    setState(() => enabled = value);
+                  },
+                ),
+                SettingsExpand(
+                  visible: enabled,
+                  child: const SettingsTile(
+                    key: ValueKey<String>('order.dependent'),
+                    title: '依赖项',
+                  ),
+                ),
+                const SettingsTile(
+                  key: ValueKey<String>('order.after'),
+                  title: '后置项',
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 收起时依赖项不占位，后置项紧接控制项；段数在展开前后保持稳定。
+    expect(find.byKey(const ValueKey<String>('order.dependent')), findsNothing);
+    final Rect before0 =
+        tester.getRect(find.byKey(const ValueKey<String>('order.before')));
+    final Rect toggle0 =
+        tester.getRect(find.byKey(const ValueKey<String>('order.toggle')));
+    final Rect afterCollapsed =
+        tester.getRect(find.byKey(const ValueKey<String>('order.after')));
+    expect(toggle0.top, greaterThan(before0.top));
+    expect(afterCollapsed.top, greaterThan(toggle0.top));
+    expect(
+      find.byKey(const ValueKey<String>('settings-card-segment-2')),
+      findsOneWidget,
+    );
+
+    // 打开：依赖项出现在控制项与后置项之间，展开过程自上而下推后置项。
+    await tester.tap(find.byKey(const ValueKey<String>('order.toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final Rect afterExpanding =
+        tester.getRect(find.byKey(const ValueKey<String>('order.after')));
+    expect(afterExpanding.top, greaterThan(afterCollapsed.top));
+    await tester.pumpAndSettle();
+    final Rect toggle1 =
+        tester.getRect(find.byKey(const ValueKey<String>('order.toggle')));
+    final Rect dependent =
+        tester.getRect(find.byKey(const ValueKey<String>('order.dependent')));
+    final Rect afterExpanded =
+        tester.getRect(find.byKey(const ValueKey<String>('order.after')));
+    expect(dependent.top, greaterThanOrEqualTo(toggle1.bottom - 0.5));
+    expect(afterExpanded.top, greaterThan(dependent.bottom - 0.5));
+    expect(
+      find.byKey(const ValueKey<String>('settings-card-segment-2')),
+      findsOneWidget,
+    );
+
+    // 关闭：先平滑收起（仍挂载），动画结束后才移除并回到初始位置。
+    await tester.tap(find.byKey(const ValueKey<String>('order.toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(
+        find.byKey(const ValueKey<String>('order.dependent')), findsOneWidget);
+    final Rect afterCollapsing =
+        tester.getRect(find.byKey(const ValueKey<String>('order.after')));
+    expect(afterCollapsing.top, lessThan(afterExpanded.top));
+    expect(afterCollapsing.top, greaterThan(afterCollapsed.top));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('order.dependent')), findsNothing);
+    expect(
+      tester.getRect(find.byKey(const ValueKey<String>('order.after'))).top,
+      closeTo(afterCollapsed.top, 0.5),
+    );
+  });
 }

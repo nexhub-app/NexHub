@@ -352,8 +352,10 @@ class _SettingsCardState extends State<SettingsCard> {
   }
 
   /// 将卡片 children 归并为语义分段：间距/分隔线丢弃；纯文字作为前导标签
-  /// 并入下一个控件；条件展开区作为独立分段紧随所属项之后；[SettingsSectionList]
-  /// 递归摊平，保证复合面板内的每个逻辑项都参与外层缝隙与圆角计算。
+  /// 并入下一个控件；条件展开区并入前一个控件所在分段并始终保持挂载，
+  /// 由 [SettingsExpand] 自身的弹簧折叠完成自上而下展开/收起；
+  /// [SettingsSectionList] 递归摊平，保证复合面板内的每个逻辑项都参与外层
+  /// 缝隙与圆角计算。
   List<Widget> _buildCardContent(BuildContext context, ThemeData theme) {
     final List<List<Widget>> buckets = <List<Widget>>[];
     List<Widget>? pendingLabels;
@@ -369,9 +371,17 @@ class _SettingsCardState extends State<SettingsCard> {
       }
 
       if (child is SettingsExpand) {
-        if (!child.visible) return;
-        buckets.add(<Widget>[...?pendingLabels, child]);
-        pendingLabels = null;
+        final List<Widget>? labels = pendingLabels;
+        if (labels != null && labels.isNotEmpty) {
+          buckets.add(<Widget>[...labels, child]);
+          pendingLabels = null;
+        } else if (buckets.isEmpty) {
+          buckets.add(<Widget>[child]);
+        } else {
+          // 始终挂载：visible=false 时由 SettingsExpand 内部弹簧动画把高度
+          // 收到 0，避免父级直接卸载导致瞬间跳位、后续分段索引重排。
+          buckets.last.add(child);
+        }
         return;
       }
 
@@ -414,7 +424,10 @@ class _SettingsCardState extends State<SettingsCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         for (var i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(height: AppTokens.spaceXs),
+          // 条件展开区自身紧贴所属控件下方，不再额外插入固定间距，收起时
+          // 分段底部不会残留 4px 空档。
+          if (i > 0 && items[i] is! SettingsExpand)
+            const SizedBox(height: AppTokens.spaceXs),
           _wrapCardSegmentChild(context, theme, items[i]),
         ],
       ],

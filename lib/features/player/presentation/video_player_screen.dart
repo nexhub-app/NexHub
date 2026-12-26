@@ -72,6 +72,7 @@ import '../../../core/local/local_content_manager.dart' show isDocUri;
 import '../../../core/local/saf_bridge.dart' show resolveSafVideoFile;
 import '../../../core/widgets/app_error_state.dart';
 import '../../../core/player/player_runtime.dart';
+import 'video_auto_next_countdown.dart';
 import '../../../core/platform/ohos_public_storage.dart'
     show OhosPublicStorage, isOhosDocPath, ohosDocJoin, ohosDocToPlainPath;
 import '../../../core/platform/ohos_storage_location_sheet.dart';
@@ -304,12 +305,17 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 与按分钟模式互斥，跨集保留（配合 ）；播完一集递减，归零暂停。
   int _sleepEpisodesRemaining = 0;
 
-  /// 自动连播倒计时：播完一集后按设置的秒数延迟连播，期间底部
-  /// SnackBar 实时显示剩余秒数并可取消；0（未配置）时保持立即连播。
+  /// 自动连播倒计时：播完一集后按设置的秒数延迟连播，期间左下角提示条
+  /// 实时显示剩余秒数并可取消；0（未配置）时保持立即连播。
   Timer? _autoNextCountdownTimer;
 
-  /// 倒计时剩余秒数（SnackBar 内容实时刷新用）。
+  /// 倒计时剩余秒数（提示条内容实时刷新用）。
   final ValueNotifier<int> _autoNextCountdownLeft = ValueNotifier<int>(0);
+
+  /// 倒计时总秒数（进度环用）；[_autoNextWorkTitle] 非空表示跨作品连播，
+  /// 回调显示下一部作品名。
+  int _autoNextCountdownTotal = 0;
+  String? _autoNextWorkTitle;
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _completedSub;
@@ -2597,73 +2603,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   /// 启动自动连播倒计时：SnackBar 实时显示剩余秒数并提供「取消」，
   /// 归零后播放下一集。期间控制层常显，便于用户看清提示。
-  Widget _buildAutoNextCountdown({
-    required IconData icon,
-    required String Function(int left) labelBuilder,
-  }) {
-    final ThemeData theme = Theme.of(context);
-    final TextStyle baseStyle =
-        (theme.textTheme.bodyMedium ?? const TextStyle())
-            .copyWith(color: theme.colorScheme.onInverseSurface);
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      children: <Widget>[
-        Icon(
-          icon,
-          size: 18,
-          color: baseStyle.color?.withValues(alpha: 0.72),
-        ),
-        const SizedBox(width: AppTokens.spaceSm),
-        Expanded(
-          child: ValueListenableBuilder<int>(
-            valueListenable: _autoNextCountdownLeft,
-            builder: (BuildContext ctx, int left, Widget? child) => Text(
-              labelBuilder(left),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.start,
-              style: baseStyle.copyWith(
-                // 等宽数字：每秒递减时文字宽度稳定，不带动操作区左右跳动。
-                fontFeatures: const <FontFeature>[
-                  FontFeature.tabularFigures(),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   void _startAutoNextCountdown(int seconds) {
     _cancelAutoNextCountdown();
+    _autoNextWorkTitle = null;
+    _autoNextCountdownTotal = seconds;
     _autoNextCountdownLeft.value = seconds;
     _uiHideTimer?.cancel();
     if (mounted) {
       setState(() => _uiVisible = true);
-      try {
-        final l10n = AppLocalizations.of(context);
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              duration: Duration(seconds: seconds + 1),
-              // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
-              // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
-              persist: false,
-              content: _buildAutoNextCountdown(
-                icon: Icons.timer_outlined,
-                labelBuilder: (int left) => l10n.playerAutoNextCountdown(left),
-              ),
-              action: SnackBarAction(
-                label: l10n.cancel,
-                onPressed: _cancelAutoNextCountdown,
-              ),
-            ),
-          );
-      } on Object {
-        // context 已失活则只走静默倒计时。
-      }
     }
     _autoNextCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = _autoNextCountdownLeft.value - 1;
@@ -2673,12 +2620,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
       _cancelAutoNextCountdown();
       if (!mounted || _disposed) return;
-      try {
-        // 倒计时归零切集前撤下提示条，避免盖住切集提示。
-        ScaffoldMessenger.of(context).clearSnackBars();
-      } on Object {
-        // context 已失活则忽略。
-      }
       _goNextEpisode();
     });
   }
@@ -2782,34 +2723,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 跨作品连播倒计时（复用自动连播倒计时机制，提示下一部作品名）。
   void _showNextWorkCountdown(QueuedWork next, int seconds) {
     _cancelAutoNextCountdown();
+    _autoNextWorkTitle = next.title;
+    _autoNextCountdownTotal = seconds;
     _autoNextCountdownLeft.value = seconds;
     _uiHideTimer?.cancel();
     if (mounted) {
       setState(() => _uiVisible = true);
-      try {
-        final l10n = AppLocalizations.of(context);
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              duration: Duration(seconds: seconds + 1),
-              // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
-              // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
-              persist: false,
-              content: _buildAutoNextCountdown(
-                icon: Icons.skip_next_rounded,
-                labelBuilder: (int left) =>
-                    '${l10n.playerAutoNextWork(next.title)} ($left)',
-              ),
-              action: SnackBarAction(
-                label: l10n.cancel,
-                onPressed: _cancelAutoNextCountdown,
-              ),
-            ),
-          );
-      } on Object {
-        // context 已失活则只走静默倒计时。
-      }
     }
     _autoNextCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = _autoNextCountdownLeft.value - 1;
@@ -2819,11 +2738,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
       _cancelAutoNextCountdown();
       if (!mounted || _disposed) return;
-      try {
-        ScaffoldMessenger.of(context).clearSnackBars();
-      } on Object {
-        // ignore
-      }
       unawaited(_queueStore.getQueue().then((q) {
         if (q.isEmpty) return;
         unawaited(_replaceWithQueuedWork(q.first, q));
@@ -4980,6 +4894,30 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       backgroundColor: Colors.white24,
                       valueColor:
                           const AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  ),
+                ),
+
+              // 自动连播倒计时提示条：固定左下角、内容自适应宽度的紧凑条，
+              // 不再占用全宽 SnackBar，避免居中观感与底部栏进出场的割裂。
+              if (!_controller.isLocked && !pipMode)
+                Positioned(
+                  left: AppTokens.spaceLg,
+                  right: AppTokens.spaceLg,
+                  bottom: _uiVisible ? 96 : 28,
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    child: PlayerAutoNextCountdown(
+                      leftListenable: _autoNextCountdownLeft,
+                      totalSeconds: _autoNextCountdownTotal,
+                      cancelLabel: l10n.cancel,
+                      labelBuilder: (int left) {
+                        final String? workTitle = _autoNextWorkTitle;
+                        return workTitle == null
+                            ? l10n.playerAutoNextCountdown(left)
+                            : '${l10n.playerAutoNextWork(workTitle)} ($left)';
+                      },
+                      onCancel: _cancelAutoNextCountdown,
                     ),
                   ),
                 ),
