@@ -111,10 +111,11 @@ void main() {
         items: items,
       );
       expect(summaries, hasLength(20));
+      // 每批均按批内 1..N 编号，避免后批出现大序号干扰模型对齐。
       expect(summaries[0], '摘要1');
       expect(summaries[7], '摘要8');
-      expect(summaries[8], '摘要9');
-      expect(summaries[19], '摘要20');
+      expect(summaries[8], '摘要1');
+      expect(summaries[19], '摘要4');
       // ceil(20/8) = 3 次请求；每批 marker 数 = 本批章数。
       expect(adapter.markerCounts, <int>[8, 8, 4]);
     });

@@ -16,6 +16,7 @@ import 'package:dio/dio.dart';
 import 'ai_chat_client.dart';
 import 'glossary_manager.dart';
 import 'glossary_matcher.dart';
+import 'ruby_text_helper.dart';
 import 'vision_translation_client.dart' show AiEndpointConfig;
 import '../utils/app_log.dart';
 
@@ -31,6 +32,19 @@ class GlossaryExtractor {
   static const int _maxTermChars = 40;
   static const int _maxTranslationChars = 80;
   static const int _maxNoteChars = 120;
+  static const int _maxReadingChars = 24;
+
+  /// 过滤一次性英文所有格亲属短语（如 my brother / her elder sister），
+  /// 避免把语境指代抽成全书固定术语。
+  static final RegExp _possessiveKin = RegExp(
+    r'^(?:my|your|his|her|its|our|their)\s+'
+    r'(?:(?:elder|older|younger|little|big)\s+)?'
+    r'(?:brothers?|sisters?|siblings?|uncles?|aunts?|cousins?|parents?|'
+    r'mothers?|fathers?|sons?|daughters?)$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _pureKana = RegExp(r'^[ぁ-んァ-ヶー・]+$');
 
   static const Set<String> _types = <String>{
     GlossaryEntry.typeTerm,
@@ -77,27 +91,37 @@ class GlossaryExtractor {
       return const <GlossaryEntry>[];
     }
     final scoped = GlossaryMatcher.entriesInTexts(existing, sources);
+    final isJapanese = RubyTextHelper.looksJapaneseSource(sources);
     try {
       final decoded = await _client.completeJson(
         endpoints,
-        system: buildSystemPrompt(lang),
+        system: buildSystemPrompt(lang, includeJapaneseReading: isJapanese),
         user: buildUserPrompt(
           lang: lang,
           sources: sources,
           translations: translations,
           existing: scoped,
+          includeJapaneseReading: isJapanese,
         ),
         temperature: 0.1,
         maxTokens: 1500,
       );
-      return parseCandidates(decoded);
+      return parseCandidates(decoded, allowJapaneseReading: isJapanese);
     } on Object catch (e) {
       AppLog.instance.w('[术语提取] 失败，跳过本批: $e');
       return const <GlossaryEntry>[];
     }
   }
 
-  static String buildSystemPrompt(String lang) => '''
+  static String buildSystemPrompt(
+    String lang, {
+    bool includeJapaneseReading = false,
+  }) {
+    const readingRule =
+        '、"reading":"仅当原文明确给出假名注音或读音说明时填写纯假名读音，严禁按汉字臆测，无明确依据留空"';
+    const genderRule =
+        '、"gender":"仅当原文明示人物性别时填 male 或 female，否则省略或留空"';
+    return '''
 你是专业的文学术语整理助手。用户会给出同一批小说的「编号原文段落」与「对应译文」，请从原文中抽取需要跨章节保持一致的术语，并给出它们在本次译文中的实际译法（目标语言：$lang）。
 
 抽取范围：
@@ -109,24 +133,35 @@ class GlossaryExtractor {
 1. term 必须是原文中逐字出现的词（日文/英文等保持原样），不要改写或翻译。
 2. translation 必须是本次译文中实际出现的译法，逐字摘取；不要自行发明更优译名。
 3. 若已有术语表中的词条在本批原文出现，而本批译文用了不同译法，仍按实际译文输出该词条，系统会记录冲突。
-4. 忽略普通名词、代词、形容词、一次性描述，以及仅出现一次且不影响后续理解的词。
-5. 最多输出 $maxBatchEntries 条，优先反复出现、对情节重要的词。
+4. 忽略普通名词、代词、形容词、一次性描述、英文所有格亲属短语（如 my brother / her sister）以及仅出现一次且不影响后续理解的词。
+5. 最多输出 $maxBatchEntries 条，优先反复出现、对情节重要的词；不要输出临时性/一次性短语（scope 仅接受 stable）。
 6. 只输出 JSON 数组，不要输出解释或 markdown 围栏。每项格式：
-   {"term":"原文词","translation":"本次译文","type":"person|place|org|appellation|honorific|speech|fixed_expression|term","aliases":["可选别名"],"note":"可选简短说明"}
+   {"term":"原文词","translation":"本次译文","type":"person|place|org|appellation|honorific|speech|fixed_expression|term","aliases":["可选别名"]$genderRule$readingRule,"note":"可选简短说明"}
    若没有可抽取的术语，输出 []。''';
+  }
 
   static String buildUserPrompt({
     required String lang,
     required List<String> sources,
     required List<String> translations,
     required List<GlossaryEntry> existing,
+    bool includeJapaneseReading = false,
   }) {
     final buf = StringBuffer('目标语言：$lang\n');
     if (existing.isNotEmpty) {
       buf.writeln('已有术语（本批原文出现；若译文与既定译名不同，请按实际译文输出）：');
       for (final e in existing) {
-        buf.writeln('- ${e.term}→${e.preferred}'
-            '${e.aliases.isEmpty ? '' : '（别名：${e.aliases.take(3).join('、')}）'}');
+        final extras = <String>[
+          if (e.type != GlossaryEntry.typeTerm) e.type,
+          if (e.gender.isNotEmpty) e.gender,
+          if (includeJapaneseReading && e.reading.isNotEmpty)
+            '读音:${e.reading}',
+        ];
+        final extraTag = extras.isEmpty ? '' : '（${extras.join('，')}）';
+        final aliasTag = e.aliases.isEmpty
+            ? ''
+            : '（别名：${e.aliases.take(3).join('、')}）';
+        buf.writeln('- ${e.term}→${e.preferred}$extraTag$aliasTag');
       }
     }
     buf.writeln('原文与译文：');
@@ -140,7 +175,10 @@ class GlossaryExtractor {
   }
 
   /// 解析模型返回（数组，或含 terms/glossary/entries 的对象）。
-  static List<GlossaryEntry> parseCandidates(dynamic decoded) {
+  static List<GlossaryEntry> parseCandidates(
+    dynamic decoded, {
+    bool allowJapaneseReading = true,
+  }) {
     final list = _asCandidateList(decoded);
     if (list == null) return const <GlossaryEntry>[];
     final result = <GlossaryEntry>[];
@@ -148,6 +186,10 @@ class GlossaryExtractor {
     for (final item in list) {
       if (item is! Map) continue;
       final map = item;
+      final scope = _readString(map, const <String>['scope', '范围']);
+      if (scope != null && scope.toLowerCase() != 'stable') {
+        continue;
+      }
       final term = _readString(map, const <String>[
         'term',
         'source',
@@ -165,13 +207,22 @@ class GlossaryExtractor {
       if (term == null || translation == null) continue;
       if (term.length > _maxTermChars ||
           translation.length > _maxTranslationChars ||
+          _possessiveKin.hasMatch(term) ||
           !seen.add(term)) {
         continue;
       }
       final aliases = _readStringList(
         map['aliases'] ?? map['alias'] ?? map['别名'],
-      );
+      ).where((a) => !_possessiveKin.hasMatch(a)).toList(growable: false);
       final note = _readString(map, const <String>['note', '备注']) ?? '';
+      final gender = normalizeGender(map['gender'] ?? map['性别']);
+      final rawReading = allowJapaneseReading
+          ? (_readString(map, const <String>['reading', '读音', '假名']) ?? '')
+          : '';
+      final reading = rawReading.length <= _maxReadingChars &&
+              _pureKana.hasMatch(rawReading)
+          ? rawReading
+          : '';
       result.add(GlossaryEntry(
         id: '',
         term: term,
@@ -181,10 +232,22 @@ class GlossaryExtractor {
             ? note.substring(0, _maxNoteChars)
             : note,
         type: normalizeType(map['type'] ?? map['类型']),
+        gender: gender,
+        reading: reading,
       ));
       if (result.length >= maxBatchEntries) break;
     }
     return result;
+  }
+
+  /// 性别归一化：仅保留明确性别 `male` / `female`，不确定或未知留空。
+  static String normalizeGender(dynamic raw) {
+    final text = raw is String ? raw.trim().toLowerCase() : '';
+    return switch (text) {
+      'male' || 'm' || '男' || '男性' => 'male',
+      'female' || 'f' || '女' || '女性' => 'female',
+      _ => '',
+    };
   }
 
   static List<dynamic>? _asCandidateList(dynamic decoded) {

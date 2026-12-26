@@ -12,6 +12,9 @@
 library;
 
 import '../../../core/ai/glossary_manager.dart';
+import '../../../core/ai/glossary_matcher.dart';
+import '../../../core/ai/token_budget.dart';
+import '../../../core/ai/translation_language.dart';
 import '../../../core/novel/novel_translation_manager.dart';
 import '../../../core/novel/novel_review_manager.dart';
 
@@ -46,13 +49,37 @@ abstract final class NovelReviewService {
       if (sources == null || sources.length != translations.length) {
         continue; // 旧缓存无对齐原文，跳过需要证据对照的检查。
       }
+      // 邻段重复译文检测（不同原文却产出完全相同长译文，疑似错位或复读）。
+      final repeated = <int>{};
+      for (var i = 1; i < translations.length; i++) {
+        if (TranslationTokenBudget.hasNeighborRepeat(
+          <String>[sources[i - 1], sources[i]],
+          <String>[translations[i - 1], translations[i]],
+        )) {
+          repeated.add(i);
+        }
+      }
       for (var i = 0; i < translations.length; i++) {
         final src = sources[i].trim();
         final tr = translations[i].trim();
         if (src.isEmpty) continue;
         if (tr.isEmpty) continue; // 上面已记 missing。
+        if (repeated.contains(i)) {
+          findings.add(TranslationReviewFinding(
+            type: ReviewFindingType.literal,
+            chapterId: ch.chapterId,
+            chapterTitle: ch.chapterTitle,
+            paragraphIndex: i,
+            source: src,
+            translation: tr,
+            detail: '译文与上一段完全重复，疑似段号错位或复读',
+          ));
+        }
+        // 纯符号/纯数字或原文已是目标语言的段落豁免直译腔告警。
+        final checkLiteral = TranslationTokenBudget.needsTranslation(src) &&
+            TranslationLanguage.shouldTranslate(src, lang);
         // 疑似直译腔：完全相同或长度异常收缩。
-        if (src == tr && src.length > 3) {
+        if (checkLiteral && src == tr && src.length > 3) {
           findings.add(TranslationReviewFinding(
             type: ReviewFindingType.literal,
             chapterId: ch.chapterId,
@@ -62,7 +89,7 @@ abstract final class NovelReviewService {
             translation: tr,
             detail: '译文与原文完全相同',
           ));
-        } else if (src.length > 12 && tr.length * 4 < src.length) {
+        } else if (checkLiteral && src.length > 12 && tr.length * 4 < src.length) {
           findings.add(TranslationReviewFinding(
             type: ReviewFindingType.literal,
             chapterId: ch.chapterId,
@@ -73,12 +100,12 @@ abstract final class NovelReviewService {
             detail: '译文长度不足原文的 25%，疑似过度省略',
           ));
         }
-        // 术语一致性：命中术语但译文偏离首选/别名。
+        // 术语一致性：经词边界与全半角/去注音归一化匹配，避免英文子串误伤。
         for (final e in glossary) {
           if (e.term.trim().isEmpty || e.preferred.trim().isEmpty) continue;
-          if (!src.contains(e.term)) continue;
-          final ok = <String>{e.preferred, ...e.aliases};
-          if (ok.any(tr.contains)) continue;
+          if (!GlossaryMatcher.occursIn(e.term, src)) continue;
+          final ok = <String>[e.preferred, ...e.aliases];
+          if (ok.any((v) => GlossaryMatcher.occursIn(v, tr))) continue;
           findings.add(TranslationReviewFinding(
             type: ReviewFindingType.glossary,
             chapterId: ch.chapterId,

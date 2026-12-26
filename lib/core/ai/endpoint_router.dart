@@ -57,7 +57,9 @@ abstract final class AiEndpointRouter {
   /// 按端点顺序执行 [task]：
   /// - 跳过未配置（baseUrl 为空）与熔断中的端点；
   /// - 仅 [TranslationException.isEndpointSwitchable] 为 true 的错误切换；
-  /// - 全部失败时抛最后一次异常（调用方按现状展示）。
+  /// - 全部失败时抛最后一次异常（调用方按现状展示）；
+  /// - 仅当某端点因熔断被跳过（本轮尚未实际尝试过）时，才在末尾强制兜底
+  ///   尝试一次，绝不对本轮刚刚失败并触发熔断的端点立刻多打一次。
   static Future<T> execute<T>(
     List<AiEndpointConfig> endpoints,
     Future<T> Function(AiEndpointConfig config) task,
@@ -67,13 +69,17 @@ abstract final class AiEndpointRouter {
     }
     Object? lastError;
     var switched = false;
+    final triedIdentities = <String>{};
+    AiEndpointConfig? skippedCooling;
     for (final cfg in endpoints) {
       if (!cfg.isConfigured) continue;
       if (_isCoolingDown(cfg)) {
+        skippedCooling ??= cfg;
         AppLog.instance
             .w('[路由] 端点熔断中，跳过: ${cfg.baseUrl} (${cfg.model})');
         continue;
       }
+      triedIdentities.add(_identity(cfg));
       try {
         final result = await task(cfg);
         _recordSuccess(cfg);
@@ -92,13 +98,15 @@ abstract final class AiEndpointRouter {
         switched = true;
       }
     }
-    // 所有端点都不可用：若有被熔断跳过的端点，仍尝试一次最后一个，
-    // 避免 5 分钟冷却期内完全无服务。
-    for (final cfg in endpoints) {
-      if (!cfg.isConfigured) continue;
-      if (_isCoolingDown(cfg)) {
-        AppLog.instance.w('[路由] 冷却期内强制尝试端点: ${cfg.baseUrl}');
-        return await task(cfg);
+    // 若所有配置端点均因处于熔断期而被跳过（未在本轮尝试过），仍兜底尝试一次，
+    // 避免冷却期内完全无服务；本轮刚刚失败并触发熔断的端点不再重复补打。
+    if (skippedCooling != null &&
+        !triedIdentities.contains(_identity(skippedCooling))) {
+      AppLog.instance.w('[路由] 冷却期内强制尝试端点: ${skippedCooling.baseUrl}');
+      try {
+        return await task(skippedCooling);
+      } on Object catch (e) {
+        lastError = e;
       }
     }
     if (lastError is TranslationException) throw lastError;

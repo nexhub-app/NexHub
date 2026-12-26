@@ -10,6 +10,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:dio/dio.dart';
 
@@ -19,6 +20,7 @@ class TranslationException implements Exception {
     this.message, {
     this.kind = TranslationKind.other,
     this.retryAfter,
+    this.shouldRetryOverride,
   });
 
   /// 用户可读文案。
@@ -27,19 +29,25 @@ class TranslationException implements Exception {
   /// 错误类别（失败路由：仅 connection/timeout/rateLimit/quota/server 切换）。
   final TranslationKind kind;
 
-  /// 服务端建议的重试等待时间（来自 `Retry-After`，仅秒数形式）。
+  /// 服务端建议的重试等待时间（来自 `Retry-After` / `retry-after-ms`，封顶 30s）。
   final Duration? retryAfter;
 
+  /// 服务端通过 `x-should-retry` 响应头显式指定的重试/切换建议（null 表示未提供）。
+  final bool? shouldRetryOverride;
+
   /// 是否值得切换到备用端点重试。
-  bool get isEndpointSwitchable => switch (kind) {
-        TranslationKind.connection ||
-        TranslationKind.timeout ||
-        TranslationKind.rateLimit ||
-        TranslationKind.quota ||
-        TranslationKind.server =>
-          true,
-        _ => false,
-      };
+  bool get isEndpointSwitchable {
+    if (shouldRetryOverride != null) return shouldRetryOverride!;
+    return switch (kind) {
+      TranslationKind.connection ||
+      TranslationKind.timeout ||
+      TranslationKind.rateLimit ||
+      TranslationKind.quota ||
+      TranslationKind.server =>
+        true,
+      _ => false,
+    };
+  }
 
   @override
   String toString() => message;
@@ -94,6 +102,14 @@ class TranslationException implements Exception {
         kind: TranslationKind.refusal,
       );
     }
+    if (lower.contains('truncated') ||
+        lower.contains('finish_reason') ||
+        s.contains('输出被截断')) {
+      return const TranslationException(
+        '模型输出被截断，请缩小分块后重试',
+        kind: TranslationKind.truncated,
+      );
+    }
     if (_looksInvalidResponse(s, lower)) {
       return const TranslationException(
         '模型返回内容无法解析',
@@ -107,29 +123,38 @@ class TranslationException implements Exception {
 
   static TranslationException _fromDio(DioException e) {
     final status = e.response?.statusCode;
+    final headers = e.response?.headers;
     final body = _bodyMessage(e.response?.data);
     final lowerBody = body.toLowerCase();
-    final retryAfter =
-        _parseRetryAfter(e.response?.headers.value('retry-after'));
+    final retryAfter = _parseRetryAfterHeaders(
+      retryAfterMs: headers?.value('retry-after-ms'),
+      retryAfter: headers?.value('retry-after'),
+    );
+    final shouldRetry = _parseShouldRetry(headers?.value('x-should-retry'));
 
     switch (e.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
       case DioExceptionType.transformTimeout:
-        return const TranslationException(
+        return TranslationException(
           '请求超时，请稍后重试',
           kind: TranslationKind.timeout,
+          retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       case DioExceptionType.connectionError:
-        return const TranslationException(
+        return TranslationException(
           '网络连接失败，请检查网络后重试',
           kind: TranslationKind.connection,
+          retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       case DioExceptionType.badCertificate:
         return const TranslationException(
           '接口证书校验失败，请检查网络环境',
           kind: TranslationKind.connection,
+          shouldRetryOverride: false,
         );
       case DioExceptionType.cancel:
         return const TranslationException('翻译请求已取消');
@@ -150,6 +175,7 @@ class TranslationException implements Exception {
           '接口额度不足或已欠费，请检查账户余额',
           kind: TranslationKind.quota,
           retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       }
       if (status == 429 || status == 425) {
@@ -157,20 +183,33 @@ class TranslationException implements Exception {
           '请求过于频繁，请稍后重试',
           kind: TranslationKind.rateLimit,
           retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       }
       if (status == 408) {
-        return const TranslationException(
+        return TranslationException(
           '请求超时，请稍后重试',
           kind: TranslationKind.timeout,
+          retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
+        );
+      }
+      if (status == 409) {
+        return TranslationException(
+          '接口服务暂时冲突，请稍后重试',
+          kind: TranslationKind.server,
+          retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       }
       // 5xx 优先按服务端错误处理：错误页里出现 authentication 等字样
       // 不应把可切换的故障误判为不可切换的认证失败。
       if (status >= 500) {
-        return const TranslationException(
+        return TranslationException(
           '接口服务端错误，请稍后重试',
           kind: TranslationKind.server,
+          retryAfter: retryAfter,
+          shouldRetryOverride: shouldRetry,
         );
       }
       if (_looksAuth(lowerBody)) {
@@ -189,6 +228,7 @@ class TranslationException implements Exception {
       return TranslationException(
         '接口返回错误（HTTP $status）$detail',
         kind: TranslationKind.other,
+        shouldRetryOverride: shouldRetry,
       );
     }
 
@@ -197,6 +237,7 @@ class TranslationException implements Exception {
         '接口额度不足或已欠费，请检查账户余额',
         kind: TranslationKind.quota,
         retryAfter: retryAfter,
+        shouldRetryOverride: shouldRetry,
       );
     }
     if (_looksRefusal(lowerBody)) {
@@ -255,12 +296,46 @@ class TranslationException implements Exception {
     return t.length > 160 ? '${t.substring(0, 160)}…' : t;
   }
 
-  static Duration? _parseRetryAfter(String? raw) {
-    final s = raw?.trim();
-    if (s == null || s.isEmpty) return null;
-    final seconds = int.tryParse(s);
-    if (seconds == null || seconds <= 0) return null;
-    return Duration(seconds: seconds.clamp(1, 3600));
+  static bool? _parseShouldRetry(String? raw) {
+    final v = raw?.trim().toLowerCase();
+    if (v == 'true') return true;
+    if (v == 'false') return false;
+    return null;
+  }
+
+  /// 解析 `retry-after-ms` 或 `Retry-After`（秒数 / HTTP-date），等待上限 30 秒。
+  static Duration? _parseRetryAfterHeaders({
+    String? retryAfterMs,
+    String? retryAfter,
+  }) {
+    final msRaw = retryAfterMs?.trim();
+    if (msRaw != null && msRaw.isNotEmpty) {
+      final ms = double.tryParse(msRaw);
+      if (ms != null && ms >= 0) {
+        return Duration(milliseconds: ms.clamp(0, 30000).round());
+      }
+    }
+    final raw = retryAfter?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final seconds = double.tryParse(raw);
+    if (seconds != null) {
+      if (seconds <= 0) return Duration.zero;
+      return Duration(milliseconds: (seconds.clamp(1, 30) * 1000).round());
+    }
+    try {
+      // 兼容标准 HTTP-date（RFC 1123 / GMT）。
+      final normalized = raw.endsWith('GMT') && !raw.contains(',')
+          ? raw
+          : raw.replaceFirst('GMT', 'GMT');
+      final parsed = HttpDate.parse(normalized);
+      final diff = parsed.difference(DateTime.now().toUtc());
+      if (diff.isNegative) return Duration.zero;
+      return Duration(
+        milliseconds: diff.inMilliseconds.clamp(0, 30000),
+      );
+    } on Object {
+      return null;
+    }
   }
 
   static bool _looksQuota(String lower) =>
@@ -302,6 +377,7 @@ enum TranslationKind {
   auth,
   server,
   refusal,
+  truncated,
   invalidResponse,
   other,
 }

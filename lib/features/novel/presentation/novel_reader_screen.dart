@@ -22,6 +22,7 @@ import '../../../core/platform/harmony_continuation.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../../core/ai/prompt_builder.dart' show TranslationStyle;
 import '../../../core/comic/models/reader_preferences.dart'
     show ReaderTapZoneLayout, TapZoneInvert;
 import '../../../core/comic/image_favorite_manager.dart';
@@ -3167,6 +3168,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       for (var i = 0; i + 1 < widget.chapters.length; i++) {
         nextUrlById[widget.chapters[i].id] = widget.chapters[i + 1].url;
       }
+      final styleCorpus = <({String title, List<String> paragraphs})>[];
       for (var i = 0;
           i < pending.length;
           i += NovelPrescanService.chaptersPerBatch) {
@@ -3176,13 +3178,19 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         final batch = pending.sublist(i, end);
         final inputs = <PrescanChapterInput>[];
         for (final c in batch) {
-          final head = await _loadChapterHead(
+          final prose = await _loadChapterProse(
             c,
             source,
             nextChapterUrl: nextUrlById[c.id],
           );
-          inputs.add(
-              PrescanChapterInput(chapterId: c.id, title: c.title, head: head));
+          if (prose.isNotEmpty) {
+            styleCorpus.add((title: c.title, paragraphs: prose));
+          }
+          inputs.add(PrescanChapterInput(
+            chapterId: c.id,
+            title: c.title,
+            head: NovelPrescanService.sampleChapterProse(prose),
+          ));
         }
         try {
           final summaries = await summarizer.summarizeChapters(
@@ -3230,6 +3238,29 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         );
         await _prescanManager.save(data);
       }
+      // 纯文风分析（严格剥离人物与命名规则；失败不阻断预扫描可用性）。
+      if (data.styleGuide == null && styleCorpus.isNotEmpty) {
+        try {
+          final windows = NovelPrescanService.sampleBodyWindows(styleCorpus);
+          if (windows.isNotEmpty) {
+            final styleGuide = await summarizer.analyzeStyle(
+              cfg: cfg,
+              lang: lang,
+              novelTitle: widget.title,
+              windows: windows,
+            );
+            if (styleGuide.trim().isNotEmpty) {
+              data = data.copyWith(
+                styleGuide: styleGuide.trim(),
+                updatedAt: DateTime.now().millisecondsSinceEpoch,
+              );
+              await _prescanManager.save(data);
+            }
+          }
+        } on Object catch (e) {
+          AppLog.instance.w('[预扫描] 文风分析失败，跳过（不影响概述）: $e');
+        }
+      }
       _prescanUi.value = NovelPrescanUi(
         running: false,
         done: data.chapters.length,
@@ -3242,11 +3273,12 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
   }
 
-  /// 取一章开头片段（优先预下载缓存，失败返回空串——摘要退化为仅依据章节名）。
-  ///
-  /// [nextChapterUrl] 为正文多页跟随的停止点（下一章地址），缺省 null。
-  Future<String> _loadChapterHead(Episode chapter, PluginConfig source,
-      {String? nextChapterUrl}) async {
+  /// 拉取一章的正文段落列表（优先预下载缓存，失败返回空列表）。
+  Future<List<String>> _loadChapterProse(
+    Episode chapter,
+    PluginConfig source, {
+    String? nextChapterUrl,
+  }) async {
     try {
       final List<NovelBlock>? cached =
           await _preDownloader.cached(widget.novelId, chapter.id);
@@ -3257,17 +3289,13 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             chapterUrl: chapter.url,
             nextChapterUrl: nextChapterUrl,
           );
-      final buf = StringBuffer();
-      for (final b in blocks) {
-        if (b is NovelTextBlock && !b.isHeading && b.text.trim().isNotEmpty) {
-          buf.writeln(b.text.trim());
-          if (buf.length >= 400) break;
-        }
-      }
-      final s = buf.toString().trim();
-      return s.length > 400 ? s.substring(0, 400) : s;
+      return <String>[
+        for (final b in blocks)
+          if (b is NovelTextBlock && !b.isHeading && b.text.trim().isNotEmpty)
+            b.text.trim(),
+      ];
     } on Object {
-      return '';
+      return const <String>[];
     }
   }
 
@@ -13661,12 +13689,24 @@ class _NovelTranslationSheetState extends State<_NovelTranslationSheet> {
       } on Object {
         // 术语表不可用时按无术语润色。
       }
+      var style = TranslationStyle.standard;
+      String? styleGuide;
+      try {
+        style = await TranslationOptionsStore().effectiveStyle(widget.novelId);
+        final prescan = await (widget.prescanManager ?? NovelPrescanManager())
+            .load(widget.novelId, lang: widget.targetLanguage);
+        styleGuide = NovelPrescanManager.styleGuideOf(prescan);
+      } on Object {
+        // 风格/文风读取失败不影响润色主流程。
+      }
       final result = await NovelPolishService().polishParagraphs(
         cfg: cfg,
         lang: widget.targetLanguage,
         sources: widget.paragraphs,
         translations: _translations!,
         glossary: glossary,
+        style: style,
+        styleGuide: styleGuide,
         onProgress: (done, total) {
           if (mounted) {
             setState(() => _polishProgress = '$done/$total');
@@ -13799,15 +13839,22 @@ class _NovelTranslationSheetState extends State<_NovelTranslationSheet> {
     final existing = resume && _checkpoint != null
         ? List<String>.of(_checkpoint!)
         : const <String>[];
-    // 作品语境（全书概述 + 本章前情摘要）注入 system prompt。
-    String? bookContext;
+    // 作品语境拆分注入（全书概述 / 本章前情 / 全书文风观察），便于跨批与跨章
+    // 复用提示词前缀缓存。
+    String? bookOverview;
+    String? chapterDigest;
+    String? styleGuide;
     try {
       final prescan = await (widget.prescanManager ?? NovelPrescanManager())
           .load(widget.novelId, lang: widget.targetLanguage);
-      bookContext =
-          NovelPrescanManager.novelBookContext(prescan, widget.chapterId);
+      bookOverview = NovelPrescanManager.novelOverview(prescan);
+      chapterDigest =
+          NovelPrescanManager.chapterDigest(prescan, widget.chapterId);
+      styleGuide = NovelPrescanManager.styleGuideOf(prescan);
     } on Object {
-      bookContext = null; // 语境读取失败不影响翻译。
+      bookOverview = null;
+      chapterDigest = null;
+      styleGuide = null; // 语境读取失败不影响翻译。
     }
     // 前章已缓存译文 → 本章开头的指代与语气衔接上下文。
     var previousContext = <({String source, String translation})>[];
@@ -13841,7 +13888,9 @@ class _NovelTranslationSheetState extends State<_NovelTranslationSheet> {
         widget.paragraphs,
         workId: widget.novelId,
         existing: existing,
-        bookContext: bookContext,
+        bookOverview: bookOverview,
+        chapterDigest: chapterDigest,
+        styleGuide: styleGuide,
         previousChapterContext: previousContext,
         chapterId: widget.chapterId,
         chapterTitle: widget.chapterTitle,

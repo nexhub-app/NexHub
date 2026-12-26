@@ -9,9 +9,10 @@ import 'package:nexhub/core/ai/glossary_manager.dart';
 import 'package:nexhub/features/novel/domain/novel_translation_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 捕获 system prompt 并回声译文的适配器。
+/// 捕获 system/user prompt 并回声译文的适配器。
 class _CaptureAdapter implements HttpClientAdapter {
   final List<String> systems = <String>[];
+  final List<String> users = <String>[];
 
   @override
   void close({bool force = false}) {}
@@ -26,6 +27,7 @@ class _CaptureAdapter implements HttpClientAdapter {
     final messages = data['messages'] as List<dynamic>;
     systems.add((messages.first as Map<dynamic, dynamic>)['content'] as String);
     final user = (messages.last as Map<dynamic, dynamic>)['content'] as String;
+    users.add(user);
     final matches =
         RegExp(r'<<<\s*(\d+)\s*>>>').allMatches(user).toList();
     final buf = StringBuffer();
@@ -96,19 +98,21 @@ void main() {
       <String>['译:第一段。', '译:第二段。', '译:第三段。', '译:第四段。'],
     );
     expect(adapter.systems, hasLength(2));
+    // 前缀缓存不变量：跨批 system 提示词完全恒定，动态上下文与下一段原文落在 user。
+    expect(adapter.systems[0], adapter.systems[1]);
 
     // 第一块：前章尾部 + 第二块开头原文；无本章前文、无更后 lookahead。
-    expect(adapter.systems[0], contains('前章末段原文'));
-    expect(adapter.systems[0], contains('前章末段译文'));
-    expect(adapter.systems[0], contains('下一段原文'));
-    expect(adapter.systems[0], contains('第三段。'));
-    expect(adapter.systems[0], isNot(contains('原文：第一段。')));
+    expect(adapter.users[0], contains('前章末段原文'));
+    expect(adapter.users[0], contains('前章末段译文'));
+    expect(adapter.users[0], contains('下一段原文'));
+    expect(adapter.users[0], contains('第三段。'));
+    expect(adapter.users[0], isNot(contains('原文：第一段。')));
 
     // 第二块：前块已译段落作为滚动上下文；章末无 lookahead。
-    expect(adapter.systems[1], contains('前文译文'));
-    expect(adapter.systems[1], contains('原文：第一段。'));
-    expect(adapter.systems[1], contains('译文：译:第一段。'));
-    expect(adapter.systems[1], contains('原文：第二段。'));
-    expect(adapter.systems[1], isNot(contains('下一段原文')));
+    expect(adapter.users[1], contains('前文译文'));
+    expect(adapter.users[1], contains('原文：第一段。'));
+    expect(adapter.users[1], contains('译文：译:第一段。'));
+    expect(adapter.users[1], contains('原文：第二段。'));
+    expect(adapter.users[1], isNot(contains('下一段原文')));
   });
 }

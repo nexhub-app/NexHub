@@ -277,6 +277,40 @@ class NovelTranslationManager extends ChangeNotifier {
     return result;
   }
 
+  /// 列出某本书在任意语言下最近更新的一组章节译文（导出兜底用，避免默认语言
+  /// 键与实际缓存语言名不一致时静默返回空列表）。
+  Future<List<NovelChapterTranslation>> listAllForNovel(String novelId) async {
+    final box = await _ensureBox();
+    final byLang = <String, List<NovelChapterTranslation>>{};
+    for (final key in box.keys) {
+      if (key is String &&
+          (key.endsWith(checkpointSuffix) ||
+              key.endsWith('|tmp') ||
+              key.endsWith(polishedSuffix))) {
+        continue;
+      }
+      final raw = box.get(key);
+      if (raw is! String || raw.isEmpty) continue;
+      try {
+        final t = NovelChapterTranslation.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>);
+        if (t.novelId == novelId && t.translations.isNotEmpty) {
+          byLang.putIfAbsent(t.lang, () => <NovelChapterTranslation>[]).add(t);
+        }
+      } on Object {
+        // 损坏数据忽略。
+      }
+    }
+    if (byLang.isEmpty) return const <NovelChapterTranslation>[];
+    final best = byLang.values.reduce((a, b) {
+      final aMax = a.fold<int>(0, (m, e) => e.updatedAt > m ? e.updatedAt : m);
+      final bMax = b.fold<int>(0, (m, e) => e.updatedAt > m ? e.updatedAt : m);
+      return bMax > aMax ? b : a;
+    });
+    best.sort((a, b) => a.chapterTitle.compareTo(b.chapterTitle));
+    return best;
+  }
+
   /// 当前缓存条数（设置页展示用；box 未打开返回 0）。
   int count() => Hive.isBoxOpen(boxName) ? Hive.box(boxName).length : 0;
 

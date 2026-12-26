@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _EchoAdapter implements HttpClientAdapter {
   final List<String> systems = <String>[];
+  final List<String> users = <String>[];
 
   @override
   void close({bool force = false}) {}
@@ -29,6 +30,7 @@ class _EchoAdapter implements HttpClientAdapter {
     final messages = data['messages'] as List<dynamic>;
     systems.add((messages.first as Map<dynamic, dynamic>)['content'] as String);
     final user = (messages.last as Map<dynamic, dynamic>)['content'] as String;
+    users.add(user);
     final matches = RegExp(r'<<<\s*(\d+)\s*>>>').allMatches(user).toList();
     final buf = StringBuffer();
     for (var i = 0; i < matches.length; i++) {
@@ -162,7 +164,9 @@ void main() {
     expect(fake.calls[1].existing.any((e) => e.term == '魔女'), isTrue);
     expect(fake.calls[1].sources, <String>['魔女は去る。', '第四段。']);
     expect(adapter.systems, hasLength(2));
-    expect(adapter.systems[1], contains('魔女→女巫'));
+    // 前缀缓存不变量：跨批 system 提示词逐字节一致，动态术语注入在 user 消息中。
+    expect(adapter.systems[0], adapter.systems[1]);
+    expect(adapter.users[1], contains('魔女→女巫'));
 
     expect(summaries, hasLength(1));
     expect(summaries.single.inserted, 1);

@@ -20,6 +20,7 @@ import '../novel/novel_chinese_converter.dart';
 import '../novel/novel_export_template.dart';
 import '../novel/novel_highlight_manager.dart';
 import '../ai/translation_options_store.dart';
+import '../../features/novel/domain/novel_summary_settings.dart';
 import '../novel/novel_translation_manager.dart';
 import '../scraper/http_fetcher.dart';
 import '../scraper/media_api_service.dart';
@@ -483,10 +484,30 @@ class NovelDownloadHandler implements DownloadHandler {
     return paragraphs.join('\n');
   }
 
-  /// 读取本书全部章节译文缓存（异常返回空列表，不影响导出主流程）。
+  /// 读取本书全部章节译文缓存（优先按用户配置的翻译目标语言读取，
+  /// 兼容默认 `'中文'` 与旧 `'zh'` 缓存；异常返回空列表，不影响导出主流程）。
   Future<List<NovelChapterTranslation>> _loadTranslations() async {
     try {
-      return await NovelTranslationManager().listForNovel(novelId);
+      final manager = NovelTranslationManager();
+      String targetLang = NovelTranslationManager.defaultLang;
+      try {
+        targetLang =
+            await NovelSummarySettings.instance.getTranslationTargetLanguage();
+      } on Object {
+        targetLang = NovelTranslationManager.defaultLang;
+      }
+      final primary = await manager.listForNovel(novelId, lang: targetLang);
+      if (primary.isNotEmpty) return primary;
+      if (targetLang != NovelTranslationManager.defaultLang) {
+        final fallback = await manager.listForNovel(
+          novelId,
+          lang: NovelTranslationManager.defaultLang,
+        );
+        if (fallback.isNotEmpty) return fallback;
+      }
+      // 兜底：按本书已缓存的任意语言取最新一种，避免静默漏出附录。
+      final all = await manager.listAllForNovel(novelId);
+      return all;
     } on Object {
       return const <NovelChapterTranslation>[];
     }

@@ -6,6 +6,7 @@
 /// - 按段数与字符双重封顶，避免长段落把提示词预算吃光。
 library;
 
+import 'token_budget.dart';
 import 'vision_translation_client.dart' show TranslationContextPair;
 
 class RollingContext {
@@ -13,6 +14,7 @@ class RollingContext {
     this.maxRetained = 40,
     this.renderPairs = 12,
     this.maxChars = 2000,
+    this.maxTokens = TranslationTokenBudget.defaultRollingContextTokens,
     Iterable<TranslationContextPair> seed = const <TranslationContextPair>[],
   }) {
     addAll(seed);
@@ -26,6 +28,9 @@ class RollingContext {
 
   /// 渲染时原文+译文总字符上限（至少保留最后一段，便于断句衔接）。
   final int maxChars;
+
+  /// 渲染时估算 token 上限（≤ 0 表示不按 token 限制；默认 512）。
+  final int maxTokens;
 
   final List<TranslationContextPair> _pairs = <TranslationContextPair>[];
 
@@ -50,16 +55,44 @@ class RollingContext {
 
   void clear() => _pairs.clear();
 
-  /// 尾部待注入段（从最后一段向前累计，按段数与字符封顶后正序返回）。
+  /// 尾部待注入段（从最后一段向前累计，按段数、字符与 token 预算封顶后正序返回）。
+  ///
+  /// 若最新一段本身超出预算，保留该段并按 Unicode 码点安全裁剪尾部，
+  /// 避免单段超长导致上下文彻底为空或吃光全部预算。
   List<TranslationContextPair> render() {
     final picked = <TranslationContextPair>[];
     var chars = 0;
+    var tokens = 0;
     for (var i = _pairs.length - 1; i >= 0 && picked.length < renderPairs; i--) {
       final p = _pairs[i];
-      final cost = p.source.length + p.translation.length;
-      if (picked.isNotEmpty && chars + cost > maxChars) break;
+      final charCost = p.source.length + p.translation.length;
+      final tokenCost = TranslationTokenBudget.estimateTokens(p.source) +
+          TranslationTokenBudget.estimateTokens(p.translation);
+      if (picked.isNotEmpty &&
+          (chars + charCost > maxChars ||
+              (maxTokens > 0 && tokens + tokenCost > maxTokens))) {
+        break;
+      }
+      if (picked.isEmpty &&
+          maxTokens > 0 &&
+          tokenCost > maxTokens &&
+          charCost > 40) {
+        final safeSrc = TranslationTokenBudget.tailWithinTokens(
+          p.source,
+          maxTokens ~/ 2,
+        );
+        final safeTr = TranslationTokenBudget.tailWithinTokens(
+          p.translation,
+          maxTokens - (maxTokens ~/ 2),
+        );
+        if (safeSrc.isNotEmpty && safeTr.isNotEmpty) {
+          picked.add((source: safeSrc, translation: safeTr));
+          break;
+        }
+      }
       picked.add(p);
-      chars += cost;
+      chars += charCost;
+      tokens += tokenCost;
     }
     return picked.reversed.toList(growable: false);
   }
@@ -71,11 +104,13 @@ class RollingContext {
     int maxRetained = 40,
     int renderPairs = 12,
     int maxChars = 2000,
+    int maxTokens = TranslationTokenBudget.defaultRollingContextTokens,
   }) {
     final ctx = RollingContext(
       maxRetained: maxRetained,
       renderPairs: renderPairs,
       maxChars: maxChars,
+      maxTokens: maxTokens,
     );
     if (sources == null || translations == null) return ctx;
     final n = sources.length < translations.length
