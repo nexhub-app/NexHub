@@ -108,7 +108,12 @@ class _SettingsHeroScreenState extends State<SettingsHeroScreen> {
               child: _urls.isEmpty
                   ? _Empty(scheme: scheme, hint: l10n.heroEmptyHint)
                   : ReorderableListView(
-                      padding: const EdgeInsets.all(AppTokens.spaceLg),
+                      padding: EdgeInsets.fromLTRB(
+                        AppTokens.spaceLg,
+                        AppTokens.spaceLg + MediaQuery.paddingOf(context).top,
+                        AppTokens.spaceLg,
+                        AppTokens.spaceLg,
+                      ),
                       buildDefaultDragHandles: false,
                       onReorderStart: (_) => AppHaptics.thunk(),
                       // 美化拖动动画：缓出曲线 + 上浮 + 主色描边 + 双层阴影

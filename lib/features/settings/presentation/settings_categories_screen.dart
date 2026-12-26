@@ -49,9 +49,9 @@ class _SettingsCategoriesScreenState extends State<SettingsCategoriesScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(
+            padding: EdgeInsets.fromLTRB(
               AppTokens.spaceLg,
-              AppTokens.spaceSm,
+              AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
               AppTokens.spaceLg,
               0,
             ),

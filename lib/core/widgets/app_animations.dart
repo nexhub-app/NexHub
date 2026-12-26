@@ -504,6 +504,10 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
     // 同一高度布局并把 M3E 标题 / 图标完整撑开。
     final double? toolbarHeight = Theme.of(context).appBarTheme.toolbarHeight;
     return Scaffold(
+      // 内容从顶栏后方滚过：顶栏常显毛玻璃时能真正透出并模糊下方内容。
+      // body 的 MediaQuery 顶部会注入顶栏高度，页面用 pageInset / 自身
+      // MediaQuery 消费，首屏不会被顶栏遮挡。
+      extendBodyBehindAppBar: true,
       backgroundColor: widget.backgroundColor,
       appBar: ScrolledAppTopBar(
         scrolledUnder: _scrolledUnder,

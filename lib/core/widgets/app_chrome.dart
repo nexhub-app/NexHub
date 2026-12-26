@@ -119,7 +119,7 @@ class AppChrome extends StatelessWidget {
     this.forceOpaque = false,
     this.opacityOverride,
     this.blurSigmaOverride,
-    this.glassWash = false,
+    this.glassTint = false,
   });
 
   final Widget child;
@@ -144,12 +144,12 @@ class AppChrome extends StatelessWidget {
   /// 顶栏使用独立的 [GeneralSettings.topBarGlassBlurSigma]。
   final double? blurSigmaOverride;
 
-  /// 是否在玻璃层后方铺一层主题色光晕（顶栏使用）。
+  /// 玻璃底色是否带轻微 M3E 主题色调（顶栏使用）。
   ///
-  /// 页面底层是纯色表面时（如多数二级设置页），仅靠背景本身看不出模糊 /
-  /// 透明度变化；这层 M3E 色晕会被顶栏的 [BackdropFilter] 一起模糊，
-  /// 让不透明度与模糊强度调节都有可见效果，且各页面观感统一。
-  final bool glassWash;
+  /// 顶栏可能停在纯色页面上（尚无内容从下方经过），轻微底色让玻璃档位
+  /// 与调低不透明度时仍有可感知的毛玻璃质感；内容滚过顶栏下方时则由
+  /// [BackdropFilter] 真实模糊透出的内容。
+  final bool glassTint;
 
   @override
   Widget build(BuildContext context) {
@@ -186,9 +186,9 @@ class AppChrome extends StatelessWidget {
               child: child,
             );
             bar = custom ??
-                _buildGlass(cs, sigma, tint, child, withWash: glassWash);
+                _buildGlass(cs, sigma, tint, child, tinted: glassTint);
           case NexChromeStyle.glass:
-            bar = _buildGlass(cs, sigma, tint, child, withWash: glassWash);
+            bar = _buildGlass(cs, sigma, tint, child, tinted: glassTint);
         }
 
         if (border == null) return bar;
@@ -205,85 +205,25 @@ class AppChrome extends StatelessWidget {
     double sigma,
     double tint,
     Widget child, {
-    bool withWash = false,
+    bool tinted = false,
   }) {
+    // 顶栏玻璃底色带一点主题色：纯色底上也有轻微着色，内容穿过时由
+    // BackdropFilter 模糊透出真实下方内容。
+    final Color baseColor = tinted
+        ? Color.alphaBlend(cs.primary.withValues(alpha: 0.05), cs.surface)
+        : cs.surface;
     final Widget material = Material(
-      color: cs.surface.withValues(alpha: tint),
+      color: baseColor.withValues(alpha: tint),
       child: child,
     );
-    if (!withWash) {
-      if (sigma <= 0) return material;
-      return ClipRect(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: material,
-        ),
-      );
-    }
-    // 顶栏玻璃：先在玻璃层后面铺 M3E 色雾（被同一层 BackdropFilter 一起
-    // 模糊），再叠半透明表面 —— 页面背景是纯色时也能看出毛玻璃与调节变化。
-    final Widget front = sigma > 0
-        ? BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-            child: material,
-          )
-        : material;
+    if (sigma <= 0) return material;
     return ClipRect(
-      child: Stack(
-        fit: StackFit.passthrough,
-        children: <Widget>[
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(painter: _GlassWashPainter(cs)),
-            ),
-          ),
-          front,
-        ],
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+        child: material,
       ),
     );
   }
-}
-
-/// 顶栏玻璃后方的 M3E 主题色雾：几团沿顶栏分布的柔和色晕。
-///
-/// 实心圆形让 [BackdropFilter] 的模糊强度变化有可见差异；玻璃表面的
-/// 不透明度越低，这层色雾透出得越明显。
-class _GlassWashPainter extends CustomPainter {
-  _GlassWashPainter(this.scheme);
-
-  final ColorScheme scheme;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final double w = size.width;
-    final double h = size.height;
-    final double r = h * 0.9;
-
-    void blob(Offset center, double radius, Color color) {
-      canvas.drawCircle(center, radius, Paint()..color = color);
-    }
-
-    blob(
-      Offset(w * 0.12, h * 0.25),
-      r * 1.15,
-      scheme.primary.withValues(alpha: 0.78),
-    );
-    blob(
-      Offset(w * 0.52, h * 0.85),
-      r * 1.05,
-      scheme.tertiary.withValues(alpha: 0.72),
-    );
-    blob(
-      Offset(w * 0.9, h * 0.2),
-      r * 1.2,
-      scheme.secondary.withValues(alpha: 0.74),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _GlassWashPainter oldDelegate) =>
-      oldDelegate.scheme != scheme;
 }
 
 /// 顶栏统一入口（替代页面里手写的 `AppBar` + 自绘玻璃）。
@@ -390,7 +330,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
           store: settingsStore,
           opacityOverride: settingsStore.topBarGlassOpacity,
           blurSigmaOverride: settingsStore.topBarGlassBlurSigma,
-          glassWash: true,
+          glassTint: true,
           forceOpaque: !frosted || opaqueCustom,
           border: scrolledUnder
               ? Border(

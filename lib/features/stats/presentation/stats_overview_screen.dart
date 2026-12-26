@@ -312,8 +312,7 @@ class _StatsOverviewScreenState extends State<StatsOverviewScreen> {
   ///
   /// 平均会话按可见列表的时长÷会话次数计算；最长单日与连续天数来自日聚合，
   /// 同样只能按模块整体计算。
-  Widget _buildPaceSection(
-      AppLocalizations l10n, List<WorkReadingStats> list) {
+  Widget _buildPaceSection(AppLocalizations l10n, List<WorkReadingStats> list) {
     final scheme = Theme.of(context).colorScheme;
     final repo = StatsRepository.instance;
     var totalSec = 0;
@@ -393,8 +392,7 @@ class _StatsOverviewScreenState extends State<StatsOverviewScreen> {
                   child: Text(
                     l10n.statsSectionTrend,
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color:
-                              Theme.of(context).colorScheme.onSurfaceVariant,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                           fontWeight: FontWeight.w600,
                         ),
                   ),
@@ -547,9 +545,9 @@ class _StatsOverviewScreenState extends State<StatsOverviewScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 AppTokens.spaceLg,
-                AppTokens.spaceSm,
+                AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
                 AppTokens.spaceLg,
                 0,
               ),

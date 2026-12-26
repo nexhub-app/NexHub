@@ -384,7 +384,7 @@ class _SettingsUpdateScreenState extends State<SettingsUpdateScreen> {
                 // 底部留出系统手势条/导航条空间，避免「检查更新」按钮被遮挡。
                 padding: EdgeInsets.fromLTRB(
                   AppTokens.spaceLg,
-                  AppTokens.spaceLg,
+                  AppTokens.spaceLg + MediaQuery.paddingOf(context).top,
                   AppTokens.spaceLg,
                   MediaQuery.of(context).padding.bottom + AppTokens.spaceXl,
                 ),

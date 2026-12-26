@@ -50,25 +50,34 @@ class AppGlassBar extends StatelessWidget {
 /// 页面里不要再手动给 AppBar 包一层避让，否则双重偏移。
 /// （桌面端当前无任何注入，left 恒为 0，侧栏保持原版实色并排布局。）
 extension GlassBarInset on BuildContext {
-  /// 应叠加到滚动容器 padding 上的额外避让量（左侧 + 底部）。
+  /// 应叠加到滚动容器 padding 上的额外避让量（左侧 + 顶部 + 底部）。
+  ///
+  /// 顶栏采用 `extendBodyBehindAppBar` 时，body 的 MediaQuery 顶部会注入
+  /// 顶栏高度：列表首项起始在顶栏下方，向上滚动时内容从顶栏玻璃后穿透。
   EdgeInsets get glassBarInset {
     final EdgeInsets padding = MediaQuery.paddingOf(this);
-    return EdgeInsets.only(left: padding.left, bottom: padding.bottom);
+    return EdgeInsets.only(
+      left: padding.left,
+      top: padding.top,
+      bottom: padding.bottom,
+    );
   }
 
   /// 仅底部避让量（封面网格页：内容刻意滑到侧栏后面，只保证移动端
   /// 收尾条目能滚出底栏遮挡区）。
   double get glassBarBottomInset => MediaQuery.paddingOf(this).bottom;
 
-  /// 推入的二级路由页（无 extendBody 注入）主列表的标准四边 padding：
-  /// [all] 为设计留白，底部自动叠加系统导航条高度——edge-to-edge 下
-  /// 内容延伸到手势条后面，收尾条目须能完整滚出遮挡区。
-  /// （与 [glassBarInset] 的区别：后者面向主框架 Tab 页，底部含玻璃
-  /// 底栏高度；本方法面向全屏路由页，底部仅系统导航条。）
-  EdgeInsets pageInset(double all) => EdgeInsets.fromLTRB(
-        all,
-        all,
-        all,
-        all + MediaQuery.paddingOf(this).bottom,
-      );
+  /// 推入的二级路由页主列表的标准四边 padding：
+  /// [all] 为设计留白，顶部叠加顶栏穿透注入的顶部避让，底部叠加系统
+  /// 导航条高度——edge-to-edge 下内容延伸到手势条后面，收尾条目须能完整
+  /// 滚出遮挡区。未开启顶栏穿透的页面顶部避让为 0，观感不变。
+  EdgeInsets pageInset(double all) {
+    final EdgeInsets padding = MediaQuery.paddingOf(this);
+    return EdgeInsets.fromLTRB(
+      all,
+      all + padding.top,
+      all,
+      all + padding.bottom,
+    );
+  }
 }

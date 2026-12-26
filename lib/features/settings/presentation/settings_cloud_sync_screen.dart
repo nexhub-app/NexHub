@@ -559,7 +559,12 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     return AppShrinkTitleScaffold(
       title: Text(l10n.cloudSync),
       body: ListView(
-        padding: const EdgeInsets.all(AppTokens.spaceLg),
+        padding: EdgeInsets.fromLTRB(
+          AppTokens.spaceLg,
+          AppTokens.spaceLg + MediaQuery.paddingOf(context).top,
+          AppTokens.spaceLg,
+          AppTokens.spaceLg,
+        ),
         children: <Widget>[
           TextField(
             controller: _urlController,

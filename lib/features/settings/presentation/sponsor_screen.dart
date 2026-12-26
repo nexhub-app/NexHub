@@ -209,7 +209,7 @@ class _IntroPage extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               inset.left,
-              AppTokens.spaceLg,
+              inset.top,
               inset.right,
               AppTokens.spaceSm,
             ),
@@ -349,7 +349,7 @@ class _AuthorCard extends StatelessWidget {
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         inset.left,
-        AppTokens.spaceLg,
+        inset.top,
         inset.right,
         AppTokens.spaceSm,
       ),

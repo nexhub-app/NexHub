@@ -34,7 +34,7 @@ class ArticleReadingSettingsPanel extends StatelessWidget {
         return ListView(
           padding: EdgeInsets.fromLTRB(
             AppTokens.spaceLg,
-            AppTokens.spaceSm,
+            AppTokens.spaceSm + MediaQuery.paddingOf(context).top,
             AppTokens.spaceLg,
             AppTokens.spaceLg + MediaQuery.paddingOf(context).bottom,
           ),

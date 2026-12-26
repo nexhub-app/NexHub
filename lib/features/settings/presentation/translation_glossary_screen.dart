@@ -432,8 +432,11 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
       body: Column(
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceLg, AppTokens.spaceMd, AppTokens.spaceLg, 0),
+            padding: EdgeInsets.fromLTRB(
+                AppTokens.spaceLg,
+                AppTokens.spaceMd + MediaQuery.paddingOf(context).top,
+                AppTokens.spaceLg,
+                0),
             child: Row(
               children: <Widget>[
                 Expanded(
