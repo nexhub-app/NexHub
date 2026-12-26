@@ -15,8 +15,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/theme/nex_m3e.dart';
+import '../../../../core/theme/nex_surface_scope.dart';
 import '../../../../core/utils/app_haptics.dart';
 import '../../../../core/widgets/app_animations.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 动态主色图标瓦：用于设置子页入口行的 leading。
 ///
@@ -37,12 +40,15 @@ class SettingsLeadingIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     return Container(
       width: containerSize,
       height: containerSize,
       decoration: BoxDecoration(
         color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        borderRadius: BorderRadius.circular(
+          expressive ? NexM3E.radiusLarge : AppTokens.radiusMd,
+        ),
       ),
       child: Icon(icon, color: scheme.onPrimaryContainer, size: iconSize),
     );
@@ -143,6 +149,7 @@ class _SettingsCardState extends State<SettingsCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     final hasTitle = widget.title != null;
     final canExpand = widget.expandable && hasTitle;
 
@@ -254,7 +261,9 @@ class _SettingsCardState extends State<SettingsCard> {
               AppTheme.cardContainer(theme.colorScheme),
           // 柔和填充卡（Legado MD3 观感）：无描边无投影，靠色阶划界。
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            borderRadius: BorderRadius.circular(
+              expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusLg,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Padding(
@@ -538,7 +547,7 @@ class SettingsChoiceChips<T> extends StatelessWidget {
           AppValuePulse(
             trigger: opt.value == selected,
             from: 0.9,
-            child: ChoiceChip(
+            child: AppFilterChip(
               label: Text(opt.label),
               selected: opt.value == selected,
               onSelected: (_) {
@@ -661,6 +670,7 @@ class SettingsGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     final List<Widget> cardChildren = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
@@ -696,7 +706,9 @@ class SettingsGroup extends StatelessWidget {
         Material(
           color: AppTheme.cardContainer(theme.colorScheme),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            borderRadius: BorderRadius.circular(
+              expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusLg,
+            ),
           ),
           clipBehavior: Clip.antiAlias,
           child: Column(children: cardChildren),
@@ -733,6 +745,7 @@ class SettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme text = Theme.of(context).textTheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
 
     final Widget row = ConstrainedBox(
       constraints: BoxConstraints(minHeight: subtitle == null ? 64 : 76),
@@ -744,15 +757,41 @@ class SettingsTile extends StatelessWidget {
         child: Row(
           children: <Widget>[
             if (icon != null) ...<Widget>[
-              Icon(icon, size: 22, color: scheme.primary),
-              const SizedBox(width: AppTokens.spaceLg),
+              if (expressive)
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(NexM3E.radiusLarge),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 24,
+                    color: scheme.onSecondaryContainer,
+                  ),
+                )
+              else
+                Icon(icon, size: 22, color: scheme.primary),
+              SizedBox(
+                width: expressive ? AppTokens.spaceMd : AppTokens.spaceLg,
+              ),
             ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  Text(title, style: text.titleMedium),
+                  Text(
+                    title,
+                    style: expressive
+                        ? text.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.1,
+                          )
+                        : text.titleMedium,
+                  ),
                   if (subtitle != null) ...<Widget>[
                     const SizedBox(height: AppTokens.spaceXxs),
                     Text(
@@ -796,12 +835,15 @@ class SettingsScopeNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: scheme.primary.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          borderRadius: BorderRadius.circular(
+            expressive ? NexM3E.radiusLarge : AppTokens.radiusMd,
+          ),
           border: Border.all(color: scheme.primary.withValues(alpha: 0.16)),
         ),
         child: Padding(

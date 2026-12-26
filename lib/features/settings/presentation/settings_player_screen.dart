@@ -18,6 +18,7 @@ import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 播放器设置页面。
 ///
@@ -391,7 +392,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerDefaultDecodeMode,
                         DecodeMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_decodeModeLabel(l10n, m)),
                             selected: _settings.decodeMode == m,
                             onSelected: (_) {
@@ -409,7 +410,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerDefaultAudioChannel,
                         AudioChannel.values.map((c) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_audioChannelLabel(l10n, c)),
                             selected: _settings.audioChannel == c,
                             onSelected: (_) {
@@ -427,7 +428,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerDefaultAspectRatio,
                         PlayerAspectRatio.values.map((r) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_aspectRatioLabel(l10n, r)),
                             selected: _settings.aspectRatio == r,
                             onSelected: (_) {
@@ -445,7 +446,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerUpscaleShader,
                         UpscaleShaderMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_upscaleShaderLabel(l10n, m)),
                             selected: _settings.upscaleShader == m,
                             onSelected: (_) {
@@ -487,7 +488,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                           context,
                           l10n.playerAutoPlayCountdown,
                           <Widget>[
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(l10n.playerCountdownImmediate),
                               selected: _settings.autoPlayCountdownSeconds == 0,
                               onSelected: (_) {
@@ -497,7 +498,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                               },
                             ),
                             for (final int v in const <int>[3, 5, 10, 15])
-                              ChoiceChip(
+                              AppFilterChip(
                                 label: Text('${v}s'),
                                 selected:
                                     _settings.autoPlayCountdownSeconds == v,
@@ -615,7 +616,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.subtitlePosition,
                         <String>['top', 'center', 'bottom'].map((p) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_subtitlePositionLabel(l10n, p)),
                             selected: _settings.subtitlePosition == p,
                             onSelected: (_) {
@@ -632,7 +633,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.subtitleAssOverride,
                         <String>['yes', 'no', 'strip', 'force'].map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_assModeLabel(l10n, m)),
                             selected: _settings.subtitleAssMode == m,
                             onSelected: (_) {
@@ -686,8 +687,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodyMedium
-                                        ?.copyWith(
-                                            fontWeight: FontWeight.w500),
+                                        ?.copyWith(fontWeight: FontWeight.w500),
                                   ),
                                   const SizedBox(height: AppTokens.spaceXs),
                                   Text(
@@ -736,7 +736,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerDefaultOrientation,
                         PlayerLockOrientation.values.map((o) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_orientationLabel(l10n, o)),
                             selected: _settings.lockOrientation == o,
                             onSelected: (_) {
@@ -754,7 +754,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.playerGestureSeekMultiplier,
                         SeekMultiplier.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_seekMultiplierLabel(l10n, m)),
                             selected: _settings.seekMultiplier == m,
                             onSelected: (_) {
@@ -816,7 +816,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.audioBackgroundTitle,
                         AudioBackgroundMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_audioBackgroundLabel(l10n, m)),
                             selected: _settings.audioBackgroundMode == m,
                             onSelected: (_) {
@@ -841,8 +841,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                               Expanded(
                                 child: Text(
                                   l10n.audioBackgroundColorTitle,
-                                  style:
-                                      Theme.of(context).textTheme.bodyMedium,
+                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
                               ),
                               IconButton(
@@ -874,10 +873,9 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                         context,
                         l10n.audioPlayButtonColorTitle,
                         AudioPlayButtonColorMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_audioPlayButtonColorLabel(l10n, m)),
-                            selected:
-                                _settings.audioPlayButtonColorMode == m,
+                            selected: _settings.audioPlayButtonColorMode == m,
                             onSelected: (_) {
                               AppHaptics.selectionClick();
                               _update(_settings.copyWith(
@@ -901,8 +899,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                               Expanded(
                                 child: Text(
                                   l10n.audioPlayButtonSolidColorTitle,
-                                  style:
-                                      Theme.of(context).textTheme.bodyMedium,
+                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
                               ),
                               IconButton(
@@ -918,8 +915,7 @@ class _SettingsPlayerScreenState extends State<SettingsPlayerScreen> {
                                         ? Theme.of(context)
                                             .colorScheme
                                             .primaryContainer
-                                        : Color(
-                                            _settings.audioPlayButtonColor),
+                                        : Color(_settings.audioPlayButtonColor),
                                     shape: BoxShape.circle,
                                     border: Border.all(
                                       color: Theme.of(context)

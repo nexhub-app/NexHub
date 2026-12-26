@@ -8,6 +8,8 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_m3e.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_glass_bar.dart';
@@ -64,10 +66,13 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool expressive = NexSurfaceScope.isExpressive(context);
 
     final List<_Category> categories = _buildCategories(context, l10n);
 
     return AppShrinkTitleScaffold(
+      // Expressive 表面透出 HomeScreen 的主题色氛围底；Focus 保持纯色。
+      backgroundColor: expressive ? Colors.transparent : null,
       title: Text(l10n.settingsTitle),
       actions: <Widget>[
         IconButton(
@@ -156,14 +161,18 @@ class SettingsScreen extends StatelessWidget {
   void _showSettingsSearch(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final List<_SettingEntry> entries = _buildSettingsRegistry(l10n);
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppTokens.radiusLg),
-        ),
-      ),
+      showDragHandle: expressive,
+      shape: expressive
+          ? NexM3E.sheetShape
+          : const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppTokens.radiusLg),
+              ),
+            ),
       builder: (BuildContext ctx) => _SettingsSearchSheet(entries: entries),
     );
   }
@@ -242,7 +251,15 @@ class SettingsScreen extends StatelessWidget {
       _SettingEntry(
         icon: Icons.font_download_rounded,
         title: l10n.appearanceFont,
-        keywords: const <String>['字体', '界面字体', 'font', '得意黑', '霞鹜文楷', '思源黑体', '自定义字体'],
+        keywords: const <String>[
+          '字体',
+          '界面字体',
+          'font',
+          '得意黑',
+          '霞鹜文楷',
+          '思源黑体',
+          '自定义字体'
+        ],
         builder: (_) => const SettingsAppearanceScreen(),
         scrollKeyId: 'appearance.font',
       ),
@@ -4706,9 +4723,16 @@ class _HeroSection extends StatelessWidget {
       animation: store,
       builder: (BuildContext context, _) {
         final ColorScheme scheme = Theme.of(context).colorScheme;
+        final bool expressive = NexSurfaceScope.isExpressive(context);
+        final double heroRadius =
+            expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusLg;
         return Stack(
           children: <Widget>[
-            HeroCarousel(imageUrls: store.settings.heroImageUrls),
+            HeroCarousel(
+              imageUrls: store.settings.heroImageUrls,
+              height: expressive ? 220 : 200,
+              borderRadius: BorderRadius.circular(heroRadius),
+            ),
             Positioned(
               top: AppTokens.spaceSm,
               right: AppTokens.spaceSm,
@@ -4730,9 +4754,9 @@ class _HeroSection extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.all(AppTokens.spaceLg),
                 decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(AppTokens.radiusLg),
-                    bottomRight: Radius.circular(AppTokens.radiusLg),
+                  borderRadius: BorderRadius.only(
+                    bottomLeft: Radius.circular(heroRadius),
+                    bottomRight: Radius.circular(heroRadius),
                   ),
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
@@ -4752,8 +4776,10 @@ class _HeroSection extends StatelessWidget {
                       'NexHub',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.5,
+                            fontWeight:
+                                expressive ? FontWeight.w800 : FontWeight.w600,
+                            fontSize: expressive ? 28 : null,
+                            letterSpacing: expressive ? -0.2 : 0.5,
                           ),
                     ),
                     const SizedBox(height: 2),

@@ -16,6 +16,7 @@ import '../../../../core/comic/models/motion_effect_settings.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/app_haptics.dart';
 import 'settings_widgets.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 动态效果调节面板。受控组件：[settings] 变化经 [onChanged] 回传新值。
 class MotionEffectsAdjustments extends StatelessWidget {
@@ -127,7 +128,8 @@ class MotionEffectsAdjustments extends StatelessWidget {
   }
 
   /// 预设是否为当前生效组合（效果集合一致且无参数覆盖）。
-  static bool presetSelected(MotionEffectSettings m, MotionEffectPreset preset) {
+  static bool presetSelected(
+      MotionEffectSettings m, MotionEffectPreset preset) {
     if (m.paramOverrides.isNotEmpty) return false;
     final a = m.effects.toSet();
     final b = preset.effects.toSet();
@@ -189,7 +191,7 @@ class MotionEffectsAdjustments extends StatelessWidget {
                 context,
                 l10n.motionPresets,
                 MotionEffectCatalog.presets.map((p) {
-                  return ChoiceChip(
+                  return AppFilterChip(
                     label: Text(presetLabel(l10n, p)),
                     selected: presetSelected(m, p),
                     onSelected: (_) {
@@ -208,20 +210,20 @@ class MotionEffectsAdjustments extends StatelessWidget {
                 context,
                 l10n.motionWebtoonModeTitle,
                 <Widget>[
-                  ChoiceChip(
+                  AppFilterChip(
                     label: Text(l10n.motionWebtoonModeDwell),
-                    selected: m.webtoonRenderMode ==
-                        MotionWebtoonRenderMode.dwell,
+                    selected:
+                        m.webtoonRenderMode == MotionWebtoonRenderMode.dwell,
                     onSelected: (_) {
                       AppHaptics.selectionClick();
                       onChanged(m.copyWith(
                           webtoonRenderMode: MotionWebtoonRenderMode.dwell));
                     },
                   ),
-                  ChoiceChip(
+                  AppFilterChip(
                     label: Text(l10n.motionWebtoonModeFollow),
-                    selected: m.webtoonRenderMode ==
-                        MotionWebtoonRenderMode.follow,
+                    selected:
+                        m.webtoonRenderMode == MotionWebtoonRenderMode.follow,
                     onSelected: (_) {
                       AppHaptics.selectionClick();
                       onChanged(m.copyWith(
@@ -285,13 +287,15 @@ class MotionEffectsAdjustments extends StatelessWidget {
               ),
               const SizedBox(height: AppTokens.spaceMd),
               // 四组效果：每种独立开关 + 展开参数
-              for (final entry in MotionEffectCatalog.grouped.entries) ...<Widget>[
+              for (final entry
+                  in MotionEffectCatalog.grouped.entries) ...<Widget>[
                 SettingsCard(
                   key: ValueKey<String>('motion.group.${entry.key}'),
                   title: _groupLabel(l10n, entry.key),
                   initiallyExpanded: false,
                   children: <Widget>[
-                    for (final MotionEffectSpec spec in entry.value) ...<Widget>[
+                    for (final MotionEffectSpec spec
+                        in entry.value) ...<Widget>[
                       SettingsSwitchTile(
                         key: ValueKey<String>('motion.${spec.kind}'),
                         title: _effectLabel(l10n, spec),

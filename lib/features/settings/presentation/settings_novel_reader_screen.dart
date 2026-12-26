@@ -32,6 +32,7 @@ import '../../manga/presentation/reader_tap_zones.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 小说阅读器默认设置页面。
 class SettingsNovelReaderScreen extends StatefulWidget {
@@ -206,9 +207,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Icon(
-                  previewing
-                      ? Icons.stop_rounded
-                      : Icons.play_arrow_rounded,
+                  previewing ? Icons.stop_rounded : Icons.play_arrow_rounded,
                   color: previewing ? cs.primary : null,
                 ),
         ),
@@ -666,8 +665,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         title: l10n.readerBrightnessFollowSystem,
                         subtitle: l10n.readerBrightnessFollowSystemDesc,
                         value: _settings.novelBrightnessFollowSystem,
-                        onChanged: (v) => _update(_settings.copyWith(
-                            novelBrightnessFollowSystem: v)),
+                        onChanged: (v) => _update(
+                            _settings.copyWith(novelBrightnessFollowSystem: v)),
                       ),
                       // 背景预设
                       Text(l10n.readerBackground,
@@ -687,7 +686,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               trigger: _settings.novelBgPresetIndex == i &&
                                   _settings.novelCustomBgColor == null,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: <Widget>[
@@ -743,7 +742,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                                   ) ==
                                   f,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(_themeFollowLabel(l10n, f)),
                                 selected: NovelThemeFollow.values.firstWhere(
                                       (e) =>
@@ -775,7 +774,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             AppValuePulse(
                               trigger: _settings.novelPageAnimation == anim,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(_pageAnimLabel(l10n, anim)),
                                 selected: _settings.novelPageAnimation == anim,
                                 onSelected: (_) {
@@ -879,7 +878,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontBold),
                             // 加粗是唯一开关：开启后按字重滑块渲染，关闭即恢复
                             // 默认字重，不再有第二个可覆盖它的字重字段。
@@ -889,7 +889,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               _update(_settings.copyWith(novelFontBold: v));
                             },
                           ),
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontItalic),
                             selected: _settings.novelFontItalic,
                             onSelected: (v) {
@@ -897,7 +898,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               _update(_settings.copyWith(novelFontItalic: v));
                             },
                           ),
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontUnderline),
                             selected: _settings.novelFontUnderline,
                             onSelected: (v) {
@@ -923,7 +925,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           AppValuePulse(
                             trigger: _settings.novelFontFamily == null,
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.fontSystem),
                               selected: _settings.novelFontFamily == null,
                               onSelected: (_) {
@@ -936,7 +938,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           AppValuePulse(
                             trigger: _settings.novelFontFamily == 'serif',
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.fontSerif),
                               selected: _settings.novelFontFamily == 'serif',
                               onSelected: (_) {
@@ -949,7 +951,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           AppValuePulse(
                             trigger: _settings.novelFontFamily == 'monospace',
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.fontMonospace),
                               selected:
                                   _settings.novelFontFamily == 'monospace',
@@ -1011,7 +1013,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             AppValuePulse(
                               trigger: _settings.novelTextAlignMode == m.name,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(m == NovelTextAlignMode.justify
                                     ? l10n.novelTextAlignJustify
                                     : l10n.novelTextAlignStart),
@@ -1042,7 +1044,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             AppValuePulse(
                               trigger: _settings.novelLineBreakMode == m.name,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(m == NovelLineBreakMode.cjkStrict
                                     ? l10n.novelLineBreakCjkStrict
                                     : l10n.novelLineBreakStandard),
@@ -1073,7 +1075,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             AppValuePulse(
                               trigger: _settings.novelUnderlineStyle == s.name,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(switch (s) {
                                   NovelUnderlineStyle.solid =>
                                     l10n.novelUnderlineStyleSolid,
@@ -1111,7 +1113,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             AppValuePulse(
                               trigger: _settings.novelScrollImageMode == m.name,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(m == NovelScrollImageMode.card
                                     ? l10n.novelScrollImageModeCard
                                     : l10n.novelScrollImageModeBanner),
@@ -1143,7 +1145,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               trigger:
                                   _settings.novelScrollImageAlign == a.name,
                               from: 0.9,
-                              child: ChoiceChip(
+                              child: AppFilterChip(
                                 label: Text(switch (a) {
                                   NovelScrollImageAlign.left =>
                                     l10n.novelScrollImageAlignLeft,
@@ -1185,7 +1187,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final f in NovelThemeFollow.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_themeFollowLabel(l10n, f)),
                               selected: NovelThemeFollow.values.firstWhere(
                                     (e) => e.name == _settings.novelThemeFollow,
@@ -1215,7 +1217,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           for (int i = 0;
                               i < ReaderTokens.bgPresets.length;
                               i++)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
@@ -1482,7 +1484,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               runSpacing: AppTokens.spaceSm,
                               children: <Widget>[
                                 for (final a in NovelTitleAlign.values)
-                                  ChoiceChip(
+                                  AppFilterChip(
                                     label: Text(_titleAlignLabel(l10n, a)),
                                     selected: NovelTitleAlign.values.firstWhere(
                                           (e) =>
@@ -1754,8 +1756,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         title: l10n.readerBrightnessFollowSystem,
                         subtitle: l10n.readerBrightnessFollowSystemDesc,
                         value: _settings.novelBrightnessFollowSystem,
-                        onChanged: (v) => _update(_settings.copyWith(
-                            novelBrightnessFollowSystem: v)),
+                        onChanged: (v) => _update(
+                            _settings.copyWith(novelBrightnessFollowSystem: v)),
                       ),
                       // 翻页动画（胶囊式快捷选择）
                       Text(l10n.novelPageAnimation,
@@ -1769,7 +1771,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final anim in NovelPageAnimation.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_pageAnimLabel(l10n, anim)),
                               selected: _settings.novelPageAnimation == anim,
                               onSelected: (_) {
@@ -1800,7 +1802,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final layout in ReaderTapZoneLayout.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_tapLayoutLabel(l10n, layout)),
                               selected: ReaderTapZoneLayout.values.firstWhere(
                                     (e) =>
@@ -1852,7 +1854,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final v in const <int>[0, 3, 5, 10, 15])
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(v == 0 ? l10n.autoPageOff : '${v}s'),
                               selected: _settings.novelAutoPageInterval == v,
                               onSelected: (_) {
@@ -1896,7 +1898,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final tool in NovelBottomTool.values)
-                            FilterChip(
+                            AppFilterChip(
+                              multiSelect: true,
                               label: Text(_bottomToolLabel(l10n, tool)),
                               selected: _settings.novelBottomToolbarSlots
                                   .contains(tool.name),
@@ -1959,7 +1962,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final v in const <int>[0, 15, 30, 45, 60, 90])
-                            ChoiceChip(
+                            AppFilterChip(
                               label:
                                   Text(v == 0 ? l10n.autoPageOff : '${v}min'),
                               selected: _settings.novelTtsSleepTimer == v,
@@ -2037,14 +2040,12 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           const SizedBox(height: AppTokens.spaceSm),
                           Text(
                             l10n.httpTtsEdgeHint,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                ),
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
                           ),
                           const SizedBox(height: AppTokens.spaceSm),
                           _edgeVoiceField(
@@ -2114,13 +2115,13 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                           _edgeVoiceField(
                             label: l10n.ttsCastMaleVoice,
                             value: _httpTts.maleVoice,
-                            onChanged: (v) => _updateHttpTts(
-                                _httpTts.copyWith(maleVoice: v)),
+                            onChanged: (v) =>
+                                _updateHttpTts(_httpTts.copyWith(maleVoice: v)),
                           )
                         else
                           TextField(
-                            controller: TextEditingController(
-                                text: _httpTts.maleVoice),
+                            controller:
+                                TextEditingController(text: _httpTts.maleVoice),
                             decoration: InputDecoration(
                               hintText: _httpTts.defaultVoice.isEmpty
                                   ? null
@@ -2128,8 +2129,8 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                               isDense: true,
                               border: const OutlineInputBorder(),
                             ),
-                            onSubmitted: (v) => _updateHttpTts(
-                                _httpTts.copyWith(maleVoice: v)),
+                            onSubmitted: (v) =>
+                                _updateHttpTts(_httpTts.copyWith(maleVoice: v)),
                           ),
                         const SizedBox(height: AppTokens.spaceSm),
                         _label(l10n.ttsCastFemaleVoice),
@@ -2229,8 +2230,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             setState(() => _ttsCacheCount = 0);
                             messenger.showSnackBar(
                               SnackBar(
-                                  content:
-                                      Text(l10n.ttsCacheCleared(removed))),
+                                  content: Text(l10n.ttsCacheCleared(removed))),
                             );
                           },
                         ),
@@ -2260,7 +2260,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             trigger: _settings.novelChineseConversion ==
                                 NovelChineseConversion.none,
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.noConvert),
                               selected: _settings.novelChineseConversion ==
                                   NovelChineseConversion.none,
@@ -2276,7 +2276,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             trigger: _settings.novelChineseConversion ==
                                 NovelChineseConversion.traditionalToSimplified,
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.traditionalToSimplified),
                               selected: _settings.novelChineseConversion ==
                                   NovelChineseConversion
@@ -2294,7 +2294,7 @@ class _SettingsNovelReaderScreenState extends State<SettingsNovelReaderScreen> {
                             trigger: _settings.novelChineseConversion ==
                                 NovelChineseConversion.simplifiedToTraditional,
                             from: 0.9,
-                            child: ChoiceChip(
+                            child: AppFilterChip(
                               label: Text(l10n.simplifiedToTraditional),
                               selected: _settings.novelChineseConversion ==
                                   NovelChineseConversion
