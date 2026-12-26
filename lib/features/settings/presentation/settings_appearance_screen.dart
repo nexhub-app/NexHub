@@ -711,7 +711,9 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         icon: Icons.blur_linear_rounded,
                         title: l10n.glassBlurStrength,
                         subtitle: glassOn
-                            ? '${store.glassBlurSigma.round()}'
+                            ? l10n.glassBlurStrengthSubtitle(
+                                '${store.glassBlurSigma.round()}',
+                              )
                             : l10n.glassNeedsChromeStyle,
                         trailing: SizedBox(
                           width: 160,
@@ -732,7 +734,9 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         icon: Icons.opacity_rounded,
                         title: l10n.glassBarOpacity,
                         subtitle: glassOn
-                            ? '${(store.glassBarOpacity * 100).round()}%'
+                            ? l10n.glassBarOpacitySubtitle(
+                                '${(store.glassBarOpacity * 100).round()}%',
+                              )
                             : l10n.glassNeedsChromeStyle,
                         trailing: SizedBox(
                           width: 160,
@@ -753,28 +757,32 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                       SettingsTile(
                         icon: Icons.vertical_align_top_rounded,
                         title: l10n.topBarGlassAlways,
-                        subtitle: glassOn
-                            ? l10n.topBarGlassAlwaysDesc
-                            : l10n.glassNeedsChromeStyle,
+                        subtitle: l10n.topBarGlassAlwaysDesc,
                         trailing: Switch(
-                          value: store.topBarGlassAlways,
-                          onChanged: glassOn
-                              ? (bool v) {
-                                  v
-                                      ? AppHaptics.toggleOn()
-                                      : AppHaptics.toggleOff();
-                                  store.setTopBarGlassAlways(v);
-                                }
-                              : null,
+                          value: glassOn && store.topBarGlassAlways,
+                          onChanged: (bool v) async {
+                            v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                            if (v) {
+                              // 未开启毛玻璃时直接打开本项：自动切到毛玻璃，
+                              // 避免「开关是开的但没效果」。
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassAlways(true);
+                            } else {
+                              await store.setTopBarGlassAlways(false);
+                            }
+                          },
                         ),
                       ),
                       hairline,
                       SettingsTile(
                         icon: Icons.gradient_rounded,
                         title: l10n.topBarGlassOpacity,
-                        subtitle: glassOn
-                            ? '${(store.topBarGlassOpacity * 100).round()}%'
-                            : l10n.glassNeedsChromeStyle,
+                        subtitle: l10n.topBarGlassOpacitySubtitle(
+                          '${(store.topBarGlassOpacity * 100).round()}%',
+                        ),
                         trailing: SizedBox(
                           width: 160,
                           child: Slider(
@@ -785,10 +793,14 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                               kTopBarGlassOpacityMin,
                               kTopBarGlassOpacityMax,
                             ),
-                            onChangeStart:
-                                glassOn ? (_) => AppHaptics.light() : null,
-                            onChanged:
-                                glassOn ? store.setTopBarGlassOpacity : null,
+                            onChangeStart: (_) => AppHaptics.light(),
+                            onChanged: (double v) async {
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassOpacity(v);
+                            },
                           ),
                         ),
                       ),
@@ -796,9 +808,9 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                       SettingsTile(
                         icon: Icons.blur_on_rounded,
                         title: l10n.topBarGlassBlurStrength,
-                        subtitle: glassOn
-                            ? '${store.topBarGlassBlurSigma.round()}'
-                            : l10n.glassNeedsChromeStyle,
+                        subtitle: l10n.topBarGlassBlurStrengthSubtitle(
+                          '${store.topBarGlassBlurSigma.round()}',
+                        ),
                         trailing: SizedBox(
                           width: 160,
                           child: Slider(
@@ -809,10 +821,14 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                               kTopBarGlassBlurSigmaMin,
                               kTopBarGlassBlurSigmaMax,
                             ),
-                            onChangeStart:
-                                glassOn ? (_) => AppHaptics.light() : null,
-                            onChanged:
-                                glassOn ? store.setTopBarGlassBlurSigma : null,
+                            onChangeStart: (_) => AppHaptics.light(),
+                            onChanged: (double v) async {
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassBlurSigma(v);
+                            },
                           ),
                         ),
                       ),

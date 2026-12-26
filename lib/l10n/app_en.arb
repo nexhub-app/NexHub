@@ -391,15 +391,15 @@
   "glassEffectTitle": "Frosted glass bars",
   "glassEffectDesc": "Translucent blurred nav rail/bar with content scrolling behind; turn off on low-end devices",
   "appearanceBasicSection": "Basic appearance",
-  "appearanceEnhancedSection": "Enhanced appearance (may affect performance)",
-  "chromeStyleTitle": "Interface surface",
-  "chromeStyleSurface": "Solid surface (default)",
-  "chromeStyleGlass": "Frosted glass",
-  "chromeStyleLiquidGlass": "Liquid glass",
-  "chromeStyleSurfaceDesc": "Opaque surface, no blur; default",
-  "chromeStyleGlassDesc": "Translucent blurred nav rail/bar with content scrolling behind",
-  "chromeStyleLiquidGlassDesc": "Refractive glass effect, only on supported platforms",
-  "liquidGlassUnsupported": "Not enabled on this platform yet; falls back to solid surface",
+  "appearanceEnhancedSection": "Enhanced appearance (glass effects may affect performance)",
+  "chromeStyleTitle": "Interface chrome style",
+  "chromeStyleSurface": "Opaque solid (default)",
+  "chromeStyleGlass": "Frosted glass (translucent blur)",
+  "chromeStyleLiquidGlass": "Liquid glass (refraction)",
+  "chromeStyleSurfaceDesc": "Bottom bar, side rail and top bar stay opaque; the background does not show through (default)",
+  "chromeStyleGlassDesc": "Bottom bar, side rail and top bar become translucent and blurred; background colors and images show through",
+  "chromeStyleLiquidGlassDesc": "Uses refractive glass on supported platforms; falls back to opaque elsewhere",
+  "liquidGlassUnsupported": "Liquid glass is not available on this platform yet; enabling it falls back to opaque",
   "backgroundImageTitle": "Background image",
   "backgroundImageDesc": "Shown behind non-reading/playback pages; off by default",
   "backgroundImagePick": "Choose background image",
@@ -410,18 +410,60 @@
   "backgroundBlurTitle": "Background blur",
   "backgroundSeedTitle": "Color from background image",
   "backgroundSeedDesc": "Derive the theme color from the background image; off keeps the current theme",
-  "glassNeedsChromeStyle": "Choose frosted glass or liquid glass first in Basic appearance",
+  "glassNeedsChromeStyle": "Choose Frosted glass or Liquid glass in \"Interface chrome style\" first; this option only works then",
   "backgroundNeedsImage": "Needs a background image first",
   "sourceDragSplitTitle": "Reorder split effect",
   "sourceDragSplitDesc": "Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)",
   "statusBarTapToTopTitle": "Tap status bar to top",
   "statusBarTapToTopDesc": "On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top",
-  "glassBlurStrength": "Blur strength",
-  "glassBarOpacity": "Bar opacity",
+  "glassBlurStrength": "Bottom bar / side rail blur strength",
+  "@glassBlurStrength": {
+    "description": "Slider title: blur strength for bottom navigation bar and side rail"
+  },
+  "glassBlurStrengthSubtitle": "Current {value}: higher makes the content behind the bottom bar and side rail blurrier; 0 = no blur",
+  "@glassBlurStrengthSubtitle": {
+    "description": "Slider subtitle explaining the numeric blur strength for bottom bar / side rail",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "glassBarOpacity": "Bottom bar / side rail opacity",
+  "@glassBarOpacity": {
+    "description": "Slider title: opacity for bottom navigation bar and side rail glass tint"
+  },
+  "glassBarOpacitySubtitle": "Current {value}: lower makes the bottom bar and side rail more see-through so the background shows more",
+  "@glassBarOpacitySubtitle": {
+    "description": "Slider subtitle explaining opacity for bottom bar / side rail",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "topBarGlassAlways": "Always show top bar glass",
-  "topBarGlassAlwaysDesc": "Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it",
+  "topBarGlassAlwaysDesc": "On: the top bar stays translucent and blurred. Off: it only blurs when the page scrolls up and content passes under it. If glass is off, turning this on switches the chrome style to Frosted glass automatically",
   "topBarGlassOpacity": "Top bar opacity",
+  "topBarGlassOpacitySubtitle": "Current {value}: lower makes the top bar more see-through so the background shows more; dragging turns on Frosted glass automatically",
+  "@topBarGlassOpacitySubtitle": {
+    "description": "Slider subtitle explaining top bar opacity",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "topBarGlassBlurStrength": "Top bar blur strength",
+  "topBarGlassBlurStrengthSubtitle": "Current {value}: higher makes what is behind the top bar blurrier; 0 = no blur; dragging turns on Frosted glass automatically",
+  "@topBarGlassBlurStrengthSubtitle": {
+    "description": "Slider subtitle explaining top bar blur strength",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "customColor": "Custom Color",
   "presetColor": "Preset colors",
   "paletteStyleTitle": "Palette style",

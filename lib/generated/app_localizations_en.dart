@@ -618,34 +618,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appearanceEnhancedSection =>
-      'Enhanced appearance (may affect performance)';
+      'Enhanced appearance (glass effects may affect performance)';
 
   @override
-  String get chromeStyleTitle => 'Interface surface';
+  String get chromeStyleTitle => 'Interface chrome style';
 
   @override
-  String get chromeStyleSurface => 'Solid surface (default)';
+  String get chromeStyleSurface => 'Opaque solid (default)';
 
   @override
-  String get chromeStyleGlass => 'Frosted glass';
+  String get chromeStyleGlass => 'Frosted glass (translucent blur)';
 
   @override
-  String get chromeStyleLiquidGlass => 'Liquid glass';
+  String get chromeStyleLiquidGlass => 'Liquid glass (refraction)';
 
   @override
-  String get chromeStyleSurfaceDesc => 'Opaque surface, no blur; default';
+  String get chromeStyleSurfaceDesc =>
+      'Bottom bar, side rail and top bar stay opaque; the background does not show through (default)';
 
   @override
   String get chromeStyleGlassDesc =>
-      'Translucent blurred nav rail/bar with content scrolling behind';
+      'Bottom bar, side rail and top bar become translucent and blurred; background colors and images show through';
 
   @override
   String get chromeStyleLiquidGlassDesc =>
-      'Refractive glass effect, only on supported platforms';
+      'Uses refractive glass on supported platforms; falls back to opaque elsewhere';
 
   @override
   String get liquidGlassUnsupported =>
-      'Not enabled on this platform yet; falls back to solid surface';
+      'Liquid glass is not available on this platform yet; enabling it falls back to opaque';
 
   @override
   String get backgroundImageTitle => 'Background image';
@@ -682,7 +683,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get glassNeedsChromeStyle =>
-      'Choose frosted glass or liquid glass first in Basic appearance';
+      'Choose Frosted glass or Liquid glass in \"Interface chrome style\" first; this option only works then';
 
   @override
   String get backgroundNeedsImage => 'Needs a background image first';
@@ -702,23 +703,43 @@ class AppLocalizationsEn extends AppLocalizations {
       'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top';
 
   @override
-  String get glassBlurStrength => 'Blur strength';
+  String get glassBlurStrength => 'Bottom bar / side rail blur strength';
 
   @override
-  String get glassBarOpacity => 'Bar opacity';
+  String glassBlurStrengthSubtitle(String value) {
+    return 'Current $value: higher makes the content behind the bottom bar and side rail blurrier; 0 = no blur';
+  }
+
+  @override
+  String get glassBarOpacity => 'Bottom bar / side rail opacity';
+
+  @override
+  String glassBarOpacitySubtitle(String value) {
+    return 'Current $value: lower makes the bottom bar and side rail more see-through so the background shows more';
+  }
 
   @override
   String get topBarGlassAlways => 'Always show top bar glass';
 
   @override
   String get topBarGlassAlwaysDesc =>
-      'Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it';
+      'On: the top bar stays translucent and blurred. Off: it only blurs when the page scrolls up and content passes under it. If glass is off, turning this on switches the chrome style to Frosted glass automatically';
 
   @override
   String get topBarGlassOpacity => 'Top bar opacity';
 
   @override
+  String topBarGlassOpacitySubtitle(String value) {
+    return 'Current $value: lower makes the top bar more see-through so the background shows more; dragging turns on Frosted glass automatically';
+  }
+
+  @override
   String get topBarGlassBlurStrength => 'Top bar blur strength';
+
+  @override
+  String topBarGlassBlurStrengthSubtitle(String value) {
+    return 'Current $value: higher makes what is behind the top bar blurrier; 0 = no blur; dragging turns on Frosted glass automatically';
+  }
 
   @override
   String get customColor => 'Custom Color';

@@ -1217,55 +1217,55 @@ abstract class AppLocalizations {
   /// No description provided for @appearanceEnhancedSection.
   ///
   /// In en, this message translates to:
-  /// **'Enhanced appearance (may affect performance)'**
+  /// **'Enhanced appearance (glass effects may affect performance)'**
   String get appearanceEnhancedSection;
 
   /// No description provided for @chromeStyleTitle.
   ///
   /// In en, this message translates to:
-  /// **'Interface surface'**
+  /// **'Interface chrome style'**
   String get chromeStyleTitle;
 
   /// No description provided for @chromeStyleSurface.
   ///
   /// In en, this message translates to:
-  /// **'Solid surface (default)'**
+  /// **'Opaque solid (default)'**
   String get chromeStyleSurface;
 
   /// No description provided for @chromeStyleGlass.
   ///
   /// In en, this message translates to:
-  /// **'Frosted glass'**
+  /// **'Frosted glass (translucent blur)'**
   String get chromeStyleGlass;
 
   /// No description provided for @chromeStyleLiquidGlass.
   ///
   /// In en, this message translates to:
-  /// **'Liquid glass'**
+  /// **'Liquid glass (refraction)'**
   String get chromeStyleLiquidGlass;
 
   /// No description provided for @chromeStyleSurfaceDesc.
   ///
   /// In en, this message translates to:
-  /// **'Opaque surface, no blur; default'**
+  /// **'Bottom bar, side rail and top bar stay opaque; the background does not show through (default)'**
   String get chromeStyleSurfaceDesc;
 
   /// No description provided for @chromeStyleGlassDesc.
   ///
   /// In en, this message translates to:
-  /// **'Translucent blurred nav rail/bar with content scrolling behind'**
+  /// **'Bottom bar, side rail and top bar become translucent and blurred; background colors and images show through'**
   String get chromeStyleGlassDesc;
 
   /// No description provided for @chromeStyleLiquidGlassDesc.
   ///
   /// In en, this message translates to:
-  /// **'Refractive glass effect, only on supported platforms'**
+  /// **'Uses refractive glass on supported platforms; falls back to opaque elsewhere'**
   String get chromeStyleLiquidGlassDesc;
 
   /// No description provided for @liquidGlassUnsupported.
   ///
   /// In en, this message translates to:
-  /// **'Not enabled on this platform yet; falls back to solid surface'**
+  /// **'Liquid glass is not available on this platform yet; enabling it falls back to opaque'**
   String get liquidGlassUnsupported;
 
   /// No description provided for @backgroundImageTitle.
@@ -1331,7 +1331,7 @@ abstract class AppLocalizations {
   /// No description provided for @glassNeedsChromeStyle.
   ///
   /// In en, this message translates to:
-  /// **'Choose frosted glass or liquid glass first in Basic appearance'**
+  /// **'Choose Frosted glass or Liquid glass in \"Interface chrome style\" first; this option only works then'**
   String get glassNeedsChromeStyle;
 
   /// No description provided for @backgroundNeedsImage.
@@ -1364,17 +1364,29 @@ abstract class AppLocalizations {
   /// **'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top'**
   String get statusBarTapToTopDesc;
 
-  /// No description provided for @glassBlurStrength.
+  /// Slider title: blur strength for bottom navigation bar and side rail
   ///
   /// In en, this message translates to:
-  /// **'Blur strength'**
+  /// **'Bottom bar / side rail blur strength'**
   String get glassBlurStrength;
 
-  /// No description provided for @glassBarOpacity.
+  /// Slider subtitle explaining the numeric blur strength for bottom bar / side rail
   ///
   /// In en, this message translates to:
-  /// **'Bar opacity'**
+  /// **'Current {value}: higher makes the content behind the bottom bar and side rail blurrier; 0 = no blur'**
+  String glassBlurStrengthSubtitle(String value);
+
+  /// Slider title: opacity for bottom navigation bar and side rail glass tint
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom bar / side rail opacity'**
   String get glassBarOpacity;
+
+  /// Slider subtitle explaining opacity for bottom bar / side rail
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: lower makes the bottom bar and side rail more see-through so the background shows more'**
+  String glassBarOpacitySubtitle(String value);
 
   /// No description provided for @topBarGlassAlways.
   ///
@@ -1385,7 +1397,7 @@ abstract class AppLocalizations {
   /// No description provided for @topBarGlassAlwaysDesc.
   ///
   /// In en, this message translates to:
-  /// **'Keep the top bar translucent and blurred with its own opacity; off blurs only once content scrolls under it'**
+  /// **'On: the top bar stays translucent and blurred. Off: it only blurs when the page scrolls up and content passes under it. If glass is off, turning this on switches the chrome style to Frosted glass automatically'**
   String get topBarGlassAlwaysDesc;
 
   /// No description provided for @topBarGlassOpacity.
@@ -1394,11 +1406,23 @@ abstract class AppLocalizations {
   /// **'Top bar opacity'**
   String get topBarGlassOpacity;
 
+  /// Slider subtitle explaining top bar opacity
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: lower makes the top bar more see-through so the background shows more; dragging turns on Frosted glass automatically'**
+  String topBarGlassOpacitySubtitle(String value);
+
   /// No description provided for @topBarGlassBlurStrength.
   ///
   /// In en, this message translates to:
   /// **'Top bar blur strength'**
   String get topBarGlassBlurStrength;
+
+  /// Slider subtitle explaining top bar blur strength
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: higher makes what is behind the top bar blurrier; 0 = no blur; dragging turns on Frosted glass automatically'**
+  String topBarGlassBlurStrengthSubtitle(String value);
 
   /// No description provided for @customColor.
   ///

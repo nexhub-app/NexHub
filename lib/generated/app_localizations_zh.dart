@@ -605,31 +605,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appearanceBasicSection => '基础外观';
 
   @override
-  String get appearanceEnhancedSection => '增强外观（可能影响性能）';
+  String get appearanceEnhancedSection => '增强外观（毛玻璃效果，可能影响性能）';
 
   @override
-  String get chromeStyleTitle => '界面外壳';
+  String get chromeStyleTitle => '界面外壳样式';
 
   @override
-  String get chromeStyleSurface => '实色表面（默认）';
+  String get chromeStyleSurface => '实色不透明（默认）';
 
   @override
-  String get chromeStyleGlass => '毛玻璃';
+  String get chromeStyleGlass => '毛玻璃（半透明模糊）';
 
   @override
-  String get chromeStyleLiquidGlass => '液态玻璃';
+  String get chromeStyleLiquidGlass => '液态玻璃（折射玻璃）';
 
   @override
-  String get chromeStyleSurfaceDesc => '实色表面，无模糊；默认';
+  String get chromeStyleSurfaceDesc => '底栏、侧栏、顶栏全部不透明，背景不会透出来（默认）';
 
   @override
-  String get chromeStyleGlassDesc => '侧栏/底栏半透明模糊，内容从栏后滚过';
+  String get chromeStyleGlassDesc => '底栏、侧栏、顶栏变为半透明模糊，背景颜色和背景图会透出来';
 
   @override
-  String get chromeStyleLiquidGlassDesc => '折射玻璃效果，仅支持的平台可用';
+  String get chromeStyleLiquidGlassDesc => '支持的平台使用折射玻璃；不支持时自动改用实色';
 
   @override
-  String get liquidGlassUnsupported => '当前平台暂未启用，将回退为实色表面';
+  String get liquidGlassUnsupported => '当前平台暂不支持液态玻璃，开启后会退回实色';
 
   @override
   String get backgroundImageTitle => '背景图';
@@ -662,7 +662,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backgroundSeedDesc => '用背景图生成主题取色；关闭时保持当前主题';
 
   @override
-  String get glassNeedsChromeStyle => '请先在基础外观中选择毛玻璃或液态玻璃';
+  String get glassNeedsChromeStyle => '请先在“界面外壳样式”里选择“毛玻璃”或“液态玻璃”，这项才会生效';
 
   @override
   String get backgroundNeedsImage => '需要先设置背景图';
@@ -680,22 +680,43 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statusBarTapToTopDesc => '鸿蒙设备上轻点系统状态栏，当前页面快速滚动回顶部';
 
   @override
-  String get glassBlurStrength => '模糊强度';
+  String get glassBlurStrength => '底栏 / 侧栏模糊强度';
 
   @override
-  String get glassBarOpacity => '栏位不透明度';
+  String glassBlurStrengthSubtitle(String value) {
+    return '当前 $value：数值越大，底栏和侧栏后面的画面越模糊；0 为不模糊';
+  }
+
+  @override
+  String get glassBarOpacity => '底栏 / 侧栏不透明度';
+
+  @override
+  String glassBarOpacitySubtitle(String value) {
+    return '当前 $value：数值越低，底栏和侧栏越透明，背景越明显';
+  }
 
   @override
   String get topBarGlassAlways => '顶栏常显毛玻璃';
 
   @override
-  String get topBarGlassAlwaysDesc => '开启后顶栏始终半透明模糊，可单独调节通透度；关闭则仅滚动穿透时模糊';
+  String get topBarGlassAlwaysDesc =>
+      '开启后顶栏始终半透明模糊；关闭后只在页面往上滚、内容经过顶栏下方时才模糊。未开启毛玻璃时，打开本项会自动切换为毛玻璃';
 
   @override
   String get topBarGlassOpacity => '顶栏不透明度';
 
   @override
+  String topBarGlassOpacitySubtitle(String value) {
+    return '当前 $value：数值越低，顶栏越透明，背景越明显；拖动会自动开启毛玻璃';
+  }
+
+  @override
   String get topBarGlassBlurStrength => '顶栏模糊强度';
+
+  @override
+  String topBarGlassBlurStrengthSubtitle(String value) {
+    return '当前 $value：数值越大，顶栏后面的画面越模糊；0 为不模糊；拖动会自动开启毛玻璃';
+  }
 
   @override
   String get customColor => '自定义颜色';
