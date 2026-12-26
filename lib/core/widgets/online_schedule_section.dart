@@ -18,6 +18,7 @@ import '../utils/app_haptics.dart';
 import 'app_cover_image.dart';
 import 'content_card.dart';
 import 'desktop_horizontal_scroll.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 周更时间表 Section。
 ///
@@ -55,8 +56,7 @@ class _OnlineScheduleSectionState extends State<OnlineScheduleSection> {
   late int _selectedWeekday = DateTime.now().weekday;
 
   /// 是否所有 items 都没有 updatedAt（用于回退为平铺列表）。
-  bool get _hasNoUpdatedAt =>
-      widget.items.every((it) => it.updatedAt == null);
+  bool get _hasNoUpdatedAt => widget.items.every((it) => it.updatedAt == null);
 
   /// 返回某星期对应的中/英文标签。
   String _weekdayLabel(AppLocalizations l10n, int weekday) {
@@ -124,7 +124,7 @@ class _OnlineScheduleSectionState extends State<OnlineScheduleSection> {
                   // emptyCategory 空态即可，交互不应被数据有无绑架。
                   return Padding(
                     padding: const EdgeInsets.only(right: AppTokens.spaceXs),
-                    child: ChoiceChip(
+                    child: AppFilterChip(
                       label: Text(_weekdayLabel(l10n, wd)),
                       selected: isSel,
                       onSelected: (_) {
@@ -185,7 +185,8 @@ class _OnlineScheduleSectionState extends State<OnlineScheduleSection> {
             physics: const NeverScrollableScrollPhysics(),
             padding: const EdgeInsets.all(AppTokens.spaceLg),
             itemCount: items.length,
-            separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceSm),
+            separatorBuilder: (_, __) =>
+                const SizedBox(height: AppTokens.spaceSm),
             itemBuilder: (BuildContext c, int i) =>
                 _buildListRow(items[i], layout),
           );

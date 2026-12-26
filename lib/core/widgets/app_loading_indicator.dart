@@ -1,12 +1,16 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import '../theme/nex_surface_scope.dart';
 import '../theme/app_tokens.dart';
 
-/// 统一加载指示器：三点弹跳「灵动」动画。
+/// 统一加载指示器。
 ///
-/// 替代原来的 [CircularProgressIndicator] 转圈：三个主题色圆点依次
-/// 弹跳（正弦上抛 + 顶点微放大），错峰 160ms，形成活泼的波浪节奏。
+/// - expressive 且允许动效：使用 `material_ui` 官方 M3E [LoadingIndicator]
+///   （形状变形 + 旋转）；
+/// - focus（阅读 / 播放）或系统「减少动画」：展示静止的三点形态，不启动
+///   任何 Ticker / 无限动画。
+///
 /// API 与旧版兼容（message / center），所有调用点无需改动。
 class AppLoadingIndicator extends StatelessWidget {
   final String? message; // 来自 l10n
@@ -19,10 +23,17 @@ class AppLoadingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool useExpressiveLoading =
+        NexSurfaceScope.allowsExpressiveMotion(context);
     final Widget child = Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        const AppBouncingDots(),
+        if (useExpressiveLoading)
+          const LoadingIndicator(
+            constraints: BoxConstraints.tightFor(width: 44, height: 44),
+          )
+        else
+          const AppBouncingDots(),
         if (message != null) ...<Widget>[
           const SizedBox(height: AppTokens.spaceMd),
           Text(message!, style: Theme.of(context).textTheme.bodyMedium),
@@ -54,6 +65,7 @@ class AppBouncingDots extends StatefulWidget {
 class _AppBouncingDotsState extends State<AppBouncingDots>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
+  bool _animate = false;
 
   @override
   void initState() {
@@ -61,7 +73,20 @@ class _AppBouncingDotsState extends State<AppBouncingDots>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1100),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool allowed = NexSurfaceScope.allowsExpressiveMotion(context);
+    if (allowed == _animate) return;
+    _animate = allowed;
+    if (allowed) {
+      _ctrl.repeat();
+    } else {
+      _ctrl.stop();
+    }
   }
 
   @override
@@ -84,6 +109,30 @@ class _AppBouncingDotsState extends State<AppBouncingDots>
     final double size = widget.dotSize;
     // 弹跳高度约 1.1 倍点径，视觉轻快不夸张。
     final double bounce = size * 1.1;
+    // focus（阅读 / 播放）与系统「减少动画」下不启动无限弹跳，只渲染静止三点。
+    if (!_animate) {
+      return SizedBox(
+        height: size + bounce + 4,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: List<Widget>.generate(
+            3,
+            (_) => Padding(
+              padding: EdgeInsets.symmetric(horizontal: size * 0.28),
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: baseAlpha),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return SizedBox(
       height: size + bounce + 4,
       child: AnimatedBuilder(
@@ -114,7 +163,8 @@ class _AppBouncingDotsState extends State<AppBouncingDots>
                       width: size,
                       height: size,
                       decoration: BoxDecoration(
-                        color: color.withValues(alpha: baseAlpha + liftAlpha * lift),
+                        color: color.withValues(
+                            alpha: baseAlpha + liftAlpha * lift),
                         shape: BoxShape.circle,
                       ),
                     ),

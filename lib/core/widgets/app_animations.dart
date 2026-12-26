@@ -1,4 +1,6 @@
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
+import '../theme/nex_surface_scope.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
 
@@ -64,7 +66,10 @@ class _AppTapScaleState extends State<AppTapScale> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enable) return widget.child;
+    // focus（阅读 / 播放）与系统「减少动画」下完全关闭按压弹簧。
+    if (!widget.enable || !NexSurfaceScope.allowsExpressiveMotion(context)) {
+      return widget.child;
+    }
     return Listener(
       onPointerDown: (_) {
         if (widget.haptic) AppHaptics.light();
@@ -140,6 +145,7 @@ class _EntranceState extends State<Entrance>
   // 不能是 final：切 tab 重播（[_handleReplay]）时会在 initState 初始化之后
   // 再次赋值 true；late final 二次赋值抛 LateInitializationError。
   late bool _play;
+  bool _motionAllowed = true;
 
   @override
   void initState() {
@@ -195,7 +201,7 @@ class _EntranceState extends State<Entrance>
 
     if (_play) {
       Future.delayed(widget.delay, () {
-        if (mounted) _ctrl.forward();
+        if (mounted && _motionAllowed) _ctrl.forward();
       });
     } else {
       _ctrl.value = 1.0; // 已播放过：直接终态，不播动画
@@ -204,10 +210,23 @@ class _EntranceState extends State<Entrance>
     _entranceReplaySignal.addListener(_handleReplay);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool allowed = NexSurfaceScope.allowsExpressiveMotion(context);
+    if (allowed == _motionAllowed) return;
+    _motionAllowed = allowed;
+    if (!allowed) {
+      _ctrl.stop();
+    } else if (_play) {
+      _ctrl.forward();
+    }
+  }
+
   void _handleReplay() {
     if (!mounted) return;
     setState(() => _play = true);
-    _ctrl.forward(from: 0);
+    if (_motionAllowed) _ctrl.forward(from: 0);
   }
 
   @override
@@ -219,7 +238,7 @@ class _EntranceState extends State<Entrance>
 
   @override
   Widget build(BuildContext context) {
-    if (!_play) return widget.child;
+    if (!_play || !_motionAllowed) return widget.child;
     return FadeTransition(
       opacity: _opacity,
       child: SlideTransition(
@@ -259,7 +278,9 @@ class _AppHoverLiftState extends State<AppHoverLift> {
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.enable) return widget.child;
+    if (!widget.enable || !NexSurfaceScope.allowsExpressiveMotion(context)) {
+      return widget.child;
+    }
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -284,8 +305,9 @@ class _AppHoverLiftState extends State<AppHoverLift> {
 /// 值变化弹性脉冲：当 [trigger] 变化时，让子控件从 [from] 弹性放大回 1.0，
 /// 形成「咚」一下的确认反馈。适合开关、分段选择、选择芯片等取值型控件。
 ///
-/// 底层使用 [AnimationController] + spring 曲线，比 [TweenAnimationBuilder]
-/// 更精确地控制脉冲时机（变化时立即触发，不等待 rebuild 调度）。
+/// 底层使用 [AnimationController] + `material_ui` 的
+/// [Springs.expressiveDefaultSpatial] 物理弹簧，比曲线近似更贴近 M3E
+/// 的弹簧手感；Focus 与系统「减少动画」下直接呈现终态，不创建动效。
 ///
 /// 首次挂载也会播一次轻微脉冲（与卡片入场动画自然融合）；之后仅在值变化时播放。
 /// 传 [color] 时，子控件背景色会在颜色变化时渐变过渡（配合 [AnimatedContainer]）。
@@ -315,7 +337,8 @@ class AppValuePulse extends StatefulWidget {
 class _AppValuePulseState extends State<AppValuePulse>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _scale;
+  bool _motionAllowed = true;
+  bool _initialized = false;
 
   @override
   void initState() {
@@ -323,13 +346,46 @@ class _AppValuePulseState extends State<AppValuePulse>
     _controller = AnimationController(
       vsync: this,
       duration: AppTokens.durSpring,
+      value: 1.0,
     );
-    _scale = CurvedAnimation(
-      parent: _controller,
-      curve: AppCurves.spring,
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool allowed = NexSurfaceScope.allowsExpressiveMotion(context);
+    if (!_initialized) {
+      _initialized = true;
+      _motionAllowed = allowed;
+      if (allowed) _playPulse();
+      return;
+    }
+    if (allowed == _motionAllowed) return;
+    _motionAllowed = allowed;
+    if (!allowed) {
+      _controller.stop();
+      _controller.value = 1.0;
+    } else {
+      _playPulse();
+    }
+  }
+
+  void _playPulse() {
+    if (!_motionAllowed) {
+      _controller.stop();
+      _controller.value = 1.0;
+      return;
+    }
+    // 从 [from] 出发，用 M3E Expressive 空间弹簧回到 1.0，保留轻微过冲。
+    _controller.value = widget.from.clamp(0.0, 1.0);
+    _controller.animateWith(
+      SpringSimulation(
+        Springs.expressiveDefaultSpatial,
+        _controller.value,
+        1.0,
+        0.0,
+      ),
     );
-    // 首次挂载播一次脉冲
-    _controller.forward();
   }
 
   @override
@@ -337,7 +393,7 @@ class _AppValuePulseState extends State<AppValuePulse>
     super.didUpdateWidget(old);
     // trigger 变化时重新播放脉冲
     if (widget.trigger != old.trigger) {
-      _controller.forward(from: widget.from);
+      _playPulse();
     }
   }
 
@@ -349,10 +405,22 @@ class _AppValuePulseState extends State<AppValuePulse>
 
   @override
   Widget build(BuildContext context) {
+    // Focus / 减少动效：保留静态底色，但不挂载缩放动画。
+    if (!_motionAllowed) {
+      if (widget.color == null) return widget.child;
+      return Container(
+        decoration: BoxDecoration(
+          color: widget.color,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        ),
+        child: widget.child,
+      );
+    }
+
     Widget result = AnimatedBuilder(
-      animation: _scale,
+      animation: _controller,
       builder: (context, child) => Transform.scale(
-        scale: widget.from + (1.0 - widget.from) * _scale.value,
+        scale: _controller.value,
         child: child,
       ),
       child: widget.child,
@@ -392,6 +460,7 @@ class AppShrinkTitleScaffold extends StatefulWidget {
     this.leading,
     this.centerTitle,
     this.floatingActionButton,
+    this.backgroundColor,
   });
 
   final Widget title;
@@ -400,6 +469,7 @@ class AppShrinkTitleScaffold extends StatefulWidget {
   final Widget? leading;
   final bool? centerTitle;
   final Widget? floatingActionButton;
+  final Color? backgroundColor;
 
   @override
   State<AppShrinkTitleScaffold> createState() => _AppShrinkTitleScaffoldState();
@@ -424,6 +494,7 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: widget.backgroundColor,
       appBar: AppBar(
         leading: widget.leading,
         centerTitle: widget.centerTitle,
@@ -518,6 +589,9 @@ class AppSheetBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!NexSurfaceScope.allowsExpressiveMotion(context)) {
+      return child;
+    }
     return Entrance(
       offset: 10,
       fromScale: 0.95,

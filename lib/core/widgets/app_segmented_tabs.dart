@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import '../utils/app_haptics.dart';
 
 /// 顶部分段切换（风格等宽分段按钮）。
@@ -42,18 +44,25 @@ class AppSegmentedTabs<T> extends StatelessWidget {
     }
 
     // 等宽模式：自定义实现，保证每个分段宽度一致。
-    // 选中项用「滑动胶囊」指示：切换时胶囊弹性滑动跟随（与底部导航栏同一套灵动语言）。
+    // expressive：48 高、全圆角药丸、胶囊内缩 4、弹簧滑动；
+    // focus / 减少动效：保留原有 40 高与标准 M3 样式，减少动效时不滑动。
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    final bool allowMotion = NexSurfaceScope.allowsExpressiveMotion(context);
+    final bool reduceMotion = NexSurfaceScope.reduceMotionOf(context);
     final int n = segments.length;
     final int selIdx =
         segments.indexWhere((ButtonSegment<T> s) => selected.contains(s.value));
+    final double pillInset = expressive ? 4 : 0;
 
     return Container(
-      height: 40,
+      height: expressive ? 48 : 40,
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        borderRadius: BorderRadius.circular(
+          expressive ? NexM3E.radiusFull : AppTokens.radiusSm,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
@@ -67,19 +76,23 @@ class AppSegmentedTabs<T> extends StatelessWidget {
           return Stack(
             children: <Widget>[
               AnimatedPositioned(
-                duration: AppTokens.durBase,
-                curve: Curves.easeOutBack,
-                left: pillLeft,
+                duration: reduceMotion ? Duration.zero : AppTokens.durBase,
+                curve: expressive
+                    ? (allowMotion ? NexM3E.spring : Curves.easeOutCubic)
+                    : Curves.easeOutBack,
+                left: pillLeft + pillInset,
                 top: 4,
                 bottom: 4,
-                width: segW,
+                width: segW - pillInset * 2,
                 child: AnimatedOpacity(
                   opacity: selIdx < 0 ? 0.0 : 1.0,
-                  duration: AppTokens.durFast,
+                  duration: reduceMotion ? Duration.zero : AppTokens.durFast,
                   child: Container(
                     decoration: BoxDecoration(
                       color: scheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(
+                        expressive ? NexM3E.radiusFull : 6,
+                      ),
                     ),
                   ),
                 ),
@@ -102,6 +115,8 @@ class AppSegmentedTabs<T> extends StatelessWidget {
                       isFirst: isFirst,
                       isLast: isLast,
                       compact: compact,
+                      expressive: expressive,
+                      reduceMotion: reduceMotion,
                       onTap: () {
                         // MD3「Selected」：分段单选 → tick。
                         AppHaptics.tick();
@@ -127,6 +142,8 @@ class _EqualSegment<T> extends StatelessWidget {
   final bool isFirst;
   final bool isLast;
   final bool compact;
+  final bool expressive;
+  final bool reduceMotion;
   final VoidCallback onTap;
 
   const _EqualSegment({
@@ -136,6 +153,8 @@ class _EqualSegment<T> extends StatelessWidget {
     this.isFirst = false,
     this.isLast = false,
     this.compact = false,
+    this.expressive = false,
+    this.reduceMotion = false,
     required this.onTap,
   });
 
@@ -143,6 +162,8 @@ class _EqualSegment<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final bool isSelected = selected;
+    final Color selectedColor = scheme.onSecondaryContainer;
+    final Color unselectedColor = scheme.onSurfaceVariant;
 
     // 窄屏降级：隐图标、仅文字并加省略号，防重叠（项 1A）。
     Widget content;
@@ -165,10 +186,8 @@ class _EqualSegment<T> extends StatelessWidget {
         children: [
           IconTheme(
             data: IconThemeData(
-              size: 18,
-              color: isSelected
-                  ? scheme.onSecondaryContainer
-                  : scheme.onSurfaceVariant,
+              size: expressive ? 20 : 18,
+              color: isSelected ? selectedColor : unselectedColor,
             ),
             child: icon!,
           ),
@@ -187,12 +206,13 @@ class _EqualSegment<T> extends StatelessWidget {
         alignment: Alignment.center,
         // 背景由外层滑动胶囊提供，这里只负责文字/图标的颜色过渡。
         child: AnimatedDefaultTextStyle(
-          duration: const Duration(milliseconds: 200),
+          duration:
+              reduceMotion ? Duration.zero : const Duration(milliseconds: 200),
           style: Theme.of(context).textTheme.labelLarge!.copyWith(
-                color: isSelected
-                    ? scheme.onSecondaryContainer
-                    : scheme.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                color: isSelected ? selectedColor : unselectedColor,
+                fontWeight: expressive
+                    ? (isSelected ? FontWeight.w700 : FontWeight.w500)
+                    : (isSelected ? FontWeight.w600 : FontWeight.normal),
               ),
           child: content,
         ),

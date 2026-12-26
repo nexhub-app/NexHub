@@ -16,6 +16,7 @@ import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
 import 'bangumi_subject_sheet.dart';
 import 'desktop_horizontal_scroll.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class BangumiCollectionBrowser extends StatefulWidget {
   const BangumiCollectionBrowser({super.key});
@@ -100,8 +101,9 @@ class _BangumiCollectionBrowserState extends State<BangumiCollectionBrowser> {
             _errorDetail = 'HTTP ${e.statusCode}: ${e.message}'
                 '${e.host == null || e.host!.isEmpty ? '' : ' @${e.host}'}';
           } else {
-            _errorDetail =
-                e.statusCode != null ? 'HTTP ${e.statusCode}: ${e.message}' : e.message;
+            _errorDetail = e.statusCode != null
+                ? 'HTTP ${e.statusCode}: ${e.message}'
+                : e.message;
           }
         });
       }
@@ -161,12 +163,14 @@ class _BangumiCollectionBrowserState extends State<BangumiCollectionBrowser> {
               children: <Widget>[
                 _statusChip(l10n.bangumiStateWish, BangumiCollectionType.wish),
                 const SizedBox(width: AppTokens.spaceSm),
-                _statusChip(l10n.bangumiStateDoing, BangumiCollectionType.doing),
+                _statusChip(
+                    l10n.bangumiStateDoing, BangumiCollectionType.doing),
                 const SizedBox(width: AppTokens.spaceSm),
                 _statusChip(
                     l10n.bangumiStateCollect, BangumiCollectionType.collect),
                 const SizedBox(width: AppTokens.spaceSm),
-                _statusChip(l10n.bangumiStateOnHold, BangumiCollectionType.onHold),
+                _statusChip(
+                    l10n.bangumiStateOnHold, BangumiCollectionType.onHold),
                 const SizedBox(width: AppTokens.spaceSm),
                 _statusChip(
                     l10n.bangumiStateDropped, BangumiCollectionType.dropped),
@@ -227,7 +231,7 @@ class _BangumiCollectionBrowserState extends State<BangumiCollectionBrowser> {
     );
   }
 
-  Widget _typeChip(String label, int type) => ChoiceChip(
+  Widget _typeChip(String label, int type) => AppFilterChip(
         label: Text(label),
         selected: _subjectType == type,
         onSelected: (_) {
@@ -236,7 +240,7 @@ class _BangumiCollectionBrowserState extends State<BangumiCollectionBrowser> {
         },
       );
 
-  Widget _statusChip(String label, int type) => ChoiceChip(
+  Widget _statusChip(String label, int type) => AppFilterChip(
         label: Text(label),
         selected: _collectionType == type,
         onSelected: (_) {
@@ -288,7 +292,8 @@ class _CollectionTile extends StatelessWidget {
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Icon(Icons.star_rounded, size: 16, color: theme.colorScheme.primary),
+                Icon(Icons.star_rounded,
+                    size: 16, color: theme.colorScheme.primary),
                 const SizedBox(width: AppTokens.spaceXxs),
                 Text('${collection.rate}', style: theme.textTheme.bodyMedium),
               ],

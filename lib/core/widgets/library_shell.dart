@@ -7,6 +7,7 @@ import '../favorites/favorites_manager.dart';
 import '../models/bookshelf_filter.dart';
 import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_surface_scope.dart';
 import 'app_animations.dart';
 import '../utils/app_haptics.dart';
 import 'app_empty_state.dart';
@@ -142,8 +143,11 @@ class _LibraryShellState extends State<LibraryShell> {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
 
     return Scaffold(
+      // Expressive 表面透出 HomeScreen 的主题色氛围底。
+      backgroundColor: expressive ? Colors.transparent : null,
       appBar: AppBar(
         title: ValueListenableBuilder<double>(
           valueListenable: _titleShrink,
@@ -347,6 +351,46 @@ class _LibraryShellState extends State<LibraryShell> {
   }
 
   Widget _buildTopTabs(AppLocalizations l10n, ColorScheme scheme) {
+    if (NexSurfaceScope.isExpressive(context)) {
+      // M3E：四个顶栏入口改为 48 高药丸分段条，选中项用secondaryContainer
+      // 胶囊 + 弹簧滑动指示器，替换旧的图标+短横线样式。
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppTokens.spaceLg,
+          AppTokens.spaceSm,
+          AppTokens.spaceLg,
+          0,
+        ),
+        child: AppSegmentedTabs<LibraryTopTab>(
+          selected: <LibraryTopTab>{_currentTopTab},
+          onSelectionChanged: (Set<LibraryTopTab> s) {
+            if (s.isNotEmpty) _selectTop(s.first);
+          },
+          segments: <ButtonSegment<LibraryTopTab>>[
+            ButtonSegment<LibraryTopTab>(
+              value: LibraryTopTab.library,
+              icon: const Icon(Icons.menu_book_rounded),
+              label: Text(widget.libraryTabLabel ?? l10n.tabLibrary),
+            ),
+            ButtonSegment<LibraryTopTab>(
+              value: LibraryTopTab.online,
+              icon: const Icon(Icons.language_rounded),
+              label: Text(l10n.tabOnline),
+            ),
+            ButtonSegment<LibraryTopTab>(
+              value: LibraryTopTab.subscribe,
+              icon: const Icon(Icons.rss_feed_rounded),
+              label: Text(l10n.tabSubscribe),
+            ),
+            ButtonSegment<LibraryTopTab>(
+              value: LibraryTopTab.sources,
+              icon: const Icon(Icons.extension_rounded),
+              label: Text(l10n.tabSources),
+            ),
+          ],
+        ),
+      );
+    }
     // 选中短横线不再逐格淡入淡出：像源管理页签一样平滑滑动到新页签
     // （与 AppSegmentedTabs 胶囊同一套 AnimatedPositioned 灵动语言）。
     final int selIdx = _currentTopTab.index;
@@ -433,8 +477,9 @@ class _LibraryShellState extends State<LibraryShell> {
       ),
       child: AppSegmentedTabs<LibrarySubTab>(
         selected: _sub,
-        onSelectionChanged: (Set<LibrarySubTab> s) =>
-            setState(() => _sub..clear()..addAll(s)),
+        onSelectionChanged: (Set<LibrarySubTab> s) => setState(() => _sub
+          ..clear()
+          ..addAll(s)),
         segments: <ButtonSegment<LibrarySubTab>>[
           ButtonSegment<LibrarySubTab>(
               value: LibrarySubTab.local, label: Text(l10n.subTabLocal)),
@@ -502,8 +547,7 @@ class _TopTabItem extends StatelessWidget {
               softWrap: false,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: selected ? scheme.primary : scheme.onSurfaceVariant,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.normal,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
                   ),
             ),
             const SizedBox(height: AppTokens.spaceXs),

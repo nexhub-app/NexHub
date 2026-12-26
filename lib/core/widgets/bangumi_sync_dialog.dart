@@ -26,6 +26,7 @@ import '../services/bangumi/bangumi_models.dart';
 import '../services/bangumi/bangumi_sync_service.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 唤起 Bangumi 同步弹窗。
 Future<void> showBangumiSyncDialog(
@@ -309,8 +310,9 @@ class _BangumiSyncDialogState extends State<_BangumiSyncDialog> {
       if (mounted) {
         final l10n = AppLocalizations.of(context);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text(e.isUnauthorized ? l10n.loginExpired : l10n.bangumiSyncFailed)));
+            content: Text(e.isUnauthorized
+                ? l10n.loginExpired
+                : l10n.bangumiSyncFailed)));
       }
     } catch (_) {
       if (mounted) {
@@ -379,8 +381,8 @@ class _BangumiSyncDialogState extends State<_BangumiSyncDialog> {
         right: AppTokens.spaceMd,
         top: AppTokens.spaceMd,
         bottom: math.max(MediaQuery.of(context).viewInsets.bottom,
-              MediaQuery.paddingOf(context).bottom) +
-          AppTokens.spaceLg,
+                MediaQuery.paddingOf(context).bottom) +
+            AppTokens.spaceLg,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -483,7 +485,7 @@ class _BangumiSyncDialogState extends State<_BangumiSyncDialog> {
                     runSpacing: AppTokens.spaceXs,
                     children: <Widget>[
                       for (final e in states)
-                        ChoiceChip(
+                        AppFilterChip(
                           label: Text(e.$2),
                           selected: _type == e.$1,
                           onSelected: (_) => setState(() {
@@ -994,7 +996,7 @@ class _AirScheduleEditorState extends State<_AirScheduleEditor> {
             runSpacing: AppTokens.spaceXs,
             children: <Widget>[
               for (int w = 1; w <= 7; w++)
-                ChoiceChip(
+                AppFilterChip(
                   label: Text(narrow[w % 7]),
                   selected: _weekday == w,
                   onSelected: (bool sel) =>

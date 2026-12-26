@@ -23,6 +23,7 @@ import '../progress/unified_progress_repository.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
 import 'app_animations.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 弹出批量下载选集弹窗，返回用户勾选的**原始索引**升序列表。
 ///
@@ -143,7 +144,8 @@ class _DownloadSelectionSheetState extends State<_DownloadSelectionSheet> {
     setState(() {
       _selected
         ..clear()
-        ..addAll(List<int>.generate(hi - lo + 1, (i) => _displayIndices[lo - 1 + i]));
+        ..addAll(List<int>.generate(
+            hi - lo + 1, (i) => _displayIndices[lo - 1 + i]));
     });
   }
 
@@ -158,8 +160,8 @@ class _DownloadSelectionSheetState extends State<_DownloadSelectionSheet> {
 
   /// 「仅未读/未看」：当前筛选视图内未下载项减去已读集合。
   void _presetUnread() {
-    final read = widget.progress?.readIndices(widget.contentId).toSet() ??
-        const <int>{};
+    final read =
+        widget.progress?.readIndices(widget.contentId).toSet() ?? const <int>{};
     setState(() {
       _selected
         ..clear()
@@ -202,8 +204,7 @@ class _DownloadSelectionSheetState extends State<_DownloadSelectionSheet> {
                       ),
                     ),
                     TextButton(
-                      onPressed:
-                          _selectableIndices.isEmpty ? null : _selectAll,
+                      onPressed: _selectableIndices.isEmpty ? null : _selectAll,
                       child: Text(l10n.selectAll),
                     ),
                     TextButton(
@@ -309,9 +310,11 @@ class _DownloadSelectionSheetState extends State<_DownloadSelectionSheet> {
                             separatorBuilder: (_, __) =>
                                 const SizedBox(width: AppTokens.spaceXs),
                             itemBuilder: (BuildContext _, int li) {
-                              final label = li == 0 ? l10n.selectAll : _lines[li - 1];
+                              final label =
+                                  li == 0 ? l10n.selectAll : _lines[li - 1];
                               final selected = _lineIndex == li - 1;
-                              return FilterChip(
+                              return AppFilterChip(
+                                multiSelect: true,
                                 label: Text(label),
                                 selected: selected,
                                 onSelected: (bool v) => setState(() {
@@ -342,7 +345,9 @@ class _DownloadSelectionSheetState extends State<_DownloadSelectionSheet> {
                     return CheckboxListTile(
                       value: _selected.contains(i),
                       onChanged: (bool? v) {
-                        v == true ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                        v == true
+                            ? AppHaptics.toggleOn()
+                            : AppHaptics.toggleOff();
                         setState(() {
                           if (v == true) {
                             _selected.add(i);

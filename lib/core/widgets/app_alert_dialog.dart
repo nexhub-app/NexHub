@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'app_animations.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 
 /// 统一「灵动」对话框：在原生 [AlertDialog] 基础上，把内容包一层 [AppSheetBody]
 /// （淡入 + 回弹放大），让弹窗每次打开都「咚」一下弹入。
@@ -66,6 +68,9 @@ class AppAlertDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // expressive 表面使用 M3E 大圆角对话框外形；focus 保持标准 M3 外形。
+    final ShapeBorder? resolvedShape = shape ??
+        (NexSurfaceScope.isExpressive(context) ? NexM3E.dialogShape : null);
     return AlertDialog(
       icon: icon,
       iconPadding: iconPadding,
@@ -91,7 +96,7 @@ class AppAlertDialog extends StatelessWidget {
       semanticLabel: semanticLabel,
       insetPadding: insetPadding,
       clipBehavior: clipBehavior,
-      shape: shape,
+      shape: resolvedShape,
       alignment: alignment,
       scrollable: scrollable,
     );

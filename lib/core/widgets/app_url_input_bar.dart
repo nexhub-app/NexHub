@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 
 /// 统一 URL 输入条：文本框 + 提交按钮 + loading 态。
 ///
@@ -27,6 +29,7 @@ class AppUrlInputBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool expressive = NexSurfaceScope.isExpressive(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -43,7 +46,9 @@ class AppUrlInputBar extends StatelessWidget {
               ),
               prefixIcon: const Icon(Icons.link_rounded),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                borderRadius: BorderRadius.circular(
+                  expressive ? NexM3E.radiusFull : AppTokens.radiusMd,
+                ),
               ),
             ),
             keyboardType: TextInputType.url,

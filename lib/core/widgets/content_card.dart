@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import '../models/plugin_config.dart';
 import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import '../utils/utf16_sanitizer.dart';
 import 'app_animations.dart';
 import 'app_cover_image.dart';
@@ -48,6 +50,14 @@ class ContentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    // M3E：封面统一至少 16 圆角（respect 用户更大的自定义值），
+    // 让书架/搜索结果里的卡片一眼区别于旧 MD3 小圆角。
+    final double coverRadius = expressive
+        ? (layout.coverRadius < NexM3E.radiusLarge
+            ? NexM3E.radiusLarge
+            : layout.coverRadius)
+        : layout.coverRadius;
     // 渲染层兜底：标题/副标题来自各种持久化与网络入口，若含孤立 UTF-16
     // 代理项（鸿蒙引擎会抛 `string is not well-formed UTF-16` 并闪退），
     // 在此统一替换为 U+FFFD，避免卡片 Text 崩溃。
@@ -61,7 +71,9 @@ class ContentCard extends StatelessWidget {
       width: width,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        borderRadius: BorderRadius.circular(
+          expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusMd,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -79,31 +91,40 @@ class ContentCard extends StatelessWidget {
                     width: width,
                     height: null,
                     heroTag: heroTag,
-                    radius: layout.coverRadius,
+                    radius: coverRadius,
                   ),
                   // 封面左下角：进度百分比徽标（仅"文字"显示方式时）
                   if (_showProg && !_asBar)
                     Positioned(
-                    left: AppTokens.spaceSm,
-                    bottom: AppTokens.spaceSm,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.spaceSm, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      ),
-                      child: Text(
-                        '${(progress! * 100).toInt()}%',
-                        style:
-                            TextStyle(color: scheme.onPrimary, fontSize: 11),
+                      left: AppTokens.spaceSm,
+                      bottom: AppTokens.spaceSm,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.spaceSm,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary
+                              .withValues(alpha: expressive ? 0.94 : 0.88),
+                          borderRadius: BorderRadius.circular(
+                            expressive ? NexM3E.radiusFull : AppTokens.radiusSm,
+                          ),
+                        ),
+                        child: Text(
+                          '${(progress! * 100).toInt()}%',
+                          style: TextStyle(
+                            color: scheme.onPrimary,
+                            fontSize: expressive ? 12 : 11,
+                            fontWeight:
+                                expressive ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: AppTokens.spaceXs),
+            const SizedBox(height: AppTokens.spaceXs),
             if (layout.showTitle)
               HighlightText(
                 text: safeTitle,
@@ -112,6 +133,8 @@ class ContentCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       fontSize: layout.titleFontSize,
+                      fontWeight: expressive ? FontWeight.w700 : null,
+                      letterSpacing: expressive ? -0.1 : null,
                     ),
               ),
             if (subtitle != null && layout.showAuthor) ...<Widget>[
@@ -138,10 +161,12 @@ class ContentCard extends StatelessWidget {
             if (_showProg && _asBar) ...<Widget>[
               const SizedBox(height: AppTokens.spaceXs),
               ClipRRect(
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.circular(
+                  expressive ? NexM3E.radiusFull : 2,
+                ),
                 child: LinearProgressIndicator(
                   value: progress,
-                  minHeight: 3,
+                  minHeight: expressive ? 5 : 3,
                   backgroundColor: scheme.surfaceContainerHighest,
                   color: scheme.primary,
                 ),

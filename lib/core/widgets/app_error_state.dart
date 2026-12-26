@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import 'app_animations.dart';
 
 /// 统一错误状态。
@@ -25,6 +27,14 @@ class AppErrorState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    final Widget iconView = AppFloatyIcon(
+      icon: Icons.error_rounded,
+      size: 64,
+      color: expressive
+          ? scheme.onErrorContainer
+          : scheme.error.withValues(alpha: 0.8),
+    );
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
@@ -33,11 +43,20 @@ class AppErrorState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              AppFloatyIcon(
-                icon: Icons.error_rounded,
-                size: 64,
-                color: scheme.error.withValues(alpha: 0.8),
-              ),
+              if (expressive)
+                Container(
+                  width: 104,
+                  height: 104,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.72),
+                    borderRadius:
+                        BorderRadius.circular(NexM3E.radiusExtraLarge),
+                  ),
+                  child: iconView,
+                )
+              else
+                iconView,
               const SizedBox(height: AppTokens.spaceLg),
               Text(
                 message,

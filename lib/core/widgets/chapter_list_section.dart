@@ -24,6 +24,7 @@ import 'app_search_field.dart';
 import 'detail_list_filter.dart';
 import '../utils/app_haptics.dart';
 import '../utils/utf16_sanitizer.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 章节列表区。支持搜索过滤 + 筛选/排序/显示组合 + 可选的线路分组。
 class ChapterListSection extends StatefulWidget {
@@ -603,7 +604,8 @@ class _ChapterListSectionState extends State<ChapterListSection> {
       controller: _chipScrollCtrl,
       children: <Widget>[
         for (int i = 0; i < ranges.length; i++) ...<Widget>[
-          FilterChip(
+          AppFilterChip(
+            multiSelect: true,
             key: _chipKey(i + 1),
             label: Text(
                 '${ranges[i] + 1}-${ranges[i] + _rangeSize > totalCount ? totalCount : ranges[i] + _rangeSize}'),
@@ -651,7 +653,7 @@ class _ChapterListSectionState extends State<ChapterListSection> {
     return _buildScrollableChipRow(
       children: <Widget>[
         for (final line in lineNames) ...<Widget>[
-          ChoiceChip(
+          AppFilterChip(
             label: Text(line),
             selected: _selectedLine == line,
             onSelected: (bool selected) {
@@ -1144,12 +1146,12 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
   }
 
   /// 左滑（extent < 0，揭示在条目右侧）触发的动作：读左滑设置项。
-  _SwipeAction? get _leftAction => _resolveAction(
-      DetailAppearanceStore.instance.settings.leftSwipeAction);
+  _SwipeAction? get _leftAction =>
+      _resolveAction(DetailAppearanceStore.instance.settings.leftSwipeAction);
 
   /// 右滑（extent > 0，揭示在条目左侧）触发的动作：读右滑设置项。
-  _SwipeAction? get _rightAction => _resolveAction(
-      DetailAppearanceStore.instance.settings.rightSwipeAction);
+  _SwipeAction? get _rightAction =>
+      _resolveAction(DetailAppearanceStore.instance.settings.rightSwipeAction);
 
   void _onDragUpdate(DragUpdateDetails d) {
     // 单次 clamp，区间按两侧动作可用性动态收缩：
