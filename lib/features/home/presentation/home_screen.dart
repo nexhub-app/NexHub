@@ -36,6 +36,32 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
 
+  /// 悬浮底栏的滚动显隐状态：向下滚动收起、向上滚动弹出。
+  final NavBarAutoHideState _navAutoHide = NavBarAutoHideState();
+
+  /// 悬浮底栏被关闭（或用贴底样式）时复位收起状态，
+  /// 避免之后重新开启悬浮时底栏还停留在上一次的收起态。
+  void _onSettingsChanged() {
+    if (!GeneralSettingsStore.instance.floatingBottomNav &&
+        _navAutoHide.expand() &&
+        mounted) {
+      setState(() {});
+    }
+  }
+
+  /// 承接 Tab 页内的滚动通知，驱动悬浮底栏收起 / 弹出。
+  ///
+  /// 仅悬浮底栏参与；贴底通栏或宽屏侧栏时不改状态直接放过通知。
+  bool _onScroll(ScrollNotification notification) {
+    if (!GeneralSettingsStore.instance.floatingBottomNav) {
+      // 悬浮底栏关闭（或刚被关闭）：若曾收起，复位展开。
+      if (_navAutoHide.expand()) setState(() {});
+      return false;
+    }
+    if (_navAutoHide.handleScroll(notification)) setState(() {});
+    return false;
+  }
+
   /// 所有 Tab 页面一次性构建，由 [IndexedStack] 保留状态。
   late final List<Widget> _pages = <Widget>[
     const BrowsePage(),
@@ -48,6 +74,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    GeneralSettingsStore.instance.addListener(_onSettingsChanged);
     // 启动界面设置：默认打开用户指定的首页 Tab（枚举顺序与底部导航一致）。
     _index = GeneralSettingsStore.instance.settings.launchTab.index;
     // 若通用设置尚未加载完成，加载后回写，避免默认值覆盖用户选择。
@@ -59,6 +86,12 @@ class _HomeScreenState extends State<HomeScreen> {
     // GitHub Star 提醒：开始累计前台使用时长，稍后在主页空闲时判定弹窗。
     GithubStarPrompt.instance.ensureTracking();
     _maybePromptStar();
+  }
+
+  @override
+  void dispose() {
+    GeneralSettingsStore.instance.removeListener(_onSettingsChanged);
+    super.dispose();
   }
 
   /// Star 提醒判定：进主页稍候片刻（避开启动转场），仅在主页路由位于
@@ -177,11 +210,17 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        body: _AnimatedTabView(index: _index, children: _pages),
+        body: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: _AnimatedTabView(index: _index, children: _pages),
+        ),
         bottomNavigationBar: AppNavBar(
           selectedIndex: _index,
+          // 悬浮底栏：向下滚收起、向上滚弹出；贴底通栏忽略该值。
+          hidden: _navAutoHide.hidden,
           onDestinationSelected: (int i) {
             replayEntrances();
+            _navAutoHide.expand();
             setState(() => _index = i);
           },
           destinations: destinations,

@@ -1376,6 +1376,18 @@ abstract class AppLocalizations {
   /// **'Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)'**
   String get sourceDragSplitDesc;
 
+  /// No description provided for @floatingBottomNavTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Floating bottom bar'**
+  String get floatingBottomNavTitle;
+
+  /// No description provided for @floatingBottomNavDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected'**
+  String get floatingBottomNavDesc;
+
   /// No description provided for @statusBarTapToTopTitle.
   ///
   /// In en, this message translates to:

@@ -600,6 +600,22 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         ),
                       ),
                       hairline,
+                      // 悬浮底栏：底栏脱离屏幕边缘，以圆角胶囊浮在内容之上。
+                      SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.floatingBottomNav'),
+                        icon: Icons.call_to_action_rounded,
+                        title: l10n.floatingBottomNavTitle,
+                        subtitle: l10n.floatingBottomNavDesc,
+                        trailing: Switch(
+                          value: store.floatingBottomNav,
+                          onChanged: (bool v) {
+                            v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                            store.setFloatingBottomNav(v);
+                          },
+                        ),
+                      ),
+                      hairline,
                       // 背景样式：纯色 / 流动（均跟随莫奈动态取色）/ 自定义背景图。
                       SettingsTile(
                         key: const ValueKey<String>(

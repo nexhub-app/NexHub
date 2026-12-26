@@ -686,6 +686,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sourceDragSplitDesc => '拖动源排序时卡片断开、圆角实时跟随；关闭后为简化效果，卡片保持完整';
 
   @override
+  String get floatingBottomNavTitle => '悬浮底栏';
+
+  @override
+  String get floatingBottomNavDesc => '底栏脱离屏幕边缘，以圆角胶囊浮在内容上方；宽屏侧栏不受影响';
+
+  @override
   String get statusBarTapToTopTitle => '轻点状态栏回到顶部';
 
   @override

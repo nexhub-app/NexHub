@@ -409,6 +409,8 @@
   "backgroundNeedsImage": "需要先设置背景图",
   "sourceDragSplitTitle": "拖动排序断开动效",
   "sourceDragSplitDesc": "拖动源排序时卡片断开、圆角实时跟随；关闭后为简化效果，卡片保持完整",
+  "floatingBottomNavTitle": "悬浮底栏",
+  "floatingBottomNavDesc": "底栏脱离屏幕边缘，以圆角胶囊浮在内容上方；宽屏侧栏不受影响",
   "statusBarTapToTopTitle": "轻点状态栏回到顶部",
   "statusBarTapToTopDesc": "鸿蒙设备上轻点系统状态栏，当前页面快速滚动回顶部",
   "glassBlurStrength": "底栏 / 侧栏模糊强度",

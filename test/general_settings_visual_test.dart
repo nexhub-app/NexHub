@@ -47,6 +47,7 @@ void main() {
       expect(s.backgroundDim, kBackgroundDimDefault);
       expect(s.backgroundBlur, kBackgroundBlurDefault);
       expect(s.backgroundSeedEnabled, isFalse);
+      expect(s.floatingBottomNav, isFalse);
       expect(s.glassBlurSigma, kGlassBlurSigmaDefault);
       expect(s.glassBarOpacity, kGlassBarOpacityDefault);
       // 顶栏常显玻璃默认开启，独立通透度更低（透过效果直接可见）。
@@ -249,6 +250,7 @@ void main() {
         backgroundDim: 0.6,
         backgroundBlur: 12,
         backgroundSeedEnabled: true,
+        floatingBottomNav: true,
       );
       final GeneralSettings restored = GeneralSettings.fromJson(
         original.toJson(),
@@ -263,10 +265,30 @@ void main() {
       expect(restored.backgroundDim, 0.6);
       expect(restored.backgroundBlur, 12);
       expect(restored.backgroundSeedEnabled, isTrue);
+      expect(restored.floatingBottomNav, isTrue);
     });
   });
 
   group('GeneralSettingsStore setter 与广播', () {
+    test('悬浮底栏开关默认关闭，切换持久化并广播', () async {
+      final GeneralSettingsStore store = await _storeWith(null);
+      expect(store.floatingBottomNav, isFalse);
+      int notified = 0;
+      store.addListener(() => notified++);
+
+      await store.setFloatingBottomNav(true);
+      expect(store.floatingBottomNav, isTrue);
+      expect(notified, 1);
+
+      // 同值不重复广播。
+      await store.setFloatingBottomNav(true);
+      expect(notified, 1);
+
+      await store.setFloatingBottomNav(false);
+      expect(store.floatingBottomNav, isFalse);
+      expect(notified, 2);
+    });
+
     test('setChromeStyle 持久化并通知；旧开关跟随', () async {
       final GeneralSettingsStore store = await _storeWith(null);
       int notified = 0;

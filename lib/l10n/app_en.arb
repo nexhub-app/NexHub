@@ -418,6 +418,8 @@
   "backgroundNeedsImage": "Needs a background image first",
   "sourceDragSplitTitle": "Reorder split effect",
   "sourceDragSplitDesc": "Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)",
+  "floatingBottomNavTitle": "Floating bottom bar",
+  "floatingBottomNavDesc": "Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected",
   "statusBarTapToTopTitle": "Tap status bar to top",
   "statusBarTapToTopDesc": "On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top",
   "glassBlurStrength": "Bottom bar / side rail blur strength",

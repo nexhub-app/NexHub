@@ -251,6 +251,12 @@ class GeneralSettings {
   /// 开启（完整）：拖动时连体卡在被拖行处断开、断口两侧圆角实时跟手。
   final bool sourceDragSplitEffect;
 
+  /// 窄屏底栏是否悬浮（默认关闭，贴底通栏）。
+  ///
+  /// 开启后底栏脱离屏幕左右与底边，以圆角胶囊浮在内容之上（毛玻璃档位下
+  /// 仍透出并模糊下方内容）；宽屏左侧栏不受影响。
+  final bool floatingBottomNav;
+
   /// Hero 轮播背景图 URL 列表（默认二次元图，可自定本地/网络）。
   final List<String> heroImageUrls;
 
@@ -281,6 +287,7 @@ class GeneralSettings {
     this.backgroundBlur = 0.0,
     this.backgroundSeedEnabled = false,
     this.sourceDragSplitEffect = false,
+    this.floatingBottomNav = false,
     this.heroImageUrls = kDefaultHeroImageUrls,
     this.statusBarTapToTop = true,
     this.onboardingCompleted = false,
@@ -314,6 +321,7 @@ class GeneralSettings {
     double? backgroundBlur,
     bool? backgroundSeedEnabled,
     bool? sourceDragSplitEffect,
+    bool? floatingBottomNav,
     List<String>? heroImageUrls,
     bool? statusBarTapToTop,
     bool? onboardingCompleted,
@@ -361,6 +369,7 @@ class GeneralSettings {
           backgroundSeedEnabled ?? this.backgroundSeedEnabled,
       sourceDragSplitEffect:
           sourceDragSplitEffect ?? this.sourceDragSplitEffect,
+      floatingBottomNav: floatingBottomNav ?? this.floatingBottomNav,
       heroImageUrls: heroImageUrls ?? this.heroImageUrls,
       statusBarTapToTop: statusBarTapToTop ?? this.statusBarTapToTop,
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
@@ -389,6 +398,7 @@ class GeneralSettings {
         'backgroundBlur': backgroundBlur,
         'backgroundSeedEnabled': backgroundSeedEnabled,
         'sourceDragSplitEffect': sourceDragSplitEffect,
+        'floatingBottomNav': floatingBottomNav,
         'heroImageUrls': heroImageUrls,
         'statusBarTapToTop': statusBarTapToTop,
         'onboardingCompleted': onboardingCompleted,
@@ -513,6 +523,8 @@ class GeneralSettings {
       backgroundSeedEnabled: json['backgroundSeedEnabled'] == true,
       // 缺省（老用户升级）回落 false：低配版为默认。
       sourceDragSplitEffect: (json['sourceDragSplitEffect'] as bool?) ?? false,
+      // 缺省（老用户升级）回落 false：保持原有贴底通栏底栏。
+      floatingBottomNav: (json['floatingBottomNav'] as bool?) ?? false,
       heroImageUrls: (json['heroImageUrls'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
@@ -755,6 +767,15 @@ class GeneralSettingsStore extends ChangeNotifier {
   Future<void> setSourceDragSplitEffect(bool value) async {
     if (value == _settings.sourceDragSplitEffect) return;
     await save(_settings.copyWith(sourceDragSplitEffect: value));
+  }
+
+  /// 窄屏底栏是否悬浮（默认贴底通栏）。
+  bool get floatingBottomNav => _settings.floatingBottomNav;
+
+  /// 设置窄屏底栏悬浮（持久化、广播）。
+  Future<void> setFloatingBottomNav(bool value) async {
+    if (value == _settings.floatingBottomNav) return;
+    await save(_settings.copyWith(floatingBottomNav: value));
   }
 
   /// 鸿蒙：是否轻点状态栏回到页面顶部。

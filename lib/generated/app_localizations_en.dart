@@ -708,6 +708,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)';
 
   @override
+  String get floatingBottomNavTitle => 'Floating bottom bar';
+
+  @override
+  String get floatingBottomNavDesc =>
+      'Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected';
+
+  @override
   String get statusBarTapToTopTitle => 'Tap status bar to top';
 
   @override
