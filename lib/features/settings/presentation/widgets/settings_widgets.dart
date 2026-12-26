@@ -20,6 +20,7 @@ import '../../../../core/theme/nex_surface_scope.dart';
 import '../../../../core/utils/app_haptics.dart';
 import '../../../../core/widgets/app_animations.dart';
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'nex_settings_motion.dart';
 
 /// 动态主色图标瓦：用于设置子页入口行的 leading。
 ///
@@ -148,12 +149,258 @@ class _SettingsCardState extends State<SettingsCard> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final ThemeData theme = Theme.of(context);
     final bool expressive = NexSurfaceScope.isExpressive(context);
-    final hasTitle = widget.title != null;
-    final canExpand = widget.expandable && hasTitle;
+    // 「灵动」入场：设置卡片淡入 + 轻微上滑。onceKey 用 title 或 widget.key，
+    // 保证同一卡片在生命周期内只播一次，避免滚动 / 重建时抖动重播。
+    return Entrance(
+      onceKey: widget.title ?? widget.key?.toString(),
+      index: widget.index,
+      offset: 16,
+      fromScale: 0.97,
+      duration: AppTokens.durSpring,
+      child: Container(
+        margin:
+            widget.margin ?? const EdgeInsets.only(bottom: AppTokens.spaceLg),
+        child: expressive
+            ? _buildExpressive(context, theme)
+            : _buildLegacy(context, theme),
+      ),
+    );
+  }
 
-    // 标题栏（可点击展开/折叠）
+  /// Expressive：把卡片内容拆成独立分段表面。
+  ///
+  /// 每个逻辑项是一段：首段保留上外角 22、末段保留下外角 22，相邻内侧角
+  /// 收为 2，项与项之间只留 3px 水平缝隙透出页面底色。普通文字说明会作为
+  /// 「前导标签」并入紧随其后的控件段，避免把一句提示拆成独立小卡。
+  Widget _buildExpressive(BuildContext context, ThemeData theme) {
+    final ColorScheme scheme = theme.colorScheme;
+    final bool hasTitle = widget.title != null;
+    final bool canExpand = widget.expandable && hasTitle;
+    final Color surface =
+        widget.backgroundColor ?? AppTheme.cardContainer(scheme);
+    final List<Widget> contentSegments = _buildCardContent(context, theme);
+    final int contentCount = (hasTitle ? 1 : 0) + contentSegments.length;
+    final int headerCount = canExpand && !_expanded ? 1 : contentCount;
+
+    final List<Widget> column = <Widget>[];
+    if (hasTitle) {
+      column.add(
+        _SettingsSegment(
+          key: const ValueKey<String>('settings-card-header'),
+          index: 0,
+          count: headerCount,
+          color: surface,
+          child: _buildExpressiveHeader(context, theme, canExpand),
+        ),
+      );
+    }
+
+    final List<Widget> body = <Widget>[];
+    for (var i = 0; i < contentSegments.length; i++) {
+      if (i > 0 || hasTitle) {
+        body.add(const SizedBox(height: NexM3E.settingsSegmentGap));
+      }
+      body.add(
+        _SettingsSegment(
+          key: ValueKey<String>('settings-card-segment-$i'),
+          index: (hasTitle ? 1 : 0) + i,
+          count: contentCount,
+          color: surface,
+          child: contentSegments[i],
+        ),
+      );
+    }
+
+    if (canExpand) {
+      // 弹簧折叠必须始终留在树上，折叠结束后只隐藏子内容，才能在下一次
+      // 点击时由 NexM3ESpringFold 从 0 驱动到 1 的真实弹簧展开。
+      column.add(
+        NexM3ESpringFold(
+          expanded: _expanded,
+          fade: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: body,
+          ),
+        ),
+      );
+    } else {
+      column.addAll(body);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: column,
+    );
+  }
+
+  Widget _buildExpressiveHeader(
+    BuildContext context,
+    ThemeData theme,
+    bool canExpand,
+  ) {
+    final ColorScheme scheme = theme.colorScheme;
+    final Widget header = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceLg,
+        vertical: AppTokens.spaceMd,
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  widget.title!,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: scheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.1,
+                  ),
+                ),
+                if (widget.description != null) ...<Widget>[
+                  const SizedBox(height: AppTokens.spaceXs),
+                  Text(
+                    widget.description!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (canExpand)
+            AnimatedRotation(
+              turns: _expanded ? 0.5 : 0.0,
+              duration: AppTokens.durSpring,
+              curve: NexM3E.spring,
+              child: Icon(
+                Icons.expand_more_rounded,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!canExpand) return header;
+    return InkWell(
+      onTap: () => setState(() => _expanded = !_expanded),
+      child: header,
+    );
+  }
+
+  /// 将卡片 children 归并为语义分段：间距/分隔线丢弃；纯文字作为前导标签
+  /// 并入下一个控件；条件展开区并入其所属项（保持自身弹簧显隐）。
+  List<Widget> _buildCardContent(BuildContext context, ThemeData theme) {
+    final List<List<Widget>> buckets = <List<Widget>>[];
+    List<Widget>? pendingLabels;
+
+    for (final Widget child in widget.children) {
+      if (_isCardChrome(child)) continue;
+
+      if (child is SettingsExpand) {
+        if (!child.visible) continue;
+        if (pendingLabels != null && pendingLabels.isNotEmpty) {
+          buckets.add(<Widget>[...pendingLabels, child]);
+          pendingLabels = null;
+        } else if (buckets.isEmpty) {
+          buckets.add(<Widget>[child]);
+        } else {
+          buckets.last.add(child);
+        }
+        continue;
+      }
+
+      if (child is Text || child is RichText || child is SelectableText) {
+        (pendingLabels ??= <Widget>[]).add(child);
+        continue;
+      }
+
+      buckets.add(<Widget>[...?pendingLabels, child]);
+      pendingLabels = null;
+    }
+    if (pendingLabels != null && pendingLabels.isNotEmpty) {
+      buckets.add(pendingLabels);
+    }
+
+    return <Widget>[
+      for (final List<Widget> bucket in buckets)
+        _buildCardSegmentBody(context, theme, bucket),
+    ];
+  }
+
+  bool _isCardChrome(Widget child) {
+    return child is Divider || (child is SizedBox && child.child == null);
+  }
+
+  Widget _buildCardSegmentBody(
+    BuildContext context,
+    ThemeData theme,
+    List<Widget> items,
+  ) {
+    if (items.length == 1) {
+      return _wrapCardSegmentChild(context, theme, items.single);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (var i = 0; i < items.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(height: AppTokens.spaceSm),
+          _wrapCardSegmentChild(context, theme, items[i]),
+        ],
+      ],
+    );
+  }
+
+  Widget _wrapCardSegmentChild(
+    BuildContext context,
+    ThemeData theme,
+    Widget child,
+  ) {
+    // SettingsTile 自带左右 16 内边距与最小行高，直接作为段内容。
+    if (child is SettingsTile) return child;
+    // 条件展开区自己负责顶部留白，这里只补足与其它分段一致的左右内边距。
+    if (child is SettingsExpand) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
+        child: child,
+      );
+    }
+    // Material 标准列表行（含 SettingsSwitchTile 内的 SwitchListTile）已有
+    // 自己的水平内边距或依赖外层卡片内边距，这里只补上下呼吸空间。
+    if (child is ListTile ||
+        child is SwitchListTile ||
+        child is CheckboxListTile ||
+        child is RadioListTile) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceXs),
+        child: child,
+      );
+    }
+    // 调用方已经自带左右内边距的 Padding（如按钮行）不再叠加，避免双倍缩进。
+    if (child is Padding) {
+      final EdgeInsets inset = child.padding
+          .resolve(Directionality.maybeOf(context) ?? TextDirection.ltr);
+      if (inset.left >= AppTokens.spaceMd && inset.right >= AppTokens.spaceMd) {
+        return child;
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.spaceLg,
+        vertical: AppTokens.spaceSm,
+      ),
+      child: child,
+    );
+  }
+
+  Widget _buildLegacy(BuildContext context, ThemeData theme) {
+    final bool hasTitle = widget.title != null;
+    final bool canExpand = widget.expandable && hasTitle;
+
     final List<Widget> columnChildren = <Widget>[];
     if (hasTitle) {
       columnChildren.add(
@@ -189,7 +436,6 @@ class _SettingsCardState extends State<SettingsCard> {
                   ),
                 ),
                 if (canExpand)
-                  // 折叠箭头随展开状态平滑旋转（180°），点标题时有「翻开」的灵动感。
                   AnimatedRotation(
                     turns: _expanded ? 0.5 : 0.0,
                     duration: AppTokens.durBase,
@@ -205,20 +451,19 @@ class _SettingsCardState extends State<SettingsCard> {
         ),
       );
       if (canExpand) {
+        final Widget content = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const SizedBox(height: AppTokens.spaceMd),
+            ..._spaced(widget.children, AppTokens.spaceMd),
+          ],
+        );
         columnChildren.add(
           AnimatedSize(
             duration: AppTokens.durBase,
             curve: Curves.easeInOutCubic,
             alignment: Alignment.topCenter,
-            child: _expanded
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      const SizedBox(height: AppTokens.spaceMd),
-                      ..._spaced(widget.children, AppTokens.spaceMd),
-                    ],
-                  )
-                : const SizedBox.shrink(),
+            child: _expanded ? content : const SizedBox.shrink(),
           ),
         );
       } else {
@@ -240,39 +485,23 @@ class _SettingsCardState extends State<SettingsCard> {
       );
     }
 
-    // 「灵动」入场：设置卡片淡入 + 轻微上滑。onceKey 用 title 或 widget.key，
-    // 保证同一卡片在生命周期内只播一次，避免滚动 / 重建时抖动重播。
-    final String? onceKey = widget.title ?? widget.key?.toString();
     // 用 Material 而非 Container+DecoratedBox 承载背景色：内部 ListTile /
     // SwitchListTile 的最近 Material 祖先即本卡片，不会因「DecoratedBox 与
     // 最近 Material 之间夹了带色 DecoratedBox」而触发
     // "background color or ink splashes may be invisible" 断言（设置页洪水）。
-    return Entrance(
-      onceKey: onceKey,
-      index: widget.index,
-      offset: 16,
-      fromScale: 0.97,
-      duration: AppTokens.durSpring,
-      child: Container(
-        margin:
-            widget.margin ?? const EdgeInsets.only(bottom: AppTokens.spaceLg),
-        child: Material(
-          color: widget.backgroundColor ??
-              AppTheme.cardContainer(theme.colorScheme),
-          // 柔和填充卡（Legado MD3 观感）：无描边无投影，靠色阶划界。
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(
-              expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusLg,
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(AppTokens.spaceLg),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: columnChildren,
-            ),
-          ),
+    return Material(
+      color:
+          widget.backgroundColor ?? AppTheme.cardContainer(theme.colorScheme),
+      // 柔和填充卡（Legado MD3 观感）：无描边无投影，靠色阶划界。
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(AppTokens.spaceLg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: columnChildren,
         ),
       ),
     );
@@ -616,6 +845,18 @@ class SettingsExpand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    if (expressive) {
+      return NexM3ESpringFold(
+        expanded: visible,
+        fade: true,
+        child: Padding(
+          key: const ValueKey<String>('settings-expand-open'),
+          padding: padding ?? const EdgeInsets.only(top: AppTokens.spaceMd),
+          child: child,
+        ),
+      );
+    }
     return AnimatedSize(
       duration: AppTokens.durBase,
       curve: AppCurves.smooth,
@@ -652,15 +893,12 @@ class SettingsExpand extends StatelessWidget {
   }
 }
 
-/// 设置分组（Legado MD3 观感）：分组小标题 + **一张连体卡**。
+/// 设置分组：分组小标题 + 分段列表表面。
 ///
-/// 同一组的设置行合并进同一张圆角卡（「同一类连在一起」），行与行之间
-/// 用 outlineVariant 发丝分隔线区隔；卡面比页面底色亮一档
-/// （[AppTheme.cardContainer]）。小标题用 primary 强调色，左缘与行内图标对齐；
-/// [header] 传 null 则只渲染卡（无标题）。
-///
-/// 行本身用 [SettingsTile]（不再自带卡底），键（搜索定位 ValueKey）可挂在
-/// [SettingsGroup] 或具体行上。
+/// Expressive 表面下，组内列表项纵向紧密堆叠成一个整体，项与项之间只留
+/// 2–4px 的极窄水平缝隙；首项保留上外角大圆角、末项保留下外角大圆角，
+/// 中段相邻内侧角保持极小圆角，让缝隙呈水平贯穿的细条。Focus / 旧表面
+/// 仍保留「一张连体卡 + 发丝分隔线」的原有样式。
 class SettingsGroup extends StatelessWidget {
   final String? header;
   final List<Widget> children;
@@ -671,6 +909,9 @@ class SettingsGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool expressive = NexSurfaceScope.isExpressive(context);
+    if (expressive) {
+      return _buildExpressive(context, theme);
+    }
     final List<Widget> cardChildren = <Widget>[];
     for (var i = 0; i < children.length; i++) {
       if (i > 0) {
@@ -714,6 +955,103 @@ class SettingsGroup extends StatelessWidget {
           child: Column(children: cardChildren),
         ),
       ],
+    );
+  }
+
+  bool _isGroupChrome(Widget child) {
+    // 旧分组里的发丝 Divider / 纯间距 SizedBox 在分段表面里不再需要：
+    // 项与项之间的呼吸由 3px 缝隙承担。
+    return child is Divider || (child is SizedBox && child.child == null);
+  }
+
+  Widget _buildExpressive(BuildContext context, ThemeData theme) {
+    final ColorScheme scheme = theme.colorScheme;
+    final List<Widget> segments = <Widget>[
+      for (final Widget child in children)
+        if (!_isGroupChrome(child)) child,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        if (header != null)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppTokens.spaceLg,
+              right: AppTokens.spaceLg,
+              top: AppTokens.spaceSm,
+              bottom: AppTokens.spaceSm,
+            ),
+            child: Text(
+              header!,
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+              ),
+            ),
+          ),
+        if (segments.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (var i = 0; i < segments.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(height: NexM3E.settingsSegmentGap),
+                  _SettingsSegment(
+                    key: ValueKey<String>('settings-segment-$i'),
+                    index: i,
+                    count: segments.length,
+                    child: segments[i],
+                  ),
+                ],
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: AppTokens.spaceMd),
+      ],
+    );
+  }
+}
+
+/// 设置分段列表的单个分段表面。
+///
+/// 独立 [Material] 让每项都有自己的背景与裁剪，缝隙直接透出页面底色；
+/// 仅首项顶部外角、末项底部外角使用 22 的大圆角，中段保持 2 的内圆角。
+class _SettingsSegment extends StatelessWidget {
+  const _SettingsSegment({
+    super.key,
+    required this.index,
+    required this.count,
+    required this.child,
+    this.color,
+  });
+
+  final int index;
+  final int count;
+  final Widget child;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    const Radius outer = Radius.circular(NexM3E.settingsSegmentOuterRadius);
+    const Radius inner = Radius.circular(NexM3E.settingsSegmentInnerRadius);
+    final bool isFirst = index == 0;
+    final bool isLast = index == count - 1;
+    return Material(
+      color: color ?? AppTheme.cardContainer(scheme),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.only(
+          topLeft: isFirst ? outer : inner,
+          topRight: isFirst ? outer : inner,
+          bottomLeft: isLast ? outer : inner,
+          bottomRight: isLast ? outer : inner,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
     );
   }
 }
