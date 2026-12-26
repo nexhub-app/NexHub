@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -488,7 +489,7 @@ class _LibrarySourcesScreenState extends State<LibrarySourcesScreen>
     _syncTabs(types);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(widget.library.name),
         bottom: (_tab == null || types.length < 2)
             ? null

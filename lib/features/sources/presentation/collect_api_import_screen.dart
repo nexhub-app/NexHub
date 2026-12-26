@@ -1,6 +1,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -170,7 +171,7 @@ class _CollectApiImportScreenState extends State<CollectApiImportScreen> {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.collectApiImportTitle)),
+      appBar: AppTopBar(title: Text(l10n.collectApiImportTitle)),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[

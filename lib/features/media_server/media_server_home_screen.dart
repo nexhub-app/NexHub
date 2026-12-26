@@ -7,6 +7,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -152,7 +153,7 @@ class _MediaServerHomeScreenState extends State<MediaServerHomeScreen> {
     final logged = auth.servers.where((s) => s.loggedIn).toList();
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.mediaServerSettings)),
+      appBar: AppTopBar(title: Text(l10n.mediaServerSettings)),
       body: logged.isEmpty
           ? _EmptyServers(onAdd: _openManage)
           : _buildBody(context, logged, l10n),

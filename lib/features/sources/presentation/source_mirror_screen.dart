@@ -1,6 +1,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/models/plugin_config.dart';
@@ -446,7 +447,7 @@ class _SourceMirrorScreenState extends State<SourceMirrorScreen> {
     );
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(widget.source.name),
         actions: <Widget>[
           if (widget.source.comments?.supportsLogin == true)

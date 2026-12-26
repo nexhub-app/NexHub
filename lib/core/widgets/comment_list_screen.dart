@@ -7,6 +7,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -197,7 +198,7 @@ class _CommentListScreenState extends State<CommentListScreen> {
         loggedIn && widget.source.comments?.routes['post'] != null;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.allCommentsTitle)),
+      appBar: AppTopBar(title: Text(l10n.allCommentsTitle)),
       body: _buildBody(l10n, theme),
       floatingActionButton: canPost
           ? FloatingActionButton.extended(

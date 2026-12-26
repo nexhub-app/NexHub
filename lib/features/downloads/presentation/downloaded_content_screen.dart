@@ -2,6 +2,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -82,7 +83,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
     final int selectTotal = groups.length;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(_selectMode
             ? '${_selectedKeys.length} / $selectTotal'
             : l10n.downloadedContent),

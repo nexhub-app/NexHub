@@ -3,6 +3,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -53,7 +54,7 @@ class _DownloadListScreenState extends State<DownloadListScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: _selectMode
             ? Text(l10n.selectedCount(
                 _selectedKeys.length,

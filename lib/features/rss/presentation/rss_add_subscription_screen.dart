@@ -9,6 +9,7 @@ library;
 
 import 'dart:async' show unawaited;
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -96,7 +97,7 @@ class _RssAddSubscriptionScreenState extends State<RssAddSubscriptionScreen> {
             : null;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.addSubscription)),
+      appBar: AppTopBar(title: Text(l10n.addSubscription)),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[

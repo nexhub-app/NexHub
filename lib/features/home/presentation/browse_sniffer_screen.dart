@@ -16,6 +16,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:nexhub/core/models/episode.dart';
@@ -419,13 +420,13 @@ class _BrowseSnifferScreenState extends State<BrowseSnifferScreen> {
     // 已就位；webViewEnvironment 是创建期参数，创建后再挂无效。
     if (_hookJs == null || !_envReady) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.snifferTitle)),
+        appBar: AppTopBar(title: Text(l10n.snifferTitle)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),
           tooltip: l10n.cancel,

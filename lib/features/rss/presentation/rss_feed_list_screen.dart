@@ -10,6 +10,7 @@ library;
 import 'dart:developer' as dev;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -98,7 +99,7 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
     };
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.rssFeedListTitle),
         actions: <Widget>[
           PopupMenuButton<String>(

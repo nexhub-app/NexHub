@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:developer';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -144,7 +145,7 @@ class _WebViewLoginScreenState extends State<WebViewLoginScreen> {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.sourceLogin)),
+      appBar: AppTopBar(title: Text(l10n.sourceLogin)),
       body: !_supported
           ? _buildUnsupported(l10n)
           // 网络跟随就绪前不创建 WebView（env 是创建期参数）。apply 为

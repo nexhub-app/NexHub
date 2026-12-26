@@ -7,6 +7,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 
@@ -86,7 +87,7 @@ class _RssFavoritesScreenState extends State<RssFavoritesScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.rssFavorites),
         actions: <Widget>[
           RssListLayoutAction(layout: _listLayout, onSelected: _setLayout),

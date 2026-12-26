@@ -31,6 +31,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -1620,7 +1621,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 旧数据兜底：sourceId 缺失（历史 / 收藏入库时未持久化）→ 明确提示。
     if (item.sourceId == null || item.sourceId!.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.contentExpired,
           onRetry: _closeSelf,
@@ -1632,7 +1633,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 渲染后抽取请求 → 「抓取本页渲染内容」引导（webview-html 源）。
     if (_htmlCaptureRequest != null) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.captureHint,
           onRetry: () async {
@@ -1655,7 +1656,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 遮蔽可用目录形成「从历史进入必撞验证」的循环。
     if (_verificationError != null && _chapters.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.errorVerification,
           onRetry: () async {

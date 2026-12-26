@@ -5,6 +5,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../core/novel/novel_replace_rule.dart';
@@ -252,7 +253,7 @@ class _NovelReplaceRuleScreenState extends State<NovelReplaceRuleScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.novelPurgeTitle),
         actions: <Widget>[
           IconButton(
@@ -684,7 +685,7 @@ class _ReplaceRuleEditScreenState extends State<_ReplaceRuleEditScreen> {
     final scopedName = widget.rule?.applyToLabel ?? '';
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(_isNew ? l10n.novelPurgeNewTitle : l10n.novelPurgeEditTitle),
         actions: <Widget>[
           if (!_isNew)

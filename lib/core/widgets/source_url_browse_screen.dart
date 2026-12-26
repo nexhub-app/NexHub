@@ -8,6 +8,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../models/media_item.dart';
@@ -182,7 +183,7 @@ class _SourceUrlBrowseScreenState extends State<SourceUrlBrowseScreen> {
     final bool busy = _loading;
     final bool footer = busy || (!_hasMore && _items.isNotEmpty);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppTopBar(title: Text(widget.title)),
       body: _initialLoaded && _items.isEmpty
           ? Center(
               child: _error != null

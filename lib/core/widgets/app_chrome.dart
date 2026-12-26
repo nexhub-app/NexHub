@@ -119,6 +119,7 @@ class AppChrome extends StatelessWidget {
     this.forceOpaque = false,
     this.opacityOverride,
     this.blurSigmaOverride,
+    this.glassWash = false,
   });
 
   final Widget child;
@@ -142,6 +143,13 @@ class AppChrome extends StatelessWidget {
   ///
   /// 顶栏使用独立的 [GeneralSettings.topBarGlassBlurSigma]。
   final double? blurSigmaOverride;
+
+  /// 是否在玻璃层后方铺一层主题色光晕（顶栏使用）。
+  ///
+  /// 页面底层是纯色表面时（如多数二级设置页），仅靠背景本身看不出模糊 /
+  /// 透明度变化；这层 M3E 色晕会被顶栏的 [BackdropFilter] 一起模糊，
+  /// 让不透明度与模糊强度调节都有可见效果，且各页面观感统一。
+  final bool glassWash;
 
   @override
   Widget build(BuildContext context) {
@@ -177,9 +185,10 @@ class AppChrome extends StatelessWidget {
               tintOpacity: tint,
               child: child,
             );
-            bar = custom ?? _buildGlass(cs, sigma, tint, child);
+            bar = custom ??
+                _buildGlass(cs, sigma, tint, child, withWash: glassWash);
           case NexChromeStyle.glass:
-            bar = _buildGlass(cs, sigma, tint, child);
+            bar = _buildGlass(cs, sigma, tint, child, withWash: glassWash);
         }
 
         if (border == null) return bar;
@@ -195,20 +204,86 @@ class AppChrome extends StatelessWidget {
     ColorScheme cs,
     double sigma,
     double tint,
-    Widget child,
-  ) {
+    Widget child, {
+    bool withWash = false,
+  }) {
     final Widget material = Material(
       color: cs.surface.withValues(alpha: tint),
       child: child,
     );
-    if (sigma <= 0) return material;
+    if (!withWash) {
+      if (sigma <= 0) return material;
+      return ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: material,
+        ),
+      );
+    }
+    // 顶栏玻璃：先在玻璃层后面铺 M3E 色雾（被同一层 BackdropFilter 一起
+    // 模糊），再叠半透明表面 —— 页面背景是纯色时也能看出毛玻璃与调节变化。
+    final Widget front = sigma > 0
+        ? BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: material,
+          )
+        : material;
     return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: material,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: <Widget>[
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(painter: _GlassWashPainter(cs)),
+            ),
+          ),
+          front,
+        ],
       ),
     );
   }
+}
+
+/// 顶栏玻璃后方的 M3E 主题色雾：几团沿顶栏分布的柔和色晕。
+///
+/// 实心圆形让 [BackdropFilter] 的模糊强度变化有可见差异；玻璃表面的
+/// 不透明度越低，这层色雾透出得越明显。
+class _GlassWashPainter extends CustomPainter {
+  _GlassWashPainter(this.scheme);
+
+  final ColorScheme scheme;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final double w = size.width;
+    final double h = size.height;
+    final double r = h * 0.9;
+
+    void blob(Offset center, double radius, Color color) {
+      canvas.drawCircle(center, radius, Paint()..color = color);
+    }
+
+    blob(
+      Offset(w * 0.12, h * 0.25),
+      r * 1.15,
+      scheme.primary.withValues(alpha: 0.78),
+    );
+    blob(
+      Offset(w * 0.52, h * 0.85),
+      r * 1.05,
+      scheme.tertiary.withValues(alpha: 0.72),
+    );
+    blob(
+      Offset(w * 0.9, h * 0.2),
+      r * 1.2,
+      scheme.secondary.withValues(alpha: 0.74),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlassWashPainter oldDelegate) =>
+      oldDelegate.scheme != scheme;
 }
 
 /// 顶栏统一入口（替代页面里手写的 `AppBar` + 自绘玻璃）。
@@ -231,10 +306,23 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.centerTitle,
     this.scrolledUnder = false,
     this.foregroundColor,
+    this.backgroundColor,
     this.store,
     this.toolbarHeight,
     this.leadingWidth,
     this.titleSpacing,
+    this.iconTheme,
+    this.actionsIconTheme,
+    this.titleTextStyle,
+    this.toolbarTextStyle,
+    this.elevation,
+    this.scrolledUnderElevation,
+    this.shape,
+    this.flexibleSpace,
+    this.actionsPadding,
+    this.automaticallyImplyLeading = true,
+    this.forceMaterialTransparency = false,
+    this.clipBehavior,
   });
 
   final Widget? title;
@@ -247,6 +335,9 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   final bool scrolledUnder;
 
   final Color? foregroundColor;
+
+  /// 页面自定义顶栏底色（null = 透明，交给 [AppChrome] 的实色 / 玻璃层）。
+  final Color? backgroundColor;
 
   /// 设置存储（测试注入；默认全局单例）。
   final GeneralSettingsStore? store;
@@ -261,6 +352,20 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   /// 标题起始间距（留空走主题默认）。
   final double? titleSpacing;
+
+  /// 以下为透传给 [AppBar] 的常见参数（迁移普通页面时保持原有外观）。
+  final IconThemeData? iconTheme;
+  final IconThemeData? actionsIconTheme;
+  final TextStyle? titleTextStyle;
+  final TextStyle? toolbarTextStyle;
+  final double? elevation;
+  final double? scrolledUnderElevation;
+  final ShapeBorder? shape;
+  final Widget? flexibleSpace;
+  final EdgeInsetsGeometry? actionsPadding;
+  final bool automaticallyImplyLeading;
+  final bool forceMaterialTransparency;
+  final Clip? clipBehavior;
 
   @override
   Size get preferredSize => Size.fromHeight(
@@ -278,11 +383,15 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
         // 顶栏常显玻璃（默认）：开启玻璃档位即半透明模糊，可自定义通透度；
         // 关闭后仅在内容滚过顶栏下方时启用（滚动穿透）。
         final bool frosted = scrolledUnder || settingsStore.topBarGlassAlways;
+        // 页面自带不透明底色（如纯黑阅读器）时不套玻璃，保持原样。
+        final bool opaqueCustom =
+            backgroundColor != null && backgroundColor!.a >= 1.0;
         return AppChrome(
           store: settingsStore,
           opacityOverride: settingsStore.topBarGlassOpacity,
           blurSigmaOverride: settingsStore.topBarGlassBlurSigma,
-          forceOpaque: !frosted,
+          glassWash: true,
+          forceOpaque: !frosted || opaqueCustom,
           border: scrolledUnder
               ? Border(
                   bottom: BorderSide(
@@ -297,11 +406,21 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
             bottom: bottom,
             centerTitle: centerTitle,
             foregroundColor: foregroundColor,
-            backgroundColor: Colors.transparent,
+            iconTheme: iconTheme,
+            actionsIconTheme: actionsIconTheme,
+            titleTextStyle: titleTextStyle,
+            toolbarTextStyle: toolbarTextStyle,
+            backgroundColor: backgroundColor ?? Colors.transparent,
             surfaceTintColor: Colors.transparent,
             shadowColor: Colors.transparent,
-            elevation: 0,
-            scrolledUnderElevation: 0,
+            elevation: elevation ?? 0,
+            scrolledUnderElevation: scrolledUnderElevation ?? 0,
+            shape: shape,
+            flexibleSpace: flexibleSpace,
+            actionsPadding: actionsPadding,
+            automaticallyImplyLeading: automaticallyImplyLeading,
+            forceMaterialTransparency: forceMaterialTransparency,
+            clipBehavior: clipBehavior,
             toolbarHeight: toolbarHeight,
             leadingWidth: leadingWidth,
             titleSpacing: titleSpacing,

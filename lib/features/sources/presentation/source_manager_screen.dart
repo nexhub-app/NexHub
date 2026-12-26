@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -1009,7 +1010,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     if (widget.embedded) return _buildBody(l10n, scheme, filteredSources);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
           // 可用性检测只在总源管理页出现（模块内的源页签没有 AppBar）：

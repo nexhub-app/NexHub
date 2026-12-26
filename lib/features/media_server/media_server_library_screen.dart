@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../core/navigation/app_page_route.dart';
@@ -201,7 +202,7 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(widget.library.name),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(64),

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -31,7 +32,7 @@ class SeriesDetailScreen extends StatelessWidget {
         context.read<SourceRepository>().getById(series.sourceId ?? '');
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: AutoTranslatedText(
           text: series.title,
           kind: TranslatableTextKind.title,

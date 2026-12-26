@@ -21,6 +21,7 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
@@ -333,7 +334,7 @@ class _SourceNetworkOverrideScreenState
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.sourceNetworkOverride)),
+      appBar: AppTopBar(title: Text(l10n.sourceNetworkOverride)),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[

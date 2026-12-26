@@ -276,6 +276,18 @@ void main() {
         ),
       ));
       expect(find.byType(BackdropFilter), findsOneWidget);
+      // 顶栏玻璃后方的 M3E 色雾：纯色页面背景上也能看出毛玻璃与调节变化。
+      expect(
+        find.descendant(
+          of: find.byType(AppTopBar),
+          matching: find.byWidgetPredicate(
+            (Widget w) =>
+                w is CustomPaint &&
+                w.painter.runtimeType.toString() == '_GlassWashPainter',
+          ),
+        ),
+        findsOneWidget,
+      );
       Material glassMaterial() => tester.widget<Material>(
             find
                 .descendant(

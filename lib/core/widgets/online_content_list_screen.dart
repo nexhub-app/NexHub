@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
@@ -1414,7 +1415,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final AppLocalizations l10n = AppLocalizations.of(context);
     if (widget.sources.isEmpty) {
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: () => Navigator.maybePop(context),
@@ -1432,7 +1433,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
 
     _rebuildTabController();
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.maybePop(context),
