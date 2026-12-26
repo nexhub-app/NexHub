@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/nex_surface_scope.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
+import 'app_chrome.dart';
 
 /// 应用统一「灵动」动效原语。
 ///
@@ -478,15 +480,21 @@ class AppShrinkTitleScaffold extends StatefulWidget {
 class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
   final ValueNotifier<double> _shrink = ValueNotifier<double>(0);
 
+  /// 主滚动是否已越过顶栏下方：只在翻转时通知，避免逐帧重建顶栏。
+  final ValueNotifier<bool> _scrolledUnder = ValueNotifier<bool>(false);
+
   @override
   void dispose() {
     _shrink.dispose();
+    _scrolledUnder.dispose();
     super.dispose();
   }
 
   bool _onScroll(ScrollNotification n) {
     if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
       _shrink.value = (n.metrics.pixels / 64).clamp(0.0, 1.0);
+      final bool under = n.metrics.pixels > 0.5;
+      if (under != _scrolledUnder.value) _scrolledUnder.value = under;
     }
     return false;
   }
@@ -495,17 +503,21 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: widget.backgroundColor,
-      appBar: AppBar(
-        leading: widget.leading,
-        centerTitle: widget.centerTitle,
-        actions: widget.actions,
-        title: ValueListenableBuilder<double>(
-          valueListenable: _shrink,
-          builder: (context, t, child) => Opacity(
-            opacity: 1.0 - 0.4 * t,
-            child: Transform.scale(scale: 1.0 - 0.08 * t, child: child),
+      appBar: _ScrolledAppTopBar(
+        scrolledUnder: _scrolledUnder,
+        builder: (bool scrolledUnder) => AppTopBar(
+          leading: widget.leading,
+          centerTitle: widget.centerTitle,
+          actions: widget.actions,
+          scrolledUnder: scrolledUnder,
+          title: ValueListenableBuilder<double>(
+            valueListenable: _shrink,
+            builder: (context, t, child) => Opacity(
+              opacity: 1.0 - 0.4 * t,
+              child: Transform.scale(scale: 1.0 - 0.08 * t, child: child),
+            ),
+            child: widget.title,
           ),
-          child: widget.title,
         ),
       ),
       floatingActionButton: widget.floatingActionButton,
@@ -513,6 +525,26 @@ class _AppShrinkTitleScaffoldState extends State<AppShrinkTitleScaffold> {
         onNotification: _onScroll,
         child: widget.body,
       ),
+    );
+  }
+}
+
+/// 只在「滚过 / 回落」翻转时重建的顶栏容器（保持 [PreferredSizeWidget]
+/// 契约，Scaffold.appBar 不因滚动逐帧重建）。
+class _ScrolledAppTopBar extends StatelessWidget implements PreferredSizeWidget {
+  const _ScrolledAppTopBar({required this.scrolledUnder, required this.builder});
+
+  final ValueListenable<bool> scrolledUnder;
+  final PreferredSizeWidget Function(bool scrolledUnder) builder;
+
+  @override
+  Size get preferredSize => builder(false).preferredSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: scrolledUnder,
+      builder: (BuildContext context, bool value, Widget? _) => builder(value),
     );
   }
 }
