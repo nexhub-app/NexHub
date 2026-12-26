@@ -35,7 +35,7 @@ class AppGlassBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppChrome(child: child, border: border, store: store);
+    return AppChrome(border: border, store: store, child: child);
   }
 }
 

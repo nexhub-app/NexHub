@@ -250,8 +250,6 @@ void main() {
     });
 
     testWidgets('AppShrinkTitleScaffold 滚动后顶栏进入穿透态，回顶恢复', (tester) async {
-      final GeneralSettingsStore store =
-          await _store(style: NexChromeStyle.glass);
       await tester.pumpWidget(_host(
         AppShrinkTitleScaffold(
           title: const Text('列表'),

@@ -10,6 +10,7 @@ import 'core/navigation/app_navigator.dart';
 import 'core/platform/harmony_continuation.dart';
 import 'core/platform/platform_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/background_seed_controller.dart';
 import 'core/theme/nex_expressive_theme.dart';
 import 'core/theme/nex_surface_scope.dart';
 import 'core/theme/system_wallpaper_color.dart';
@@ -43,6 +44,7 @@ class App extends StatefulWidget {
 
 class _AppState extends State<App> with WidgetsBindingObserver {
   StreamSubscription<Color?>? _wallpaperSeedSub;
+  BackgroundSeedController? _backgroundSeed;
 
   @override
   void initState() {
@@ -55,9 +57,20 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 背景图取色联动：依赖上层的 ThemeController，首次拿到 context 后挂一次。
+    if (_backgroundSeed != null) return;
+    _backgroundSeed = BackgroundSeedController(
+      theme: context.read<ThemeController>(),
+    )..attach();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wallpaperSeedSub?.cancel();
+    _backgroundSeed?.dispose();
     super.dispose();
   }
 

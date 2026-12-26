@@ -17,6 +17,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/theme/palette_style.dart';
 import '../../../core/locale/locale_controller.dart';
+import '../../../core/settings/background_image_store.dart';
 import '../../../core/settings/detail_appearance_settings.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/platform/platform_service.dart';
@@ -382,9 +383,8 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     return parts.isEmpty ? path : parts.last;
   }
 
-  /// 选择背景图并交给 [GeneralSettingsStore.setBackgroundImagePath]。
-  ///
-  /// P1 仅记录路径（P4-2 统一负责拷贝进私有目录与清理）；取消选择不做改动。
+  /// 选择背景图：先复制进应用私有目录并校验可解码（P4-2），成功后才切换
+  /// 设置并清理旧副本；校验失败弹提示并保持原背景。取消选择不做改动。
   Future<void> _pickBackgroundImage(
     BuildContext context,
     GeneralSettingsStore store,
@@ -398,7 +398,33 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     if (result == null) return; // 用户取消。
     final String? path = result.files.single.path;
     if (path == null) return; // Web 等无路径平台不支持持久化。
-    await store.setBackgroundImagePath(path);
+    final BackgroundImageStore imageStore = BackgroundImageStore();
+    final String? copied = await imageStore.importFrom(path);
+    if (copied == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context).backgroundImageImportFailed)),
+        );
+      }
+      return;
+    }
+    final String? previous = store.backgroundImagePath;
+    await store.setBackgroundImagePath(copied);
+    if (previous != null && previous != copied) {
+      await imageStore.deleteIfManaged(previous);
+    }
+  }
+
+  /// 清除背景图并删除私有目录内的旧副本（不动用户源文件）。
+  Future<void> _clearBackgroundImage(
+    BuildContext context,
+    GeneralSettingsStore store,
+  ) async {
+    final String? previous = store.backgroundImagePath;
+    await store.setBackgroundImagePath(null);
+    if (previous != null) {
+      await BackgroundImageStore().deleteIfManaged(previous);
+    }
   }
 
   @override
@@ -593,7 +619,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         SettingsTile(
                           icon: Icons.hide_image_outlined,
                           title: l10n.backgroundImageClear,
-                          onTap: () => store.setBackgroundImagePath(null),
+                          onTap: () => _clearBackgroundImage(context, store),
                         ),
                       ],
                       hairline,

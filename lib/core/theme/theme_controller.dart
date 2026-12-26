@@ -62,6 +62,7 @@ class ThemeController extends ChangeNotifier {
   bool _useMonet;
   PaletteStyle _paletteStyle;
   Color? _systemDynamicSeed;
+  Color? _backgroundSeed;
   String _appFontId = kAppFontSystemId;
   String? _appFontCustomPath;
   String? _appFontCustomFamily;
@@ -81,6 +82,21 @@ class ThemeController extends ChangeNotifier {
 
   /// 系统壁纸主色（鸿蒙莫奈 seed；未取到或非鸿蒙时为 null）。
   Color? get systemDynamicSeed => _systemDynamicSeed;
+
+  /// 背景图取色 seed（仅用户开启「背景图取色」且背景图有效时非 null）。
+  ///
+  /// 不持久化：每次启动按当前背景图重新提取（见 BackgroundSeedController）。
+  Color? get backgroundSeed => _backgroundSeed;
+
+  /// 注入背景图取色的 seed（null = 未启用 / 未取到 / 背景图失效）。
+  ///
+  /// 优先级低于系统莫奈、高于自定义 seed；不影响已持久化的自定义 `seed`，
+  /// 关闭取色后自动回到用户原本的 seed / 系统莫奈。
+  void setBackgroundSeed(Color? seed) {
+    if (_backgroundSeed == seed) return;
+    _backgroundSeed = seed;
+    notifyListeners();
+  }
 
   /// 注入系统壁纸主色（null = 不可用，回退默认 seed）。不参与持久化——
   /// 取值由 [SystemWallpaperColor] 在进程内缓存（壁纸变化实时推送），
@@ -339,6 +355,10 @@ class ThemeController extends ChangeNotifier {
   /// 当前是否选中「玄色」专属主题（近黑底 + 赤强调色）。
   bool get isXuanSe => _seed == AppTokens.seedXuanSe;
 
+  /// 非系统莫奈路径下的有效 seed：开启背景图取色且取到色时优先背景图 seed，
+  /// 否则回落到用户自定义 seed。
+  Color get _effectiveSeed => _backgroundSeed ?? _seed;
+
   ThemeData lightTheme([ColorScheme? systemScheme]) {
     // 玄色优先：显式手工主题不被莫奈动态色覆盖。
     if (isXuanSe) return AppTheme.xuanSe(fontFamily: appFontFamily);
@@ -359,7 +379,7 @@ class ThemeController extends ChangeNotifier {
       );
     }
     return AppTheme.light(
-      seed: _seed,
+      seed: _effectiveSeed,
       variant: _paletteStyle.variant,
       fontFamily: appFontFamily,
     );
@@ -379,7 +399,7 @@ class ThemeController extends ChangeNotifier {
       );
     }
     return AppTheme.dark(
-      seed: _seed,
+      seed: _effectiveSeed,
       variant: _paletteStyle.variant,
       fontFamily: appFontFamily,
     );

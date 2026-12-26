@@ -395,6 +395,7 @@
   "backgroundImageDesc": "仅在非阅读/播放页面显示；默认关闭",
   "backgroundImagePick": "选择背景图",
   "backgroundImageClear": "清除背景图",
+  "backgroundImageImportFailed": "无法读取该图片，已保持原背景",
   "backgroundImageNone": "未设置",
   "backgroundDimTitle": "背景压暗强度",
   "backgroundBlurTitle": "背景模糊",

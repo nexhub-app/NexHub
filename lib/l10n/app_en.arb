@@ -404,6 +404,7 @@
   "backgroundImageDesc": "Shown behind non-reading/playback pages; off by default",
   "backgroundImagePick": "Choose background image",
   "backgroundImageClear": "Clear background image",
+  "backgroundImageImportFailed": "Could not read this image; keeping the current background",
   "backgroundImageNone": "Not set",
   "backgroundDimTitle": "Background dim",
   "backgroundBlurTitle": "Background blur",

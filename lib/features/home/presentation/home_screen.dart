@@ -8,7 +8,7 @@ import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/app_animations.dart';
-import '../../../core/widgets/nex_ambient_background.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/widgets/two_pane_detail.dart';
 import '../../manga/presentation/comic_home_screen.dart';
 import '../../media/presentation/media_home_screen.dart';
@@ -23,7 +23,7 @@ import 'browse_page.dart';
 /// 内容延伸到栏后，滚动时从玻璃底栏后穿透）+ [IndexedStack]。
 /// [IndexedStack] 保持所有 Tab 页面状态，避免切换时重建。
 ///
-/// 移动端主框架最底层铺一层 [NexAmbientBackground] 氛围底：玻璃底栏后面
+/// 主框架最底层铺一层 [AppBackdrop]：默认是流动氛围底，用户开启背景图后
 /// 除滚动穿过的内容外，无内容处透出这层带主题色晕的底色，模糊后仍有层次。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -144,7 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // （列表 | 详情 同屏），列表区随栏打开自动收窄；系统返回先关栏。
     // 承载逻辑集中在 [TwoPaneDetailHost]（作用域 + 收窄 + 返回关栏）。
     if (width >= AppTokens.desktopBreakpoint) {
-      return NexAmbientBackground(
+      return AppBackdrop(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: TwoPaneDetailHost(
@@ -172,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // 移动端：玻璃底导 + IndexedStack。extendBody 让内容延伸到底栏后面
     // （底栏高度经 MediaQuery 注入 body），滚动时封面等内容从玻璃底栏后
     // 穿过，模糊透视；收尾条目靠各列表的底部避让滚出遮挡区。
-    return NexAmbientBackground(
+    return AppBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
