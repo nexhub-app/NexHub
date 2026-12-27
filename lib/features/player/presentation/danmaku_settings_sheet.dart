@@ -5,6 +5,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/danmaku/danmaku_settings.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../settings/presentation/widgets/settings_widgets.dart';
 
 /// 弹幕设置面板（底部弹出 Sheet）。
@@ -29,7 +30,7 @@ class DanmakuSettingsSheet extends StatefulWidget {
     required ValueChanged<DanmakuSettings> onChanged,
     VoidCallback? onMatch,
   }) {
-    return showModalBottomSheet<void>(
+    return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -101,122 +102,116 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
 
     return AppSheetBody(
       child: Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            _header(context, l10n, theme),
-            Flexible(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.spaceLg,
-                  vertical: AppTokens.spaceSm,
-                ),
-                children: <Widget>[
-                  if (widget.onMatch != null)
-                    ListTile(
-                      leading: const Icon(Icons.sync_alt_rounded),
-                      title: Text(l10n.danmakuMatchEpisode),
-                      subtitle: Text(l10n.danmakuSearchHint),
-                      onTap: () {
-                        Navigator.of(context).maybePop();
-                        widget.onMatch?.call();
-                      },
-                    ),
-                  _keywordSection(l10n, theme),
-                  // 以下滑块 / 开关复用设置页统一组件（灵动脉冲 + 统一手感）。
-                  SettingsSliderTile(
-                    label: l10n.danmakuTimeOffset,
-                    value: _settings.timeOffset,
-                    min: -10,
-                    max: 10,
-                    divisions: 20,
-                    display: _settings.timeOffset.toStringAsFixed(1),
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(timeOffset: v)),
-                  ),
-                  SettingsSliderTile(
-                    label: l10n.danmakuArea,
-                    value: _settings.area,
-                    min: 0.1,
-                    max: 1.0,
-                    divisions: 9,
-                    display: _settings.area.toStringAsFixed(1),
-                    onChanged: (v) => _update(_settings.copyWith(area: v)),
-                  ),
-                  SettingsSliderTile(
-                    label: l10n.danmakuDuration,
-                    value: _settings.duration,
-                    min: 3,
-                    max: 15,
-                    divisions: 12,
-                    display: _settings.duration.toStringAsFixed(0),
-                    onChanged: (v) => _update(_settings.copyWith(duration: v)),
-                  ),
-                  SettingsSliderTile(
-                    label: l10n.danmakuLineHeight,
-                    value: _settings.lineHeight,
-                    min: 1.0,
-                    max: 2.0,
-                    divisions: 10,
-                    display: _settings.lineHeight.toStringAsFixed(1),
-                    onChanged: (v) => _update(_settings.copyWith(lineHeight: v)),
-                  ),
-                  SettingsSliderTile(
-                    label: l10n.danmakuFontSize,
-                    value: _settings.fontSize,
-                    min: 12,
-                    max: 28,
-                    divisions: 16,
-                    display: _settings.fontSize.toStringAsFixed(0),
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(fontSize: v)),
-                  ),
-                  SettingsSliderTile(
-                    label: l10n.danmakuOpacity,
-                    value: _settings.opacity,
-                    min: 0.1,
-                    max: 1.0,
-                    divisions: 9,
-                    display: '${(_settings.opacity * 100).round()}%',
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(opacity: v)),
-                  ),
-                  SettingsSwitchTile(
-                    title: l10n.danmakuHideTop,
-                    value: _settings.hideTop,
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(hideTop: v)),
-                  ),
-                  SettingsSwitchTile(
-                    title: l10n.danmakuHideBottom,
-                    value: _settings.hideBottom,
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(hideBottom: v)),
-                  ),
-                  SettingsSwitchTile(
-                    title: l10n.danmakuHideScroll,
-                    value: _settings.hideScroll,
-                    onChanged: (v) =>
-                        _update(_settings.copyWith(hideScroll: v)),
-                  ),
-                  SettingsSwitchTile(
-                    title: l10n.danmakuFollowSpeed,
-                    value: _settings.followPlaybackSpeed,
-                    onChanged: (v) => _update(
-                        _settings.copyWith(followPlaybackSpeed: v)),
-                  ),
-                  const SizedBox(height: AppTokens.spaceLg),
-                ],
-              ),
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+          ),
+          child: ListView(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.spaceLg,
+              vertical: AppTokens.spaceSm,
             ),
-          ],
+            children: <Widget>[
+              // 顶栏随内容一起滚动，不固定吸顶。
+              _header(context, l10n, theme),
+              if (widget.onMatch != null)
+                ListTile(
+                  leading: const Icon(Icons.sync_alt_rounded),
+                  title: Text(l10n.danmakuMatchEpisode),
+                  subtitle: Text(l10n.danmakuSearchHint),
+                  onTap: () {
+                    Navigator.of(context).maybePop();
+                    widget.onMatch?.call();
+                  },
+                ),
+              _keywordSection(l10n, theme),
+              // 以下滑块 / 开关复用设置页统一组件（灵动脉冲 + 统一手感）。
+              SettingsSliderTile(
+                label: l10n.danmakuTimeOffset,
+                value: _settings.timeOffset,
+                min: -10,
+                max: 10,
+                divisions: 20,
+                display: _settings.timeOffset.toStringAsFixed(1),
+                onChanged: (v) =>
+                    _update(_settings.copyWith(timeOffset: v)),
+              ),
+              SettingsSliderTile(
+                label: l10n.danmakuArea,
+                value: _settings.area,
+                min: 0.1,
+                max: 1.0,
+                divisions: 9,
+                display: _settings.area.toStringAsFixed(1),
+                onChanged: (v) => _update(_settings.copyWith(area: v)),
+              ),
+              SettingsSliderTile(
+                label: l10n.danmakuDuration,
+                value: _settings.duration,
+                min: 3,
+                max: 15,
+                divisions: 12,
+                display: _settings.duration.toStringAsFixed(0),
+                onChanged: (v) => _update(_settings.copyWith(duration: v)),
+              ),
+              SettingsSliderTile(
+                label: l10n.danmakuLineHeight,
+                value: _settings.lineHeight,
+                min: 1.0,
+                max: 2.0,
+                divisions: 10,
+                display: _settings.lineHeight.toStringAsFixed(1),
+                onChanged: (v) => _update(_settings.copyWith(lineHeight: v)),
+              ),
+              SettingsSliderTile(
+                label: l10n.danmakuFontSize,
+                value: _settings.fontSize,
+                min: 12,
+                max: 28,
+                divisions: 16,
+                display: _settings.fontSize.toStringAsFixed(0),
+                onChanged: (v) =>
+                    _update(_settings.copyWith(fontSize: v)),
+              ),
+              SettingsSliderTile(
+                label: l10n.danmakuOpacity,
+                value: _settings.opacity,
+                min: 0.1,
+                max: 1.0,
+                divisions: 9,
+                display: '${(_settings.opacity * 100).round()}%',
+                onChanged: (v) =>
+                    _update(_settings.copyWith(opacity: v)),
+              ),
+              SettingsSwitchTile(
+                title: l10n.danmakuHideTop,
+                value: _settings.hideTop,
+                onChanged: (v) =>
+                    _update(_settings.copyWith(hideTop: v)),
+              ),
+              SettingsSwitchTile(
+                title: l10n.danmakuHideBottom,
+                value: _settings.hideBottom,
+                onChanged: (v) =>
+                    _update(_settings.copyWith(hideBottom: v)),
+              ),
+              SettingsSwitchTile(
+                title: l10n.danmakuHideScroll,
+                value: _settings.hideScroll,
+                onChanged: (v) =>
+                    _update(_settings.copyWith(hideScroll: v)),
+              ),
+              SettingsSwitchTile(
+                title: l10n.danmakuFollowSpeed,
+                value: _settings.followPlaybackSpeed,
+                onChanged: (v) => _update(
+                    _settings.copyWith(followPlaybackSpeed: v)),
+              ),
+              const SizedBox(height: AppTokens.spaceLg),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -224,12 +219,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
   Widget _header(
       BuildContext context, AppLocalizations l10n, ThemeData theme) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.spaceLg,
-        AppTokens.spaceMd,
-        AppTokens.spaceSm,
-        AppTokens.spaceSm,
-      ),
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
       child: Row(
         children: <Widget>[
           Expanded(

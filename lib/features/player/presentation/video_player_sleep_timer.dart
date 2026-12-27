@@ -4,7 +4,7 @@ extension _VideoSleepTimer on _VideoPlayerScreenState {
   void _showSleepTimerPicker(AppLocalizations l10n) {
     // 面板打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => SafeArea(

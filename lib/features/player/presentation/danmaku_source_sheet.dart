@@ -4,6 +4,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/danmaku/danmaku_source.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
 
 /// 弹幕源选择面板（底部弹出 Sheet）。
@@ -40,7 +41,7 @@ class DanmakuSourceSheet extends StatefulWidget {
     String currentCustomUrl = '',
     ValueChanged<String>? onCustomUrl,
   }) {
-    return showModalBottomSheet<void>(
+    return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'app_tokens.dart';
 import 'nex_expressive_theme.dart';
 
 /// 界面表面风格：非沉浸页可使用 M3 Expressive；沉浸阅读/播放页固定 Focus。
@@ -172,5 +173,117 @@ Future<T?> showNexFocusModalBottomSheet<T>({
     anchorPoint: anchorPoint,
     sheetAnimationStyle: sheetAnimationStyle,
     requestFocus: requestFocus,
+  );
+}
+
+/// 沉浸式面板统一入口：竖屏从底部弹出（沿用 [showNexFocusModalBottomSheet]），
+/// 横屏从屏幕右侧滑出，避免宽屏下底部面板遮挡画面中央。
+///
+/// 仅用于播放器 / 阅读器等 focus 场景；横屏分支忽略底部 sheet 专属参数
+/// （[enableDrag] / [showDragHandle] / [shape] 等，统一使用左侧圆角抽屉）。
+Future<T?> showNexFocusPanel<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool isScrollControlled = true,
+  Color? backgroundColor,
+  String? barrierLabel,
+  double? elevation,
+  ShapeBorder? shape,
+  Clip? clipBehavior,
+  BoxConstraints? constraints,
+  Color? barrierColor,
+  bool isDismissible = true,
+  bool enableDrag = true,
+  bool? showDragHandle,
+  bool useSafeArea = false,
+  bool useRootNavigator = false,
+  double scrollControlDisabledMaxHeightRatio = 9 / 16,
+  Offset? anchorPoint,
+  AnimationStyle? sheetAnimationStyle,
+  bool? requestFocus,
+}) {
+  final bool landscape =
+      MediaQuery.maybeOf(context)?.orientation == Orientation.landscape;
+  if (!landscape) {
+    return showNexFocusModalBottomSheet<T>(
+      context: context,
+      builder: builder,
+      backgroundColor: backgroundColor,
+      barrierLabel: barrierLabel,
+      elevation: elevation,
+      shape: shape,
+      clipBehavior: clipBehavior,
+      constraints: constraints,
+      barrierColor: barrierColor,
+      isScrollControlled: isScrollControlled,
+      scrollControlDisabledMaxHeightRatio: scrollControlDisabledMaxHeightRatio,
+      useRootNavigator: useRootNavigator,
+      isDismissible: isDismissible,
+      enableDrag: enableDrag,
+      showDragHandle: showDragHandle,
+      useSafeArea: useSafeArea,
+      anchorPoint: anchorPoint,
+      sheetAnimationStyle: sheetAnimationStyle,
+      requestFocus: requestFocus,
+    );
+  }
+
+  return showGeneralDialog<T>(
+    context: context,
+    useRootNavigator: useRootNavigator,
+    barrierDismissible: isDismissible,
+    barrierColor: barrierColor ?? Colors.black54,
+    barrierLabel:
+        barrierLabel ?? MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    transitionDuration: const Duration(milliseconds: 220),
+    pageBuilder: (
+      BuildContext routeContext,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+    ) {
+      final mq = MediaQuery.of(routeContext);
+      final double width = (mq.size.width * 0.46).clamp(280.0, 420.0);
+      return NexSurfaceScope.focus(
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(
+            width: width,
+            height: mq.size.height,
+            child: Material(
+              color: backgroundColor ??
+                  Theme.of(routeContext).colorScheme.surface,
+              elevation: elevation ?? 8,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.horizontal(
+                  left: Radius.circular(AppTokens.radiusLg),
+                ),
+              ),
+              clipBehavior: clipBehavior ?? Clip.antiAlias,
+              // 用 Builder 把 builder 的 context 放进 focus 子树内。
+              child: Builder(builder: builder),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (
+      BuildContext context,
+      Animation<double> animation,
+      Animation<double> secondaryAnimation,
+      Widget child,
+    ) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      );
+    },
   );
 }

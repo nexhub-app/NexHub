@@ -16,6 +16,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../../core/async_session.dart';
 import '../../../core/widgets/app_filter_chip.dart';
+import '../../../core/widgets/app_list_tile.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/danmaku/bilibili_danmaku_service.dart';
 import '../../../core/comic/image_favorite_manager.dart';
@@ -226,7 +227,7 @@ class VideoPlayerScreen extends StatefulWidget implements FocusSurfacePage {
 }
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   // 注意：_controller 不在 initState 同步创建，而是在 _init() 中、等上一次播放器
   // 原生释放完成后再创建。否则新 Player 的 mpv 上下文会与尚未释放的旧 surface
   // 重叠，连续多次打开会在第三次冲突杀进程（Lost connection to device）。
@@ -425,6 +426,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 控制栏隐藏租约计数：拖动进度 / 打开菜单时递增，禁止自动隐藏；
   /// 释放归零后重启自动隐藏倒计时。
   int _panelHoldCount = 0;
+
+  /// 控制栏上方「倍速直选列表」展开状态（不弹底部窗口，点选即生效）。
+  bool _speedPickerOpen = false;
+
+  /// 倍速列表从控制栏向上延伸的展开动画（0=收起，1=展开）。
+  late final AnimationController _speedPickerController;
+  late final Animation<double> _speedPickerAnim;
 
   /// 持有控制栏：禁止自动隐藏（拖动进度条 / 菜单打开期间调用）。
   void _acquirePanelHold() {
@@ -812,6 +820,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _speedPickerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _speedPickerAnim = CurvedAnimation(
+      parent: _speedPickerController,
+      curve: Curves.easeOutCubic,
+    );
     // 首帧后把默认弹幕设置（字号/不透明度/区域）同步到弹幕层，
     // 否则覆盖层会沿用 canvas_danmaku 的默认值（区域=全屏、字号=16）。
     // 注意：此时 _controller 尚未创建（在 _init 中等旧播放器释放后才建），
@@ -2417,7 +2433,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       final streams =
           _serverLastInfo?.audioStreams ?? const <ServerMediaStream>[];
       if (streams.isEmpty) return;
-      final picked = await showNexFocusModalBottomSheet<int>(
+      final picked = await showNexFocusPanel<int>(
         context: ctx,
         isScrollControlled: true,
         builder: (sheetCtx) => SafeArea(
@@ -2453,7 +2469,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         .toList();
     if (tracks.isEmpty) return;
     final current = _controller.currentAudioTrack;
-    final picked = await showNexFocusModalBottomSheet<AudioTrack>(
+    final picked = await showNexFocusPanel<AudioTrack>(
       context: ctx,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
@@ -2849,7 +2865,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final queue = await _queueStore.getQueue();
     final current = await _queueStore.getCurrent();
     if (!mounted) return;
-    showNexFocusModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -3826,7 +3842,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         const Duration(milliseconds: 600)) {
       return;
     }
-    setState(() => _uiVisible = !_uiVisible);
+    setState(() {
+      _uiVisible = !_uiVisible;
+      if (!_uiVisible) _closeSpeedPicker();
+    });
     if (_uiVisible) {
       _scheduleUiHide();
     } else {
@@ -4071,94 +4090,122 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
   }
 
-  /// 倍速选择面板（底部弹出，点击即生效）。
-  void _showSpeedPicker(AppLocalizations l10n) {
-    const speeds = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-    final current = _controller.playbackSpeed;
+  /// 切换控制栏上方的倍速直选列表（不弹底部窗口，点选即生效）。
+  void _toggleSpeedPicker() {
+    setState(() => _speedPickerOpen = !_speedPickerOpen);
+    if (_speedPickerOpen) {
+      _acquirePanelHold();
+      unawaited(_speedPickerController.forward());
+    } else {
+      unawaited(_speedPickerController.reverse());
+      _releasePanelHold();
+    }
+  }
 
-    // 面板打开期间持有控制栏，禁止自动隐藏。
-    _acquirePanelHold();
-    showNexFocusModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext ctx) {
-        final mq = MediaQuery.of(ctx);
-        return SafeArea(
+  /// 收起倍速直选列表（控制栏隐藏 / 打开其他面板时调用）。
+  void _closeSpeedPicker() {
+    if (!_speedPickerOpen) return;
+    _speedPickerOpen = false;
+    unawaited(_speedPickerController.reverse());
+    _releasePanelHold();
+  }
+
+  /// 应用倍速并收起直选列表。
+  void _selectSpeed(double s) {
+    setState(() {
+      _speedPickerOpen = false;
+      _playerSettings = _playerSettings.copyWith(playbackSpeed: s);
+    });
+    unawaited(_speedPickerController.reverse());
+    _releasePanelHold();
+    unawaited(_controller.setPlaybackSpeed(s));
+    unawaited(_saveEpisodeSetting('playbackSpeed', s));
+    _applyDanmakuOption();
+  }
+
+  /// 倍速竖向列表：从控制栏当前位置向上延伸展开，带高度 / 淡入 / 上滑动画。
+  Widget _buildSpeedPickerList() {
+    const speeds = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+    double current = 1.0;
+    try {
+      current = _controller.playbackSpeed;
+    } on Object {
+      // 读取失败回退 1.0。
+    }
+    final theme = Theme.of(context);
+    final Widget panel = Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(
+          right: AppTokens.spaceMd,
+          bottom: AppTokens.spaceSm,
+        ),
+        child: Container(
+          width: 96,
+          padding: const EdgeInsets.all(AppTokens.spaceXs),
+          decoration: BoxDecoration(
+            color: Colors.black54,
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          ),
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: mq.size.height * 0.85),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.all(AppTokens.spaceMd),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          l10n.playerPlaybackSpeed,
-                          style: Theme.of(context).textTheme.titleMedium,
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (final s in speeds)
+                    Material(
+                      color: s == current
+                          ? theme.colorScheme.primary
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      child: InkWell(
+                        onTap: () => _selectSpeed(s),
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Center(
+                            child: Text(
+                              '${s}x',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: s == current
+                                    ? theme.colorScheme.onPrimary
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      Text(
-                        '${current}x',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                      ),
-                      const SizedBox(width: AppTokens.spaceSm),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: speeds
-                        .map((s) => ListTile(
-                              dense: true,
-                              // 选中态=主题色强调（不加行内 √，保证居中行对齐一致）。
-                              title: Center(
-                                child: Text(
-                                  '${s}x',
-                                  style: s == current
-                                      ? TextStyle(
-                                          color:
-                                              Theme.of(ctx).colorScheme.primary)
-                                      : null,
-                                ),
-                              ),
-                              onTap: () {
-                                unawaited(_controller.setPlaybackSpeed(s));
-                                _playerSettings =
-                                    _playerSettings.copyWith(playbackSpeed: s);
-                                unawaited(
-                                    _saveEpisodeSetting('playbackSpeed', s));
-                                _applyDanmakuOption();
-                                Navigator.pop(ctx);
-                              },
-                            ))
-                        .toList(),
-                  ),
-                ),
-                const SizedBox(height: AppTokens.spaceSm),
-              ],
+                    ),
+                ],
+              ),
             ),
           ),
-        );
-      },
-    )
-        // 面板关闭后释放控制栏租约。
-        .whenComplete(_releasePanelHold);
+        ),
+      ),
+    );
+    // 展开/收起动画由外层 SizeTransition + FadeTransition 驱动。
+    return panel;
+  }
+
+  /// 倍速列表容器：底边贴住控制栏，从当前位置向上延伸并淡入。
+  Widget _buildAnimatedSpeedPicker() {
+    return SizeTransition(
+      sizeFactor: _speedPickerAnim,
+      alignment: Alignment.bottomCenter,
+      child: FadeTransition(
+        opacity: _speedPickerAnim,
+        child: _buildSpeedPickerList(),
+      ),
+    );
   }
 
   /// 功能5：选择长按自定义倍速值（更多菜单入口）。
   Future<void> _pickLongPressSpeed(BuildContext ctx) async {
     const options = <double>[1.5, 2.0, 2.5, 3.0];
-    final selected = await showNexFocusModalBottomSheet<double>(
+    final selected = await showNexFocusPanel<double>(
       context: ctx,
       isScrollControlled: true,
       builder: (BuildContext sheetCtx) => SafeArea(
@@ -4299,6 +4346,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _sleepEpisodesRemaining = 0;
     _gestureIndicatorTimer?.cancel();
     _uiHideTimer?.cancel();
+    _speedPickerController.dispose();
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
@@ -5128,12 +5176,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       onSettings: _openDanmakuSettings,
       onLongPressSettings: _openDanmakuSource,
     );
-    // 倍速（弹出选择面板）
+    // 倍速（控制栏上方直接展开可选列表）
     final Widget speedButton = _ControlButton(
       key: const Key('player_quick_speed'),
       icon: Icons.speed_rounded,
       tooltip: '${l10n.playerPlaybackSpeed} ${_controller.playbackSpeed}x',
-      onTap: () => _showSpeedPicker(l10n),
+      onTap: _toggleSpeedPicker,
     );
     // 比例（循环 default / 4:3 / 16:9 / fill）
     final Widget aspectButton = _ControlButton(
@@ -5264,6 +5312,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            // 倍速直选竖向列表（从当前位置向上延伸，不弹独立窗口）
+            _buildAnimatedSpeedPicker(),
             // 解析二级进度（加载态可见，复用 State 级 _resolveProgress）
             ValueListenableBuilder<double?>(
               valueListenable: _resolveProgress,

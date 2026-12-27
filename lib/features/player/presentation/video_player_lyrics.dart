@@ -6,7 +6,7 @@ extension _VideoLyrics on _VideoPlayerScreenState {
     final List<AudioLyricLine> lines = _lyricLines;
     if (lines.isEmpty) return;
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => _LyricsSheet(
