@@ -896,13 +896,15 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
 
   /// 搜索页头部控件（与搜索框 padding 一致）。
   ///
-  /// 单行：左侧源下拉（点击弹出源选择弹层，快速勾选参与搜索的源）
-  ///      + 右侧字段筛选胶囊(全部/标签/作者/导演/主演/作品)。
-  /// 源选择不再单独占据一行，节省纵向空间。
+  /// 单行横向滚动：源下拉（点击弹出源选择弹层，快速勾选参与搜索的源）
+  /// 与字段筛选胶囊(全部/标签/作者/导演/主演/作品)同处一条横向列表，
+  /// 左右滚动时一起移动（源下拉不钉死在左侧）；源选择不再单独占据一行。
+  /// 桌面端允许鼠标拖动与滚轮横向滚动，避免只能靠触摸横滑。
   Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
     final sourceRepo = context.read<SourceRepository>();
     final sources = sourceRepo.byType(widget.sourceType);
     _ensureSelectionInit(sources);
+    final List<(String, String?)> fields = _fieldEntries(l10n);
 
     return Padding(
       // 与搜索框的 EdgeInsets.symmetric(horizontal: spaceLg) 完全对齐
@@ -912,41 +914,33 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
         children: <Widget>[
           SizedBox(
             height: 40,
-            child: Row(
-              children: <Widget>[
-                _sourceDropdown(l10n, sources),
-                const SizedBox(width: AppTokens.spaceXs),
-                // 字段筛选胶囊（按模块类型显示对应字段）：
-                // 小说/漫画：标签 + 作者（无导演/主演概念）
-                // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
-                // 桌面端：允许鼠标拖动与滚轮横向滚动，避免只能靠触摸横滑。
-                Expanded(
-                  child: Listener(
-                    onPointerSignal: _onFieldPointerSignal,
-                    child: ScrollConfiguration(
-                      behavior: ScrollConfiguration.of(context).copyWith(
-                        dragDevices: <PointerDeviceKind>{
-                          PointerDeviceKind.touch,
-                          PointerDeviceKind.mouse,
-                          PointerDeviceKind.trackpad,
-                          PointerDeviceKind.stylus,
-                        },
-                      ),
-                      child: ListView.separated(
-                        controller: _fieldScrollController,
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _fieldEntries(l10n).length,
-                        separatorBuilder: (_, __) =>
-                            const SizedBox(width: AppTokens.spaceXs),
-                        itemBuilder: (_, i) {
-                          final entry = _fieldEntries(l10n)[i];
-                          return _fieldPill(entry.$1, entry.$2);
-                        },
-                      ),
-                    ),
-                  ),
+            child: Listener(
+              onPointerSignal: _onFieldPointerSignal,
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(
+                  dragDevices: <PointerDeviceKind>{
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.mouse,
+                    PointerDeviceKind.trackpad,
+                    PointerDeviceKind.stylus,
+                  },
                 ),
-              ],
+                child: ListView.separated(
+                  controller: _fieldScrollController,
+                  scrollDirection: Axis.horizontal,
+                  // 首项为源下拉，其余为字段筛选胶囊（按模块类型显示对应字段）：
+                  // 小说/漫画：标签 + 作者（无导演/主演概念）
+                  // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
+                  itemCount: fields.length + 1,
+                  separatorBuilder: (_, __) =>
+                      const SizedBox(width: AppTokens.spaceXs),
+                  itemBuilder: (_, i) {
+                    if (i == 0) return _sourceDropdown(l10n, sources);
+                    final entry = fields[i - 1];
+                    return _fieldPill(entry.$1, entry.$2);
+                  },
+                ),
+              ),
             ),
           ),
           const SizedBox(height: AppTokens.spaceSm),
