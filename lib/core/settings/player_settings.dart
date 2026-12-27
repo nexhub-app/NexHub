@@ -25,6 +25,14 @@ enum PlayerAspectRatio { defaultRatio, ratio43, ratio169, fill }
 /// 默认值；[auto]：不锁定，跟随系统旋转设置。
 enum PlayerLockOrientation { auto, portrait, landscape, followVideo }
 
+/// 播放器设置存档结构版本。
+///
+/// 2：`lockOrientation` 默认值由 `landscape` 改为 `followVideo`（跟随视频）。
+/// 旧存档里存的 `landscape` 只是「当时的默认值」——设置页每次保存都整包落盘，
+/// 从没碰过方向选项的设备也存着它——无法与「用户主动选横屏」区分，因此
+/// 版本 < 2 的存档一律按新默认值读取一次；用户之后的选择会以 v2 写回。
+const int kPlayerSettingsSchema = 2;
+
 /// 播放器左右拖动 Seek 区间倍率。
 enum SeekMultiplier { half, normal, double }
 
@@ -192,6 +200,8 @@ class PlayerSettings {
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
+        // 存档结构版本：用于「新默认值」的一次性迁移（见 [fromJson]）。
+        'schema': kPlayerSettingsSchema,
         'decodeMode': decodeMode.name,
         'audioChannel': audioChannel.name,
         'aspectRatio': aspectRatio.name,
@@ -246,13 +256,21 @@ class PlayerSettings {
         orElse: () => PlayerAspectRatio.defaultRatio,
       );
     }
-    // 缺失 / 非法值回退到默认「跟随视频」，老用户已持久化过的选择不受影响。
+    // 缺失 / 非法值回退到默认「跟随视频」。
     PlayerLockOrientation lockOrientation = PlayerLockOrientation.followVideo;
     if (json['lockOrientation'] is String) {
       lockOrientation = PlayerLockOrientation.values.firstWhere(
         (e) => e.name == json['lockOrientation'],
         orElse: () => PlayerLockOrientation.followVideo,
       );
+      // 旧版存档（无 schema 或 < 2）里的 landscape 只是旧版的默认横屏，一律按
+      // 新默认值「跟随视频」读取；用户改过之后会以 v2 写回，尊重其选择。
+      // auto / portrait 是与默认不同的行为，只会是用户主动选的，保持不动。
+      final int schema = (json['schema'] as num?)?.toInt() ?? 1;
+      if (schema < kPlayerSettingsSchema &&
+          lockOrientation == PlayerLockOrientation.landscape) {
+        lockOrientation = PlayerLockOrientation.followVideo;
+      }
     }
     SeekMultiplier seekMultiplier = SeekMultiplier.normal;
     if (json['seekMultiplier'] is String) {

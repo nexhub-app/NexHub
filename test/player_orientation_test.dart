@@ -5,12 +5,21 @@
 // 尺寸未就绪时的暂缓语义。
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexhub/core/comic/models/reader_preferences.dart';
 import 'package:nexhub/core/player/player_orientation.dart';
 import 'package:nexhub/core/settings/player_settings.dart';
 
 void main() {
+  // 旧版（无 schema）设置页整包落盘的形态：「跟随视频」出现前的构造默认
+  // landscape 也被原样写入，从没碰过方向选项的设备存的就是它。
+  Map<String, dynamic> legacyJson(PlayerLockOrientation o) =>
+      <String, dynamic>{...PlayerSettings(lockOrientation: o).toJson()}
+        ..remove('schema');
+
   group('resolvePlayerOrientations', () {
     const List<DeviceOrientation> landscape = <DeviceOrientation>[
       DeviceOrientation.landscapeLeft,
@@ -150,6 +159,65 @@ void main() {
           'lockOrientation': 'not-a-mode',
         }).lockOrientation,
         PlayerLockOrientation.followVideo,
+      );
+    });
+  });
+
+  group('PlayerSettings.lockOrientation 旧默认值迁移', () {
+    test('旧存档里的 landscape 只是旧版默认值，按跟随视频读取', () {
+      final restored = PlayerSettings.fromJson(
+        legacyJson(PlayerLockOrientation.landscape),
+      );
+      expect(restored.lockOrientation, PlayerLockOrientation.followVideo);
+    });
+
+    test('旧存档里明确选择的 portrait / auto 保持不变', () {
+      for (final PlayerLockOrientation o in <PlayerLockOrientation>[
+        PlayerLockOrientation.portrait,
+        PlayerLockOrientation.auto,
+      ]) {
+        expect(
+          PlayerSettings.fromJson(legacyJson(o)).lockOrientation,
+          o,
+          reason: 'explicit legacy choice must survive (mode=$o)',
+        );
+      }
+    });
+
+    test('迁移后以新版写回；用户再选回横屏则一直生效', () {
+      final PlayerSettings migrated = PlayerSettings.fromJson(
+        legacyJson(PlayerLockOrientation.landscape),
+      );
+      expect(migrated.toJson()['schema'], kPlayerSettingsSchema);
+
+      final PlayerSettings rechosen = PlayerSettings.fromJson(
+        migrated
+            .copyWith(lockOrientation: PlayerLockOrientation.landscape)
+            .toJson(),
+      );
+      expect(rechosen.lockOrientation, PlayerLockOrientation.landscape);
+    });
+  });
+
+  group('PlayerSettingsStore 迁移落盘', () {
+    test('读旧存档得到跟随视频，保存后带 schema 且不再被迁移', () async {
+      final InMemoryBackend backend = InMemoryBackend();
+      await backend.set(
+        'player_settings_v1',
+        jsonEncode(legacyJson(PlayerLockOrientation.landscape)),
+      );
+      final PlayerSettingsStore store = PlayerSettingsStore(backend: backend);
+
+      final PlayerSettings loaded = await store.load();
+      expect(loaded.lockOrientation, PlayerLockOrientation.followVideo);
+
+      // 用户之后在设置页明确选回横屏并保存：读回仍是横屏。
+      await store.save(
+        loaded.copyWith(lockOrientation: PlayerLockOrientation.landscape),
+      );
+      expect(
+        (await store.load()).lockOrientation,
+        PlayerLockOrientation.landscape,
       );
     });
   });

@@ -499,7 +499,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (_playerSettings.lockOrientation != PlayerLockOrientation.followVideo) {
       return;
     }
-    final bool isPhone = MediaQuery.of(context).size.shortestSide < 600;
+    final double shortestSide = MediaQuery.of(context).size.shortestSide;
+    final bool isPhone = shortestSide < 600;
     final List<DeviceOrientation>? orients = resolvePlayerOrientations(
       mode: PlayerLockOrientation.followVideo,
       isPhone: isPhone,
@@ -509,12 +510,24 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (orients == null) return;
     _autoOrientationApplied = true;
     _controller.setBaseOrientations(orients);
-    if (!isPhone || !PlatformService.instance.isMobile) return;
+    // 真机诊断：视频宽高 → 判定结果 → 是否真正下发给系统（非手机形态只记录
+    // 全屏基准方向、不锁屏）。排查「不按宽高自动横竖屏」看这条即知断在哪环。
+    final bool lockable = isPhone && PlatformService.instance.isMobile;
+    AppLog.instance.i('[播放方向] 跟随视频 ${w}x$h → ${_describeOrientations(orients)}'
+        '（短边 ${shortestSide.toStringAsFixed(0)}，'
+        '${lockable ? '已下发' : '非手机形态，不下发'}）');
+    if (!lockable) return;
     try {
       await SystemChrome.setPreferredOrientations(orients);
     } on Object {
       // 平台不支持，忽略。
     }
+  }
+
+  /// 方向列表的可读名（诊断日志用）：竖屏 / 横屏 / 不锁。
+  static String _describeOrientations(List<DeviceOrientation> o) {
+    if (o.isEmpty) return '不锁方向';
+    return o.first == DeviceOrientation.portraitUp ? '竖屏' : '横屏';
   }
 
   /// 手动旋转（底部栏按钮）：锁到与当前方向相反的方向，会话内覆盖自动判定。
@@ -1481,7 +1494,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
 
   Future<void> _applyLockOrientation(PlayerLockOrientation o) async {
     // 桌面端（短边 ≥ 600）不强制方向，窗口自由调整（项 3：仅手机自动横屏）。
-    final bool isPhone = MediaQuery.of(context).size.shortestSide < 600;
+    final double shortestSide = MediaQuery.of(context).size.shortestSide;
+    final bool isPhone = shortestSide < 600;
     // 本次会话已手动旋转过：以手动方向为准（设置改动 / 重试不夺回方向）。
     final List<DeviceOrientation>? orients = _manualOrientationOverride ??
         resolvePlayerOrientations(
@@ -1494,11 +1508,20 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 避免先锁错方向再旋转造成闪烁。
     if (orients == null) {
       _controller.setBaseOrientations(const <DeviceOrientation>[]);
+      AppLog.instance.i('[播放方向] 锁定模式=${o.name}，视频宽高未就绪，暂不锁方向');
       return;
     }
     // 记录全屏切换时应用/恢复的方向（进入全屏沿用此方向，不再写死横屏）。
     _controller.setBaseOrientations(orients);
-    if (!isPhone || !PlatformService.instance.isMobile) return;
+    // 真机诊断：生效的锁定模式（含手动旋转覆盖）与解析结果；非手机形态只记录
+    // 全屏基准方向、不锁屏。
+    final bool lockable = isPhone && PlatformService.instance.isMobile;
+    AppLog.instance.i('[播放方向] 锁定模式=${o.name}'
+        '${_manualOrientationOverride != null ? '（手动旋转覆盖）' : ''}'
+        ' → ${_describeOrientations(orients)}'
+        '（短边 ${shortestSide.toStringAsFixed(0)}，'
+        '${lockable ? '已下发' : '非手机形态，不下发'}）');
+    if (!lockable) return;
     try {
       await SystemChrome.setPreferredOrientations(orients);
     } on Object {
