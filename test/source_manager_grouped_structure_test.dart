@@ -393,6 +393,12 @@ void main() {
     await expectPixel(
         tester, Offset(header.left + 0.5, lastRow.bottom + 0.5), page);
     await expectPixel(tester, Offset(x, lastRow.bottom + 4), page);
+    // 卡片左右边界（视口宽 400、左右各内缩 12）：行段两侧的留白必须是页面
+    // 底色——卡底色块只能铺在内缩后的卡片宽度内，不能铺满整个视口。
+    await expectPixel(tester, Offset(6, firstRow.center.dy), page,
+        reason: '行段左侧留白应为页面底色');
+    await expectPixel(tester, Offset(394, firstRow.center.dy), page,
+        reason: '行段右侧留白应为页面底色');
 
     // 小数滚动偏移下，卡头与行段的接缝两侧都不得出现被页面底色稀释的一行
     // （两段各自绘制、边缘抗锯齿叠加的发丝缝）。取样点取分隔线（卡头末 1px）

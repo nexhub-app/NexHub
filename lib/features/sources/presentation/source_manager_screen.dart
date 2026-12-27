@@ -1889,16 +1889,21 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
     final Key key = ValueKey<String>('source-group-rows:${section.key}');
     if (lowSpec) {
-      return SliverCardSlab(
+      // 卡底色块必须包在内缩滑块里面：SliverCardSlab 按自身约束的横向宽度铺底，
+      // 包在内缩外面会铺满整个视口左右（卡片没有左右边界）。
+      return SliverPadding(
         key: key,
-        color: AppTheme.cardContainer(scheme),
-        // 截断时卡底圆角由「显示全部」行收口，行段只铺直角。
-        borderRadius: capped
-            ? BorderRadius.zero
-            : const BorderRadius.vertical(
-                bottom: Radius.circular(AppTokens.radiusLg),
-              ),
-        sliver: SliverPadding(padding: _groupRowPadding, sliver: list),
+        padding: _groupRowPadding,
+        sliver: SliverCardSlab(
+          color: AppTheme.cardContainer(scheme),
+          // 截断时卡底圆角由「显示全部」行收口，行段只铺直角。
+          borderRadius: capped
+              ? BorderRadius.zero
+              : const BorderRadius.vertical(
+                  bottom: Radius.circular(AppTokens.radiusLg),
+                ),
+          sliver: list,
+        ),
       );
     }
     return SliverPadding(key: key, padding: _groupRowPadding, sliver: list);
