@@ -1481,6 +1481,13 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 ),
                 const LayoutPickerButton(),
               ],
+        // 与 LibraryShell 一致：显式透传主题 toolbarHeight，使 Scaffold
+        // 预留高度覆盖「顶栏 + bottom 页签」两行，避免内容被顶栏压住。
+        toolbarHeight: Theme.of(context).appBarTheme.toolbarHeight,
+        // 分类页签并入顶栏底部，与顶栏共用同一层 AppChrome：
+        // 玻璃档位两行一起模糊、纯色档位两行同为 surface，消除原先
+        // 「顶栏半透明 + 页签实色」的色差与接缝。
+        bottom: _showTabUi ? _buildCategoryTabBar(l10n) : null,
       ),
       // 双栏详情宿主：宽屏（≥1120）且有详情打开时列表压缩到左侧、右侧渲染
       // 详情栏；窄窗口行为不变（见 TwoPaneDetailHost）。
@@ -1493,16 +1500,13 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                   // 「仅支持搜索」/重试空态（legado 里这类源也不会出现在发现页）。
                   if (!_showTabUi)
                     Expanded(child: _buildShuyuanCategoriesEmpty(l10n))
-                  else ...<Widget>[
-                    // 分类 TabBar（源切换已收进 AppBar 标题弹窗）
-                    _buildCategoryTabBar(l10n),
+                  else
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,
                         children: _buildTabViews(l10n),
                       ),
                     ),
-                  ],
                 ],
               ),
       ),
@@ -1556,22 +1560,20 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (picked != null && mounted) _onSource(picked);
   }
 
-  /// 分类 TabBar（AppBar 下方的第一行，左侧为搜索入口）。与 TabBarView 共用同一
-  /// [_tabController]，并在顶部加细分隔线以区分层级。
+  /// 分类 TabBar（并入 [AppTopBar.bottom]，与顶栏共用同一层玻璃 / 实色底）。
+  /// 与 TabBarView 共用同一 [_tabController]。
+  ///
+  /// 首页 / 周期表 / 分类 / 排行等页签改为标准下划线样式（与详情页、
+  /// 源管理页一致），不再使用药丸底块；同时去掉原来的独立实色底与分隔线，
+  /// 两行共享同一 [AppChrome] 层，消除与顶栏的色差。
   ///
   /// 筛选按钮内嵌 TabBar 行右端：仅当当前 Tab 落在「分类区间」
   /// （首页 / 周期表 / 排行 之外）且该分类存在筛选分组时显示；已应用筛选条件时
   /// 图标着色为 [scheme.primary] 提示当前处于筛选态。随 [_tabController] 切换自动重建。
-  Widget _buildCategoryTabBar(AppLocalizations l10n) {
+  PreferredSizeWidget _buildCategoryTabBar(AppLocalizations l10n) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          bottom:
-              BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-        ),
-      ),
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
       child: Row(
         children: <Widget>[
           if (widget.onSearch != null)
@@ -1590,14 +1592,15 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 // MD3「Selected」：分类页签单选 → tick。
                 onTap: (_) => AppHaptics.tick(),
                 isScrollable: true,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusFull),
-                  color: scheme.primaryContainer,
-                ),
-                labelColor: scheme.onPrimaryContainer,
+                tabAlignment: TabAlignment.start,
+                dividerColor: Colors.transparent,
+                labelColor: scheme.primary,
                 unselectedLabelColor: scheme.onSurfaceVariant,
-                labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                indicatorSize: TabBarIndicatorSize.label,
+                // 标准下划线页签：与详情页 / 源管理页一致，不跟随全局药丸主题。
+                indicator: UnderlineTabIndicator(
+                  borderSide: BorderSide(color: scheme.primary, width: 3),
+                ),
                 tabs: _buildTabs(l10n),
               ),
             ),
