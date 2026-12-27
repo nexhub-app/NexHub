@@ -31,7 +31,12 @@ enum PlayerLockOrientation { auto, portrait, landscape, followVideo }
 /// 旧存档里存的 `landscape` 只是「当时的默认值」——设置页每次保存都整包落盘，
 /// 从没碰过方向选项的设备也存着它——无法与「用户主动选横屏」区分，因此
 /// 版本 < 2 的存档一律按新默认值读取一次；用户之后的选择会以 v2 写回。
-const int kPlayerSettingsSchema = 2;
+///
+/// 3：旧版 `fromJson` 在方向字段缺失 / 非法时回退成 `auto`，设置页再次保存
+/// 就把 `auto` 固化进存档（用户并未主动选「不锁方向」，却从此不再跟随视频）。
+/// 版本 < 3 的存档里 `auto` 一并按新默认值 `followVideo` 读取；之后主动选
+/// 「跟随系统」会以 v3 写回并保持。
+const int kPlayerSettingsSchema = 3;
 
 /// 播放器左右拖动 Seek 区间倍率。
 enum SeekMultiplier { half, normal, double }
@@ -263,12 +268,14 @@ class PlayerSettings {
         (e) => e.name == json['lockOrientation'],
         orElse: () => PlayerLockOrientation.followVideo,
       );
-      // 旧版存档（无 schema 或 < 2）里的 landscape 只是旧版的默认横屏，一律按
-      // 新默认值「跟随视频」读取；用户改过之后会以 v2 写回，尊重其选择。
-      // auto / portrait 是与默认不同的行为，只会是用户主动选的，保持不动。
+      // 旧版存档（无 schema 或 < 当前版本）里的 landscape 只是旧版默认横屏、
+      // auto 只是旧版解析缺失时的默认回退，都不是有效选择，一律按新默认值
+      // 「跟随视频」读取；用户改过之后会以新版 schema 写回，尊重其选择。
+      // portrait 是与默认明显不同的行为，只可能是用户主动选的，保持不动。
       final int schema = (json['schema'] as num?)?.toInt() ?? 1;
       if (schema < kPlayerSettingsSchema &&
-          lockOrientation == PlayerLockOrientation.landscape) {
+          (lockOrientation == PlayerLockOrientation.landscape ||
+              lockOrientation == PlayerLockOrientation.auto)) {
         lockOrientation = PlayerLockOrientation.followVideo;
       }
     }

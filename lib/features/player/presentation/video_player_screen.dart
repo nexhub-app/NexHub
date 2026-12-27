@@ -6,7 +6,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart' show AudioTrack;
+import 'package:media_kit/media_kit.dart' show AudioTrack, VideoParams;
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:hive/hive.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -463,35 +463,198 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 本次媒体是否已按「跟随视频」自动判定过方向（每个媒体只判定一次，切集重置）。
   bool _autoOrientationApplied = false;
 
+  /// 视频是否已真正到手（首帧渲染完成 / 起播兜底）：跟随视频判定必须等视频
+  /// 到手后再下发方向，避免加载阶段按未就绪元数据先转错方向。
+  bool _videoReadyForOrientation = false;
+
+  /// 起播后若首帧信号迟迟不来，超时也视为视频到手（避免方向判定被卡死）。
+  Timer? _videoReadyFallbackTimer;
+
+  /// 视频已就绪但尺寸事件没上报时，轮询 mpv 宽高属性补齐尺寸。
+  Timer? _orientationQueryTimer;
+  bool _orientationQueryBusy = false;
+
   /// 手动旋转覆盖的方向（null = 未覆盖）。会话内有效，不写持久化。
   List<DeviceOrientation>? _manualOrientationOverride;
 
   StreamSubscription<int?>? _videoWidthSub;
   StreamSubscription<int?>? _videoHeightSub;
+  StreamSubscription<VideoParams>? _videoParamsSub;
 
   /// 订阅视频宽高事件，供「跟随视频」方向判定使用。
   /// 每次 _init 创建新 Player 时重新绑定（旧 Player 的流随旧控制器作废）。
   void _bindVideoOrientationTracking() {
     _videoWidthSub?.cancel();
     _videoHeightSub?.cancel();
+    _videoParamsSub?.cancel();
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    _orientationQueryTimer?.cancel();
+    _orientationQueryTimer = null;
+    _orientationQueryBusy = false;
     _videoWidth = null;
     _videoHeight = null;
     _autoOrientationApplied = false;
-    _videoWidthSub = _controller.player.stream.width.listen((int? w) {
-      if (_disposed) return;
+    _videoReadyForOrientation = false;
+    final stream = _controller.player.stream;
+    _videoWidthSub = stream.width.listen((int? w) {
+      if (_disposed || !mounted) return;
       _videoWidth = (w != null && w > 0) ? w : null;
       unawaited(_maybeApplyVideoOrientation());
     });
-    _videoHeightSub = _controller.player.stream.height.listen((int? h) {
-      if (_disposed) return;
+    _videoHeightSub = stream.height.listen((int? h) {
+      if (_disposed || !mounted) return;
       _videoHeight = (h != null && h > 0) ? h : null;
+      unawaited(_maybeApplyVideoOrientation());
+    });
+    // 视频参数事件兜底：width/height 流带 distinct，同分辨率切集不重发；
+    // 部分流 dw/dh 缺失时也能从 w/h 拿到尺寸。
+    _videoParamsSub = stream.videoParams.listen((VideoParams p) {
+      if (_disposed || !mounted) return;
+      _absorbVideoParams(p);
       unawaited(_maybeApplyVideoOrientation());
     });
   }
 
-  /// 宽高就绪后按「跟随视频」判定一次横竖屏；手动旋转过则不再自动判定。
+  /// 等待视频真正到手（首帧渲染完成）后再做横竖屏判定。
+  ///
+  /// 节目单页初始化时调用：尺寸事件可能早于首帧到达，此时先记住尺寸、不下发
+  /// 方向；首帧出来（或起播兜底超时）再统一下发一次。
+  void _awaitVideoReadyForOrientation() {
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    final VideoController? vc = _videoController;
+    if (vc == null) {
+      _markVideoReadyForOrientation('无画面对象');
+      return;
+    }
+    unawaited(_waitFirstFrameForOrientation(vc));
+  }
+
+  Future<void> _waitFirstFrameForOrientation(VideoController vc) async {
+    String reason = '首帧渲染完成';
+    try {
+      await vc.waitUntilFirstFrameRendered.timeout(const Duration(seconds: 12));
+    } on Object {
+      reason = '首帧等待超时';
+    }
+    _markVideoReadyForOrientation(reason);
+  }
+
+  /// 标记视频已到手：此时才允许「跟随视频」下发横竖屏。
+  void _markVideoReadyForOrientation(String reason) {
+    if (_disposed || !mounted || _videoReadyForOrientation) return;
+    _videoReadyForOrientation = true;
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    AppLog.instance.i('[播放方向] 视频已就绪（$reason），'
+        '当前尺寸 ${_videoWidth ?? '-'}x${_videoHeight ?? '-'}');
+    unawaited(_maybeApplyVideoOrientation());
+    _ensureOrientationSizeQuery();
+  }
+
+  /// 起播后启动首帧兜底计时：部分解码路径首帧信号可能异常缺失。
+  void _armVideoReadyFallback() {
+    if (_disposed || _videoReadyForOrientation) return;
+    if (_videoReadyFallbackTimer != null) return;
+    _videoReadyFallbackTimer = Timer(const Duration(milliseconds: 1500), () {
+      _videoReadyFallbackTimer = null;
+      if (_disposed || !mounted || _videoReadyForOrientation) return;
+      // 尺寸已拿到（视频确实解析出来了）才算视频到手；尺寸仍缺说明视频还没
+      // 加载好，不提前判定，改为轮询宽高属性继续等。
+      if (_videoWidth != null && _videoHeight != null) {
+        _markVideoReadyForOrientation('起播+尺寸就绪');
+      } else {
+        _ensureOrientationSizeQuery();
+      }
+    });
+  }
+
+  /// 视频已就绪但尺寸仍缺：轮询 mpv `width`/`height` 属性补齐后判定。
+  void _ensureOrientationSizeQuery() {
+    if (_disposed || !mounted) return;
+    if (_orientationQueryTimer != null) return;
+    if (_videoWidth != null && _videoHeight != null) return;
+    if (_autoOrientationApplied || _manualOrientationOverride != null) return;
+    if (_playerSettings.lockOrientation != PlayerLockOrientation.followVideo) {
+      return;
+    }
+    int ticks = 0;
+    _orientationQueryTimer = Timer.periodic(const Duration(milliseconds: 300), (
+      Timer t,
+    ) {
+      ticks++;
+      if (_disposed || !mounted || ticks > 40) {
+        t.cancel();
+        _orientationQueryTimer = null;
+        return;
+      }
+      if (_autoOrientationApplied ||
+          _manualOrientationOverride != null ||
+          (_videoWidth != null && _videoHeight != null)) {
+        t.cancel();
+        _orientationQueryTimer = null;
+        if (_videoWidth != null && _videoHeight != null) {
+          unawaited(_maybeApplyVideoOrientation());
+        }
+        return;
+      }
+      unawaited(_queryOrientationSizeOnce());
+    });
+  }
+
+  Future<void> _queryOrientationSizeOnce() async {
+    if (_orientationQueryBusy) return;
+    _orientationQueryBusy = true;
+    try {
+      final ({int? width, int? height}) size =
+          await _controller.queryVideoSize();
+      if (_disposed || !mounted) return;
+      final int? w = size.width;
+      final int? h = size.height;
+      if (w == null || h == null) return;
+      if (_videoWidth == null || _videoHeight == null) {
+        _videoWidth = w;
+        _videoHeight = h;
+        unawaited(_maybeApplyVideoOrientation());
+      }
+    } on Object {
+      // 属性暂不可读，下个周期再试。
+    } finally {
+      _orientationQueryBusy = false;
+    }
+  }
+
+  /// 从视频参数事件取宽高（带旋转修正，与 media_kit 的 width/height 口径一致）。
+  void _absorbVideoParams(VideoParams p) {
+    final int? dw = (p.dw != null && p.dw! > 0) ? p.dw : p.w;
+    final int? dh = (p.dh != null && p.dh! > 0) ? p.dh : p.h;
+    if (dw == null || dh == null || dw <= 0 || dh <= 0) return;
+    final bool rotated = (p.rotate ?? 0) % 180 != 0;
+    _videoWidth = rotated ? dh : dw;
+    _videoHeight = rotated ? dw : dh;
+  }
+
+  /// 切集（同一 Player 换媒体）：清空上一集尺寸，等新媒体的首组尺寸事件重判。
+  ///
+  /// 尺寸为 null 时新视频解码出首组宽高前不会判定，天然等到「拿到视频」；
+  /// 故此处直接放行就绪闸门（首帧完成器只对应 VideoController 实例，跨集不复用）。
+  void _resetVideoOrientationForNewMedia() {
+    _videoWidth = null;
+    _videoHeight = null;
+    _autoOrientationApplied = false;
+    _videoReadyForOrientation = true;
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    _orientationQueryTimer?.cancel();
+    _orientationQueryTimer = null;
+  }
+
+  /// 宽高就绪且视频到手后按「跟随视频」判定一次横竖屏；手动旋转过则不再自动判定。
   Future<void> _maybeApplyVideoOrientation() async {
     if (_disposed || !mounted) return;
+    // 等视频真正到手（首帧）再决定方向，加载阶段不先锁方向。
+    if (!_videoReadyForOrientation) return;
     final int? w = _videoWidth;
     final int? h = _videoHeight;
     if (w == null || h == null) return;
@@ -509,19 +672,58 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     );
     if (orients == null) return;
     _autoOrientationApplied = true;
-    _controller.setBaseOrientations(orients);
+    _setBaseOrientations(orients);
     // 真机诊断：视频宽高 → 判定结果 → 是否真正下发给系统（非手机形态只记录
     // 全屏基准方向、不锁屏）。排查「不按宽高自动横竖屏」看这条即知断在哪环。
     final bool lockable = isPhone && PlatformService.instance.isMobile;
     AppLog.instance.i('[播放方向] 跟随视频 ${w}x$h → ${_describeOrientations(orients)}'
         '（短边 ${shortestSide.toStringAsFixed(0)}，'
+        '平台 ${PlatformService.instance.current.name}，'
         '${lockable ? '已下发' : '非手机形态，不下发'}）');
     if (!lockable) return;
-    try {
-      await SystemChrome.setPreferredOrientations(orients);
-    } on Object {
-      // 平台不支持，忽略。
+    await _applySystemOrientations(orients);
+  }
+
+  /// 下发系统方向（平台适配 + 超时兜底）。
+  ///
+  /// - 鸿蒙：双横屏经引擎会解码成跟随传感器的 AUTO_ROTATION_LANDSCAPE，
+  ///   系统旋转锁定 / 竖持时可能不转向；先下发一次「不限方向」解除旧固定
+  ///   策略，再下发适配后的固定方向（单个 landscapeLeft → 固定 LANDSCAPE）。
+  /// - 鸿蒙平台通道偶发不回包，所有调用带超时，避免 await 永久挂起。
+  Future<void> _applySystemOrientations(
+      List<DeviceOrientation> orients) async {
+    if (!PlatformService.instance.isMobile) return;
+    final bool isOHOS = PlatformService.instance.isOHOS;
+    final List<DeviceOrientation> effective =
+        platformOrientations(orients, isOHOS: isOHOS);
+    if (isOHOS && effective.isNotEmpty) {
+      try {
+        await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]).timeout(const Duration(milliseconds: 800));
+      } on Object {
+        // 平台不支持 / 超时，忽略。
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
     }
+    try {
+      await SystemChrome.setPreferredOrientations(effective)
+          .timeout(const Duration(seconds: 2));
+    } on Object {
+      // 平台不支持 / 超时，忽略。
+    }
+  }
+
+  /// 记录全屏切换时应用/恢复的方向（按当前平台适配后的实际下发列表）。
+  void _setBaseOrientations(List<DeviceOrientation> orients) {
+    _controller.setBaseOrientations(
+      platformOrientations(
+        orients,
+        isOHOS: PlatformService.instance.isOHOS,
+      ),
+    );
   }
 
   /// 方向列表的可读名（诊断日志用）：竖屏 / 横屏 / 不锁。
@@ -541,13 +743,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           ]
         : const <DeviceOrientation>[DeviceOrientation.portraitUp];
     _manualOrientationOverride = orients;
-    _controller.setBaseOrientations(orients);
-    if (!PlatformService.instance.isMobile) return;
-    try {
-      await SystemChrome.setPreferredOrientations(orients);
-    } on Object {
-      // 平台不支持，忽略。
-    }
+    _setBaseOrientations(orients);
+    await _applySystemOrientations(orients);
   }
 
   // ─────────────────────── 解析进度条（功能3） ───────────────────────
@@ -641,6 +838,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 播放 → 启动自动隐藏倒计时；暂停 → 取消倒计时保持常显。
     if (p) {
       _scheduleUiHide();
+      // 起播后兜底：首帧信号异常缺失时也要让方向判定继续走。
+      _armVideoReadyFallback();
     } else {
       _uiHideTimer?.cancel();
     }
@@ -1149,6 +1348,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _videoController = VideoController(_controller.player);
     // 视频宽高 → 方向判定（跟随视频模式）绑定到新控制器。
     _bindVideoOrientationTracking();
+    // 等首帧渲染完成（视频真正到手）后再做横竖屏判定。
+    _awaitVideoReadyForOrientation();
     // 视频实时翻译：绑定新控制器（恢复持久化开关；进行中的翻译状态随旧实例失效）。
     unawaited(_subtitleTranslator.attach(_controller));
 
@@ -1485,14 +1686,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         Duration(milliseconds: s.subtitleDelayMs),
       );
       await _controller.setSubtitleVisible(s.subtitleVisible);
-      await _applyLockOrientation(s.lockOrientation);
+      _applyLockOrientation(s.lockOrientation);
       _seekMultiplierFactor = _seekMultiplierToFactor(s.seekMultiplier);
     } on Object {
       // 部分属性设置失败（如平台不支持）不影响播放，忽略。
     }
   }
 
-  Future<void> _applyLockOrientation(PlayerLockOrientation o) async {
+  void _applyLockOrientation(PlayerLockOrientation o) {
     // 桌面端（短边 ≥ 600）不强制方向，窗口自由调整（项 3：仅手机自动横屏）。
     final double shortestSide = MediaQuery.of(context).size.shortestSide;
     final bool isPhone = shortestSide < 600;
@@ -1508,11 +1709,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 避免先锁错方向再旋转造成闪烁。
     if (orients == null) {
       _controller.setBaseOrientations(const <DeviceOrientation>[]);
-      AppLog.instance.i('[播放方向] 锁定模式=${o.name}，视频宽高未就绪，暂不锁方向');
+      AppLog.instance.i('[播放方向] 锁定模式=${o.name}，视频宽高未就绪，暂不锁方向'
+          '（平台 ${PlatformService.instance.current.name}）');
       return;
     }
     // 记录全屏切换时应用/恢复的方向（进入全屏沿用此方向，不再写死横屏）。
-    _controller.setBaseOrientations(orients);
+    _setBaseOrientations(orients);
     // 真机诊断：生效的锁定模式（含手动旋转覆盖）与解析结果；非手机形态只记录
     // 全屏基准方向、不锁屏。
     final bool lockable = isPhone && PlatformService.instance.isMobile;
@@ -1520,13 +1722,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         '${_manualOrientationOverride != null ? '（手动旋转覆盖）' : ''}'
         ' → ${_describeOrientations(orients)}'
         '（短边 ${shortestSide.toStringAsFixed(0)}，'
-        '${lockable ? '已下发' : '非手机形态，不下发'}）');
+        '平台 ${PlatformService.instance.current.name}，'
+        '${lockable ? (orients.isEmpty ? '不限方向' : '已下发') : '非手机形态，不下发'}）');
     if (!lockable) return;
-    try {
-      await SystemChrome.setPreferredOrientations(orients);
-    } on Object {
-      // 平台不支持，忽略。
-    }
+    // 不阻塞播放初始化：鸿蒙平台通道偶发不回包，超时由下发层兜底。
+    unawaited(_applySystemOrientations(orients));
   }
 
   static String _decodeModeToMpv(DecodeMode m) {
@@ -3508,9 +3708,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       // 新一集恢复「播放自动全屏」资格。
       _autoFullscreenDone = false;
       // 新一集重新按视频比例判定横竖（跟随视频模式；手动旋转覆盖保留）。
-      _videoWidth = null;
-      _videoHeight = null;
-      _autoOrientationApplied = false;
+      _resetVideoOrientationForNewMedia();
     });
 
     final ep = widget.episodes![index];
@@ -4315,6 +4513,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _pipActionSub = null;
     _videoWidthSub?.cancel();
     _videoHeightSub?.cancel();
+    _videoParamsSub?.cancel();
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    _orientationQueryTimer?.cancel();
+    _orientationQueryTimer = null;
     // 关闭可能残留的 SnackBar：其退出动画的 AnimationController 在 widget 失活后
     // 仍会 tick，并尝试访问已销毁的 Scaffold 祖先 → 抛「deactivated widget」
     // （见用户日志 AnimationController#...for SnackBar）。deactivate 阶段 context
@@ -4384,6 +4587,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _pipActionSub = null;
     _videoWidthSub?.cancel();
     _videoHeightSub?.cancel();
+    _videoParamsSub?.cancel();
+    _videoReadyFallbackTimer?.cancel();
+    _videoReadyFallbackTimer = null;
+    _orientationQueryTimer?.cancel();
+    _orientationQueryTimer = null;
     // 退出播放器取消网络变化订阅（缓存档位随播放器生命周期）。
     unawaited(_connectivitySub?.cancel());
     _connectivitySub = null;

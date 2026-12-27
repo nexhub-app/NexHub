@@ -194,20 +194,31 @@ class PlayerController extends ChangeNotifier {
  /// 不再写死横屏）+ 隐藏系统 UI；退出时还原同一方向 + 恢复系统 UI。
   Future<void> toggleFullscreen() async {
     _isFullscreen = !_isFullscreen;
-    try {
-      // 方向锁定与系统 UI 模式仅对移动形态有意义；桌面 / 鸿蒙 PC 不产生系统调用。
-      if (PlatformService.instance.isMobile) {
-        await SystemChrome.setPreferredOrientations(_baseOrientations);
-        await SystemChrome.setEnabledSystemUIMode(
+    // 方向锁定与系统 UI 模式仅对移动形态有意义；桌面 / 鸿蒙 PC 不产生系统调用。
+    if (PlatformService.instance.isMobile) {
+      // 两个调用互不阻塞：鸿蒙平台通道偶发不回包，统一加超时兜底，避免
+      // 方向调用挂住后系统 UI 模式永远应用不上。
+      await Future.wait<void>(<Future<void>>[
+        _systemChromeSafe(SystemChrome.setEnabledSystemUIMode(
           _isFullscreen
               ? SystemUiMode.immersiveSticky
               : SystemUiMode.edgeToEdge,
-        );
-      }
-    } on Object {
-   // 测试环境或当前平台不支持，忽略。
+        )),
+        _systemChromeSafe(
+          SystemChrome.setPreferredOrientations(_baseOrientations),
+        ),
+      ]);
     }
     notifyListeners();
+  }
+
+  /// 平台通道调用兜底：不支持 / 超时均吞掉，不让单个调用挂住后续逻辑。
+  static Future<void> _systemChromeSafe(Future<void> call) async {
+    try {
+      await call.timeout(const Duration(seconds: 2));
+    } on Object {
+      // 测试环境 / 平台不支持 / 鸿蒙偶发不回包，忽略。
+    }
   }
 
  /// Seek 宽限期：seek（或重连后的 seek）后该时长内不触发 stall（卡顿）检测，
@@ -370,15 +381,34 @@ class PlayerController extends ChangeNotifier {
     'cache-buffering-state',
   ];
 
- /// 查询当前播放统计快照（实际软/硬解状态、编码、分辨率、掉帧等）。
- ///
- /// 平台不支持或尚未开始解码时各字段为 null（[PlayerStats.isEmpty]）。
+  /// 查询当前播放统计快照（实际软/硬解状态、编码、分辨率、掉帧等）。
+  ///
+  /// 平台不支持或尚未开始解码时各字段为 null（[PlayerStats.isEmpty]）。
   Future<PlayerStats> queryStats() async {
     final props = <String, String?>{};
     for (final name in statsProperties) {
       props[name] = await _backend.getProperty(name);
     }
     return PlayerStats.fromProperties(props);
+  }
+
+  /// 仅查询当前视频宽高（mpv `width` / `height` 属性，开销低于全量统计）。
+  ///
+  /// 尚未开始解码 / 平台不支持时对应项为 null。供播放页「等视频到手后再
+  /// 决定横竖屏」在流式尺寸事件缺失时轮询兜底。
+  Future<({int? width, int? height})> queryVideoSize() async {
+    int? parse(String? raw) {
+      if (raw == null) return null;
+      final int? v = int.tryParse(raw.trim());
+      return (v != null && v > 0) ? v : null;
+    }
+    try {
+      final String? w = await _backend.getProperty('width');
+      final String? h = await _backend.getProperty('height');
+      return (width: parse(w), height: parse(h));
+    } on Object {
+      return (width: null, height: null);
+    }
   }
 
  /// 暴露底层后端（供 Video 控件获取 [Player]）。

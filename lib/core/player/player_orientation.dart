@@ -40,3 +40,21 @@ List<DeviceOrientation>? resolvePlayerOrientations({
             ];
   }
 }
+
+/// 按当前平台把方向列表适配成「实际下发给系统」的形态（纯函数）。
+///
+/// 鸿蒙引擎把「横屏双方向」解码成跟随传感器的 AUTO_ROTATION_LANDSCAPE，
+/// 在系统旋转锁定 / 竖持设备时可能不转向；只下发单个 landscapeLeft 会被解码
+/// 成固定 LANDSCAPE，能稳定强制横屏。其余平台原样返回。
+List<DeviceOrientation> platformOrientations(
+  List<DeviceOrientation> orientations, {
+  required bool isOHOS,
+}) {
+  if (!isOHOS) return orientations;
+  final bool hasLeft = orientations.contains(DeviceOrientation.landscapeLeft);
+  final bool hasRight = orientations.contains(DeviceOrientation.landscapeRight);
+  if (hasLeft && hasRight && orientations.length == 2) {
+    return const <DeviceOrientation>[DeviceOrientation.landscapeLeft];
+  }
+  return orientations;
+}

@@ -164,24 +164,34 @@ void main() {
   });
 
   group('PlayerSettings.lockOrientation 旧默认值迁移', () {
-    test('旧存档里的 landscape 只是旧版默认值，按跟随视频读取', () {
-      final restored = PlayerSettings.fromJson(
-        legacyJson(PlayerLockOrientation.landscape),
-      );
-      expect(restored.lockOrientation, PlayerLockOrientation.followVideo);
-    });
-
-    test('旧存档里明确选择的 portrait / auto 保持不变', () {
+    test('旧存档里的 landscape / auto 只是旧版默认或回退值，按跟随视频读取', () {
       for (final PlayerLockOrientation o in <PlayerLockOrientation>[
-        PlayerLockOrientation.portrait,
+        PlayerLockOrientation.landscape,
         PlayerLockOrientation.auto,
       ]) {
+        final restored = PlayerSettings.fromJson(legacyJson(o));
         expect(
-          PlayerSettings.fromJson(legacyJson(o)).lockOrientation,
-          o,
-          reason: 'explicit legacy choice must survive (mode=$o)',
+          restored.lockOrientation,
+          PlayerLockOrientation.followVideo,
+          reason: 'legacy default must migrate (mode=$o)',
         );
       }
+    });
+
+    test('旧存档里明确选择的 portrait 保持不变', () {
+      expect(
+        PlayerSettings.fromJson(legacyJson(PlayerLockOrientation.portrait))
+            .lockOrientation,
+        PlayerLockOrientation.portrait,
+      );
+    });
+
+    test('新版存档里主动选择的 auto（不锁方向）保持不变', () {
+      final restored = PlayerSettings.fromJson(
+        const PlayerSettings(lockOrientation: PlayerLockOrientation.auto)
+            .toJson(),
+      );
+      expect(restored.lockOrientation, PlayerLockOrientation.auto);
     });
 
     test('迁移后以新版写回；用户再选回横屏则一直生效', () {
@@ -218,6 +228,45 @@ void main() {
       expect(
         (await store.load()).lockOrientation,
         PlayerLockOrientation.landscape,
+      );
+    });
+  });
+
+  group('platformOrientations 平台适配', () {
+    const List<DeviceOrientation> landscape = <DeviceOrientation>[
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ];
+
+    test('非鸿蒙原样返回（双横屏允许左右随握持翻转）', () {
+      expect(platformOrientations(landscape, isOHOS: false), landscape);
+      expect(
+        platformOrientations(
+          const <DeviceOrientation>[DeviceOrientation.portraitUp],
+          isOHOS: false,
+        ),
+        const <DeviceOrientation>[DeviceOrientation.portraitUp],
+      );
+    });
+
+    test('鸿蒙双横屏收窄为固定 landscapeLeft，避免被解码成跟随传感器', () {
+      expect(
+        platformOrientations(landscape, isOHOS: true),
+        const <DeviceOrientation>[DeviceOrientation.landscapeLeft],
+      );
+    });
+
+    test('鸿蒙竖屏 / 不锁方向保持不动', () {
+      expect(
+        platformOrientations(
+          const <DeviceOrientation>[DeviceOrientation.portraitUp],
+          isOHOS: true,
+        ),
+        const <DeviceOrientation>[DeviceOrientation.portraitUp],
+      );
+      expect(
+        platformOrientations(const <DeviceOrientation>[], isOHOS: true),
+        isEmpty,
       );
     });
   });
