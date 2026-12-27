@@ -1438,21 +1438,28 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   /// 题材标签 chips：有真实标签链接时打开该标签页，否则回退关键词搜索。
+  /// 行首显示类别名「标签」，与导演 / 主演 / 作者等元信息行保持统一排版。
   List<Widget> _buildTags(MediaItem item, AppLocalizations l10n) {
     final List<String>? tags = item.tags;
     if (tags == null || tags.isEmpty) return const <Widget>[];
     final List<String> tagUrls = item.tagUrls ?? const <String>[];
     return <Widget>[
-      for (int i = 0; i < tags.length; i++)
-        TranslatableTagChip(
-          label: tags[i],
-          tooltip: l10n.searchByTag,
-          onPressed: () =>
-              (i < tagUrls.length && tagUrls[i].trim().isNotEmpty)
-                  ? _openSourceUrl(
-                      tagUrls[i].trim(), '${l10n.tagColon}${tags[i]}')
-                  : _openUnifiedSearch(tags[i], field: 'tags'),
-        ),
+      _detailLabeledRow(
+        context,
+        label: l10n.tagLabel,
+        chips: <Widget>[
+          for (int i = 0; i < tags.length; i++)
+            TranslatableTagChip(
+              label: tags[i],
+              tooltip: l10n.searchByTag,
+              onPressed: () =>
+                  (i < tagUrls.length && tagUrls[i].trim().isNotEmpty)
+                      ? _openSourceUrl(
+                          tagUrls[i].trim(), '${l10n.tagColon}${tags[i]}')
+                      : _openUnifiedSearch(tags[i], field: 'tags'),
+            ),
+        ],
+      ),
     ];
   }
 
@@ -2348,7 +2355,7 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
         ? item.authorUrl!.split(',')
         : const <String>[];
 
-    final List<Widget> staticChips = <Widget>[
+    final List<Widget> authorChips = <Widget>[
       for (int i = 0; i < authors.length; i++)
         GestureDetector(
           onLongPress: widget.onAuthorLongPress == null
@@ -2363,12 +2370,6 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
             ),
           ),
         ),
-      if (item.year != null && item.year!.isNotEmpty)
-        Chip(label: Text(item.year!)),
-      if (item.wordCount != null && item.wordCount!.isNotEmpty)
-        Chip(label: Text('${l10n.wordCount} ${item.wordCount}')),
-      if (widget.episodeCount > 0)
-        Chip(label: Text(l10n.updatedTo(widget.episodeCount))),
     ];
 
     return Column(
@@ -2396,11 +2397,43 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
             onTap: widget.onActorTap,
             searchTip: l10n.searchByActor,
           ),
-        if (staticChips.isNotEmpty)
-          Wrap(
-            spacing: AppTokens.spaceSm,
-            runSpacing: AppTokens.spaceSm,
-            children: staticChips,
+        if (authorChips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.searchFieldAuthor,
+              chips: authorChips,
+            ),
+          ),
+        if (item.year != null && item.year!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.novelHfTime,
+              chips: <Widget>[Chip(label: Text(item.year!))],
+            ),
+          ),
+        if (item.wordCount != null && item.wordCount!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.wordCount,
+              chips: <Widget>[Chip(label: Text(item.wordCount!))],
+            ),
+          ),
+        if (widget.episodeCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.filterByProgress,
+              chips: <Widget>[
+                Chip(label: Text(l10n.updatedTo(widget.episodeCount))),
+              ],
+            ),
           ),
       ],
     );
@@ -2451,27 +2484,36 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: AppTokens.spaceSm),
-            child: Text(
-              label,
-              style:
-                  textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-          const SizedBox(width: AppTokens.spaceSm),
-          Expanded(
-            child: Wrap(
-              spacing: AppTokens.spaceSm,
-              runSpacing: AppTokens.spaceSm,
-              children: chips,
-            ),
-          ),
-        ],
+      child: _detailLabeledRow(
+        context,
+        label: label,
+        chips: chips,
       ),
     );
   }
+}
+
+/// 详情页元信息 / 题材标签的统一「类别 + 内容」行。
+/// 类别与胶囊共用同一 labelStyle，并按中线居中对齐，避免手写 top 偏移
+/// 导致类别中文与胶囊中文上下错位。
+Widget _detailLabeledRow(
+  BuildContext context, {
+  required String label,
+  required List<Widget> chips,
+}) {
+  final ColorScheme scheme = Theme.of(context).colorScheme;
+  final TextStyle? chipLabelStyle =
+      ChipTheme.of(context).labelStyle ?? Theme.of(context).textTheme.labelLarge;
+  return Wrap(
+    spacing: AppTokens.spaceSm,
+    runSpacing: AppTokens.spaceSm,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: <Widget>[
+      Text(
+        label,
+        style: chipLabelStyle?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      ...chips,
+    ],
+  );
 }
