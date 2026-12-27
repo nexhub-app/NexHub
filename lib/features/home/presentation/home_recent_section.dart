@@ -24,8 +24,9 @@ import 'home_section_header.dart';
 /// 最近阅读最多展示的条目数。
 const int kHomeRecentLimit = 20;
 
-const double _kRecentCardWidth = 136;
-const double _kRecentCoverHeight = 148;
+// 封面固定 112×160（与网格/其它横排卡片同尺寸），卡片宽 = 封面 + 左右内边距 10×2。
+const double _kRecentCardWidth = 132;
+const double _kRecentCoverHeight = 160;
 const double _kRecentListHeight = 226;
 
 class HomeRecentSection extends StatelessWidget {
@@ -50,9 +51,13 @@ class HomeRecentSection extends StatelessWidget {
           title: l10n.homeRecentReading,
         ),
         if (items.isEmpty)
+          // 空态也保留与正常横排卡片行相同的高度占位，不塌陷。
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
-            child: _RecentEmpty(l10n: l10n),
+            child: SizedBox(
+              height: _kRecentListHeight,
+              child: Center(child: _RecentEmpty(l10n: l10n)),
+            ),
           )
         else
           SizedBox(

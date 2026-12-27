@@ -59,6 +59,7 @@ import '../../../core/platform/ohos_public_storage.dart'
 import '../../../core/progress/unified_progress_repository.dart';
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/settings/detail_appearance_settings.dart';
+import '../../../core/settings/layout_settings.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/services/bangumi/bangumi_sync_service.dart';
 import '../../../core/scraper/media_api_service.dart';
@@ -75,6 +76,7 @@ import '../../../core/widgets/bangumi_full_tab.dart';
 import '../../../core/widgets/chapter_list_section.dart';
 import '../../../core/widgets/comments_tabbed_section.dart';
 import '../../../core/widgets/content_card.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/content_detail_tabbed_shell.dart';
 import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/download_selection_sheet.dart';
@@ -2146,81 +2148,114 @@ class _RecommendationList extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
-    const double cardW = 100;
-    const double cardH = cardW / AppTokens.coverAspectRatio + 48;
+    const double cardW = kCoverStripCardWidth;
 
     Widget title(String text) => Text(text, style: textTheme.titleMedium);
 
-    return FutureBuilder<List<RelatedGroup>>(
-      future: future,
-      builder: (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              title(l10n.recommendations),
-              const SizedBox(height: AppTokens.spaceMd),
-              const Center(child: CircularProgressIndicator()),
-            ],
-          );
-        }
-        final List<RelatedGroup> groups = <RelatedGroup>[
-          for (final group in snap.data ?? const <RelatedGroup>[])
-            if (group.items.isNotEmpty) group,
-        ];
-        if (groups.isEmpty) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              title(l10n.recommendations),
-              const SizedBox(height: AppTokens.spaceMd),
-              Text(
-                l10n.noRecommendation,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
-              if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
-              title(groups[gi].title.trim().isEmpty
-                  ? l10n.recommendations
-                  : groups[gi].title.trim()),
-              const SizedBox(height: AppTokens.spaceMd),
-              SizedBox(
-                height: cardH,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: groups[gi].items.length,
-                  separatorBuilder: (BuildContext _, int __) =>
-                      const SizedBox(width: AppTokens.spaceMd),
-                  itemBuilder: (BuildContext _, int i) {
-                    final MediaItem m = groups[gi].items[i];
-                    return ContentCard(
-                      coverUrl: m.coverUrl,
-                      title: m.title,
-                      subtitle: m.author,
-                      width: cardW,
-                      heroTag: 'rel-${m.id}',
-                      onTap: () => Navigator.of(context).push(
-                        AppPageRoute<void>(
-                          builder: (_) => ContentDetailScreen(
-                            item: m,
-                            heroTag: 'rel-${m.id}',
-                          ),
+    return ListenableBuilder(
+      listenable: LayoutSettingsStore.instance,
+      builder: (BuildContext context, Widget? _) {
+        final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+        final TextStyle? titleStyle = Theme.of(context).textTheme.bodyMedium;
+        // 每组是一行横排：行高按该组作品的最高标题行数（空组按最大行数占位）。
+        final double emptyCardH = contentCardHeight(
+          cardW,
+          layout,
+          titleLines: layout.titleMaxLines,
+        );
+        return FutureBuilder<List<RelatedGroup>>(
+          future: future,
+          builder:
+              (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  title(l10n.recommendations),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  const Center(child: CircularProgressIndicator()),
+                ],
+              );
+            }
+            // 空组也保留：整行占住同样高度（即使没有横行也要占位）。
+            final List<RelatedGroup> groups =
+                snap.data ?? const <RelatedGroup>[];
+            if (groups.isEmpty) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  title(l10n.recommendations),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  SizedBox(
+                    height: emptyCardH,
+                    width: double.infinity,
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Text(
+                        l10n.noRecommendation,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ],
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
+                  if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
+                  title(groups[gi].title.trim().isEmpty
+                      ? l10n.recommendations
+                      : groups[gi].title.trim()),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  Builder(
+                    builder: (BuildContext context) {
+                      final int lines = coverStripTitleLines(
+                        groups[gi].items.map((MediaItem m) => m.title),
+                        layout,
+                        titleStyle: titleStyle,
+                      );
+                      final double cardH =
+                          contentCardHeight(cardW, layout, titleLines: lines);
+                      return SizedBox(
+                        height: cardH,
+                        child: groups[gi].items.isEmpty
+                            ? null
+                            : ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: groups[gi].items.length,
+                                separatorBuilder: (BuildContext _, int __) =>
+                                    const SizedBox(width: AppTokens.spaceMd),
+                                itemBuilder: (BuildContext _, int i) {
+                                  final MediaItem m = groups[gi].items[i];
+                                  return ContentCard(
+                                    coverUrl: m.coverUrl,
+                                    title: m.title,
+                                    subtitle: m.author,
+                                    width: cardW,
+                                    titleLines: lines,
+                                    heroTag: 'rel-${m.id}',
+                                    onTap: () => Navigator.of(context).push(
+                                      AppPageRoute<void>(
+                                        builder: (_) => ContentDetailScreen(
+                                          item: m,
+                                          heroTag: 'rel-${m.id}',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            );
+          },
         );
       },
     );

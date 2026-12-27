@@ -2,6 +2,9 @@
 ///
 /// 横向滚动卡片列表，含标题 + "查看全部"按钮。
 /// 点击卡片进详情页；点击"查看全部"跳到对应分类 Tab。
+///
+/// 横排卡片与网格共用同一封面尺寸（112×160）与文字槽位行高；空分区同样
+/// 保留一整行高度占位，避免页面塌陷或高度跳动。
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,8 +13,10 @@ import 'package:provider/provider.dart';
 
 import '../models/media_item.dart';
 import '../services/source_repository.dart';
+import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
 import 'content_card.dart';
+import 'content_grid.dart';
 import 'desktop_horizontal_scroll.dart';
 
 /// 首页横向 Section。
@@ -60,70 +65,87 @@ class OnlineHomeSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 既无数据、也无加载/错误态：保持收缩（理论上懒加载总会先进入 loading）。
-    if (items.isEmpty && !loading && errorMessage == null) {
-      return const SizedBox.shrink();
-    }
     final l10n = AppLocalizations.of(context);
     final theme = Theme.of(context);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        // 标题栏 + 查看全部
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceLg,
-            vertical: AppTokens.spaceXs,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Text(
-                title,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
+    return ListenableBuilder(
+      listenable: LayoutSettingsStore.instance,
+      builder: (BuildContext context, Widget? _) {
+        final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+        // 横排行高按本行作品的最高标题行数决定（空行按最大行数占位）。
+        final TextStyle? titleStyle = theme.textTheme.bodyMedium;
+        final int rowTitleLines = coverStripTitleLines(
+          items.map((MediaItem item) => item.title),
+          layout,
+          titleStyle: titleStyle,
+        );
+        final double rowHeight = coverStripRowHeight(
+          layout,
+          hasMeta: true,
+          titleLines: rowTitleLines,
+        );
+        final bool empty = items.isEmpty;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            // 标题栏 + 查看全部
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceLg,
+                vertical: AppTokens.spaceXs,
               ),
-              if (onViewAll != null)
-                TextButton(
-                  onPressed: onViewAll,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(l10n.viewAll),
-                      const Icon(Icons.chevron_right_rounded, size: 16),
-                    ],
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-            ],
-          ),
-        ),
-        if (loading && items.isEmpty)
-          _buildLoadingRow(context)
-        else if (errorMessage != null && items.isEmpty)
-          _buildErrorRow(context, l10n)
-        else
-          _buildCardRow(context),
-      ],
+                  if (onViewAll != null)
+                    TextButton(
+                      onPressed: onViewAll,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(l10n.viewAll),
+                          const Icon(Icons.chevron_right_rounded, size: 16),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (loading && empty)
+              _buildLoadingRow(context, rowHeight)
+            else if (errorMessage != null && empty)
+              _buildErrorRow(context, l10n, rowHeight)
+            else if (empty)
+              // 空分区也占住一整行高度（即使没有这一行内容，也保留占位）。
+              SizedBox(height: rowHeight, width: double.infinity)
+            else
+              _buildCardRow(context, rowHeight, rowTitleLines),
+          ],
+        );
+      },
     );
   }
 
-  /// 加载中骨架：横向 4 个灰色占位块。
-  Widget _buildLoadingRow(BuildContext context) {
+  /// 加载中骨架：横向 4 个灰色占位块，行高与正式行一致。
+  Widget _buildLoadingRow(BuildContext context, double rowHeight) {
     final scheme = Theme.of(context).colorScheme;
     return DesktopHorizontalScroll(
       builder: (context, controller) => SizedBox(
-        height: 200,
+        height: rowHeight,
         child: ListView.separated(
           controller: controller,
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
           itemCount: 4,
-          separatorBuilder: (_, __) =>
-              const SizedBox(width: AppTokens.spaceSm),
+          separatorBuilder: (_, __) => const SizedBox(width: AppTokens.spaceMd),
           itemBuilder: (BuildContext ctx, int i) => Container(
-            width: 120,
+            width: kCoverStripCardWidth,
             decoration: BoxDecoration(
               color: scheme.onSurface.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(AppTokens.radiusMd),
@@ -134,36 +156,47 @@ class OnlineHomeSection extends StatelessWidget {
     );
   }
 
-  /// 加载失败：文案 + 重试按钮。
-  Widget _buildErrorRow(BuildContext context, AppLocalizations l10n) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.spaceLg,
-        vertical: AppTokens.spaceSm,
-      ),
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: Text(
-              errorMessage!,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+  /// 加载失败：文案 + 重试按钮（保留整行高度占位）。
+  Widget _buildErrorRow(
+      BuildContext context, AppLocalizations l10n, double rowHeight) {
+    return SizedBox(
+      height: rowHeight,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.spaceLg,
+            vertical: AppTokens.spaceSm,
           ),
-          if (onRetry != null)
-            TextButton(
-              onPressed: onRetry,
-              child: Text(l10n.retry),
-            ),
-        ],
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  errorMessage!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (onRetry != null)
+                TextButton(
+                  onPressed: onRetry,
+                  child: Text(l10n.retry),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  /// 横向卡片列表（正常态）。
-  Widget _buildCardRow(BuildContext context) {
+  /// 横向卡片列表（正常态）：封面固定 112 宽，行高按本行最高标题行数。
+  Widget _buildCardRow(
+    BuildContext context,
+    double rowHeight,
+    int rowTitleLines,
+  ) {
     return DesktopHorizontalScroll(
       builder: (context, controller) => SizedBox(
-        height: 200,
+        height: rowHeight,
         child: ListView.separated(
           controller: controller,
           scrollDirection: Axis.horizontal,
@@ -172,11 +205,11 @@ class OnlineHomeSection extends StatelessWidget {
           ),
           itemCount: items.length,
           separatorBuilder: (_, __) =>
-              const SizedBox(width: AppTokens.spaceSm),
+              const SizedBox(width: AppTokens.spaceMd),
           itemBuilder: (BuildContext ctx, int i) {
             final item = items[i];
             return SizedBox(
-              width: 120,
+              width: kCoverStripCardWidth,
               child: ContentCard(
                 title: item.title,
                 coverUrl: item.coverUrl,
@@ -184,6 +217,8 @@ class OnlineHomeSection extends StatelessWidget {
                 subtitle: item.status,
                 meta: item.year,
                 heroTag: '$heroPrefix-${item.id}',
+                width: kCoverStripCardWidth,
+                titleLines: rowTitleLines,
                 onTap: () => onItemTap(item, '$heroPrefix-${item.id}'),
               ),
             );

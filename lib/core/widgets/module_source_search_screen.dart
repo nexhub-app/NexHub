@@ -45,6 +45,7 @@ import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_cover_image.dart';
 import '../../../core/widgets/content_card.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/highlight_text.dart';
 import '../../../core/widgets/module_search_screen.dart';
 import '../../features/verification/presentation/verification_handler.dart';
@@ -1122,61 +1123,54 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   Widget _buildGrid(BuildContext context) {
     final layout = LayoutSettingsStore.instance.settings;
     final l10n = AppLocalizations.of(context);
-    final cross = layout.gridColumns;
-    final spacing = layout.gridSpacing;
-    final width = MediaQuery.of(context).size.width;
-    final itemW =
-        (width - AppTokens.spaceLg * 2 - spacing * (cross - 1)) / cross;
 
-    // 文本区高度：标题(可多行) + 作者 + 进度条 + 来源 + 间距，避免裁切/溢出。
-    // 网格间距/圆角/字号/标题行数/作者/进度均同步跟随全局布局设置。
-    final double textH = (layout.showTitle
-            ? layout.titleMaxLines * (layout.titleFontSize + 6)
-            : 0.0) +
-        (layout.showAuthor ? 18.0 : 0.0) +
-        (layout.showProgress &&
-                layout.progressDisplay == ProgressDisplayMode.bar
-            ? 9.0
-            : 0.0) +
-        14.0 + // 来源(meta) 通常存在
-        12.0; // 间距
-
-    return GridView.builder(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: cross,
-        mainAxisSpacing: spacing,
-        crossAxisSpacing: spacing,
-        childAspectRatio: itemW / (itemW / AppTokens.coverAspectRatio + textH),
-      ),
-      itemCount: _results.length,
-      itemBuilder: (_, i) {
-        final item = _results[i];
-        final source =
-            context.read<SourceRepository>().getById(item.sourceId ?? '');
-        final String progKey = '${item.id}#${layout.showProgress}';
-        final future = _progressFutures.putIfAbsent(
-          progKey,
-          () => layout.showProgress
-              ? _computeProgress(item)
-              : Future<double?>.value(null),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        final CoverGridGeometry geo = resolveCoverGrid(
+          availableWidth: c.maxWidth,
+          layout: layout,
+          horizontalPadding: AppTokens.spaceLg,
+          hasMeta: true, // 来源名/「本地」meta 槽位
         );
-        // 本地结果（导入/下载）无在线源，meta 显示「本地」标识。
-        final bool isLocal = item.extra?['isLocal'] == true;
-        return FutureBuilder<double?>(
-          future: future,
-          builder: (ctx, snap) => ContentCard(
-            coverUrl: item.coverUrl,
-            source: source,
-            title: _convText(item.title),
-            subtitle: _convText(item.author),
-            meta: isLocal ? l10n.subTabLocal : source?.name,
-            progress: snap.data,
-            width: itemW,
-            heroTag: 'search-${item.heroKey()}',
-            highlightQuery: _convText(_controller.text),
-            onTap: () => widget.onItemTap(item, 'search-${item.heroKey()}'),
-          ),
+        final int placeholders = geo.placeholderCountFor(_results.length);
+        return CoverGrid(
+          geometry: geo,
+          titles: <String>[for (final item in _results) _convText(item.title)],
+          cellCount: _results.length + placeholders,
+          hasMeta: true, // 来源名/「本地」meta 槽位
+          titleStyle: Theme.of(context).textTheme.bodyMedium,
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.spaceLg),
+          cellBuilder: (BuildContext context, int i, int rowTitleLines) {
+            if (i >= _results.length) return const SizedBox.shrink();
+            final item = _results[i];
+            final source =
+                context.read<SourceRepository>().getById(item.sourceId ?? '');
+            final String progKey = '${item.id}#${layout.showProgress}';
+            final future = _progressFutures.putIfAbsent(
+              progKey,
+              () => layout.showProgress
+                  ? _computeProgress(item)
+                  : Future<double?>.value(null),
+            );
+            // 本地结果（导入/下载）无在线源，meta 显示「本地」标识。
+            final bool isLocal = item.extra?['isLocal'] == true;
+            return FutureBuilder<double?>(
+              future: future,
+              builder: (ctx, snap) => ContentCard(
+                coverUrl: item.coverUrl,
+                source: source,
+                title: _convText(item.title),
+                subtitle: _convText(item.author),
+                meta: isLocal ? l10n.subTabLocal : source?.name,
+                progress: snap.data,
+                width: geo.itemWidth,
+                titleLines: rowTitleLines,
+                heroTag: 'search-${item.heroKey()}',
+                highlightQuery: _convText(_controller.text),
+                onTap: () => widget.onItemTap(item, 'search-${item.heroKey()}'),
+              ),
+            );
+          },
         );
       },
     );

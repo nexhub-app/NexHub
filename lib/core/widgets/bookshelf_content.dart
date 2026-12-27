@@ -42,6 +42,7 @@ import 'app_empty_state.dart';
 import 'app_glass_bar.dart';
 import 'bangumi_bind_sheet.dart';
 import 'content_card.dart';
+import 'content_grid.dart';
 import 'favorite_group_assign_sheet.dart';
 import 'library_shell.dart';
 import '../reader/reading_queue_store.dart';
@@ -988,78 +989,66 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
     return null;
   }
 
-  /// 网格模式：列数/间距跟随布局设置，卡片显示作者 + 进度。手动排序时切换为
+  /// 网格模式：列数/间距跟随布局设置，封面固定大小；每行按该行作品的最高
+  /// 标题行数占位，宽屏居中留白，末行不足列数时空位占位。手动排序时切换为
   /// 拖拽重排（LongPressDraggable + DragTarget，SDK 无 ReorderableGridView）。
   Widget _buildGrid(LayoutSettings layout) {
-    final int cross = layout.gridColumns.clamp(1, 8);
-    final double spacing = layout.gridSpacing.clamp(4, 24);
-    final double textH = _textHeight(layout);
     return LayoutBuilder(
       builder: (ctx, c) {
-        final double width = c.maxWidth;
-        final double itemW =
-            (width - AppTokens.spaceMd * 2 - spacing * (cross - 1)) / cross;
-        final double coverH = itemW / AppTokens.coverAspectRatio;
-        final double ratio = itemW / (coverH + textH);
-        final List<Widget> children = <Widget>[
-          for (final item in _items)
-            KeyedSubtree(
-              key: ValueKey<String>(item.id),
-              child: _buildCard(ctx, item, layout, itemW),
-            ),
-        ];
-        if (_manual) {
-          // SDK 无 ReorderableGridView：用 LongPressDraggable + DragTarget 实现网格拖拽重排。
-          return GridView.builder(
-            padding: EdgeInsets.fromLTRB(
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceMd,
-              AppTokens.spaceMd + MediaQuery.paddingOf(ctx).bottom,
-            ),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cross,
-              crossAxisSpacing: spacing,
-              mainAxisSpacing: spacing,
-              childAspectRatio: ratio,
-            ),
-            itemCount: _items.length,
-            itemBuilder: (ctx, i) {
-              final item = _items[i];
-              final card = _buildCard(ctx, item, layout, itemW);
-              return LongPressDraggable<int>(
-                data: i,
-                delay: const Duration(milliseconds: 200),
-                feedback: Material(
-                  color: Colors.transparent,
-                  child: SizedBox(
-                    width: itemW,
-                    height: itemW / ratio,
-                    child: card,
+        final CoverGridGeometry geo = resolveCoverGrid(
+          availableWidth: c.maxWidth,
+          layout: layout,
+          horizontalPadding: AppTokens.spaceMd,
+        );
+        final int placeholders = geo.placeholderCountFor(_items.length);
+        return CoverGrid(
+          geometry: geo,
+          titles: <String>[for (final item in _items) item.title],
+          cellCount: _items.length + placeholders,
+          titleStyle: Theme.of(ctx).textTheme.bodyMedium,
+          padding: EdgeInsets.only(
+            top: AppTokens.spaceMd,
+            bottom: AppTokens.spaceMd + MediaQuery.paddingOf(ctx).bottom,
+          ),
+          cellBuilder: (BuildContext context, int i, int rowTitleLines) {
+            if (i >= _items.length) return const SizedBox.shrink();
+            final item = _items[i];
+            final card = _buildCard(
+              context,
+              item,
+              layout,
+              geo.itemWidth,
+              rowTitleLines,
+            );
+            if (_manual) {
+              // SDK 无 ReorderableGridView：用 LongPressDraggable + DragTarget 实现网格拖拽重排。
+              return KeyedSubtree(
+                key: ValueKey<String>(item.id),
+                child: LongPressDraggable<int>(
+                  data: i,
+                  delay: const Duration(milliseconds: 200),
+                  feedback: Material(
+                    color: Colors.transparent,
+                    child: SizedBox(
+                      width: geo.itemWidth,
+                      height: geo.heightForTitleLines(rowTitleLines),
+                      child: card,
+                    ),
+                  ),
+                  childWhenDragging: Opacity(opacity: 0.3, child: card),
+                  child: DragTarget<int>(
+                    onWillAcceptWithDetails: (d) => d.data != i,
+                    onAcceptWithDetails: (d) => _onGridDrop(d.data, i),
+                    builder: (c, accepted, rejected) => card,
                   ),
                 ),
-                childWhenDragging: Opacity(opacity: 0.3, child: card),
-                child: DragTarget<int>(
-                  onWillAcceptWithDetails: (d) => d.data != i,
-                  onAcceptWithDetails: (d) => _onGridDrop(d.data, i),
-                  builder: (c, accepted, rejected) => card,
-                ),
               );
-            },
-          );
-        }
-        return GridView.count(
-          crossAxisCount: cross,
-          crossAxisSpacing: spacing,
-          mainAxisSpacing: spacing,
-          childAspectRatio: ratio,
-          padding: EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            AppTokens.spaceMd,
-            AppTokens.spaceMd,
-            AppTokens.spaceMd + MediaQuery.paddingOf(ctx).bottom,
-          ),
-          children: children,
+            }
+            return KeyedSubtree(
+              key: ValueKey<String>(item.id),
+              child: card,
+            );
+          },
         );
       },
     );
@@ -1164,8 +1153,9 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
     BuildContext ctx,
     _BookshelfItem item,
     LayoutSettings layout,
-    double itemW,
-  ) {
+    double itemW, [
+    int? titleLines,
+  ]) {
     return FutureBuilder<(int, bool)?>(
       future: _computeUnreadBadge(ctx, item),
       builder: (ctx0, badgeSnap) {
@@ -1184,6 +1174,7 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
               source: item.source,
               onTap: item.onTap,
               width: itemW,
+              titleLines: titleLines,
               progress: snap.data,
             );
             // 长按/右键入口（ContentCard 未暴露 onLongPress，外层手势兼容 InkWell）。
@@ -1505,15 +1496,5 @@ class _BookshelfGridState extends State<_BookshelfGrid> {
       ),
     );
     if (confirmed == true) item.onDelete?.call();
-  }
-
-  /// 根据布局设置计算文本区域高度（标题 + 可选作者），用于反推高宽比。
-  double _textHeight(LayoutSettings layout) {
-    if (!layout.showTitle && !layout.showAuthor) return 4;
-    final double lineHeight = layout.titleFontSize * 1.4;
-    var lines = 0.0;
-    if (layout.showTitle) lines += layout.titleMaxLines.toDouble();
-    if (layout.showAuthor) lines += 1.0;
-    return lineHeight * lines + 12;
   }
 }
