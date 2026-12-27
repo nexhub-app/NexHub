@@ -169,4 +169,121 @@ void main() {
       expect(demo.site.baseUrl, 'https://demo.example');
     });
   });
+
+  group('SourceRepository 结构版本与行状态', () {
+    // 源管理页行级订阅的依据：页面只 select structureVersion、行只 select
+    // rowStateOf。这里锁住两件事——哪些变更算「结构变更」，以及 rowStateOf
+    // 与 all 对同一个源的解析始终一致。
+
+    PluginConfig cfg(
+      String id, {
+      int version = 1,
+      bool enabled = true,
+      bool hidden = false,
+      bool explore = true,
+    }) =>
+        PluginConfig.fromJson(<String, dynamic>{
+          'id': id,
+          'name': '源$id',
+          'type': 'novelSource',
+          'version': version,
+          'site': {
+            'domain': 'https://example.com',
+            'baseUrl': 'https://example.com',
+          },
+          'parser': {'type': 'builtin'},
+          'routes': {},
+          'enabled': enabled,
+        }).copyWith(isHidden: hidden, enabledExplore: explore);
+
+    test('切开关 / 发现开关不算结构变更，行状态随之更新', () async {
+      final repo = SourceRepository(<PluginConfig>[cfg('a'), cfg('b')]);
+      final int v0 = repo.structureVersion;
+      expect(repo.rowStateOf('a'),
+          (enabled: true, isHidden: false, enabledExplore: true));
+      await repo.setEnabled('a', false);
+      expect(repo.structureVersion, v0);
+      expect(repo.rowStateOf('a'),
+          (enabled: false, isHidden: false, enabledExplore: true));
+      await repo.setEnabledExplore('a', false);
+      expect(repo.structureVersion, v0);
+      expect(repo.rowStateOf('a'),
+          (enabled: false, isHidden: false, enabledExplore: false));
+      // 不在列表里的源：null（行回退到构建时捕获的字段）。
+      expect(repo.rowStateOf('zzz'), isNull);
+    });
+
+    test('隐藏 / 排序 / 排序方式 / 增删 / 年龄拦截算结构变更', () async {
+      final repo = SourceRepository(<PluginConfig>[cfg('a'), cfg('b')]);
+      int v = repo.structureVersion;
+      // 隐藏会改变可见集合（默认不显示隐藏源）。
+      await repo.setHidden('a', true);
+      expect(repo.structureVersion, ++v);
+      await repo.setSourceOrder(<String>['b', 'a']);
+      expect(repo.structureVersion, ++v);
+      await repo.setSortMode(SourceSortMode.weight);
+      expect(repo.structureVersion, ++v);
+      repo.addSource(cfg('c'));
+      expect(repo.structureVersion, ++v);
+      repo.removeSource('c');
+      expect(repo.structureVersion, ++v);
+      repo.setAgeRestrictionEnabled(false);
+      expect(repo.structureVersion, ++v);
+    });
+
+    test('rowStateOf 与 all 同口径：导入 / 内置叠加覆盖 / 过期副本被内置顶替', () async {
+      final repo = SourceRepository(<PluginConfig>[
+        cfg('imp'),
+        cfg('stale', version: 1, enabled: true, explore: true),
+      ]);
+      repo.seedBuiltinsForTest(<PluginConfig>[
+        cfg('bin'),
+        cfg('stale', version: 2, enabled: false, explore: false),
+        cfg('gone'),
+      ]);
+      void expectConsistent(String id) {
+        final PluginConfig c =
+            repo.all.firstWhere((PluginConfig c) => c.id == id);
+        expect(
+          repo.rowStateOf(id),
+          (
+            enabled: c.isEnabled,
+            isHidden: c.isHidden,
+            enabledExplore: c.enabledExplore
+          ),
+          reason: '$id 的行状态应与 all 一致',
+        );
+      }
+
+      // 过期副本（v1）被内置新版（v2）顶替：取内置的字段。
+      expectConsistent('imp');
+      expectConsistent('bin');
+      expectConsistent('stale');
+      expect(repo.rowStateOf('stale')!.enabled, isFalse);
+
+      await repo.setEnabled('bin', false);
+      await repo.setHidden('imp', true);
+      await repo.setEnabledExplore('stale', true);
+      expectConsistent('imp');
+      expectConsistent('bin');
+      expectConsistent('stale');
+      expect(repo.rowStateOf('bin')!.enabled, isFalse);
+      expect(repo.rowStateOf('stale')!.enabledExplore, isTrue);
+
+      // 重新导入同名源：addSource 重新套用用户此前的状态覆盖。
+      repo.addSource(cfg('imp', enabled: true, hidden: false));
+      expectConsistent('imp');
+      expect(repo.rowStateOf('imp')!.isHidden, isTrue);
+    });
+
+    test('被屏蔽且无导入副本的内置源不在列表里，行状态为 null', () {
+      final repo = SourceRepository(<PluginConfig>[cfg('imp')]);
+      repo.seedBuiltinsForTest(<PluginConfig>[cfg('bin')]);
+      expect(repo.rowStateOf('bin'), isNotNull);
+      // 删除内置源 = 屏蔽；没有导入副本顶上 → 彻底消失。
+      repo.removeSource('bin');
+      expect(repo.all.where((PluginConfig c) => c.id == 'bin'), isEmpty);
+      expect(repo.rowStateOf('bin'), isNull);
+    });
+  });
 }

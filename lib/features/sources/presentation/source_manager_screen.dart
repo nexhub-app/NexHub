@@ -49,6 +49,7 @@ import 'source_network_override_screen.dart';
 import 'source_login_screen.dart';
 import 'source_edit_screen.dart';
 import 'source_group_ui.dart';
+import 'sliver_card_slab.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 import 'package:nexhub/features/shuyuan/presentation/shuyuan_variable_dialog.dart'
     show isShuyuanSourceConfig, showShuyuanVariableEditor;
@@ -61,6 +62,24 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/platform/platform_service.dart';
 
 enum _SourceTab { list, library, network, local }
+
+/// 源的行内状态快照（[SourceRepository.rowStateOf] 的返回类型，按值相等）。
+typedef _RowState = ({bool enabled, bool isHidden, bool enabledExplore});
+
+/// 分组视图里的一个段（组，或殿后的「未分组」虚拟段）。
+typedef _GroupSection = ({String key, String name, List<PluginConfig> members});
+
+/// [_SourceRow] 向宿主页面要行内容的回调宿主（由 [_SourceManagerScreenState]
+/// 实现：操作回调与文案都落在页面 State 上，行只负责按源订阅状态）。
+abstract interface class _SourceRowHost {
+  Widget buildSourceTile(
+    BuildContext context,
+    PluginConfig source, {
+    required _RowState state,
+    required bool showNotLoggedIn,
+    SourceProbeResult? probe,
+  });
+}
 
 /// 源管理主页面。
 class SourceManagerScreen extends StatefulWidget {
@@ -87,7 +106,8 @@ class SourceManagerScreen extends StatefulWidget {
 }
 
 class _SourceManagerScreenState extends State<SourceManagerScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin
+    implements _SourceRowHost {
   _SourceTab _tab = _SourceTab.list;
   // 源列表 3 分类分段当前选中下标（0 小说 / 1 媒体 / 2 漫画）。
   int _category = 0;
@@ -232,7 +252,11 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   /// 权重、更新时间、响应时间随书源导入持久化，此前只解析不消费（用户侧
   /// 没有排序入口）。选择结果写回仓库并持久化。
   Widget _buildSourceSortMenu(AppLocalizations l10n) {
-    final repo = context.watch<SourceRepository>();
+    // 用 read 而不是 watch / select：本方法在分组视图的 ListenableBuilder 里
+    // 调用，拿的是页面 State 的 context——整库 `watch` 会让仓库的任何通知
+    // （包括切开关）把整张分组视图重建一遍；排序方式属结构变更（切换时
+    // 递增 structureVersion），页面本来就整页重建，这里直接读即可。
+    final SourceRepository repo = context.read<SourceRepository>();
     return PopupMenuButton<SourceSortMode>(
       icon: const Icon(Icons.sort_rounded),
       tooltip: l10n.sortBy,
@@ -1002,8 +1026,15 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final repo = context.watch<SourceRepository>();
-    final filteredSources = _getFilteredSources(repo);
+    // 只订阅结构版本，不整库 `watch`：切开关 / 发现开关这类行内状态变化
+    // 不改变「有哪些源、什么顺序」，整页不重建，由对应那一行按源精确订阅
+    // 自行刷新（见 [_SourceRow]）。此前任何一次仓库通知都把挂载着的所有行
+    // 重建一遍，是切开关卡顿的根因。
+    final SourceRepository repo = context.read<SourceRepository>();
+    context.select<SourceRepository, int>(
+      (SourceRepository r) => r.structureVersion,
+    );
+    final List<PluginConfig> filteredSources = _getFilteredSources(repo);
 
     // 嵌入模式：直接返回 Tab 内容（由外层 LibraryShell 提供 Scaffold/FAB）。
     if (widget.embedded) return _buildBody(l10n, scheme, filteredSources);
@@ -1454,11 +1485,17 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   /// 分组视图主体：前置区块、搜索/管理栏与分组卡并入同一条滚动流。
   /// 搜索进行中不走本方法（调用方回退平铺列表，跨组拍平、禁拖拽）。
   ///
-  /// 卡内沿用「设置分组同款强调色连体卡」的两档渲染：低配（默认）=整卡
-  /// 静态 Material；高配（断卡动效开）=行分段自绘，组内拖拽断口跟手。
-  /// 折叠卡只渲染卡头（行懒建）；组内行超过 [_virtualListThreshold] 时
-  /// 截断出「显示全部」行——shrinkWrap 要求全量构建+布局所有行，上千源
-  /// 会冻结主线程甚至 OOM，与整表虚拟化阈值同一道防线。
+  /// 卡沿用「设置分组同款强调色连体卡」的两档渲染：低配（默认）=整卡
+  /// 静态底色；高配（断卡动效开）=行分段自绘，组内拖拽断口跟手。
+  ///
+  /// **卡按滑块拆段**：卡头、行、截断行各是外层滚动视图里的一个滑块，行是
+  /// [SliverReorderableList] 的直接子项——只构建视口附近的行（懒建）。此前
+  /// 每张卡是一个 `shrinkWrap` 的内嵌可拖拽列表，要求首帧量出全部行高，
+  /// 等于进页面时把整组（上限百行）一次建完，滚动到下一张卡再建一整组；
+  /// 点「显示全部」更是把整组上千行塞进一帧，是大库进页面 / 滚动卡顿的
+  /// 根因。拆段后拖拽仍限定在组内，且直接落在外层滚动视图上：框架自带的
+  /// 边缘自动滚动从此可用（内嵌列表不可滚时才由 [_maybeAutoScroll] 接管）。
+  /// 组内行超过 [_virtualListThreshold] 时截断出「显示全部」行（形态不变）。
   Widget _buildGroupedSourceList(
     AppLocalizations l10n,
     List<PluginConfig> sources, {
@@ -1466,19 +1503,111 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     required SourceType scope,
   }) {
     final SourceGroupStore store = context.read<SourceGroupStore>();
-    // 只订阅结构版本（值本身不用，仅用于结构变化时重建本方法重切段）：
-    // 折叠切换不整页重建（否则展开卡的全量行会跟着重建，交互卡顿），
-    // 由各卡自己的 select 精确刷新。
-    context.select<SourceGroupStore, int>((s) => s.structureVersion);
-    final List<
-        ({String key, String name, List<PluginConfig> members})> sections =
+    final List<_GroupSection> sections =
         _groupSections(l10n, store, sources, scope: scope);
+    // 只订阅「结构版本 + 各组折叠态」（值本身不用，仅用于变化时重排滑块）：
+    // 折叠切换只增删对应组的滑块，行懒建后重排的也只是挂载着的那几行。
+    // 折叠态拼成 0/1 串按值比较（不用 hash：碰撞会让某次折叠不刷新）。
+    context.select<SourceGroupStore, (int, String)>(
+      (SourceGroupStore s) => (
+        s.structureVersion,
+        sections
+            .map((_GroupSection sec) => s.isCollapsed(sec.key) ? '1' : '0')
+            .join(),
+      ),
+    );
     // 低配开关即时生效：监听通用设置，切换断卡动效后无需重进页面。
     return ListenableBuilder(
       listenable: GeneralSettingsStore.instance,
-      builder: (context, _) {
+      builder: (BuildContext context, Widget? _) {
         final bool lowSpec =
             !GeneralSettingsStore.instance.settings.sourceDragSplitEffect;
+        final ColorScheme scheme = Theme.of(context).colorScheme;
+        final List<Widget> slivers = <Widget>[
+          if (leadingSection != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTokens.spaceMd,
+                  AppTokens.spaceXs,
+                  AppTokens.spaceMd,
+                  0,
+                ),
+                child: leadingSection,
+              ),
+            ),
+          SliverToBoxAdapter(child: _buildGroupHeaderBar(l10n, scope)),
+          if (_probing)
+            SliverToBoxAdapter(child: _buildProbeProgress(l10n)),
+        ];
+        for (int i = 0; i < sections.length; i++) {
+          final _GroupSection section = sections[i];
+          final String k = section.key;
+          final bool collapsed = store.isCollapsed(k);
+          final bool hasRows = !collapsed && section.members.isNotEmpty;
+          // 滑块带 key：展开 / 折叠会增删排在前面的滑块，按位置匹配会把后面
+          // 各组的卡头拆掉重建（折叠箭头的旋转动画被重置、行被整段重建）。
+          slivers.add(
+            SliverToBoxAdapter(
+              key: ValueKey<String>('source-group-header:$k'),
+              child: _buildGroupHeader(
+                l10n,
+                scheme,
+                section,
+                collapsed: collapsed,
+                hasRows: hasRows,
+                lowSpec: lowSpec,
+                first: i == 0,
+              ),
+            ),
+          );
+          if (hasRows) {
+            final bool capped = section.members.length >
+                    _virtualListThreshold &&
+                !_fullyShownGroups.contains(k);
+            slivers.add(
+              _buildGroupRowsSliver(
+                l10n,
+                scheme,
+                section,
+                lowSpec: lowSpec,
+                capped: capped,
+              ),
+            );
+            if (capped) {
+              slivers.add(
+                SliverToBoxAdapter(
+                  key: ValueKey<String>('source-group-more:$k'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTokens.spaceMd,
+                    ),
+                    child: _buildGroupShowAllRow(
+                      l10n,
+                      scheme,
+                      section,
+                      lowSpec: lowSpec,
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+          if (i < sections.length - 1) {
+            slivers.add(
+              const SliverToBoxAdapter(
+                child: SizedBox(height: AppTokens.spaceSm),
+              ),
+            );
+          }
+        }
+        // 收尾：底栏 / 安全区避让量留在卡外，末行能完整滚出底栏遮挡区。
+        slivers.add(
+          SliverPadding(
+            padding: EdgeInsets.only(bottom: context.glassBarInset.bottom),
+            sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
+          ),
+        );
         return Listener(
           behavior: HitTestBehavior.translucent,
           onPointerDown: (PointerDownEvent e) => _pointerY = e.position.dy,
@@ -1496,64 +1625,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               return false;
             },
             child: SizedBox.expand(
-              child: CustomScrollView(
-                slivers: <Widget>[
-                  if (leadingSection != null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          AppTokens.spaceMd,
-                          AppTokens.spaceXs,
-                          AppTokens.spaceMd,
-                          0,
-                        ),
-                        child: leadingSection,
-                      ),
-                    ),
-                  SliverToBoxAdapter(
-                      child: _buildGroupHeaderBar(l10n, scope)),
-                  if (_probing)
-                    SliverToBoxAdapter(child: _buildProbeProgress(l10n)),
-                  SliverPadding(
-                    // 卡间横向 12px 与前置区块对齐；底栏避让量留在卡外。
-                    padding: const EdgeInsets.fromLTRB(
-                          AppTokens.spaceMd,
-                          AppTokens.spaceXs,
-                          AppTokens.spaceMd,
-                          0,
-                        ) +
-                        context.glassBarInset,
-                    sliver: SliverList.builder(
-                      itemCount: sections.length,
-                      itemBuilder: (context, i) {
-                        final bool last = i == sections.length - 1;
-                        final section = sections[i];
-                        return Padding(
-                          padding: EdgeInsets.only(
-                            bottom: last ? 0 : AppTokens.spaceSm,
-                          ),
-                          // 每卡独立订阅自己的折叠态：切换折叠只重建本卡，
-                          // 其余卡与整页不动（select 按值比较，不命中不重建）。
-                          child: Builder(
-                            builder: (cardCtx) {
-                              final bool collapsed = cardCtx
-                                  .select<SourceGroupStore, bool>(
-                                (s) => s.isCollapsed(section.key),
-                              );
-                              return _buildGroupCard(
-                                l10n,
-                                section,
-                                lowSpec,
-                                collapsed,
-                              );
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
+              child: CustomScrollView(slivers: slivers),
             ),
           ),
         );
@@ -1583,94 +1655,58 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  /// 单个分组卡。折叠=一张只含卡头的完整圆角卡（行全部懒建不构建）；
-  /// 展开卡身 = 卡头 + 组内可拖拽行（+ 截断时的「显示全部」行）。
-  /// [collapsed] 由调用方 select 精确传入（切换折叠只重建本卡）。
-  Widget _buildGroupCard(
+  /// 分组卡的卡头段（独立滑块）。折叠 / 无行的组 = 一张只含卡头的完整圆角
+  /// 卡；展开且有行 = 段顶圆角 + 其下发丝分隔线，行段紧随其后拼成整卡。
+  /// [collapsed] 由调用方传入（驱动折叠箭头朝向）。
+  Widget _buildGroupHeader(
     AppLocalizations l10n,
-    ({String key, String name, List<PluginConfig> members}) section,
-    bool lowSpec,
-    bool collapsed,
-  ) {
-    final SourceAuthManager auth = context.watch<SourceAuthManager>();
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    if (collapsed) {
-      // 折叠卡：两种动效档一致——一张静态圆角卡只含卡头。
-      return Material(
-        color: AppTheme.cardContainer(scheme),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: _buildGroupHeaderContent(l10n, scheme, section, collapsed),
-      );
-    }
-    final List<PluginConfig> members = section.members;
-    final bool capped = members.length > _virtualListThreshold &&
-        !_fullyShownGroups.contains(section.key);
-    final List<PluginConfig> shown = capped
-        ? members.sublist(0, _virtualListThreshold)
-        : members;
-    if (lowSpec) {
-      return Material(
-        color: AppTheme.cardContainer(scheme),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: <Widget>[
-            _buildGroupHeaderContent(l10n, scheme, section, collapsed),
-            if (shown.isNotEmpty) ...<Widget>[
-              const Divider(
-                height: 1,
-                thickness: 1,
-                indent: AppTokens.spaceLg,
-                endIndent: AppTokens.spaceLg,
-              ),
-              _buildGroupRows(l10n, auth, scheme, shown, lowSpec,
-                  capped: capped),
-            ],
-            if (capped)
-              _buildGroupShowAllRow(l10n, scheme, section, lowSpec: true),
-          ],
-        ),
-      );
-    }
-    // 高配（断卡动效）：无外层 Material，卡头段与行段各自自绘拼成整卡，
-    // 拖拽断口把卡分成两个圆角卡（行圆角由 [_GroupDragRow] 实时更新）。
-    // 卡头段的底圆角：组内没有行（空组/截断前的兜底）时由卡头收口。
-    return Column(
+    ColorScheme scheme,
+    _GroupSection section, {
+    required bool collapsed,
+    required bool hasRows,
+    required bool lowSpec,
+    required bool first,
+  }) {
+    final BorderRadius radius = hasRows
+        ? const BorderRadius.vertical(top: Radius.circular(AppTokens.radiusLg))
+        : BorderRadius.circular(AppTokens.radiusLg);
+    final Widget content = Column(
       children: <Widget>[
-        Container(
-          decoration: BoxDecoration(
-            color: AppTheme.cardContainer(scheme),
-            borderRadius: BorderRadius.vertical(
-              top: const Radius.circular(AppTokens.radiusLg),
-              bottom: shown.isEmpty
-                  ? const Radius.circular(AppTokens.radiusLg)
-                  : Radius.zero,
-            ),
+        _buildGroupHeaderContent(l10n, scheme, section, collapsed),
+        if (hasRows)
+          const Divider(
+            height: 1,
+            thickness: 1,
+            indent: AppTokens.spaceLg,
+            endIndent: AppTokens.spaceLg,
           ),
-          child: Column(
-            children: <Widget>[
-              _buildGroupHeaderContent(l10n, scheme, section, collapsed),
-              if (shown.isNotEmpty)
-                const Divider(
-                  height: 1,
-                  thickness: 1,
-                  indent: AppTokens.spaceLg,
-                  endIndent: AppTokens.spaceLg,
-                ),
-            ],
-          ),
-        ),
-        if (shown.isNotEmpty)
-          _buildGroupRows(l10n, auth, scheme, shown, lowSpec,
-              capped: capped),
-        if (capped)
-          _buildGroupShowAllRow(l10n, scheme, section, lowSpec: false),
       ],
+    );
+    final Widget card = lowSpec
+        // 低配：静态底色 Material（卡头点击涟漪需要它承接墨水）。
+        ? Material(
+            color: AppTheme.cardContainer(scheme),
+            shape: RoundedRectangleBorder(borderRadius: radius),
+            clipBehavior: Clip.antiAlias,
+            child: content,
+          )
+        // 高配（断卡动效）：无外层 Material，卡头段自绘。
+        : Container(
+            decoration: BoxDecoration(
+              color: AppTheme.cardContainer(scheme),
+              borderRadius: radius,
+            ),
+            child: content,
+          );
+    return Padding(
+      // 卡间横向 12px 与前置区块对齐；首张卡上方留 4px 与搜索栏分开。
+      padding: EdgeInsets.fromLTRB(
+        AppTokens.spaceMd,
+        first ? AppTokens.spaceXs : 0,
+        AppTokens.spaceMd,
+        0,
+      ),
+      child: card,
     );
   }
 
@@ -1679,7 +1715,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   Widget _buildGroupHeaderContent(
     AppLocalizations l10n,
     ColorScheme scheme,
-    ({String key, String name, List<PluginConfig> members}) section,
+    _GroupSection section,
     bool collapsed,
   ) {
     return InkWell(
@@ -1729,12 +1765,13 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  /// 截断卡尾的「显示全部 N 个源」行：点按放行本组剩余行（会话级）。
-  /// 低配=普通行并入外层 Material；高配=自绘分段并承担卡底圆角。
+  /// 截断卡尾的「显示全部 N 个源」行（独立滑块）：点按放行本组剩余行
+  /// （会话级）。低配=整卡底段的 Material（承担卡底圆角）；高配=自绘分段
+  /// 并承担卡底圆角。
   Widget _buildGroupShowAllRow(
     AppLocalizations l10n,
     ColorScheme scheme,
-    ({String key, String name, List<PluginConfig> members}) section, {
+    _GroupSection section, {
     required bool lowSpec,
   }) {
     final Widget row = Column(
@@ -1762,7 +1799,18 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         ),
       ],
     );
-    if (lowSpec) return row;
+    if (lowSpec) {
+      return Material(
+        color: AppTheme.cardContainer(scheme),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            bottom: Radius.circular(AppTokens.radiusLg),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: row,
+      );
+    }
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.cardContainer(scheme),
@@ -1774,56 +1822,37 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  /// 分组卡的行列表：组内长按拖拽重排，与平铺列表共用同一套断口跟手
-  /// 机制（[_dragGap] / [_dragItemKeys] 按源 id 复用，断口下标为组内
-  /// 局部下标）；落点只合并回本组子集在原全表中的槽位。分组视图只在
-  /// 非搜索态渲染，行始终挂拖拽监听。[capped] 为 true 时末行不承担
-  /// 卡底圆角（由「显示全部」行收口）。
-  Widget _buildGroupRows(
+  /// 行段的横向内缩（与卡头、前置区块同一 12px）。
+  static const EdgeInsets _groupRowPadding =
+      EdgeInsets.symmetric(horizontal: AppTokens.spaceMd);
+
+  /// 分组卡的行段（独立滑块）：组内长按拖拽重排，直接落在外层滚动视图上
+  /// （只构建视口附近的行）。与平铺列表共用同一套断口跟手机制（[_dragGap]
+  /// / [_dragItemKeys] 按源 id 复用，断口下标为组内局部下标）；落点只合并回
+  /// 本组子集在原全表中的槽位。[capped] 为 true 时末行不承担卡底圆角
+  /// （由紧随其后的「显示全部」行收口）。
+  ///
+  /// 低配：行本身透明，整段的卡底色由 [SliverCardSlab] 连续铺成——观感与
+  /// 此前的整卡 Material 一致（行间无缝；拖拽时被拖行原位的透明占位仍是
+  /// 卡底色，卡片不像被挖空）。高配：行分段自绘，拖拽断口把卡分成两段。
+  Widget _buildGroupRowsSliver(
     AppLocalizations l10n,
-    SourceAuthManager auth,
     ColorScheme scheme,
-    List<PluginConfig> shown,
-    bool lowSpec, {
+    _GroupSection section, {
+    required bool lowSpec,
     required bool capped,
   }) {
-    return ReorderableListView.builder(
+    final List<PluginConfig> members = section.members;
+    final List<PluginConfig> shown = capped
+        ? members.sublist(0, _virtualListThreshold)
+        : members;
+    final Widget list = SliverReorderableList(
       itemCount: shown.length,
-      // 组卡并入页面滚动流：全部行直接撑开，滚动交给外层。
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      buildDefaultDragHandles: false,
-      proxyDecorator: (Widget child, int index, Animation<double> animation) {
-        final Color dragBg = Color.alphaBlend(
-          scheme.primaryContainer.withValues(alpha: 0.5),
-          AppTheme.cardContainer(scheme),
-        );
-        return AnimatedBuilder(
-          animation: animation,
-          builder: (context, _) {
-            final double t = Curves.easeOut.transform(animation.value);
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                color: dragBg,
-                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: scheme.shadow.withValues(alpha: 0.26 * t),
-                    blurRadius: 16 * t + 4,
-                    offset: Offset(0, 7 * t + 2),
-                  ),
-                ],
-              ),
-              child: _proxyTile ?? child,
-            );
-          },
-        );
-      },
+      proxyDecorator: _buildDragProxyDecorator(scheme),
       onReorderStart: (int index) {
         AppHaptics.thunk();
         final Rect? r = _dragItemRect(shown[index].id);
-        _proxyTile = _sourceTile(l10n, auth, shown[index]);
+        _proxyTile = _sourceRow(shown[index]);
         _dragSources = shown;
         _dragOriginTopY = r?.top ?? 0;
         _dragExtent = r?.height ?? 0;
@@ -1832,24 +1861,25 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       },
       onReorderEnd: (int index) => _endDrag(),
       onReorderItem: (int oldIndex, int newIndex) {
-        final ids = shown.map((s) => s.id).toList();
-        final moved = ids.removeAt(oldIndex);
+        final List<String> ids = shown.map((PluginConfig s) => s.id).toList();
+        final String moved = ids.removeAt(oldIndex);
         ids.insert(newIndex, moved);
         // 组内拖动只重排本组子集在原全表中的槽位（与分类子集拖动一致）。
         context.read<SourceRepository>().setVisibleSourceOrder(ids);
       },
       itemBuilder: (BuildContext context, int i) {
-        final s = shown[i];
+        final PluginConfig s = shown[i];
         return KeyedSubtree(
           // GlobalKey 供拖拽中实时量取行矩形（镜像落点规则用）。
           key: _dragKey(s.id),
           // 断口圆角在行内用 ValueListenableBuilder 精确订阅：未命中断口
           // 的行返回缓存实例，拖拽逐帧只重建断口两侧的 ≤2 行（其余卡、
-          // 其余行不动——展开多卡时拖拽不再全量重建）。
+          // 其余行不动）。
           child: _GroupDragRow(
             index: i,
             rowCount: shown.length,
-            tile: _sourceTile(l10n, auth, s),
+            source: s,
+            host: this,
             lowSpec: lowSpec,
             capped: capped,
             dragGap: _dragGap,
@@ -1857,6 +1887,21 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         );
       },
     );
+    final Key key = ValueKey<String>('source-group-rows:${section.key}');
+    if (lowSpec) {
+      return SliverCardSlab(
+        key: key,
+        color: AppTheme.cardContainer(scheme),
+        // 截断时卡底圆角由「显示全部」行收口，行段只铺直角。
+        borderRadius: capped
+            ? BorderRadius.zero
+            : const BorderRadius.vertical(
+                bottom: Radius.circular(AppTokens.radiusLg),
+              ),
+        sliver: SliverPadding(padding: _groupRowPadding, sliver: list),
+      );
+    }
+    return SliverPadding(key: key, padding: _groupRowPadding, sliver: list);
   }
 
   /// 构建源列表 ListView（复用于单列表与分类 Tab）。
@@ -1877,8 +1922,8 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     bool scrollsWithParent = false,
     Widget? header,
   }) {
-    // 监听登录态：源登录/登出后列表实时刷新「未登录」徽章（项 2）。
-    final SourceAuthManager auth = context.watch<SourceAuthManager>();
+    // 登录态徽章由各行自己按源订阅（[_SourceRow]）：源登录/登出后只有
+    // 受影响的行刷新「未登录」徽章，不再整表重建（项 2）。
     final ColorScheme scheme = Theme.of(context).colorScheme;
     // 低配开关（默认低配）：关闭「断卡」动效时整表为一张静态强调色卡
     // （首次对话版式），无分段、无断开，仅浮起强调色浮卡。
@@ -1890,7 +1935,6 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       valueListenable: _dragGap,
       builder: (context, drag, _) => _buildReorderableList(
         l10n,
-        auth,
         scheme,
         sources,
         scrollsWithParent,
@@ -1969,7 +2013,6 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   /// 卡（首次对话版式），无分段、无断开，拖动中卡片完全不动。
   Widget _buildReorderableList(
     AppLocalizations l10n,
-    SourceAuthManager auth,
     ColorScheme scheme,
     List<PluginConfig> sources,
     bool scrollsWithParent,
@@ -2027,45 +2070,15 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
           : null,
       // 禁用默认拖动手柄：拖动改由行内长按接管，行首不再被把手占位。
       buildDefaultDragHandles: false,
-      // 拖起浮卡：强调色底 + 圆角 + 单层投影（无缩放/位移/描边）。
-      // 不能用传入 child：它在拖拽态重建前就被捕获，自带方角行底，会盖住
-      // 浮卡样式；这里用同一份配置现建一个无底色行内容。
-      proxyDecorator: (Widget child, int index, Animation<double> animation) {
-        final Color dragBg = Color.alphaBlend(
-          scheme.primaryContainer.withValues(alpha: 0.5),
-          AppTheme.cardContainer(scheme),
-        );
-        return AnimatedBuilder(
-          animation: animation,
-          builder: (context, _) {
-            final double t = Curves.easeOut.transform(animation.value);
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                color: dragBg,
-                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                boxShadow: <BoxShadow>[
-                  // 阴影随拖拽进度渐入，先快后缓。
-                  BoxShadow(
-                    color: scheme.shadow.withValues(alpha: 0.26 * t),
-                    blurRadius: 16 * t + 4,
-                    offset: Offset(0, 7 * t + 2),
-                  ),
-                ],
-              ),
-              // 拖起时缓存的行内容：代理随指针每帧重建，行内容只建一次。
-              // 松手后的回落动画每帧仍会走到这里（_dragGap 已空），故不判空。
-              child: _proxyTile ?? child,
-            );
-          },
-        );
-      },
+      // 拖起浮卡：见 [_buildDragProxyDecorator]。
+      proxyDecorator: _buildDragProxyDecorator(scheme),
       // 拖起：记录被拖项几何与指针基准，断口从起始位开始跟随；落下：
       // 清空，行圆角复位、融回连体卡。全程不整页 setState。
       onReorderStart: (int index) {
         // MD3「Thunk」：拖拽拿起。
         AppHaptics.thunk();
         final Rect? r = _dragItemRect(sources[index].id);
-        _proxyTile = _sourceTile(l10n, auth, sources[index]);
+        _proxyTile = _sourceRow(sources[index]);
         _dragSources = sources;
         _dragOriginTopY = r?.top ?? 0;
         _dragExtent = r?.height ?? 0;
@@ -2102,9 +2115,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                     _sourceQuery.isEmpty
                         ? ReorderableDelayedDragStartListener(
                             index: i,
-                            child: _sourceTile(l10n, auth, s),
+                            child: _sourceRow(s),
                           )
-                        : _sourceTile(l10n, auth, s),
+                        : _sourceRow(s),
                   ],
                 )
               : Container(
@@ -2137,9 +2150,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                       _sourceQuery.isEmpty
                           ? ReorderableDelayedDragStartListener(
                               index: i,
-                              child: _sourceTile(l10n, auth, s),
+                              child: _sourceRow(s),
                             )
-                          : _sourceTile(l10n, auth, s),
+                        : _sourceRow(s),
                     ],
                   ),
                 ),
@@ -2148,38 +2161,67 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     );
   }
 
-  /// 源行内容（列表行与拖拽浮卡共用）：无自带卡底，底色由外层提供。
-  ///
-  /// 外包一层按单源订阅的 [_ProbeAware]：只有该源检测结果变化才重建这一行
-  /// （批量检测逐源落地，不触发整页重建）。
-  Widget _sourceTile(
-    AppLocalizations l10n,
-    SourceAuthManager auth,
-    PluginConfig s,
-  ) {
-    return _ProbeAware(
-      id: s.id,
-      builder: (SourceProbeResult? probe) =>
-          _buildSourceTile(l10n, auth, s, probe),
+  /// 拖起浮卡外观：强调色底 + 圆角 + 单层投影（无缩放/位移/描边），平铺与
+  /// 分组两处列表共用。不用传入的 child：它在拖拽态重建前就被捕获，自带
+  /// 方角行底，会盖住浮卡样式；这里换成拖起时缓存的无底色行内容
+  /// （[_proxyTile]，代理随指针每帧重建、行内容只建一次）。
+  Widget Function(Widget child, int index, Animation<double> animation)
+      _buildDragProxyDecorator(ColorScheme scheme) {
+    final Color dragBg = Color.alphaBlend(
+      scheme.primaryContainer.withValues(alpha: 0.5),
+      AppTheme.cardContainer(scheme),
     );
+    return (Widget child, int index, Animation<double> animation) {
+      return AnimatedBuilder(
+        animation: animation,
+        builder: (BuildContext context, Widget? _) {
+          final double t = Curves.easeOut.transform(animation.value);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: dragBg,
+              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              boxShadow: <BoxShadow>[
+                // 阴影随拖拽进度渐入，先快后缓。
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.26 * t),
+                  blurRadius: 16 * t + 4,
+                  offset: Offset(0, 7 * t + 2),
+                ),
+              ],
+            ),
+            // 松手后的回落动画每帧仍会走到这里（_dragGap 已空），故不判空。
+            child: _proxyTile ?? child,
+          );
+        },
+      );
+    };
   }
 
-  /// 源行内容本体（[probe] 为该源最近一次检测结果，null = 未检测过）。
-  Widget _buildSourceTile(
-    AppLocalizations l10n,
-    SourceAuthManager auth,
-    PluginConfig s,
+  /// 源管理页的一行（列表行与拖拽浮卡共用）：无自带卡底，底色由外层提供；
+  /// 开关 / 发现 / 隐藏状态、登录态与检测结果由 [_SourceRow] 按源精确订阅。
+  Widget _sourceRow(PluginConfig s) => _SourceRow(source: s, host: this);
+
+  /// 行内容本体（[_SourceRowHost]）：[state] 是该源的行内状态生效值，
+  /// [probe] 为最近一次检测结果（null = 未检测过）。
+  @override
+  Widget buildSourceTile(
+    BuildContext context,
+    PluginConfig s, {
+    required _RowState state,
+    required bool showNotLoggedIn,
     SourceProbeResult? probe,
-  ) {
+  }) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return UnifiedSourceTile(
       name: s.name,
       url: s.site.baseUrl,
-      enabled: s.isEnabled,
+      enabled: state.enabled,
       deprecated: s.isDeprecated,
       ageRating: s.ageRating,
-      isHidden: s.isHidden,
-      // 项 2：仅对声明了登录入口、且当前未登录的源显示「未登录」。
-      showNotLoggedIn: s.comments?.supportsLogin == true && !auth.isLoggedIn(s),
+      isHidden: state.isHidden,
+      // 项 2：仅对声明了登录入口、且当前未登录的源显示「未登录」
+      // （由 [_SourceRow] 按源订阅登录态后传入）。
+      showNotLoggedIn: showNotLoggedIn,
       deprecatedLabel: l10n.deprecated,
       mirrorSettingsTooltip: l10n.mirrorSettings,
       hideTooltip: l10n.sourceHide,
@@ -2205,8 +2247,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
         if (mounted) {
           setState(() {});
           // 明确回显切换结果：无痕开启/关闭后源行外观不变，仅靠菜单项
-          // 状态难以确认是否生效。
-          ScaffoldMessenger.of(context).showSnackBar(
+          // 状态难以确认是否生效。异步间隙之后用页面自己的 context
+          // （已由 mounted 守卫），不用行构建时传入的那个。
+          ScaffoldMessenger.of(this.context).showSnackBar(
             SnackBar(
               content:
                   Text(value ? l10n.incognitoOnToast : l10n.incognitoOffToast),
@@ -2216,7 +2259,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
       },
       onToggle: (bool value) =>
           context.read<SourceRepository>().setEnabled(s.id, value),
-      enabledExplore: s.enabledExplore,
+      enabledExplore: state.enabledExplore,
       exploreOnLabel: l10n.sourceExploreOn,
       exploreOffLabel: l10n.sourceExploreOff,
       onExploreToggle: (bool value) => context
@@ -2239,8 +2282,9 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
                   builder: (_) => SourceLoginScreen(source: s),
                 ),
               ),
-      onHide: () =>
-          context.read<SourceRepository>().setHidden(s.id, !s.isHidden),
+      onHide: () => context
+          .read<SourceRepository>()
+          .setHidden(s.id, !state.isHidden),
       onEdit: () => _showEditDialog(s),
       onVars: isShuyuanSourceConfig(s)
           ? () => showShuyuanVariableEditor(context, s)
@@ -2929,34 +2973,87 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
   }
 }
 
-/// 源行检测结果的按源订阅槽：`select` 落到本组件，单个源的结果变化只重建
-/// 这一行（批量检测逐源落地不引起整页重建）。
-class _ProbeAware extends StatelessWidget {
-  const _ProbeAware({required this.id, required this.builder});
+/// 源管理页的一行（行级精确订阅）。
+///
+/// 行自己的启用 / 隐藏 / 发现状态、登录态徽章与检测结果都在这里 `select`：
+/// 切一个源的开关只有这一行重建，整页与其余行不动。此前页面整库 `watch`，
+/// 仓库任何一次通知都把挂载着的所有行重建一遍——上千源的库里切一次开关
+/// 就是长长的一帧。状态未变时返回缓存的 widget 实例（元素短路），页面因
+/// 别的原因重建时行的子树完全不参与。
+class _SourceRow extends StatefulWidget {
+  const _SourceRow({required this.source, required this.host});
 
-  final String id;
-  final Widget Function(SourceProbeResult? probe) builder;
+  /// 页面构建时捕获的配置快照：名称 / 地址 / 分级等静态字段取自它；
+  /// 会变的三个状态字段走 [SourceRepository.rowStateOf]。
+  final PluginConfig source;
+
+  /// 行内容的构造宿主（源管理页 State：回调与文案都落在它那里）。
+  final _SourceRowHost host;
+
+  @override
+  State<_SourceRow> createState() => _SourceRowState();
+}
+
+class _SourceRowState extends State<_SourceRow> {
+  Widget? _cached;
+  Object? _sig;
+
+  @override
+  void didUpdateWidget(_SourceRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.source, widget.source)) {
+      _cached = null;
+      _sig = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final PluginConfig s = widget.source;
+    final _RowState state =
+        context.select<SourceRepository, _RowState?>(
+              (SourceRepository repo) => repo.rowStateOf(s.id),
+            ) ??
+            (
+              enabled: s.isEnabled,
+              isHidden: s.isHidden,
+              enabledExplore: s.enabledExplore,
+            );
+    final bool notLoggedIn = context.select<SourceAuthManager, bool>(
+      (SourceAuthManager auth) =>
+          s.comments?.supportsLogin == true && auth.isLoggedIn(s),
+    );
     final SourceProbeResult? probe =
         context.select<SourceProbeStore, SourceProbeResult?>(
-      (SourceProbeStore store) => store.resultFor(id),
+      (SourceProbeStore store) => store.resultFor(s.id),
     );
-    return builder(probe);
+    final Object sig = (state, notLoggedIn, probe);
+    if (sig == _sig && _cached != null) return _cached!;
+    _cached = widget.host.buildSourceTile(
+      context,
+      s,
+      state: state,
+      showNotLoggedIn: notLoggedIn,
+      probe: probe,
+    );
+    _sig = sig;
+    return _cached!;
   }
 }
 
-/// 分组卡内的一行：断口圆角的**行内门控订阅**。
+/// 分组卡内的一行：行内容（[_SourceRow]，按源自行订阅状态）+ 断口圆角的
+/// **行内门控订阅**。
 ///
-/// 高配（断卡动效开）时逐帧监听 [_dragGap]：未命中断口的行按
-/// 「上/下承担圆角」签名返回缓存实例（元素短路，不重建子树），拖拽
-/// 每帧只重建断口两侧的 ≤2 行；低配不订阅（卡片动也不动）。行内容
-/// [tile] 由卡构建时预建一次，随卡重建而更新缓存。
+/// 高配（断卡动效开）时逐帧监听 [dragGap]：未命中断口的行按
+/// 「上/下承担圆角」签名返回缓存实例（元素短路，不重建子树），拖拽每帧
+/// 只重建断口两侧的 ≤2 行；低配不订阅（卡片动也不动）。
 class _GroupDragRow extends StatefulWidget {
   final int index;
   final int rowCount;
-  final Widget tile;
+
+  /// 该行的源（页面构建时捕获的配置快照）。
+  final PluginConfig source;
+  final _SourceRowHost host;
   final bool lowSpec;
 
   /// true=末行不承担卡底圆角（「显示全部」行收口）。
@@ -2966,7 +3063,8 @@ class _GroupDragRow extends StatefulWidget {
   const _GroupDragRow({
     required this.index,
     required this.rowCount,
-    required this.tile,
+    required this.source,
+    required this.host,
     required this.lowSpec,
     required this.capped,
     required this.dragGap,
@@ -2983,11 +3081,11 @@ class _GroupDragRowState extends State<_GroupDragRow> {
   @override
   void didUpdateWidget(_GroupDragRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 行内容/几何参数随卡重建而变：清缓存，确保下帧带新内容重建。
-    if (oldWidget.tile != widget.tile ||
-        oldWidget.index != widget.index ||
+    // 行内容 / 几何参数随卡重建而变：清缓存，确保下帧带新内容重建。
+    if (oldWidget.index != widget.index ||
         oldWidget.rowCount != widget.rowCount ||
-        oldWidget.capped != widget.capped) {
+        oldWidget.capped != widget.capped ||
+        !identical(oldWidget.source, widget.source)) {
       _cached = null;
       _sig = '';
     }
@@ -2996,12 +3094,13 @@ class _GroupDragRowState extends State<_GroupDragRow> {
   @override
   Widget build(BuildContext context) {
     if (widget.lowSpec) {
-      // 低配：无分段底色、无断口动效，静态平铺（底色由外层 Material 提供）。
-      return _buildRow(false, false);
+      // 低配：无分段底色、无断口动效，静态平铺（底色由 SliverCardSlab 提供）。
+      return _row(false, false);
     }
     return ValueListenableBuilder<({int start, int gap})?>(
       valueListenable: widget.dragGap,
-      builder: (context, drag, _) {
+      builder:
+          (BuildContext context, ({int start, int gap})? drag, Widget? _) {
         // 镜像 SDK 平移规则求断口两侧行下标（同 [_buildReorderableList]）。
         final bool dragging = drag != null;
         final int dd = drag?.start ?? -1;
@@ -3012,17 +3111,20 @@ class _GroupDragRowState extends State<_GroupDragRow> {
         final int belowGapItem = !dragging
             ? -1
             : (gg < dd && gapSlot + 1 <= dd ? gapSlot : gapSlot + 1);
-        final bool topRadius = widget.index == belowGapItem;
-        final bool bottomRadius =
+        return _row(widget.index == belowGapItem,
             (widget.index == widget.rowCount - 1 && !widget.capped) ||
-                widget.index == aboveGapItem;
-        final String sig = '$topRadius|$bottomRadius';
-        if (sig == _sig && _cached != null) return _cached!;
-        _cached = _buildRow(topRadius, bottomRadius);
-        _sig = sig;
-        return _cached!;
+                widget.index == aboveGapItem);
       },
     );
+  }
+
+  /// 行的几何（分隔线 / 拖拽下标 / 圆角）不变就复用同一实例：元素短路，
+  /// 页面重建时本行子树（含 [_SourceRow]）完全不参与。
+  Widget _row(bool topRadius, bool bottomRadius) {
+    final String sig = '${widget.index}|$topRadius|$bottomRadius';
+    if (sig == _sig && _cached != null) return _cached!;
+    _sig = sig;
+    return _cached = _buildRow(topRadius, bottomRadius);
   }
 
   Widget _buildRow(bool topRadius, bool bottomRadius) {
@@ -3038,7 +3140,7 @@ class _GroupDragRowState extends State<_GroupDragRow> {
         // 长按整行启动拖动；开关/「更多」菜单等控件自身手势优先。
         ReorderableDelayedDragStartListener(
           index: widget.index,
-          child: widget.tile,
+          child: _SourceRow(source: widget.source, host: widget.host),
         ),
       ],
     );

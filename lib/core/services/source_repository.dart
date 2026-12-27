@@ -98,6 +98,87 @@ class SourceRepository extends ChangeNotifier {
     _configs
       ..clear()
       ..addAll(builtins);
+    _rowStateIndex = null;
+  }
+
+  /// 结构版本：只有会改变「列表里有哪些源、什么顺序」的变更才递增
+  /// （增删 / 替换 / 排序 / 隐藏 / 年龄拦截 / 重载）；启用、发现开关这类
+  /// 纯行内状态变更不递增。
+  ///
+  /// 源管理页只 `select` 它而不是整库 `watch`：切一个源的开关时整页不重建，
+  /// 只有对应那一行按 [rowStateOf] 自行刷新。上千源的库里一次整页重建要
+  /// 重排全部行，是切开关卡顿的根因。
+  int get structureVersion => _structureVersion;
+  int _structureVersion = 0;
+
+  /// 统一通知出口（本类内所有 [notifyListeners] 都走这里）：结构变更递增
+  /// [structureVersion]；[structural] 为 false 表示只有行内状态变化，
+  /// 可见集合与顺序都没变。任何变更后行状态索引失效，下次 [rowStateOf] 重建。
+  void _notify({bool structural = true}) {
+    if (structural) _structureVersion++;
+    _rowStateIndex = null;
+    notifyListeners();
+  }
+
+  /// 单个源的行内状态生效值（启用 / 隐藏 / 发现开关），口径与 [all] 对该源
+  /// 的解析一致：导入源（未被内置新版顶替）取自身字段；内置源取自身字段
+  /// 叠加状态覆盖。该源不在 [all] 中时返回 null。
+  ///
+  /// 返回记录按值相等：源管理页的行拿它做 `select`，只有本源状态变化才重建。
+  /// O(1)：索引在 [notifyListeners] 后按需重建一次，不随行数重算 [all]。
+  ({bool enabled, bool isHidden, bool enabledExplore})? rowStateOf(String id) {
+    final _RowStateIndex idx = _rowStateIndex ??= _indexRowState();
+    final PluginConfig? imported = idx.imported[id];
+    final PluginConfig? builtin = idx.builtin[id];
+    final PluginConfig? base =
+        imported != null && !idx.staleImports.contains(id) ? imported : builtin;
+    if (base == null) return null;
+    if (identical(base, imported)) {
+      return (
+        enabled: base.isEnabled,
+        isHidden: base.isHidden,
+        enabledExplore: base.enabledExplore,
+      );
+    }
+    final Map<String, dynamic>? override = _stateOverrides[id];
+    return (
+      enabled: override?['enabled'] as bool? ?? base.isEnabled,
+      isHidden: override?['isHidden'] as bool? ?? base.isHidden,
+      enabledExplore:
+          override?['enabledExplore'] as bool? ?? base.enabledExplore,
+    );
+  }
+
+  _RowStateIndex? _rowStateIndex;
+
+  /// 按 [all] 的合并规则建一份按 id 的索引（导入表后写覆盖 = 同 id 后者胜）。
+  _RowStateIndex _indexRowState() {
+    final Map<String, PluginConfig> imported = <String, PluginConfig>{
+      for (final PluginConfig c in _imported) c.id: c,
+    };
+    // 内置同 id 多条时取最高版本判「导入副本是否过期」。
+    final Map<String, int> maxBuiltinVersion = <String, int>{};
+    for (final PluginConfig c in _configs) {
+      final int? prev = maxBuiltinVersion[c.id];
+      maxBuiltinVersion[c.id] =
+          prev == null || c.version > prev ? c.version : prev;
+    }
+    final Set<String> staleImports = <String>{
+      for (final PluginConfig c in _imported)
+        if ((maxBuiltinVersion[c.id] ?? -1) > c.version) c.id,
+    };
+    final Map<String, PluginConfig> builtin = <String, PluginConfig>{};
+    for (final PluginConfig c in _configs) {
+      if (_suppressedBuiltins.contains(c.id) && !staleImports.contains(c.id)) {
+        continue;
+      }
+      builtin[c.id] = c;
+    }
+    return _RowStateIndex(
+      imported: imported,
+      builtin: builtin,
+      staleImports: staleImports,
+    );
   }
 
   /// 全部源 = 未屏蔽的内置源（套用状态覆盖）+ 用户导入源（同名优先）。
@@ -204,7 +285,7 @@ class SourceRepository extends ChangeNotifier {
     if (_sortMode == mode) return;
     _sortMode = mode;
     await _persistOrder();
-    notifyListeners();
+    _notify();
   }
 
   /// 应用一次拖动排序结果（传入可见源的新 id 顺序）。
@@ -212,7 +293,7 @@ class SourceRepository extends ChangeNotifier {
       ..clear()
       ..addAll(ids);
     await _persistOrder();
-    notifyListeners();
+    _notify();
   }
 
   /// 可见子集拖动后的顺序合并（legado：只重排可见项在**全表**里的槽位）。
@@ -312,7 +393,7 @@ class SourceRepository extends ChangeNotifier {
   void setAgeRestrictionEnabled(bool value) {
     if (_ageRestrictionEnabled == value) return;
     _ageRestrictionEnabled = value;
-    notifyListeners();
+    _notify();
   }
 
   /// 该源当前是否因年龄限制被拦截。
@@ -713,7 +794,7 @@ class SourceRepository extends ChangeNotifier {
     final orderChanged = _mergeDeclaredOrder(<PluginConfig>[config]);
     _persistImported();
     if (orderChanged) unawaited(_persistOrder());
-    notifyListeners();
+    _notify();
   }
 
   /// 批量导入用户源（书源/通用源的批量导入入口）。
@@ -766,7 +847,7 @@ class SourceRepository extends ChangeNotifier {
       final orderChanged = _mergeDeclaredOrder(savedConfigs);
       _persistImported();
       if (orderChanged) unawaited(_persistOrder());
-      notifyListeners();
+      _notify();
     }
     return saved;
   }
@@ -829,7 +910,7 @@ class SourceRepository extends ChangeNotifier {
     }
     await _invalidateDerived(previous, stamped);
     _persistImported();
-    notifyListeners();
+    _notify();
     return true;
   }
 
@@ -933,7 +1014,7 @@ class SourceRepository extends ChangeNotifier {
         );
         _suppressBuiltin(builtin.id);
         _persistImported();
-        notifyListeners();
+        _notify();
         return true;
       }
       return false;
@@ -946,7 +1027,7 @@ class SourceRepository extends ChangeNotifier {
     ConfigLoader.instance
         .retargetActiveMirrorIfDefault(old.id, old.site.baseUrl, newSite.baseUrl);
     _persistImported();
-    notifyListeners();
+    _notify();
     return true;
   }
 
@@ -988,7 +1069,7 @@ class SourceRepository extends ChangeNotifier {
     _customOrder.remove(id);
     _persistImported();
     _persistStateOverrides();
-    notifyListeners();
+    _notify();
     return had;
   }
 
@@ -1075,7 +1156,7 @@ class SourceRepository extends ChangeNotifier {
     if (_seedOrderFromCustomOrder()) {
       await _persistOrder();
     }
-    notifyListeners();
+    _notify();
   }
 
   /// 备份导入 / 云端恢复后重载：清空内存（导入源 / 状态覆盖 / 排序 / 屏蔽
@@ -1092,7 +1173,7 @@ class SourceRepository extends ChangeNotifier {
     _sortMode = SourceSortMode.custom;
     await loadBuiltins();
     await loadImported();
-    notifyListeners();
+    _notify();
   }
 
   /// 启动时从资源包加载内置源（assets/plugins/builtin/<name>.json）。
@@ -1129,7 +1210,7 @@ class SourceRepository extends ChangeNotifier {
         debugPrint('[SourceRepository] 内置源 $name 跳过（缺失或解析失败）');
       }
     }
-    notifyListeners();
+    _notify();
   }
 
   void _suppressBuiltin(String id) {
@@ -1193,7 +1274,7 @@ class SourceRepository extends ChangeNotifier {
       'enabled': enabled,
     };
     await _persistStateOverrides();
-    notifyListeners();
+    _notify(structural: false);
   }
 
   /// 设置源是否参与「发现页」（legado `enabledExplore`，与启用状态独立）。
@@ -1206,7 +1287,7 @@ class SourceRepository extends ChangeNotifier {
       'enabledExplore': enabledExplore,
     };
     await _persistStateOverrides();
-    notifyListeners();
+    _notify(structural: false);
   }
 
   /// 设置源的隐藏/显示状态。
@@ -1217,7 +1298,7 @@ class SourceRepository extends ChangeNotifier {
       'isHidden': hidden,
     };
     await _persistStateOverrides();
-    notifyListeners();
+    _notify();
   }
 
   /// 导入源写盘状态：写盘进行中又有变更时置脏，本轮结束后补写一次。
@@ -1286,6 +1367,24 @@ class SourceRepository extends ChangeNotifier {
   } catch (_) {
     return null;
   }
+}
+
+/// [SourceRepository.rowStateOf] 的按 id 索引快照（见 `_indexRowState`）。
+class _RowStateIndex {
+  const _RowStateIndex({
+    required this.imported,
+    required this.builtin,
+    required this.staleImports,
+  });
+
+  /// 导入源：id → 配置（同 id 后者胜，与 [SourceRepository.all] 一致）。
+  final Map<String, PluginConfig> imported;
+
+  /// 未被屏蔽的内置源：id → 配置。
+  final Map<String, PluginConfig> builtin;
+
+  /// 被内置新版顶替的导入副本 id（`all` 中不出现，由内置源顶上）。
+  final Set<String> staleImports;
 }
 
 /// 书源身份规则索引：把「逐源扫描（先导入后内置）」蒸馏为两张查找表，
