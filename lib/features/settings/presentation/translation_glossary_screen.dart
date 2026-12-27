@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/ai/glossary_manager.dart';
 import 'package:nexhub/core/theme/app_tokens.dart';
@@ -22,6 +23,8 @@ import 'package:nexhub/core/widgets/app_animations.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../novel/domain/novel_summary_settings.dart';
+import 'widgets/nex_settings_motion.dart';
+import 'widgets/settings_widgets.dart';
 
 class TranslationGlossaryScreen extends StatefulWidget {
   const TranslationGlossaryScreen({super.key, this.workId, this.manager});
@@ -100,7 +103,7 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
   Future<void> _remove(GlossaryEntry entry) async {
     if (!_isGlobal && !_isWorkEntry(entry)) return;
     final l10n = AppLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.delete),
@@ -150,7 +153,7 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
       text: existing?.aliases.join('、') ?? '',
     );
     final noteCtrl = TextEditingController(text: existing?.note ?? '');
-    final saved = await showDialog<bool>(
+    final saved = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(existing == null ? l10n.glossaryAdd : l10n.glossaryEdit),
@@ -315,113 +318,105 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
         l10n.glossaryAliasesPreview(entry.aliases.join('、')),
       if (entry.note.isNotEmpty) entry.note,
     ];
-    return Card(
-      margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-      child: ListTile(
-        title: Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                '${entry.term} → ${entry.preferred}',
-                style: const TextStyle(fontWeight: FontWeight.w600),
+    return ListTile(
+      title: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              '${entry.term} → ${entry.preferred}',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          if (entry.type != GlossaryEntry.typeTerm) ...<Widget>[
+            const SizedBox(width: AppTokens.spaceXs),
+            _tag(_typeLabel(l10n, entry.type), scheme),
+          ],
+          if (entry.status == GlossaryEntry.statusConflict) ...<Widget>[
+            const SizedBox(width: AppTokens.spaceXs),
+            _tag(l10n.glossaryConflictBadge, scheme, error: true),
+          ],
+        ],
+      ),
+      subtitle: subtitle.isEmpty
+          ? null
+          : Text(
+              subtitle.join(' · '),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+      trailing: _isGlobal || ownedByWork
+          ? IconButton(
+              icon: const Icon(Icons.delete_rounded),
+              onPressed: () => _remove(entry),
+            )
+          : Tooltip(
+              message: l10n.glossaryGlobalEntryHint,
+              child: Icon(
+                Icons.public_rounded,
+                size: 18,
+                color: scheme.outline,
               ),
             ),
-            if (entry.type != GlossaryEntry.typeTerm) ...<Widget>[
-              const SizedBox(width: AppTokens.spaceXs),
-              _tag(_typeLabel(l10n, entry.type), scheme),
-            ],
-            if (entry.status == GlossaryEntry.statusConflict) ...<Widget>[
-              const SizedBox(width: AppTokens.spaceXs),
-              _tag(l10n.glossaryConflictBadge, scheme, error: true),
-            ],
-          ],
-        ),
-        subtitle: subtitle.isEmpty
-            ? null
-            : Text(
-                subtitle.join(' · '),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-        trailing: _isGlobal || ownedByWork
-            ? IconButton(
-                icon: const Icon(Icons.delete_rounded),
-                onPressed: () => _remove(entry),
-              )
-            : Tooltip(
-                message: l10n.glossaryGlobalEntryHint,
-                child: Icon(
-                  Icons.public_rounded,
-                  size: 18,
-                  color: scheme.outline,
-                ),
-              ),
-        onTap: () => _showEditor(entry),
-      ),
+      onTap: () => _showEditor(entry),
     );
   }
 
   Widget _conflictCard(GlossaryConflict conflict, AppLocalizations l10n) {
     final scheme = Theme.of(context).colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-      color: scheme.errorContainer.withValues(alpha: 0.35),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.spaceMd),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(Icons.warning_amber_rounded,
-                    size: 18, color: scheme.error),
-                const SizedBox(width: AppTokens.spaceXs),
-                Expanded(
-                  child: Text(
-                    conflict.term,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                _tag(l10n.glossaryConflictBadge, scheme, error: true),
-              ],
-            ),
-            const SizedBox(height: AppTokens.spaceXs),
-            Text(
-              '${l10n.glossaryConflictExisting}：${conflict.existingPreferred}',
-              style: const TextStyle(fontSize: 13),
-            ),
-            Text(
-              '${l10n.glossaryConflictProposed}：${conflict.proposed}',
-              style: const TextStyle(fontSize: 13),
-            ),
-            if (conflict.chapterTitle.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: AppTokens.spaceXs),
+    return Padding(
+      padding: const EdgeInsets.all(AppTokens.spaceMd),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.warning_amber_rounded, size: 18, color: scheme.error),
+              const SizedBox(width: AppTokens.spaceXs),
+              Expanded(
                 child: Text(
-                  l10n.glossaryConflictChapter(conflict.chapterTitle),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: scheme.onSurfaceVariant,
-                  ),
+                  conflict.term,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-            Wrap(
-              spacing: AppTokens.spaceSm,
-              children: <Widget>[
-                FilledButton.tonal(
-                  onPressed: () => _resolveConflict(
-                      conflict, GlossaryConflictChoice.proposed),
-                  child: Text(l10n.glossaryConflictAdopt),
+              _tag(l10n.glossaryConflictBadge, scheme, error: true),
+            ],
+          ),
+          const SizedBox(height: AppTokens.spaceXs),
+          Text(
+            '${l10n.glossaryConflictExisting}：${conflict.existingPreferred}',
+            style: const TextStyle(fontSize: 13),
+          ),
+          Text(
+            '${l10n.glossaryConflictProposed}：${conflict.proposed}',
+            style: const TextStyle(fontSize: 13),
+          ),
+          if (conflict.chapterTitle.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppTokens.spaceXs),
+              child: Text(
+                l10n.glossaryConflictChapter(conflict.chapterTitle),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: scheme.onSurfaceVariant,
                 ),
-                TextButton(
-                  onPressed: () => _resolveConflict(
-                      conflict, GlossaryConflictChoice.existing),
-                  child: Text(l10n.glossaryConflictKeep),
-                ),
-              ],
+              ),
             ),
-          ],
-        ),
+          Wrap(
+            spacing: AppTokens.spaceSm,
+            children: <Widget>[
+              FilledButton.tonal(
+                onPressed: () =>
+                    _resolveConflict(conflict, GlossaryConflictChoice.proposed),
+                child: Text(l10n.glossaryConflictAdopt),
+              ),
+              TextButton(
+                onPressed: () =>
+                    _resolveConflict(conflict, GlossaryConflictChoice.existing),
+                child: Text(l10n.glossaryConflictKeep),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -438,8 +433,11 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
       body: Column(
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-                AppTokens.spaceLg, AppTokens.spaceMd, AppTokens.spaceLg, 0),
+            padding: EdgeInsets.fromLTRB(
+                AppTokens.spaceLg,
+                AppTokens.spaceMd + context.pageInset(0).top,
+                AppTokens.spaceLg,
+                0),
             child: Row(
               children: <Widget>[
                 Expanded(
@@ -450,13 +448,17 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
                         _isGlobal
                             ? l10n.glossaryScopeGlobal
                             : l10n.glossaryScopeWork,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.onSurfaceVariant),
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
                       Text(
                         l10n.glossaryTargetLang(_lang),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: scheme.outline),
+                        style: Theme.of(context)
+                            .textTheme
+                            .bodySmall
+                            ?.copyWith(color: scheme.outline),
                       ),
                     ],
                   ),
@@ -488,34 +490,38 @@ class _TranslationGlossaryScreenState extends State<TranslationGlossaryScreen> {
                           ),
                         ),
                       )
-                    : ListView.builder(
+                    : ListView(
                         padding: const EdgeInsets.all(AppTokens.spaceLg),
-                        itemCount: totalCount,
-                        itemBuilder: (context, i) {
-                          if (conflictCount > 0) {
-                            if (i == 0) {
-                              return Padding(
-                                padding: const EdgeInsets.only(
-                                    bottom: AppTokens.spaceSm),
-                                child: Text(
-                                  l10n.glossaryConflictsTitle(conflictCount),
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleSmall
-                                      ?.copyWith(color: scheme.error),
-                                ),
-                              );
-                            }
-                            if (i <= conflictCount) {
-                              return _conflictCard(
-                                  _conflicts[i - 1], l10n);
-                            }
-                          }
-                          return _entryCard(
-                            _entries[i - headerCount],
-                            l10n,
-                          );
-                        },
+                        children: <Widget>[
+                          if (conflictCount > 0) ...<Widget>[
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                  bottom: AppTokens.spaceSm),
+                              child: Text(
+                                l10n.glossaryConflictsTitle(conflictCount),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(color: scheme.error),
+                              ),
+                            ),
+                            SettingsCard(
+                              backgroundColor:
+                                  scheme.errorContainer.withValues(alpha: 0.35),
+                              children: <Widget>[
+                                for (final conflict in _conflicts)
+                                  _conflictCard(conflict, l10n),
+                              ],
+                            ),
+                          ],
+                          if (_entries.isNotEmpty)
+                            SettingsGroup(
+                              children: <Widget>[
+                                for (final entry in _entries)
+                                  _entryCard(entry, l10n),
+                              ],
+                            ),
+                        ],
                       ),
           ),
           SafeArea(

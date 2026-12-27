@@ -12,6 +12,7 @@ import '../../../core/widgets/app_animations.dart';
 import '../../settings/presentation/widgets/settings_widgets.dart';
 import 'reader_image_filter.dart';
 import 'reader_tap_zones.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 漫画设置面板内容（[ReaderPreferences] 驱动），供阅读器以「内联面板」形式
 /// 直接嵌入阅读界面（桌面端右侧 / 移动端底部）。
@@ -81,7 +82,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
   /// 是否显示「音量键翻页」设置：Android / 鸿蒙手机（两端都有原生拦截通道，
   /// iOS / 桌面没有）。
   bool get _showVolumeKey =>
-      PlatformService.instance.isAndroid || PlatformService.instance.isOHOSPhone;
+      PlatformService.instance.isAndroid ||
+      PlatformService.instance.isOHOSPhone;
 
   // ──────────────────── 构建辅助 ────────────────────
 
@@ -242,7 +244,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReadingMode.values.map((m) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(m.l10nKey())),
           selected: _draft.readingMode == m,
           onSelected: (_) {
@@ -264,7 +266,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderBackgroundColor.values.map((b) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(b.l10nKey())),
           selected: _draft.background == b,
           onSelected: (_) => _update(_draft.copyWith(background: b)),
@@ -278,7 +280,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ScreenOrientation.values.map((o) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(o.l10nKey())),
           selected: _draft.orientation == o,
           onSelected: (_) => _update(_draft.copyWith(orientation: o)),
@@ -302,7 +304,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
             ReaderTapZoneLayout.bothSides,
             ReaderTapZoneLayout.off,
           ].map((t) {
-            return ChoiceChip(
+            return AppFilterChip(
               label: Text(_l(t.l10nKey())),
               selected: _draft.tapZoneLayout == t,
               onSelected: (_) => _update(_draft.copyWith(tapZoneLayout: t)),
@@ -339,7 +341,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: TapZoneInvert.values.map((t) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(t.l10nKey())),
           selected: _draft.tapZoneInvert == t,
           onSelected: (_) => _update(_draft.copyWith(tapZoneInvert: t)),
@@ -353,7 +355,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderInitialZoom.values.map((z) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(z.l10nKey())),
           selected: _draft.initialZoom == z,
           onSelected: (_) => _update(_draft.copyWith(initialZoom: z)),
@@ -368,7 +370,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ZoomStart.values.map((z) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(z.l10nKey())),
           selected: _draft.zoomStart == z,
           onSelected: (_) => _update(_draft.copyWith(zoomStart: z)),
@@ -383,7 +385,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: LongPressZoomPosition.values.map((p) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(p.l10nKey())),
           selected: _draft.longPressZoomPosition == p,
           onSelected: (_) => _update(_draft.copyWith(longPressZoomPosition: p)),
@@ -398,7 +400,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderPageAnimation.values.map((a) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(a.l10nKey())),
           selected: _draft.pageAnimation == a,
           onSelected: (_) => _update(_draft.copyWith(pageAnimation: a)),
@@ -626,7 +628,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
             spacing: AppTokens.spaceSm,
             runSpacing: AppTokens.spaceSm,
             children: ClockBatteryPosition.values.map((p) {
-              return ChoiceChip(
+              return AppFilterChip(
                 label: Text(_l(p.l10nKey())),
                 selected: _draft.clockBatteryPosition == p,
                 onSelected: (_) =>
@@ -812,7 +814,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                         MangaUpscaleMode.resample,
                         MangaUpscaleMode.sharpen,
                       ].map((MangaUpscaleMode m) {
-                        return ChoiceChip(
+                        return AppFilterChip(
                           label: Text(_l(m.l10nKey())),
                           selected: _draft.upscaleMode == m,
                           onSelected: (_) {
@@ -839,7 +841,7 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
       spacing: AppTokens.spaceSm,
       runSpacing: AppTokens.spaceSm,
       children: ReaderColorProfile.values.map((c) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(_l(c.l10nKey())),
           selected: _draft.colorProfile == c,
           onSelected: (_) => _update(_draft.copyWith(colorProfile: c)),
@@ -1098,7 +1100,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       'motion',
                     ],
                     children: <Widget>[
-                      MotionEffectsAdjustments(
+                      ...MotionEffectsAdjustments.buildItems(
+                        context,
                         settings: _draft.motionEffects,
                         onChanged: (next) =>
                             _update(_draft.copyWith(motionEffects: next)),
@@ -1163,8 +1166,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                         child: _switchTile(
                           l10n.readerBrightnessFollowSystem,
                           _draft.readerBrightnessFollowSystem,
-                          (v) => _update(_draft.copyWith(
-                              readerBrightnessFollowSystem: v)),
+                          (v) => _update(
+                              _draft.copyWith(readerBrightnessFollowSystem: v)),
                           subtitle: l10n.readerBrightnessFollowSystemDesc,
                         ),
                       ),
@@ -1305,8 +1308,8 @@ class _FlatSettingsSheetState extends State<_FlatSettingsSheet> {
                       _switchTile(
                           l10n.readerAutoDoublePageOnWide,
                           _draft.autoDoublePageOnWide,
-                          (v) =>
-                              _update(_draft.copyWith(autoDoublePageOnWide: v))),
+                          (v) => _update(
+                              _draft.copyWith(autoDoublePageOnWide: v))),
                       // 首屏单图：双页模式第一章首页单独显示，其后恢复双页。
                       _switchTile(
                           l10n.readerShowSingleImageOnFirstPage,
@@ -1529,67 +1532,18 @@ Widget _buildSettingsGroup(
     ].join(' ').toLowerCase();
     if (!hay.contains(q)) return const SizedBox.shrink();
   }
-  // 搜索命中即展开：ExpansionTile 的 initiallyExpanded 只在首帧生效，
+  // 搜索命中即展开：SettingsCard 的 initiallyExpanded 只在首帧生效，
   // 因此用 Key 随搜索态变化来重建，确保命中项内容直接可见。
   final bool expanded = searching || initiallyExpanded;
-  final theme = Theme.of(context);
-  return Padding(
-    padding: const EdgeInsets.only(bottom: AppTokens.spaceMd),
-    child: Material(
-      color: AppTheme.cardContainer(theme.colorScheme),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Theme(
-        data: theme.copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey<String>('settings-group-$title-$expanded'),
-          tilePadding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.spaceMd,
-            vertical: AppTokens.spaceXs,
-          ),
-          leading: leading == null
-              ? null
-              : Icon(leading, size: 22, color: theme.colorScheme.primary),
-          childrenPadding: const EdgeInsets.fromLTRB(
-            AppTokens.spaceMd,
-            0,
-            AppTokens.spaceMd,
-            AppTokens.spaceMd,
-          ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          initiallyExpanded: expanded,
-          title: description == null || description.isEmpty
-              ? Text(
-                  title,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      title,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: AppTokens.spaceXxs),
-                    Text(
-                      description,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-          children: children,
-        ),
-      ),
-    ),
+  // 与设置详情页共用 SettingsCard：同一套首尾大外角 / 中间细缝、
+  // 同一套弹簧折叠与焦点表面回退，阅读器内联面板不再维护第二套
+  // ExpansionTile 折叠样式。
+  return SettingsCard(
+    key: ValueKey<String>('settings-group-$title-$expanded'),
+    title: title,
+    description: description,
+    leading: leading,
+    initiallyExpanded: expanded,
+    children: children,
   );
 }

@@ -15,8 +15,8 @@ import '../../../core/services/software_announcement_service.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
-import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'widgets/settings_widgets.dart';
 
 class SettingsAnnouncementsScreen extends StatefulWidget {
   const SettingsAnnouncementsScreen({super.key});
@@ -82,32 +82,30 @@ class _SettingsAnnouncementsScreenState
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.appAnnouncement),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.maybePop(context),
-        ),
-        actions: <Widget>[
-          IconButton(
-            tooltip: l10n.refresh,
-            icon: _refreshing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded),
-            onPressed: _refreshing
-                ? null
-                : () {
-                    AppHaptics.selectionClick();
-                    unawaited(_refresh());
-                  },
-          ),
-        ],
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.appAnnouncement),
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.maybePop(context),
       ),
+      actions: <Widget>[
+        IconButton(
+          tooltip: l10n.refresh,
+          icon: _refreshing
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh_rounded),
+          onPressed: _refreshing
+              ? null
+              : () {
+                  AppHaptics.selectionClick();
+                  unawaited(_refresh());
+                },
+        ),
+      ],
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
@@ -122,9 +120,8 @@ class _SettingsAnnouncementsScreenState
                     for (var i = 0; i < _items.length; i++)
                       Padding(
                         padding: EdgeInsets.only(
-                          bottom: i == _items.length - 1
-                              ? 0
-                              : AppTokens.spaceMd,
+                          bottom:
+                              i == _items.length - 1 ? 0 : AppTokens.spaceMd,
                         ),
                         child: Entrance(
                           onceKey: 'announcement_${_items[i].id}',
@@ -154,48 +151,53 @@ class _AnnouncementCard extends StatelessWidget {
     final String body = isZh ? item.body : item.bodyEn;
     final String urlText = isZh ? item.urlText : item.urlTextEn;
 
-    return AppCard(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (item.date.isNotEmpty)
-            Text(
-              item.date,
-              style: textTheme.labelSmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          if (item.date.isNotEmpty) const SizedBox(height: AppTokens.spaceXs),
-          Text(
-            title,
-            style: textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (body.trim().isNotEmpty) ...<Widget>[
-            const SizedBox(height: AppTokens.spaceSm),
-            Text(
-              body,
-              style: textTheme.bodySmall?.copyWith(height: 1.55),
-            ),
-          ],
-          if (item.url.isNotEmpty) ...<Widget>[
-            const SizedBox(height: AppTokens.spaceSm),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: () => _openUrl(item.url),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: Text(
-                  urlText.trim().isEmpty ? item.url : urlText,
+    return SettingsCard(
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.all(AppTokens.spaceLg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (item.date.isNotEmpty)
+                Text(
+                  item.date,
+                  style: textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (item.date.isNotEmpty)
+                const SizedBox(height: AppTokens.spaceXs),
+              Text(
+                title,
+                style: textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
-          ],
-        ],
-      ),
+              if (body.trim().isNotEmpty) ...<Widget>[
+                const SizedBox(height: AppTokens.spaceSm),
+                Text(
+                  body,
+                  style: textTheme.bodySmall?.copyWith(height: 1.55),
+                ),
+              ],
+              if (item.url.isNotEmpty) ...<Widget>[
+                const SizedBox(height: AppTokens.spaceSm),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: () => _openUrl(item.url),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: Text(
+                      urlText.trim().isEmpty ? item.url : urlText,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

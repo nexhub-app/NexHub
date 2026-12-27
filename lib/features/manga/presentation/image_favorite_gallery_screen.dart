@@ -23,10 +23,12 @@ import 'package:nexhub/core/comic/image_favorite_manager.dart';
 import 'package:nexhub/core/local/local_content_manager.dart' show isDocUri;
 import 'package:nexhub/core/local/saf_bridge.dart' show resolveSafUri;
 import 'package:nexhub/core/navigation/app_page_route.dart';
+import 'package:nexhub/core/widgets/app_backdrop.dart';
 import 'package:nexhub/core/settings/general_settings.dart';
 import 'package:nexhub/core/theme/app_tokens.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 import 'package:nexhub/core/widgets/app_empty_state.dart';
+import 'package:nexhub/core/widgets/app_search_field.dart';
 import 'package:nexhub/core/widgets/source_image.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -46,7 +48,8 @@ enum _TimeRange { all, today, week, month, year, older }
 enum _GalleryLayout { grid, masonry }
 
 /// 图片收藏图库页。
-class ImageFavoriteGalleryScreen extends StatefulWidget {
+class ImageFavoriteGalleryScreen extends StatefulWidget
+    implements FocusSurfacePage {
   const ImageFavoriteGalleryScreen(
       {super.key, this.manager, this.sourceFilter});
 
@@ -907,18 +910,10 @@ class _ImageFavoriteGalleryScreenState
         horizontal: AppTokens.spaceMd,
         vertical: AppTokens.spaceXs,
       ),
-      child: TextField(
+      child: AppSearchField(
+        hint: l10n.imageFavoriteSearchHint,
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
         onChanged: (String v) => setState(() => _query = v),
-        decoration: InputDecoration(
-          hintText: l10n.imageFavoriteSearchHint,
-          prefixIcon: const Icon(Icons.search_rounded),
-          isDense: true,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
       ),
     );
   }
@@ -1028,7 +1023,7 @@ class _ImageFavoriteGalleryScreenState
     } else if (_groupByWork) {
       final List<List<ImageFavorite>> groups = _groups;
       child = ListView.separated(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         itemCount: groups.length,
         separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceMd),
         itemBuilder: (BuildContext ctx, int index) {
@@ -1056,7 +1051,7 @@ class _ImageFavoriteGalleryScreenState
       );
     } else {
       child = GridView.builder(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: _columns,
           mainAxisSpacing: AppTokens.spaceSm,

@@ -18,6 +18,7 @@ import '../../features/downloads/presentation/download_list_screen.dart';
 import '../../features/stats/presentation/stats_overview_screen.dart';
 import '../history/history_manager.dart';
 import '../navigation/app_navigator.dart';
+import '../navigation/app_page_route.dart';
 import '../rss/rss_notification_launcher.dart';
 import '../services/source_repository.dart';
 import 'home_widget_bridge.dart';
@@ -76,7 +77,7 @@ class HomeWidgetLauncher {
 
   static Future<void> _push(NavigatorState navigator, Widget page) {
     return navigator.push(
-      MaterialPageRoute<void>(builder: (_) => page),
+      AppPageRoute<void>(builder: (_) => page),
     );
   }
 

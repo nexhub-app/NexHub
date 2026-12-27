@@ -8,22 +8,24 @@ import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/app_animations.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/widgets/two_pane_detail.dart';
 import '../../manga/presentation/comic_home_screen.dart';
 import '../../media/presentation/media_home_screen.dart';
 import '../../novel/presentation/novel_home_screen.dart';
 import '../../settings/presentation/settings_screen.dart';
-import 'browse_page.dart';
+import 'home_page.dart';
 
-/// 底部导航顺序：浏览 → 小说 → 媒体 → 漫画 → 设置，默认浏览为首页。
+/// 底部导航顺序：主页 → 小说 → 媒体 → 漫画 → 设置，默认主页为首页。
 ///
 /// 桌面端（≥ [AppTokens.desktopBreakpoint]）为原版 [Row] + 侧栏 +
 /// [IndexedStack] 布局；移动端使用 [Scaffold] 玻璃底导（`extendBody`
 /// 内容延伸到栏后，滚动时从玻璃底栏后穿透）+ [IndexedStack]。
 /// [IndexedStack] 保持所有 Tab 页面状态，避免切换时重建。
 ///
-/// 移动端主框架最底层铺一层 [_AmbientSurface] 氛围底：玻璃底栏后面
-/// 除滚动穿过的内容外，无内容处透出这层带主题色晕的底色，模糊后仍有层次。
+/// 主框架最底层铺一层 [AppBackdrop]：默认纯色底（跟随莫奈取色），也可切到
+/// 流动氛围底或自定义背景图；除滚动穿过的内容外，无内容处透出这层底色 /
+/// 色晕 / 背景图，模糊后仍有层次。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -34,9 +36,35 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
 
+  /// 悬浮底栏的滚动显隐状态：向下滚动收起、向上滚动弹出。
+  final NavBarAutoHideState _navAutoHide = NavBarAutoHideState();
+
+  /// 悬浮底栏被关闭（或用贴底样式）时复位收起状态，
+  /// 避免之后重新开启悬浮时底栏还停留在上一次的收起态。
+  void _onSettingsChanged() {
+    if (!GeneralSettingsStore.instance.floatingBottomNav &&
+        _navAutoHide.expand() &&
+        mounted) {
+      setState(() {});
+    }
+  }
+
+  /// 承接 Tab 页内的滚动通知，驱动悬浮底栏收起 / 弹出。
+  ///
+  /// 仅悬浮底栏参与；贴底通栏或宽屏侧栏时不改状态直接放过通知。
+  bool _onScroll(ScrollNotification notification) {
+    if (!GeneralSettingsStore.instance.floatingBottomNav) {
+      // 悬浮底栏关闭（或刚被关闭）：若曾收起，复位展开。
+      if (_navAutoHide.expand()) setState(() {});
+      return false;
+    }
+    if (_navAutoHide.handleScroll(notification)) setState(() {});
+    return false;
+  }
+
   /// 所有 Tab 页面一次性构建，由 [IndexedStack] 保留状态。
   late final List<Widget> _pages = <Widget>[
-    const BrowsePage(),
+    const HomePage(),
     const NovelHomeScreen(),
     const MediaHomeScreen(),
     const ComicHomeScreen(),
@@ -46,6 +74,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    GeneralSettingsStore.instance.addListener(_onSettingsChanged);
     // 启动界面设置：默认打开用户指定的首页 Tab（枚举顺序与底部导航一致）。
     _index = GeneralSettingsStore.instance.settings.launchTab.index;
     // 若通用设置尚未加载完成，加载后回写，避免默认值覆盖用户选择。
@@ -57,6 +86,12 @@ class _HomeScreenState extends State<HomeScreen> {
     // GitHub Star 提醒：开始累计前台使用时长，稍后在主页空闲时判定弹窗。
     GithubStarPrompt.instance.ensureTracking();
     _maybePromptStar();
+  }
+
+  @override
+  void dispose() {
+    GeneralSettingsStore.instance.removeListener(_onSettingsChanged);
+    super.dispose();
   }
 
   /// Star 提醒判定：进主页稍候片刻（避开启动转场），仅在主页路由位于
@@ -126,7 +161,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final double width = MediaQuery.sizeOf(context).width;
     final List<NavigationDestination> destinations = <NavigationDestination>[
       NavigationDestination(
-          icon: const Icon(Icons.explore_rounded), label: l10n.navBrowse),
+          icon: const Icon(Icons.home_rounded), label: l10n.navBrowse),
       NavigationDestination(
           icon: const Icon(Icons.menu_book_rounded), label: l10n.navNovel),
       NavigationDestination(
@@ -143,7 +178,7 @@ class _HomeScreenState extends State<HomeScreen> {
     // （列表 | 详情 同屏），列表区随栏打开自动收窄；系统返回先关栏。
     // 承载逻辑集中在 [TwoPaneDetailHost]（作用域 + 收窄 + 返回关栏）。
     if (width >= AppTokens.desktopBreakpoint) {
-      return _AmbientSurface(
+      return AppBackdrop(
         child: Scaffold(
           backgroundColor: Colors.transparent,
           body: TwoPaneDetailHost(
@@ -171,54 +206,26 @@ class _HomeScreenState extends State<HomeScreen> {
     // 移动端：玻璃底导 + IndexedStack。extendBody 让内容延伸到底栏后面
     // （底栏高度经 MediaQuery 注入 body），滚动时封面等内容从玻璃底栏后
     // 穿过，模糊透视；收尾条目靠各列表的底部避让滚出遮挡区。
-    return _AmbientSurface(
+    return AppBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         extendBody: true,
-        body: _AnimatedTabView(index: _index, children: _pages),
+        body: NotificationListener<ScrollNotification>(
+          onNotification: _onScroll,
+          child: _AnimatedTabView(index: _index, children: _pages),
+        ),
         bottomNavigationBar: AppNavBar(
           selectedIndex: _index,
+          // 悬浮底栏：向下滚收起、向上滚弹出；贴底通栏忽略该值。
+          hidden: _navAutoHide.hidden,
           onDestinationSelected: (int i) {
             replayEntrances();
+            _navAutoHide.expand();
             setState(() => _index = i);
           },
           destinations: destinations,
         ),
       ),
-    );
-  }
-}
-
-/// 玻璃栏位的氛围底色。
-///
-/// 毛玻璃的本质是「模糊栏位身后已有的像素」：若栏后是单一 surface 纯色，
-/// 模糊结果与实色无异。这里在主框架最底层铺一条纵向渐变——主题 surface
-/// 上叠加两段主题色晕（上段 primary、下段 tertiary 的淡化过渡），
-/// 侧栏通高与移动端底栏都能透出清晰的色彩层次。各 Tab 页面自身不透明，
-/// 内容区视觉与原来完全一致。
-class _AmbientSurface extends StatelessWidget {
-  const _AmbientSurface({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            cs.surface,
-            Color.lerp(cs.surface, cs.primaryContainer, 0.5)!,
-            cs.surface,
-            Color.lerp(cs.surface, cs.tertiaryContainer, 0.45)!,
-          ],
-          stops: const <double>[0.0, 0.18, 0.5, 1.0],
-        ),
-      ),
-      child: child,
     );
   }
 }

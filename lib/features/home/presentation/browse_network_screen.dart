@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
@@ -327,7 +328,7 @@ class _BrowseNetworkScreenState extends State<BrowseNetworkScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(_selectionMode
             ? l10n.browseNetworkSelectedCount(_selectedIndices.length)
             : l10n.browseNetworkTitle),
@@ -459,7 +460,7 @@ class _BrowseNetworkScreenState extends State<BrowseNetworkScreen> {
       return AppEmptyState(icon: Icons.folder_open_rounded, message: l10n.browseNetworkEmpty);
     }
     return ListView.separated(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: _entries.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (ctx, i) {

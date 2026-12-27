@@ -5,6 +5,8 @@ import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../core/theme/app_tokens.dart';
 import '../models/episode.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'package:nexhub/core/widgets/app_search_field.dart';
 
 /// 显示章节目录底部面板，返回选中的章节索引；取消返回 null。
 ///
@@ -161,143 +163,136 @@ class _ChapterListBodyState extends State<_ChapterListBody> {
 
     return AppSheetBody(
       child: SafeArea(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg, vertical: AppTokens.spaceMd),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  l10n.chapterList,
-                  style: theme.textTheme.titleLarge,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: AppTokens.spaceLg, vertical: AppTokens.spaceMd),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    l10n.chapterList,
+                    style: theme.textTheme.titleLarge,
+                  ),
                 ),
               ),
-            ),
-            if (widget.enableSearch || widget.bookmarkedIndices != null)
-              _buildToolbar(l10n),
-            const Divider(height: 1),
-            Expanded(
-              child: visible.isEmpty
-                  ? Center(child: Text(l10n.noSearchResults))
-                  : ScrollablePositionedList.builder(
-                      // 筛选条件变化时重建列表状态：新结果从头展示，
-                      // 也避免条目数骤减后停留在越界下标。
-                      key: ValueKey<String>('$_query|$_bookmarksOnly|$_regex'),
-                      itemCount: visible.length,
-                      itemScrollController: _itemScroll,
-                      // 首帧即按条目下标精确对位当前章，不再靠行高估算。
-                      initialScrollIndex: currentRow ?? 0,
-                      initialAlignment: (currentRow ?? 0) == 0
-                          ? 0
-                          : _kLocateAlignment,
-                      itemBuilder: (BuildContext ctx, int i) {
-                        final idx = visible[i];
-                        final chapter = widget.chapters[idx];
-                        final isCurrent = idx == widget.currentIndex;
-                        final isBookmarked =
-                            widget.bookmarkedIndices?.contains(idx) ?? false;
-                        // 分节头：该章分节名与前一个可见章不同（或为首项）
-                        // 时渲染。null 分节（未归属任何卷）不渲染头。
-                        final sectionOf = widget.sectionOf;
-                        String? header;
-                        if (sectionOf != null) {
-                          final cur = sectionOf(idx);
-                          if (cur != null &&
-                              (i == 0 || sectionOf(visible[i - 1]) != cur)) {
-                            header = cur;
+              if (widget.enableSearch || widget.bookmarkedIndices != null)
+                _buildToolbar(l10n),
+              const Divider(height: 1),
+              Expanded(
+                child: visible.isEmpty
+                    ? Center(child: Text(l10n.noSearchResults))
+                    : ScrollablePositionedList.builder(
+                        // 筛选条件变化时重建列表状态：新结果从头展示，
+                        // 也避免条目数骤减后停留在越界下标。
+                        key:
+                            ValueKey<String>('$_query|$_bookmarksOnly|$_regex'),
+                        itemCount: visible.length,
+                        itemScrollController: _itemScroll,
+                        // 首帧即按条目下标精确对位当前章，不再靠行高估算。
+                        initialScrollIndex: currentRow ?? 0,
+                        initialAlignment:
+                            (currentRow ?? 0) == 0 ? 0 : _kLocateAlignment,
+                        itemBuilder: (BuildContext ctx, int i) {
+                          final idx = visible[i];
+                          final chapter = widget.chapters[idx];
+                          final isCurrent = idx == widget.currentIndex;
+                          final isBookmarked =
+                              widget.bookmarkedIndices?.contains(idx) ?? false;
+                          // 分节头：该章分节名与前一个可见章不同（或为首项）
+                          // 时渲染。null 分节（未归属任何卷）不渲染头。
+                          final sectionOf = widget.sectionOf;
+                          String? header;
+                          if (sectionOf != null) {
+                            final cur = sectionOf(idx);
+                            if (cur != null &&
+                                (i == 0 || sectionOf(visible[i - 1]) != cur)) {
+                              header = cur;
+                            }
                           }
-                        }
-                        final tile = ListTile(
-                        leading: isCurrent
-                            ? Icon(
-                                Icons.play_arrow_rounded,
-                                color: theme.colorScheme.primary,
-                              )
-                            : (isBookmarked
-                                ? Tooltip(
-                                    message: l10n.bookmarkedHint,
-                                    child: Icon(
-                                      Icons.bookmark_rounded,
-                                      size: 18,
-                                      color: theme.colorScheme.primary,
-                                    ),
+                          final tile = ListTile(
+                            leading: isCurrent
+                                ? Icon(
+                                    Icons.play_arrow_rounded,
+                                    color: theme.colorScheme.primary,
                                   )
-                                : null),
-                          title: Text(
-                            chapter.title,
-                            style: isCurrent
-                                ? TextStyle(
+                                : (isBookmarked
+                                    ? Tooltip(
+                                        message: l10n.bookmarkedHint,
+                                        child: Icon(
+                                          Icons.bookmark_rounded,
+                                          size: 18,
+                                          color: theme.colorScheme.primary,
+                                        ),
+                                      )
+                                    : null),
+                            title: Text(
+                              chapter.title,
+                              style: isCurrent
+                                  ? TextStyle(
+                                      color: theme.colorScheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    )
+                                  : null,
+                            ),
+                            subtitle: (chapter.lineName != null &&
+                                    chapter.lineName!.isNotEmpty)
+                                ? Text(chapter.lineName!)
+                                : null,
+                            selected: isCurrent,
+                            onTap: () => Navigator.of(context).pop(idx),
+                          );
+                          if (header == null) return tile;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  AppTokens.spaceLg,
+                                  AppTokens.spaceMd,
+                                  AppTokens.spaceLg,
+                                  AppTokens.spaceXs,
+                                ),
+                                child: Text(
+                                  header,
+                                  style: theme.textTheme.labelLarge?.copyWith(
                                     color: theme.colorScheme.primary,
                                     fontWeight: FontWeight.w600,
-                                  )
-                                : null,
-                          ),
-                          subtitle: (chapter.lineName != null &&
-                                  chapter.lineName!.isNotEmpty)
-                              ? Text(chapter.lineName!)
-                              : null,
-                          selected: isCurrent,
-                          onTap: () => Navigator.of(context).pop(idx),
-                        );
-                        if (header == null) return tile;
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                AppTokens.spaceLg,
-                                AppTokens.spaceMd,
-                                AppTokens.spaceLg,
-                                AppTokens.spaceXs,
-                              ),
-                              child: Text(
-                                header,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: theme.colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
-                            ),
-                            tile,
-                          ],
-                        );
-                      },
-                    ),
-            ),
-          ],
+                              tile,
+                            ],
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
 
   Widget _buildToolbar(AppLocalizations l10n) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppTokens.spaceLg, AppTokens.spaceSm, AppTokens.spaceLg, AppTokens.spaceXs),
+      padding: const EdgeInsets.fromLTRB(AppTokens.spaceLg, AppTokens.spaceSm,
+          AppTokens.spaceLg, AppTokens.spaceXs),
       child: Column(
         children: <Widget>[
           if (widget.enableSearch)
             Row(
               children: <Widget>[
                 Expanded(
-                  child: TextField(
+                  child: AppSearchField(
                     controller: _searchController,
-                    decoration: InputDecoration(
-                      hintText: l10n.searchChapter,
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
+                    hint: l10n.searchChapter,
+                    prefixIcon:
+                        const Icon(Icons.search_rounded, size: 20),
+                    onChanged: (String v) => setState(() => _query = v),
                   ),
                 ),
                 IconButton(
@@ -327,7 +322,8 @@ class _ChapterListBodyState extends State<_ChapterListBody> {
                 onPressed: _scrollToBottom,
               ),
               if (widget.bookmarkedIndices != null)
-                FilterChip(
+                AppFilterChip(
+                  multiSelect: true,
                   label: Text(l10n.filterBookmarked),
                   selected: _bookmarksOnly,
                   onSelected: (bool v) => setState(() => _bookmarksOnly = v),

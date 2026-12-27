@@ -1,6 +1,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -10,6 +11,7 @@ import '../../../core/models/plugin_config.dart';
 import '../../../core/scraper/collect_api_parser.dart';
 import '../../../core/scraper/http_fetcher.dart';
 import '../../../core/services/source_repository.dart';
+import '../../../core/settings/layout_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_card.dart';
@@ -18,6 +20,7 @@ import '../../../core/widgets/app_form_field.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/app_url_input_bar.dart';
 import '../../../core/widgets/content_card.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 
 /// 采集 API 导入页：识别 MacCMS 类采集接口，预览内容并生成源配置。
@@ -170,9 +173,9 @@ class _CollectApiImportScreenState extends State<CollectApiImportScreen> {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.collectApiImportTitle)),
+      appBar: AppTopBar(title: Text(l10n.collectApiImportTitle)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           AppUrlInputBar(
             controller: _urlController,
@@ -225,26 +228,41 @@ class _CollectApiImportScreenState extends State<CollectApiImportScreen> {
               Text(l10n.collectApiPreview,
                   style: Theme.of(context).textTheme.labelMedium),
               const SizedBox(height: AppTokens.spaceSm),
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 130,
-                  childAspectRatio: AppTokens.coverAspectRatio,
-                  crossAxisSpacing: AppTokens.spaceSm,
-                  mainAxisSpacing: AppTokens.spaceSm,
-                ),
-                itemCount: _items.length > 6 ? 6 : _items.length,
-                itemBuilder: (ctx, i) {
-                  final item = _items[i];
-                  return ContentCard(
-                    coverUrl: item.coverUrl,
-                    source: ctx
-                        .read<SourceRepository>()
-                        .getById(item.sourceId ?? ''),
-                    title: item.title,
-                    subtitle: item.status,
-                    width: 120,
+              LayoutBuilder(
+                builder: (BuildContext ctx, BoxConstraints c) {
+                  final LayoutSettings layout =
+                      LayoutSettingsStore.instance.settings;
+                  final CoverGridGeometry geo = resolveCoverGrid(
+                    availableWidth: c.maxWidth,
+                    layout: layout.copyWith(gridColumns: 3),
+                    horizontalPadding: 0,
+                  );
+                  final int count = _items.length > 6 ? 6 : _items.length;
+                  final int placeholders = geo.placeholderCountFor(count);
+                  return CoverGrid(
+                    geometry: geo,
+                    titles: <String>[
+                      for (final item in _items.take(count)) item.title
+                    ],
+                    cellCount: count + placeholders,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    titleStyle: Theme.of(ctx).textTheme.bodyMedium,
+                    cellBuilder:
+                        (BuildContext context, int i, int rowTitleLines) {
+                      if (i >= count) return const SizedBox.shrink();
+                      final item = _items[i];
+                      return ContentCard(
+                        coverUrl: item.coverUrl,
+                        source: ctx
+                            .read<SourceRepository>()
+                            .getById(item.sourceId ?? ''),
+                        title: item.title,
+                        subtitle: item.status,
+                        width: geo.itemWidth,
+                        titleLines: rowTitleLines,
+                      );
+                    },
                   );
                 },
               ),

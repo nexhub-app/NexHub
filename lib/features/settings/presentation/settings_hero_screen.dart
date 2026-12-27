@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import '../../../core/platform/platform_service.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -11,6 +12,7 @@ import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// Hero 图片配置页：增删 / 网络 / 本地。
 class SettingsHeroScreen extends StatefulWidget {
@@ -48,7 +50,7 @@ class _SettingsHeroScreenState extends State<SettingsHeroScreen> {
   Future<void> _addFromUrl() async {
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController();
-    final String? url = await showDialog<String>(
+    final String? url = await showNexSettingsDialog<String>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.heroUrlDialogTitle),
@@ -95,8 +97,8 @@ class _SettingsHeroScreenState extends State<SettingsHeroScreen> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.heroSettingsTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.heroSettingsTitle),
       body: Entrance(
         offset: 10,
         fromScale: 0.985,
@@ -107,7 +109,12 @@ class _SettingsHeroScreenState extends State<SettingsHeroScreen> {
               child: _urls.isEmpty
                   ? _Empty(scheme: scheme, hint: l10n.heroEmptyHint)
                   : ReorderableListView(
-                      padding: const EdgeInsets.all(AppTokens.spaceLg),
+                      padding: EdgeInsets.fromLTRB(
+                        AppTokens.spaceLg,
+                        AppTokens.spaceLg + context.pageInset(0).top,
+                        AppTokens.spaceLg,
+                        AppTokens.spaceLg,
+                      ),
                       buildDefaultDragHandles: false,
                       onReorderStart: (_) => AppHaptics.thunk(),
                       // 美化拖动动画：缓出曲线 + 上浮 + 主色描边 + 双层阴影

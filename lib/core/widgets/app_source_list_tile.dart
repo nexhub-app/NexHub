@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import '../utils/app_haptics.dart';
 import 'app_icon_button.dart';
 import 'app_animations.dart';
@@ -41,10 +43,12 @@ class AppSourceListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
 
     Widget statusChip() {
       if (deprecated) {
         return Chip(
+          shape: expressive ? NexM3E.chipShape : null,
           label: Text(deprecatedLabel,
               style: textTheme.labelMedium
                   ?.copyWith(color: scheme.onErrorContainer)),
@@ -56,6 +60,7 @@ class AppSourceListTile extends StatelessWidget {
       }
       if (!enabled) {
         return Chip(
+          shape: expressive ? NexM3E.chipShape : null,
           label: Text(disabledLabel,
               style: textTheme.labelMedium
                   ?.copyWith(color: scheme.onSurfaceVariant)),
@@ -67,6 +72,7 @@ class AppSourceListTile extends StatelessWidget {
       }
       final Color healthy = AppStatusColors.ok(scheme);
       return Chip(
+        shape: expressive ? NexM3E.chipShape : null,
         label: Text(healthyLabel,
             style: textTheme.labelMedium?.copyWith(color: healthy)),
         backgroundColor: AppStatusColors.containerOf(healthy),
@@ -77,11 +83,18 @@ class AppSourceListTile extends StatelessWidget {
     }
 
     final Widget tile = ListTile(
+      tileColor: expressive ? scheme.surfaceContainerLow : null,
+      shape: expressive
+          ? RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(NexM3E.radiusLarge),
+            )
+          : null,
       leading: CircleAvatar(
         backgroundColor: scheme.primaryContainer,
         child: Text(
           name.isNotEmpty ? name[0].toUpperCase() : '?',
-          style: textTheme.titleMedium?.copyWith(color: scheme.onPrimaryContainer),
+          style:
+              textTheme.titleMedium?.copyWith(color: scheme.onPrimaryContainer),
         ),
       ),
       title: Text(name),

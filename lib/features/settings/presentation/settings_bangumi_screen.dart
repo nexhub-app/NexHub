@@ -20,6 +20,7 @@ import '../../../core/theme/app_tokens.dart';
 import 'widgets/settings_widgets.dart';
 import '../../../core/widgets/bangumi_collection_browser.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_animations.dart';
 
 class SettingsBangumiScreen extends StatefulWidget {
   const SettingsBangumiScreen({super.key});
@@ -181,8 +182,8 @@ class _SettingsBangumiScreenState extends State<SettingsBangumiScreen> {
     // 状态需要，用 read 拿即可。
     final auth = context.watch<BangumiAuth>();
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.bangumiSettings)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.bangumiSettings),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[

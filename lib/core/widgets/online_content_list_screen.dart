@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
@@ -37,6 +38,7 @@ import 'app_search_field.dart';
 import 'content_card.dart';
 import 'detail_action_utils.dart';
 import 'desktop_horizontal_scroll.dart';
+import 'content_grid.dart';
 import 'online_filter_sheet.dart';
 import 'online_home_section.dart';
 import 'source_failure_report.dart';
@@ -1414,7 +1416,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     final AppLocalizations l10n = AppLocalizations.of(context);
     if (widget.sources.isEmpty) {
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back_rounded),
             onPressed: () => Navigator.maybePop(context),
@@ -1432,7 +1434,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
 
     _rebuildTabController();
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: () => Navigator.maybePop(context),
@@ -1479,6 +1481,13 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 ),
                 const LayoutPickerButton(),
               ],
+        // 与 LibraryShell 一致：显式透传主题 toolbarHeight，使 Scaffold
+        // 预留高度覆盖「顶栏 + bottom 页签」两行，避免内容被顶栏压住。
+        toolbarHeight: Theme.of(context).appBarTheme.toolbarHeight,
+        // 分类页签并入顶栏底部，与顶栏共用同一层 AppChrome：
+        // 玻璃档位两行一起模糊、纯色档位两行同为 surface，消除原先
+        // 「顶栏半透明 + 页签实色」的色差与接缝。
+        bottom: _showTabUi ? _buildCategoryTabBar(l10n) : null,
       ),
       // 双栏详情宿主：宽屏（≥1120）且有详情打开时列表压缩到左侧、右侧渲染
       // 详情栏；窄窗口行为不变（见 TwoPaneDetailHost）。
@@ -1491,16 +1500,13 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                   // 「仅支持搜索」/重试空态（legado 里这类源也不会出现在发现页）。
                   if (!_showTabUi)
                     Expanded(child: _buildShuyuanCategoriesEmpty(l10n))
-                  else ...<Widget>[
-                    // 分类 TabBar（源切换已收进 AppBar 标题弹窗）
-                    _buildCategoryTabBar(l10n),
+                  else
                     Expanded(
                       child: TabBarView(
                         controller: _tabController,
                         children: _buildTabViews(l10n),
                       ),
                     ),
-                  ],
                 ],
               ),
       ),
@@ -1554,22 +1560,20 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (picked != null && mounted) _onSource(picked);
   }
 
-  /// 分类 TabBar（AppBar 下方的第一行，左侧为搜索入口）。与 TabBarView 共用同一
-  /// [_tabController]，并在顶部加细分隔线以区分层级。
+  /// 分类 TabBar（并入 [AppTopBar.bottom]，与顶栏共用同一层玻璃 / 实色底）。
+  /// 与 TabBarView 共用同一 [_tabController]。
+  ///
+  /// 首页 / 周期表 / 分类 / 排行等页签改为标准下划线样式（与详情页、
+  /// 源管理页一致），不再使用药丸底块；同时去掉原来的独立实色底与分隔线，
+  /// 两行共享同一 [AppChrome] 层，消除与顶栏的色差。
   ///
   /// 筛选按钮内嵌 TabBar 行右端：仅当当前 Tab 落在「分类区间」
   /// （首页 / 周期表 / 排行 之外）且该分类存在筛选分组时显示；已应用筛选条件时
   /// 图标着色为 [scheme.primary] 提示当前处于筛选态。随 [_tabController] 切换自动重建。
-  Widget _buildCategoryTabBar(AppLocalizations l10n) {
+  PreferredSizeWidget _buildCategoryTabBar(AppLocalizations l10n) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          bottom:
-              BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-        ),
-      ),
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
       child: Row(
         children: <Widget>[
           if (widget.onSearch != null)
@@ -1588,14 +1592,15 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
                 // MD3「Selected」：分类页签单选 → tick。
                 onTap: (_) => AppHaptics.tick(),
                 isScrollable: true,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusFull),
-                  color: scheme.primaryContainer,
-                ),
-                labelColor: scheme.onPrimaryContainer,
+                tabAlignment: TabAlignment.start,
+                dividerColor: Colors.transparent,
+                labelColor: scheme.primary,
                 unselectedLabelColor: scheme.onSurfaceVariant,
-                labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+                indicatorSize: TabBarIndicatorSize.label,
+                // 标准下划线页签：与详情页 / 源管理页一致，不跟随全局药丸主题。
+                indicator: UnderlineTabIndicator(
+                  borderSide: BorderSide(color: scheme.primary, width: 3),
+                ),
                 tabs: _buildTabs(l10n),
               ),
             ),
@@ -1878,7 +1883,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     if (isUrlOnly) {
       return Center(
         child: Padding(
-          padding: context.pageInset(AppTokens.spaceLg),
+          padding: context.contentPageInset(AppTokens.spaceLg),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -2023,7 +2028,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   ) {
     final enabled = !_webFavoriteFoldersLoading;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         _WebFavoriteFolderTile(
           title: l10n.imageFavoriteAllFolders,
@@ -2316,37 +2321,41 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   /// 分页状态耦合）。无分页（源站书架为有限集合）。
   Widget _buildMediaItemGrid(AppLocalizations l10n, List<MediaItem> items) {
     final layout = _layoutStore.settings;
-    final cross = layout.layoutMode == LayoutMode.list ? 1 : layout.gridColumns;
-    final spacing = layout.gridSpacing;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        final width = c.maxWidth;
-        var itemW = layout.layoutMode == LayoutMode.list
-            ? width - AppTokens.spaceLg * 2
-            : (width - AppTokens.spaceLg * 2 - spacing * (cross - 1)) / cross;
-        // 极端窄屏 + 高列数时 itemW 可能非正（负的 childAspectRatio 会直接
-        // 抛布局断言崩溃）。下限保护：至少一列能放下 96px 封面（修复 130）。
-        if (itemW < 96) itemW = 96;
         if (layout.layoutMode == LayoutMode.list) {
           return ListView.builder(
-            padding: context.pageInset(AppTokens.spaceLg),
+            padding: context.contentPageInset(AppTokens.spaceLg),
             itemCount: items.length,
             itemBuilder: (BuildContext c, int i) =>
                 _buildListItem(l10n, items[i]),
           );
         }
-        return GridView.builder(
-          padding: context.pageInset(AppTokens.spaceLg),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cross,
-            mainAxisSpacing: spacing,
-            crossAxisSpacing: spacing,
-            childAspectRatio: itemW /
-                (itemW / AppTokens.coverAspectRatio + _textAreaHeight(layout)),
-          ),
-          itemCount: items.length,
-          itemBuilder: (BuildContext c, int i) =>
-              _buildContentCard(l10n, items[i], itemW),
+        // 网格：封面锁死、列数跟随布局设置、宽屏居中留白，行高按该行最高标题行数。
+        final CoverGridGeometry geo = resolveCoverGrid(
+          availableWidth: c.maxWidth,
+          layout: layout,
+          horizontalPadding: AppTokens.spaceLg,
+          hasMeta: layout.showAuthor,
+        );
+        final int placeholders = geo.placeholderCountFor(items.length);
+        final EdgeInsets inset = context.contentPageInset(AppTokens.spaceLg);
+        return CoverGrid(
+          geometry: geo,
+          titles: <String>[for (final item in items) item.title],
+          cellCount: items.length + placeholders,
+          hasMeta: layout.showAuthor,
+          titleStyle: Theme.of(context).textTheme.bodyMedium,
+          padding: EdgeInsets.only(top: inset.top, bottom: inset.bottom),
+          cellBuilder: (BuildContext context, int i, int rowTitleLines) =>
+              i >= items.length
+                  ? const SizedBox.shrink()
+                  : _buildContentCard(
+                      l10n,
+                      items[i],
+                      geo.itemWidth,
+                      rowTitleLines,
+                    ),
         );
       },
     );
@@ -2446,7 +2455,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   }) {
     final showDiag = ParseDiagnostics.lastLog?.isNotEmpty == true;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         if (failure != null) ...<Widget>[
           const SizedBox(height: AppTokens.spaceLg),
@@ -2522,7 +2531,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
         ParseDiagnostics.lastLog != null &&
         ParseDiagnostics.lastLog!.isNotEmpty;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         AppEmptyState(
           icon: widget.emptyIcon,
@@ -2576,65 +2585,50 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   Widget _buildCategoryGrid(AppLocalizations l10n, _CategoryTabState state) {
     // 从全局布局设置读取参数（替代硬编码 cross=3）
     final layout = _layoutStore.settings;
-    final cross = layout.layoutMode == LayoutMode.list ? 1 : layout.gridColumns;
-    final spacing = layout.gridSpacing;
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        final width = c.maxWidth;
-        // 列表模式：单列全宽；网格模式：按列数均分
-        var itemW = layout.layoutMode == LayoutMode.list
-            ? width - AppTokens.spaceLg * 2
-            : (width - AppTokens.spaceLg * 2 - spacing * (cross - 1)) / cross;
-        // 极端窄屏 + 高列数时 itemW 可能非正（负的 childAspectRatio 会直接
-        // 抛布局断言崩溃）。下限保护：至少一列能放下 96px 封面（修复 130）。
-        if (itemW < 96) itemW = 96;
-
         // 列表模式直接返回 ListView
         if (layout.layoutMode == LayoutMode.list) {
-          return _buildCategoryList(l10n, state, itemW);
+          return _buildCategoryList(l10n, state, c.maxWidth);
         }
 
-        // 网格模式
-        return GridView.builder(
+        // 网格模式：封面锁死、列数跟随布局设置、宽屏居中留白，行高按该行最高标题行数。
+        final CoverGridGeometry geo = resolveCoverGrid(
+          availableWidth: c.maxWidth,
+          layout: layout,
+          horizontalPadding: AppTokens.spaceLg,
+          hasMeta: layout.showAuthor,
+        );
+        final int totalCells = state.items.length + (state.hasMore ? 1 : 0);
+        final int placeholders = geo.placeholderCountFor(totalCells);
+        final EdgeInsets inset = context.contentPageInset(AppTokens.spaceLg);
+        return CoverGrid(
+          geometry: geo,
+          titles: <String>[for (final item in state.items) item.title],
+          cellCount: totalCells + placeholders,
+          hasMeta: layout.showAuthor,
+          titleStyle: Theme.of(context).textTheme.bodyMedium,
           controller: state.scroll
             ..removeListener(state.scrollListener)
             ..addListener(
                 state.scrollListener = () => _onCategoryScroll(state)),
-          padding: context.pageInset(AppTokens.spaceLg),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cross,
-            mainAxisSpacing: spacing,
-            crossAxisSpacing: spacing,
-            childAspectRatio: itemW /
-                (itemW / AppTokens.coverAspectRatio + _textAreaHeight(layout)),
-          ),
-          itemCount: state.items.length + (state.hasMore ? 1 : 0),
-          itemBuilder: (BuildContext c, int i) {
+          padding: EdgeInsets.only(top: inset.top, bottom: inset.bottom),
+          cellBuilder: (BuildContext context, int i, int rowTitleLines) {
+            if (i >= totalCells) return const SizedBox.shrink();
             if (i >= state.items.length) {
               return const Center(child: AppLoadingIndicator());
             }
-            final item = state.items[i];
-            return _buildContentCard(l10n, item, itemW);
+            return _buildContentCard(
+              l10n,
+              state.items[i],
+              geo.itemWidth,
+              rowTitleLines,
+            );
           },
         );
       },
     );
-  }
-
-  /// 根据布局设置计算文本区域高度（标题+可选的作者/状态）。
-  double _textAreaHeight(LayoutSettings layout) {
-    if (!layout.showTitle && !layout.showAuthor) return 4; // 全隐藏时最小间距
-    final lineHeight = layout.titleFontSize * 1.4;
-    var lines = 0.0;
-    if (layout.showTitle) lines += layout.titleMaxLines.toDouble();
-    if (layout.showAuthor) lines += 1.0;
-    // 进度条/徽标额外占一行（进度条3px + 间距约9px ≈ 1行高）
-    if (layout.showProgress &&
-        layout.progressDisplay == ProgressDisplayMode.bar) {
-      lines += 0.3;
-    }
-    return lineHeight * lines + 12;
   }
 
   /// 列表模式构建器（单列 ListTile 风格）。
@@ -2644,7 +2638,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       controller: state.scroll
         ..removeListener(state.scrollListener)
         ..addListener(state.scrollListener = () => _onCategoryScroll(state)),
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: state.items.length + (state.hasMore ? 1 : 0),
       itemBuilder: (BuildContext c, int i) {
         if (i >= state.items.length) {
@@ -2730,7 +2724,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
 
   /// 构建网格内容卡片（应用布局设置 + 进度显示）。
   Widget _buildContentCard(
-      AppLocalizations l10n, MediaItem item, double itemW) {
+      AppLocalizations l10n, MediaItem item, double itemW, int titleLines) {
     final layout = _layoutStore.settings;
     // 以「条目 + 是否显示进度」为键缓存，确保用户切换「显示进度」开关后能重新计算。
     final String progKey = '${item.id}#${layout.showProgress}';
@@ -2750,6 +2744,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             (layout.showAuthor && item.status != null) ? item.status : null,
         meta: (layout.showAuthor && item.author != null) ? item.author : null,
         width: itemW,
+        titleLines: titleLines,
         heroTag: '${widget.title}-${item.heroKey()}',
         progress: snap.data,
         onTap: () => widget.onItemTap(item, '${widget.title}-${item.heroKey()}'),
@@ -2825,7 +2820,7 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       );
     }
     return ListView.separated(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       itemCount: _rankItems.length,
       separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceMd),
       itemBuilder: (BuildContext c, int i) {

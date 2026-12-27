@@ -18,6 +18,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 弹幕显示设置页面（Scaffold 全页）。
 class SettingsDanmakuDisplayScreen extends StatefulWidget {
@@ -84,14 +85,14 @@ class _SettingsDanmakuDisplayScreenState
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.danmakuDisplaySettingsTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.danmakuDisplaySettingsTitle),
       body: _loaded
           ? SettingsAutoScroll(
               child: ListView(
                 padding: EdgeInsets.fromLTRB(
                   AppTokens.spaceLg,
-                  AppTokens.spaceSm,
+                  AppTokens.spaceSm + context.pageInset(0).top,
                   AppTokens.spaceLg,
                   AppTokens.spaceSm + context.glassBarBottomInset,
                 ),

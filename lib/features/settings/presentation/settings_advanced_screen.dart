@@ -30,6 +30,7 @@ import 'log_viewer_screen.dart';
 import 'settings_cache_manager_screen.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 内置 UA 预设：与 [HttpFetcher] 指纹档案 / 旧默认头保持一致。
 class _UaPreset {
@@ -93,7 +94,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
       BuildContext context, AppLocalizations l10n) async {
     final TextEditingController ctrl =
         TextEditingController(text: '${_s.chapterYieldEvery}');
-    final int? value = await showDialog<int>(
+    final int? value = await showNexSettingsDialog<int>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.chapterYieldEvery),
@@ -136,7 +137,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
 
   Future<bool> _confirm(
       BuildContext context, AppLocalizations l10n, String title) async {
-    return await showDialog<bool>(
+    return await showNexSettingsDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(title),
@@ -216,7 +217,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
           ? current
           : '',
     );
-    showModalBottomSheet<void>(
+    showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => ConstrainedBox(
@@ -326,7 +327,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
                   title: l10n.crashLog,
                   subtitle: l10n.crashLogDesc,
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const CrashLogScreen(),
                     ),
                   ),
@@ -337,7 +338,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
                   title: l10n.runtimeLog,
                   subtitle: l10n.runtimeLogDesc,
                   onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const LogViewerScreen(),
                     ),
                   ),
@@ -371,7 +372,7 @@ class _SettingsAdvancedScreenState extends State<SettingsAdvancedScreen> {
                       : '${l10n.advancedImageCacheDesc} · $_imageCacheSizeText',
                   onTap: () async {
                     await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                         builder: (_) => const SettingsCacheManagerScreen(),
                       ),
                     );

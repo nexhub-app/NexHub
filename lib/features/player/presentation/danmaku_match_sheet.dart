@@ -6,6 +6,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 import '../../../core/danmaku/danmaku_repository.dart';
 import '../../../core/danmaku/danmaku_source.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 
 /// 手动匹配弹幕面板（底部 Sheet）。
 ///
@@ -30,7 +31,7 @@ class DanmakuMatchSheet extends StatefulWidget {
     required String initialKeyword,
     String? currentEpisodeId,
   }) {
-    return showModalBottomSheet<int?>(
+    return showNexFocusPanel<int?>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

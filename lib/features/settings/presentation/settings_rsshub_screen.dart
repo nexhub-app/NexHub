@@ -10,9 +10,9 @@ import '../../../core/settings/rsshub_config.dart';
 import '../../../core/theme/app_tokens.dart';
 import 'widgets/settings_widgets.dart';
 import '../../../core/scraper/http_fetcher.dart';
-import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import './widgets/settings_search_target.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 预置的 RSSHub 实例列表。
 class _PresetInstance {
@@ -235,8 +235,8 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
     final l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.rsshubSettingsTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.rsshubSettingsTitle),
       body: SettingsAutoScroll(
         child: ListView(
           padding: context.pageInset(AppTokens.spaceLg),
@@ -249,13 +249,15 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
                       fontWeight: FontWeight.w600,
                     )),
             const SizedBox(height: AppTokens.spaceSm),
-            AppCard(
-              child: SettingsTile(
-                title: _currentUrl,
-                subtitle: _selectedPresetUrl == null
-                    ? l10n.customInstance
-                    : l10n.presetInstanceOfficial,
-              ),
+            SettingsGroup(
+              children: <Widget>[
+                SettingsTile(
+                  title: _currentUrl,
+                  subtitle: _selectedPresetUrl == null
+                      ? l10n.customInstance
+                      : l10n.presetInstanceOfficial,
+                ),
+              ],
             ),
 
             // ── 预置实例 ──
@@ -322,16 +324,18 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
             const SizedBox(height: AppTokens.spaceMd),
             // 自定义实例列表
             if (_customInstances.isEmpty)
-              AppCard(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppTokens.spaceMd),
-                  child: Text(
-                    l10n.noCustomInstances,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+              SettingsCard(
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.all(AppTokens.spaceMd),
+                    child: Text(
+                      l10n.noCustomInstances,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                    ),
                   ),
-                ),
+                ],
               )
             else
               SettingsGroup(
@@ -361,13 +365,18 @@ class _SettingsRssHubScreenState extends State<SettingsRssHubScreen> {
                       fontWeight: FontWeight.w600,
                     )),
             const SizedBox(height: AppTokens.spaceSm),
-            AppCard(
-              child: Text(
-                l10n.rsshubTroubleshootHint,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
-              ),
+            SettingsCard(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.all(AppTokens.spaceMd),
+                  child: Text(
+                    l10n.rsshubTroubleshootHint,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

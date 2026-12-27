@@ -12,7 +12,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'NexHub';
 
   @override
-  String get navBrowse => 'Browse';
+  String get navBrowse => 'Home';
 
   @override
   String get navNovel => 'Novel';
@@ -27,7 +27,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navSettings => 'Settings';
 
   @override
-  String get homeTitle => 'Browse';
+  String get homeTitle => 'Home';
 
   @override
   String get settingsTitle => 'Settings';
@@ -100,6 +100,60 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get browseSniffSubtitle => 'Sniff web videos and play them in-app';
+
+  @override
+  String get homeRecentReading => 'Recently Read';
+
+  @override
+  String get homeRecentEmpty => 'Nothing read yet';
+
+  @override
+  String get homeRecentEmptyHint =>
+      'Works you open will appear here — tap one to jump right back in';
+
+  @override
+  String get homeTools => 'Toolbox';
+
+  @override
+  String get homeCustomize => 'Customize';
+
+  @override
+  String get homeCustomizeTitle => 'Customize Home';
+
+  @override
+  String get homeCustomizeDesc =>
+      'Drag the handle to reorder; use the switch to show or hide';
+
+  @override
+  String get homeCustomizeDone => 'Done';
+
+  @override
+  String get homeEmptyWidgets =>
+      'All widgets are hidden. Tap Customize at the top right to show them again';
+
+  @override
+  String get homeWidgetRecentDesc =>
+      'Recently read works in a horizontal row; tap to open';
+
+  @override
+  String get homeWidgetOverviewDesc =>
+      'Total time, works and sessions (novel + media + comic)';
+
+  @override
+  String get homeWidgetActivityDesc =>
+      'Active works in the last 7 / 30 days and active days (all modules)';
+
+  @override
+  String get homeWidgetPaceDesc =>
+      'Average session, best day and current streak (all modules)';
+
+  @override
+  String get homeWidgetTrendDesc =>
+      'Reading time trend over the last 7 / 30 days (all modules)';
+
+  @override
+  String get homeWidgetToolsDesc =>
+      'Local files, network files, web scrape, RSS and sniffer';
 
   @override
   String get subTabLocal => 'Local';
@@ -614,11 +668,105 @@ class AppLocalizationsEn extends AppLocalizations {
       'Translucent blurred nav rail/bar with content scrolling behind; turn off on low-end devices';
 
   @override
+  String get appearanceBasicSection => 'Basic appearance';
+
+  @override
+  String get appearanceEnhancedSection =>
+      'Enhanced appearance (glass effects may affect performance)';
+
+  @override
+  String get chromeStyleTitle => 'Interface chrome style';
+
+  @override
+  String get chromeStyleSurface => 'Opaque solid (default)';
+
+  @override
+  String get chromeStyleGlass => 'Frosted glass (translucent blur)';
+
+  @override
+  String get chromeStyleLiquidGlass => 'Liquid glass (refraction)';
+
+  @override
+  String get chromeStyleSurfaceDesc =>
+      'Bottom bar, side rail and top bar stay opaque; the background does not show through (default)';
+
+  @override
+  String get chromeStyleGlassDesc =>
+      'Bottom bar, side rail and top bar become translucent and blurred; background colors and images show through';
+
+  @override
+  String get chromeStyleLiquidGlassDesc =>
+      'Uses refractive glass on supported platforms; falls back to opaque elsewhere';
+
+  @override
+  String get liquidGlassUnsupported =>
+      'Liquid glass is not available on this platform yet; enabling it falls back to opaque';
+
+  @override
+  String get backgroundImageTitle => 'Background image';
+
+  @override
+  String get backgroundStyleTitle => 'Background style';
+
+  @override
+  String get backgroundStyleSolid => 'Solid (follows Monet colors)';
+
+  @override
+  String get backgroundStyleFlow => 'Flowing (follows Monet colors)';
+
+  @override
+  String get backgroundStyleImage => 'Custom background image';
+
+  @override
+  String get backgroundImageDesc =>
+      'Shown behind non-reading/playback pages; off by default';
+
+  @override
+  String get backgroundImagePick => 'Choose background image';
+
+  @override
+  String get backgroundImageClear => 'Clear background image';
+
+  @override
+  String get backgroundImageImportFailed =>
+      'Could not read this image; keeping the current background';
+
+  @override
+  String get backgroundImageNone => 'Not set';
+
+  @override
+  String get backgroundDimTitle => 'Background dim';
+
+  @override
+  String get backgroundBlurTitle => 'Background blur';
+
+  @override
+  String get backgroundSeedTitle => 'Color from background image';
+
+  @override
+  String get backgroundSeedDesc =>
+      'Derive the theme color from the background image; off keeps the current theme';
+
+  @override
+  String get glassNeedsChromeStyle =>
+      'Choose Frosted glass or Liquid glass in \"Interface chrome style\" first; this option only works then';
+
+  @override
+  String get backgroundNeedsImage => 'Needs a background image first';
+
+  @override
   String get sourceDragSplitTitle => 'Reorder split effect';
 
   @override
   String get sourceDragSplitDesc =>
       'Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)';
+
+  @override
+  String get floatingBottomNavTitle => 'Floating bottom bar';
+
+  @override
+  String get floatingBottomNavDesc =>
+      'Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected';
 
   @override
   String get statusBarTapToTopTitle => 'Tap status bar to top';
@@ -628,10 +776,60 @@ class AppLocalizationsEn extends AppLocalizations {
       'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top';
 
   @override
-  String get glassBlurStrength => 'Blur strength';
+  String get searchConditionDisplayTitle => 'Search condition display';
 
   @override
-  String get glassBarOpacity => 'Bar opacity';
+  String get searchConditionDisplayFollow => 'Scroll with results (default)';
+
+  @override
+  String get searchConditionDisplayFollowDesc =>
+      'Source picker and category chips scroll together with the result list';
+
+  @override
+  String get searchConditionDisplayAutoHide => 'Auto hide/show (may stutter)';
+
+  @override
+  String get searchConditionDisplayAutoHideDesc =>
+      'Collapse when scrolling down and show when scrolling up';
+
+  @override
+  String get glassBlurStrength => 'Bottom bar / side rail blur strength';
+
+  @override
+  String glassBlurStrengthSubtitle(String value) {
+    return 'Current $value: higher makes the content behind the bottom bar and side rail blurrier; 0 = no blur';
+  }
+
+  @override
+  String get glassBarOpacity => 'Bottom bar / side rail opacity';
+
+  @override
+  String glassBarOpacitySubtitle(String value) {
+    return 'Current $value: lower makes the bottom bar and side rail more see-through so the background shows more';
+  }
+
+  @override
+  String get topBarGlassAlways => 'Always show top bar glass';
+
+  @override
+  String get topBarGlassAlwaysDesc =>
+      'On: the top bar stays translucent and blurred. Off: it only blurs when the page scrolls up and content passes under it. If glass is off, turning this on switches the chrome style to Frosted glass automatically';
+
+  @override
+  String get topBarGlassOpacity => 'Top bar opacity';
+
+  @override
+  String topBarGlassOpacitySubtitle(String value) {
+    return 'Current $value: lower makes the top bar more see-through so the background shows more; dragging turns on Frosted glass automatically';
+  }
+
+  @override
+  String get topBarGlassBlurStrength => 'Top bar blur strength';
+
+  @override
+  String topBarGlassBlurStrengthSubtitle(String value) {
+    return 'Current $value: higher makes what is behind the top bar blurrier; 0 = no blur; dragging turns on Frosted glass automatically';
+  }
 
   @override
   String get customColor => 'Custom Color';
@@ -1908,7 +2106,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get browsePageTitle => 'Browse';
+  String get browsePageTitle => 'Home';
 
   @override
   String get rssSubscribeTitle => 'RSS Subscriptions';
@@ -6497,6 +6695,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get novelEmphasisColorAuto => 'Auto (title color)';
+
+  @override
+  String get novelSectionShadow => 'Shadow';
 
   @override
   String get novelSectionShadowUnderline => 'Shadow & underline';

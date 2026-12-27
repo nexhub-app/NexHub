@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import 'app_animations.dart';
 
 /// 统一空状态。禁止在各 feature 内联 `Column + Icon + Text`。
@@ -23,6 +25,14 @@ class AppEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    final Widget iconView = AppFloatyIcon(
+      icon: icon,
+      size: 64,
+      color: expressive
+          ? scheme.onSecondaryContainer
+          : scheme.onSurfaceVariant.withValues(alpha: 0.5),
+    );
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppTokens.spaceXl),
@@ -31,12 +41,21 @@ class AppEmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              // 图标轻微浮动，画面更"活"。
-              AppFloatyIcon(
-                icon: icon,
-                size: 64,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.5),
-              ),
+              // 图标轻微浮动；expressive 下放进大圆角主题色容器，作为空状态主视觉。
+              if (expressive)
+                Container(
+                  width: 104,
+                  height: 104,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer.withValues(alpha: 0.72),
+                    borderRadius:
+                        BorderRadius.circular(NexM3E.radiusExtraLarge),
+                  ),
+                  child: iconView,
+                )
+              else
+                iconView,
               const SizedBox(height: AppTokens.spaceLg),
               Text(
                 message,
@@ -50,7 +69,8 @@ class AppEmptyState extends StatelessWidget {
                 const SizedBox(height: AppTokens.spaceLg),
                 FilledButton(onPressed: onAction, child: Text(actionLabel!)),
               ],
-              if (secondaryActionLabel != null && onSecondaryAction != null) ...<Widget>[
+              if (secondaryActionLabel != null &&
+                  onSecondaryAction != null) ...<Widget>[
                 const SizedBox(height: AppTokens.spaceSm),
                 OutlinedButton(
                   onPressed: onSecondaryAction,

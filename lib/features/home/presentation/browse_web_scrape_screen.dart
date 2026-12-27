@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -154,7 +155,7 @@ class _BrowseWebScrapeScreenState extends State<BrowseWebScrapeScreen> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.browseWebScrape)),
+      appBar: AppTopBar(title: Text(l10n.browseWebScrape)),
       body: Column(
         children: <Widget>[
           Padding(
@@ -205,7 +206,7 @@ class _BrowseWebScrapeScreenState extends State<BrowseWebScrapeScreen> {
     final title = result.pageTitle ?? l10n.scrapeResultTitle;
 
     return ListView(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
         if (result.pageTitle != null)
           Text(result.pageTitle!, style: Theme.of(context).textTheme.titleLarge),

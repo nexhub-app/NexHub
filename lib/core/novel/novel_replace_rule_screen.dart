@@ -5,9 +5,11 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../core/novel/novel_replace_rule.dart';
+import '../navigation/app_page_route.dart';
 import '../../core/novel/novel_replace_rule_store.dart';
 import '../../core/theme/app_tokens.dart';
 import '../../core/widgets/app_alert_dialog.dart';
@@ -110,7 +112,7 @@ class _NovelReplaceRuleScreenState extends State<NovelReplaceRuleScreen> {
     final l10n = AppLocalizations.of(context);
     final result = await Navigator.push<_RuleEditResult>(
       context,
-      MaterialPageRoute(
+      AppPageRoute<_RuleEditResult>(
         builder: (_) => _ReplaceRuleEditScreen(
           rule: null,
           bookId: widget.bookId,
@@ -139,7 +141,7 @@ class _NovelReplaceRuleScreenState extends State<NovelReplaceRuleScreen> {
     final shown = _ruleSet!.rules[index];
     final result = await Navigator.push<_RuleEditResult>(
       context,
-      MaterialPageRoute(
+      AppPageRoute<_RuleEditResult>(
         builder: (_) => _ReplaceRuleEditScreen(
           rule: shown,
           displayName: _ruleTitle(l10n, shown),
@@ -252,7 +254,7 @@ class _NovelReplaceRuleScreenState extends State<NovelReplaceRuleScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.novelPurgeTitle),
         actions: <Widget>[
           IconButton(
@@ -684,7 +686,7 @@ class _ReplaceRuleEditScreenState extends State<_ReplaceRuleEditScreen> {
     final scopedName = widget.rule?.applyToLabel ?? '';
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(_isNew ? l10n.novelPurgeNewTitle : l10n.novelPurgeEditTitle),
         actions: <Widget>[
           if (!_isNew)

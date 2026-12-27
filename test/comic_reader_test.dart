@@ -11,6 +11,7 @@ import 'package:nexhub/core/models/episode.dart';
 import 'package:nexhub/core/resolver/resolver_registry.dart';
 import 'package:nexhub/core/scraper/media_api_service.dart';
 import 'package:nexhub/core/services/source_repository.dart';
+import 'package:nexhub/core/theme/nex_surface_scope.dart';
 import 'package:nexhub/features/manga/presentation/comic_reader_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -40,7 +41,8 @@ class FakeMediaApiService extends MediaApiService {
 
 void main() {
   setUp(() async {
-    final Directory dir = await Directory.systemTemp.createTemp('comic_reader_hive');
+    final Directory dir =
+        await Directory.systemTemp.createTemp('comic_reader_hive');
     try {
       Hive.init(dir.path);
     } on Object {
@@ -59,15 +61,23 @@ void main() {
     tester.view.devicePixelRatio = 1;
 
     final source = PluginConfig.fromJson(<String, dynamic>{
-      'id': 'src1', 'name': 'S', 'type': 'mangaSource', 'responseType': 'json',
-      'site': {'domain': 'https://example.com', 'baseUrl': 'https://example.com'},
+      'id': 'src1',
+      'name': 'S',
+      'type': 'mangaSource',
+      'responseType': 'json',
+      'site': {
+        'domain': 'https://example.com',
+        'baseUrl': 'https://example.com'
+      },
       'parser': {'type': 'builtin'},
       'routes': {'images': '/images?cid={cid}'},
       'selectors': {'images': '\$.images'},
     });
     final repo = SourceRepository(<PluginConfig>[source]);
     final service = FakeMediaApiService();
-    final favorites = FavoritesManager();
+    // FilePrefsBackend 走 dart:io，testWidgets 的 fake-async 区域等不到真实
+    // I/O 完成；注入内存后端，与小说阅读器测试保持一致。
+    final favorites = FavoritesManager(backend: InMemoryBackend());
     await favorites.init();
     const chapters = <Episode>[Episode(id: 'c1', title: '第1话', url: '/c1')];
 
@@ -105,6 +115,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 50));
 
+    // P2：漫画阅读器整体处于 focus 表面。
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is NexSurfaceScope && w.style == NexSurfaceStyle.focus,
+      ),
+      findsOneWidget,
+    );
+
     // 至少一页漫画已渲染（MangaPageImage 在加载/解码中即存在；
     // 分页模式下 PageView 仅实例化可见页，故用 atLeast）。
     expect(find.byType(MangaPageImage), findsAtLeastNWidgets(1));
@@ -112,19 +130,20 @@ void main() {
     // 点击中心（默认布局中部 1/3 为切换控件）切换阅读器控件显隐。
     await tester.tapAt(const Offset(400, 600));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
 
     // 再次点击（中心另一位置，避开双击缩放：双击间距需 <300ms 且距离 <36px，
     // 因此换一个仍在中心 toggle 区的点，确保这是一次独立的单击而非双击缩放）。
     await tester.tapAt(const Offset(300, 600));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
   });
 
   test('设备层草稿提交到 store 持久化', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final store = ReaderPreferencesStore();
-    final draft = const ReaderPreferences().copyWith(autoPageTurningInterval: 10);
+    final draft =
+        const ReaderPreferences().copyWith(autoPageTurningInterval: 10);
     // 模拟 _commitDeviceOverride 路径：设备层草稿写入作品层持久化。
     await store.save('m2', draft);
     final loaded = await store.get('m2');

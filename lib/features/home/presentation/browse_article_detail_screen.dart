@@ -21,6 +21,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/article/article_font_loader.dart';
+import '../../../core/navigation/app_page_route.dart';
 import '../../../core/article/article_reading_preferences.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/rss/rss_feed.dart';
@@ -543,7 +544,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
       );
     } else {
       Navigator.of(context).push(
-        MaterialPageRoute<void>(
+        AppPageRoute<void>(
           builder: (_) => HttpBrowserScreen(initialUrl: url),
         ),
       );
@@ -831,7 +832,7 @@ class _BrowseArticleDetailScreenState extends State<BrowseArticleDetailScreen> {
     // 每篇文章独立的滚动位置（PageStorageKey）：切回来还停在原处。
     final Widget list = ListView(
       key: PageStorageKey<String>('rss-article:${item.url}'),
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       children: <Widget>[
               if (item.author != null || item.publishedAt != null)
                 Row(

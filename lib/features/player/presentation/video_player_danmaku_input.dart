@@ -2,7 +2,7 @@ part of 'video_player_screen.dart';
 
 extension _VideoDanmakuInput on _VideoPlayerScreenState {
   /// 显示弹幕输入框（支持选择弹幕颜色与样式）。
-  /// 横屏：底部弹层（项 4a）；竖屏：可滚动对话框，避免小屏显示不全。
+  /// 横屏：右侧滑出面板；竖屏：可滚动对话框，避免小屏显示不全。
   void _showDanmakuInput() {
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController();
@@ -41,7 +41,7 @@ extension _VideoDanmakuInput on _VideoPlayerScreenState {
                 (cd.DanmakuItemType.top, l10n.danmakuStyleTop),
                 (cd.DanmakuItemType.bottom, l10n.danmakuStyleBottom),
               ])
-                ChoiceChip(
+                AppFilterChip(
                   label: Text(label),
                   selected: selectedType == type,
                   onSelected: (_) {
@@ -105,7 +105,7 @@ extension _VideoDanmakuInput on _VideoPlayerScreenState {
     }
 
     if (landscape) {
-      showModalBottomSheet<void>(
+      showNexFocusPanel<void>(
         context: context,
         isScrollControlled: true,
         builder: (BuildContext ctx) => SafeArea(

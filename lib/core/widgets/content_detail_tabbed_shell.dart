@@ -1004,6 +1004,10 @@ class _ContentDetailTabbedShellState extends State<ContentDetailTabbedShell>
                 labelColor: scheme.primary,
                 unselectedLabelColor: scheme.onSurfaceVariant,
                 indicatorSize: TabBarIndicatorSize.label,
+                // 详情页页签保持原下划线指示器，不跟随全局 M3E 药丸页签主题。
+                indicator: UnderlineTabIndicator(
+                  borderSide: BorderSide(color: scheme.primary, width: 3),
+                ),
                 // 纯文字标签：5 个标签同时带图标会在 48dp 内挤压溢出，
                 // 且与「不堆砌」的设计取向相悖。
                 tabs: <Widget>[

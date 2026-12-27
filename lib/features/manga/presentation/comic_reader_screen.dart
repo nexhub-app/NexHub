@@ -33,6 +33,7 @@ import '../../../core/widgets/manga_upscaled_image.dart';
 import '../../../core/comic/reader_image_cache_policy.dart';
 import '../../../core/theme/reader_tokens.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/utils/volume_key_listener.dart';
 import '../../../core/platform/platform_service.dart';
@@ -67,6 +68,7 @@ import '../../../core/stats/reading_session_recorder.dart';
 import '../../../core/stats/stats_models.dart';
 import '../../../core/stats/stats_repository.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/natural_sort.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/chapter_list_sheet.dart';
@@ -86,6 +88,7 @@ import 'reader_tap_zones.dart';
 import 'image_favorite_gallery_screen.dart';
 import 'comic_translation_controller.dart';
 import 'comic_translation_overlay.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 段式连续模型（跨章无缝续读）的段。
 ///
@@ -162,9 +165,8 @@ List<int> webtoonMotionFlatIndices(
   for (final item in items) {
     final double height = item.trailing - item.leading;
     if (height <= 0) continue;
-    final double visible =
-        (item.trailing > 1 ? 1 : item.trailing) -
-            (item.leading < 0 ? 0 : item.leading);
+    final double visible = (item.trailing > 1 ? 1 : item.trailing) -
+        (item.leading < 0 ? 0 : item.leading);
     if (visible / height < minVisibleFraction) continue;
     picked.add(item.index);
   }
@@ -175,7 +177,7 @@ List<int> webtoonMotionFlatIndices(
   return picked;
 }
 
-class ComicReaderScreen extends StatefulWidget {
+class ComicReaderScreen extends StatefulWidget implements FocusSurfacePage {
   final String comicId;
   final String title;
   final String sourceId;
@@ -323,6 +325,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   /// 按章节缓存渲染后 HTML：每个章节 images 路由 URL 不同，需分别抓取回灌。
   final Map<int, String> _renderedHtmlByChapter = <int, String>{};
+
   /// 渲染回灌页面的最终地址（按章节）：图片相对链接按它解析。
   final Map<int, String> _renderedUrlByChapter = <int, String>{};
 
@@ -967,7 +970,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _init();
     // 跨设备接续：仅在线多章内容参与（本地文件无跨设备语义）。
     if (!_isLocalMode && widget.sourceId.isNotEmpty) {
-      _continuationToken = HarmonyContinuation.attach(_buildContinuationSnapshot);
+      _continuationToken =
+          HarmonyContinuation.attach(_buildContinuationSnapshot);
     }
     // 阅读时长统计：进入阅读器即开始，dispose 时一次性结算。
     if (widget.sourceId.isNotEmpty) {
@@ -1379,7 +1383,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   /// 底栏单个收藏按钮的点击入口（原底栏两个图标 + 顶栏收藏按钮合并而来）。
   void _showFavoriteMenu() {
     final l10n = AppLocalizations.of(context);
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -2799,10 +2803,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final MediaApiService api = context.read<MediaApiService>();
     if (!api.canRunSourceCallback(source)) return;
     final int index = _chapterIndex;
-    final Episode? chapter =
-        index >= 0 && index < widget.chapters.length
-            ? widget.chapters[index]
-            : null;
+    final Episode? chapter = index >= 0 && index < widget.chapters.length
+        ? widget.chapters[index]
+        : null;
     final String bookUrl = (widget.detailUrl ?? widget.comicId);
     try {
       final SourceCallbackResult r = await api.runSourceCallback(
@@ -3911,7 +3914,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (prev.fullscreen != next.fullscreen) _applyFullscreen();
     if (prev.keepScreenOn != next.keepScreenOn) _applyWakelock();
     if (prev.readerBrightness != next.readerBrightness ||
-        prev.readerBrightnessFollowSystem != next.readerBrightnessFollowSystem) {
+        prev.readerBrightnessFollowSystem !=
+            next.readerBrightnessFollowSystem) {
       _applyBrightness();
     }
     if (prev.showClockBattery != next.showClockBattery) {
@@ -4175,7 +4179,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       final positions = _itemPositionsListener?.itemPositions.value;
       if (positions == null || positions.isEmpty) return const <String>[];
       final bool seam = _seamActive && _seamItemCount > 0;
-      final flats = webtoonMotionFlatIndices(<({int index, double leading, double trailing})>[
+      final flats = webtoonMotionFlatIndices(<({
+        int index,
+        double leading,
+        double trailing
+      })>[
         for (final p in positions)
           if (!seam ||
               p.index < 0 ||
@@ -4591,7 +4599,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   /// 退出阅读器 / 关闭亮度设置时恢复系统原亮度（异步，失败静默忽略）。
   void _resetBrightness() {
     _dimBrightnessActive = false;
-    _brightnessPlugin.resetApplicationScreenBrightness().catchError((Object _) {});
+    _brightnessPlugin
+        .resetApplicationScreenBrightness()
+        .catchError((Object _) {});
   }
 
   /// 沉浸全屏：进入阅读器时切到 immersiveSticky；dispose 时恢复 edgeToEdge。
@@ -5174,240 +5184,251 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final bg = _prefs.resolveBackgroundColor(isDark);
     final l10n = AppLocalizations.of(context);
 
-    return ScrollConfiguration(
-      // 全局关闭滚动回弹（橡皮筋）与 overscroll 发光，覆盖 PageView / ListView /
-      // 设置面板滚动等所有内部滚动组件。
-      behavior: _NoOverscrollBehavior(),
-      child: Scaffold(
-        backgroundColor: bg,
-        body: Focus(
-          // 键盘快捷键由 HardwareKeyboard 全局监听（见 initState），不再依赖本节点焦点，
-          // 故不设 autofocus / onKeyEvent，避免抢焦点干扰设置面板内的输入控件。
-          focusNode: _readerFocus,
-          child: Stack(
-            children: <Widget>[
-              _buildContent(l10n),
-              if (!_loading && _error == null && _images.isNotEmpty)
-                ReaderTapZones(
-                  key: _tapZonesKey,
-                  layout: _prefs.tapZoneLayout,
-                  tapZoneInvert: _prefs.tapZoneInvert,
-                  isVertical: _prefs.readingMode.isWebtoon ||
-                      _prefs.readingMode == ReadingMode.singleVertical,
-                  isWebtoon: _prefs.readingMode.isWebtoon,
-                  isRTL: _prefs.readingMode == ReadingMode.singleRTL,
-                  onPrev: _goPrevPage,
-                  onNext: _goNextPage,
-                  onDragPage: (next) => next ? _goNextPage() : _goPrevPage(),
-                  // 双击回退（单击即时 + 双击回退）：双击缩放前撤销前一次
-                  // 单击已触发的翻页——上次是下一页则回上一页，反之回下一页。
-                  onUndoPageTurn: (next) =>
-                      next ? _goPrevPage() : _goNextPage(),
-                  onToggleUi: () {
-                    setState(() => _uiVisible = !_uiVisible);
-                  },
-                  onZoom: _toggleZoom,
-                  onZoomAt: (pos) => _toggleZoom(pos),
-                  // 缩放感知：放大态单指单击不触发翻页/导航（手势 bug）。
-                  isZoomed: () =>
-                      _zoomController.value.getMaxScaleOnAxis() > 1.001,
-                  // 手势交互态（Bug3 根治）：scale ≠ 1.0（含放大与缩小）时单指单击不
-                  // 派发翻页，避免双击第一击的翻页把 0.5x 缩放态清掉（三态 0.5→2 失效）。
-                  isZoomInteractive: () =>
-                      (_zoomController.value.getMaxScaleOnAxis() - 1.0).abs() >
-                      0.001,
-                  // 屏幕级捏合（根治）：覆盖层统一跟踪双指，条漫跨页也生效。
-                  onPinchUpdate: _onPinchUpdate,
-                  onPinchEnd: _onPinchEnd,
-                  // 放大态单指平移。
-                  onPanUpdate: _onPanUpdate,
-                  // 滚轮 / 触控板滚动（缩放或翻页）。
-                  onPointerSignal: _onPointerScroll,
-                  // 触控板捏合 / 双指平移（桌面：precision touchpad 独立事件流）。
-                  onTrackpadZoom: _onTrackpadZoom,
-                  onTrackpadPan: _onTrackpadPan,
-                  // 桌面右键：弹出图片操作菜单（保存 / 分享 / 设封面），与长按同款。
-                  onSecondaryTap: (_images.isEmpty)
-                      ? null
-                      : () => showReaderImageActions(
-                            context: context,
-                            url: _images[
-                                _currentPage.clamp(0, _images.length - 1)],
-                            source: _source,
-                            referer: _refererFor(_images[
-                                _currentPage.clamp(0, _images.length - 1)]),
-                            comicId: widget.comicId,
-                            sourceType: SourceType.mangaSource,
-                            onBookmarkChapter: _toggleChapterBookmarkFromMenu,
-                            onFavoriteImage: _toggleCurrentPageImageFavorite,
-                            onToggleTranslation: _toggleCurrentPageTranslation,
-                            translationEnabled: _prefs.translationEnabled,
-                          ),
-                  onTapIntercept: () {
-                    if (_showInlineSettings) {
-                      _toggleInlineSettings();
-                      return true;
-                    }
-                    return false;
-                  },
-                  // 互动阅读层：中心点按聚焦 / 收回页面；未命中返回 false，
-                  // 照常切换 UI。
-                  onTapAt: _handleInteractiveTap,
-                  onLongPress: (_images.isEmpty ||
-                          !_prefs.showLongPressMenu ||
-                          _prefs.enableLongPressToZoom)
-                      ? null
-                      : () {
-                          AppHaptics.thunk(); // MD3「Thunk」：长按呼出图片操作菜单。
-                          showReaderImageActions(
-                            context: context,
-                            url: _images[
-                                _currentPage.clamp(0, _images.length - 1)],
-                            source: _source,
-                            referer: _refererFor(_images[
-                                _currentPage.clamp(0, _images.length - 1)]),
-                            comicId: widget.comicId,
-                            sourceType: SourceType.mangaSource,
-                            onBookmarkChapter: _toggleChapterBookmarkFromMenu,
-                            onFavoriteImage: _toggleCurrentPageImageFavorite,
-                            onToggleTranslation: _toggleCurrentPageTranslation,
-                            translationEnabled: _prefs.translationEnabled,
-                          );
-                        },
-                  // 长按缩放：开启时长按定点放大 1.75x、松手恢复；
-                  // 关闭时由上方 onLongPress 保持「长按弹菜单」行为。
-                  onLongPressAt:
-                      _prefs.enableLongPressToZoom ? _enterLongPressZoom : null,
-                  onLongPressRelease:
-                      _prefs.enableLongPressToZoom ? _exitLongPressZoom : null,
-                  // 控制栏区域保护：点在顶部/底部控制栏上时交给按钮自身处理，不触发翻页。
-                  isToolbarRegion: (pos) => _isInToolbarRegion(pos),
-                ),
-              // 缩放比例指示（放大 >1.001 时顶部居中显示当前倍数，1.2s 后淡出）。
-              // 自包含监听 [_zoomController]（ValueListenableBuilder 只重建徽标本体，
-              // 不触发整屏 setState）。
-              if (_images.isNotEmpty)
-                Positioned(
-                  top: MediaQuery.paddingOf(context).top + AppTokens.spaceLg,
-                  left: 0,
-                  right: 0,
-                  child: IgnorePointer(
-                    child: Center(
-                      child: _ZoomFactorBadge(controller: _zoomController),
-                    ),
+    return NexSurfaceScope.focus(
+      child: ScrollConfiguration(
+        // 全局关闭滚动回弹（橡皮筋）与 overscroll 发光，覆盖 PageView / ListView /
+        // 设置面板滚动等所有内部滚动组件。
+        behavior: _NoOverscrollBehavior(),
+        child: Scaffold(
+          backgroundColor: bg,
+          body: Focus(
+            // 键盘快捷键由 HardwareKeyboard 全局监听（见 initState），不再依赖本节点焦点，
+            // 故不设 autofocus / onKeyEvent，避免抢焦点干扰设置面板内的输入控件。
+            focusNode: _readerFocus,
+            child: Stack(
+              children: <Widget>[
+                _buildContent(l10n),
+                if (!_loading && _error == null && _images.isNotEmpty)
+                  ReaderTapZones(
+                    key: _tapZonesKey,
+                    layout: _prefs.tapZoneLayout,
+                    tapZoneInvert: _prefs.tapZoneInvert,
+                    isVertical: _prefs.readingMode.isWebtoon ||
+                        _prefs.readingMode == ReadingMode.singleVertical,
+                    isWebtoon: _prefs.readingMode.isWebtoon,
+                    isRTL: _prefs.readingMode == ReadingMode.singleRTL,
+                    onPrev: _goPrevPage,
+                    onNext: _goNextPage,
+                    onDragPage: (next) => next ? _goNextPage() : _goPrevPage(),
+                    // 双击回退（单击即时 + 双击回退）：双击缩放前撤销前一次
+                    // 单击已触发的翻页——上次是下一页则回上一页，反之回下一页。
+                    onUndoPageTurn: (next) =>
+                        next ? _goPrevPage() : _goNextPage(),
+                    onToggleUi: () {
+                      setState(() => _uiVisible = !_uiVisible);
+                    },
+                    onZoom: _toggleZoom,
+                    onZoomAt: (pos) => _toggleZoom(pos),
+                    // 缩放感知：放大态单指单击不触发翻页/导航（手势 bug）。
+                    isZoomed: () =>
+                        _zoomController.value.getMaxScaleOnAxis() > 1.001,
+                    // 手势交互态（Bug3 根治）：scale ≠ 1.0（含放大与缩小）时单指单击不
+                    // 派发翻页，避免双击第一击的翻页把 0.5x 缩放态清掉（三态 0.5→2 失效）。
+                    isZoomInteractive: () =>
+                        (_zoomController.value.getMaxScaleOnAxis() - 1.0)
+                            .abs() >
+                        0.001,
+                    // 屏幕级捏合（根治）：覆盖层统一跟踪双指，条漫跨页也生效。
+                    onPinchUpdate: _onPinchUpdate,
+                    onPinchEnd: _onPinchEnd,
+                    // 放大态单指平移。
+                    onPanUpdate: _onPanUpdate,
+                    // 滚轮 / 触控板滚动（缩放或翻页）。
+                    onPointerSignal: _onPointerScroll,
+                    // 触控板捏合 / 双指平移（桌面：precision touchpad 独立事件流）。
+                    onTrackpadZoom: _onTrackpadZoom,
+                    onTrackpadPan: _onTrackpadPan,
+                    // 桌面右键：弹出图片操作菜单（保存 / 分享 / 设封面），与长按同款。
+                    onSecondaryTap: (_images.isEmpty)
+                        ? null
+                        : () => showReaderImageActions(
+                              context: context,
+                              url: _images[
+                                  _currentPage.clamp(0, _images.length - 1)],
+                              source: _source,
+                              referer: _refererFor(_images[
+                                  _currentPage.clamp(0, _images.length - 1)]),
+                              comicId: widget.comicId,
+                              sourceType: SourceType.mangaSource,
+                              onBookmarkChapter: _toggleChapterBookmarkFromMenu,
+                              onFavoriteImage: _toggleCurrentPageImageFavorite,
+                              onToggleTranslation:
+                                  _toggleCurrentPageTranslation,
+                              translationEnabled: _prefs.translationEnabled,
+                            ),
+                    onTapIntercept: () {
+                      if (_showInlineSettings) {
+                        _toggleInlineSettings();
+                        return true;
+                      }
+                      return false;
+                    },
+                    // 互动阅读层：中心点按聚焦 / 收回页面；未命中返回 false，
+                    // 照常切换 UI。
+                    onTapAt: _handleInteractiveTap,
+                    onLongPress: (_images.isEmpty ||
+                            !_prefs.showLongPressMenu ||
+                            _prefs.enableLongPressToZoom)
+                        ? null
+                        : () {
+                            AppHaptics.thunk(); // MD3「Thunk」：长按呼出图片操作菜单。
+                            showReaderImageActions(
+                              context: context,
+                              url: _images[
+                                  _currentPage.clamp(0, _images.length - 1)],
+                              source: _source,
+                              referer: _refererFor(_images[
+                                  _currentPage.clamp(0, _images.length - 1)]),
+                              comicId: widget.comicId,
+                              sourceType: SourceType.mangaSource,
+                              onBookmarkChapter: _toggleChapterBookmarkFromMenu,
+                              onFavoriteImage: _toggleCurrentPageImageFavorite,
+                              onToggleTranslation:
+                                  _toggleCurrentPageTranslation,
+                              translationEnabled: _prefs.translationEnabled,
+                            );
+                          },
+                    // 长按缩放：开启时长按定点放大 1.75x、松手恢复；
+                    // 关闭时由上方 onLongPress 保持「长按弹菜单」行为。
+                    onLongPressAt: _prefs.enableLongPressToZoom
+                        ? _enterLongPressZoom
+                        : null,
+                    onLongPressRelease: _prefs.enableLongPressToZoom
+                        ? _exitLongPressZoom
+                        : null,
+                    // 控制栏区域保护：点在顶部/底部控制栏上时交给按钮自身处理，不触发翻页。
+                    isToolbarRegion: (pos) => _isInToolbarRegion(pos),
                   ),
-                ),
-              if (_flashLayerActive)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      color: _flashColor.withValues(alpha: _flashOpacity),
-                    ),
-                  ),
-                ),
-              if (_transitionVisible)
-                Center(
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: _transitionVisible ? 1.0 : 0.0,
-                      duration: const Duration(milliseconds: 200),
-                      child: Card(
-                        color: Colors.black54,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 12),
-                          child: Text(
-                            _transitionTitle,
-                            style: const TextStyle(
-                                color: Colors.white, fontSize: 18),
-                          ),
-                        ),
+                // 缩放比例指示（放大 >1.001 时顶部居中显示当前倍数，1.2s 后淡出）。
+                // 自包含监听 [_zoomController]（ValueListenableBuilder 只重建徽标本体，
+                // 不触发整屏 setState）。
+                if (_images.isNotEmpty)
+                  Positioned(
+                    top: MediaQuery.paddingOf(context).top + AppTokens.spaceLg,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: _ZoomFactorBadge(controller: _zoomController),
                       ),
                     ),
                   ),
-                ),
-              // 条漫跳章过渡横幅已移除（2026-08-20）：滚到章末由「直接自动连读」
-              // 取代（见 _onWebtoonScroll），不再需要点击/延时确认。
-              if (_uiVisible)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildTopBar(l10n, bg),
-                ),
-              if (_uiVisible)
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildBottomBar(l10n),
-                ),
-              if (_uiVisible && _prefs.progressBarOnRight && _images.isNotEmpty)
-                _buildRightProgressBar(l10n),
-              if (_uiVisible && _prefs.showClockBattery)
-                _buildClockBatteryOverlay(l10n),
-              // 章节导航滑块：ui 可见 + 设置开启时显示，拖动预览章节。
-              if (_uiVisible &&
-                  !_isLocalMode &&
-                  _effectivePrefs.showChapterSlider)
-                _buildChapterSlider(l10n),
-              // 章节导航滑块预览浮层：拖动时在顶部预览章节标题。
-              if (_uiVisible && _sliderPreviewChapter != null)
-                Positioned(
-                  top: 40,
-                  left: 0,
-                  right: 0,
-                  child: IgnorePointer(
-                    child: Center(
-                      child: Card(
-                        color: Colors.black54,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 10),
-                          child: Text(
-                            _sliderPreviewChapter! < widget.chapters.length
-                                ? widget.chapters[_sliderPreviewChapter!].title
-                                : '',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
+                if (_flashLayerActive)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        color: _flashColor.withValues(alpha: _flashOpacity),
+                      ),
+                    ),
+                  ),
+                if (_transitionVisible)
+                  Center(
+                    child: IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _transitionVisible ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 200),
+                        child: Card(
+                          color: Colors.black54,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 24, vertical: 12),
+                            child: Text(
+                              _transitionTitle,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 18),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              if (_showInlineSettings) _buildInlineSettings(l10n),
-              // 亮度双轨的负值遮罩：压暗系统亮度到最低后叠加黑遮罩，
-              // 透明度随 |readerBrightness|。置于最上层使整个阅读区域一起变暗，
-              // 拖动滑块时即时生效；IgnorePointer 不拦截点击/翻页。
-              if (_dimBrightnessActive && _effectivePrefs.readerBrightness < 0)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      color: Colors.black.withValues(
-                        alpha:
-                            (-_effectivePrefs.readerBrightness).clamp(0.0, 1.0),
+                // 条漫跳章过渡横幅已移除（2026-08-20）：滚到章末由「直接自动连读」
+                // 取代（见 _onWebtoonScroll），不再需要点击/延时确认。
+                if (_uiVisible)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildTopBar(l10n, bg),
+                  ),
+                if (_uiVisible)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildBottomBar(l10n),
+                  ),
+                if (_uiVisible &&
+                    _prefs.progressBarOnRight &&
+                    _images.isNotEmpty)
+                  _buildRightProgressBar(l10n),
+                if (_uiVisible && _prefs.showClockBattery)
+                  _buildClockBatteryOverlay(l10n),
+                // 章节导航滑块：ui 可见 + 设置开启时显示，拖动预览章节。
+                if (_uiVisible &&
+                    !_isLocalMode &&
+                    _effectivePrefs.showChapterSlider)
+                  _buildChapterSlider(l10n),
+                // 章节导航滑块预览浮层：拖动时在顶部预览章节标题。
+                if (_uiVisible && _sliderPreviewChapter != null)
+                  Positioned(
+                    top: 40,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Card(
+                          color: Colors.black54,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 10),
+                            child: Text(
+                              _sliderPreviewChapter! < widget.chapters.length
+                                  ? widget
+                                      .chapters[_sliderPreviewChapter!].title
+                                  : '',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              // 夜览暖色盖层（亮度双轨扩展）：独立于
-              // [readerBrightness] 的暖色（纸感 0xFF2A1800）半透明覆盖，减少蓝光，
-              // 不干预系统亮度；可与负值黑遮罩叠加（偏色 + 压暗）。
-              if (_effectivePrefs.nightLightEnabled)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Container(
-                      color: ReaderTokens.nightLightColor.withValues(
-                        alpha:
-                            _effectivePrefs.nightLightOpacity.clamp(0.0, 1.0),
+                if (_showInlineSettings) _buildInlineSettings(l10n),
+                // 亮度双轨的负值遮罩：压暗系统亮度到最低后叠加黑遮罩，
+                // 透明度随 |readerBrightness|。置于最上层使整个阅读区域一起变暗，
+                // 拖动滑块时即时生效；IgnorePointer 不拦截点击/翻页。
+                if (_dimBrightnessActive &&
+                    _effectivePrefs.readerBrightness < 0)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        color: Colors.black.withValues(
+                          alpha: (-_effectivePrefs.readerBrightness)
+                              .clamp(0.0, 1.0),
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+                // 夜览暖色盖层（亮度双轨扩展）：独立于
+                // [readerBrightness] 的暖色（纸感 0xFF2A1800）半透明覆盖，减少蓝光，
+                // 不干预系统亮度；可与负值黑遮罩叠加（偏色 + 压暗）。
+                if (_effectivePrefs.nightLightEnabled)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Container(
+                        color: ReaderTokens.nightLightColor.withValues(
+                          alpha:
+                              _effectivePrefs.nightLightOpacity.clamp(0.0, 1.0),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -5883,7 +5904,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _showChapterComments(AppLocalizations l10n, String chapterId) {
     final PluginConfig? source = _source;
     if (source == null || source.comments == null) return;
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => DraggableScrollableSheet(
@@ -6243,7 +6264,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 refererResolver: _refererFor,
                 rotationQuarterTurns: _pageRotations[pageIdx] ?? 0,
                 cropEdge: _prefs.cropEdge,
-              // 条漫缩放由外层整体 Transform 负责（见下），item 一律恒等——
+                // 条漫缩放由外层整体 Transform 负责（见下），item 一律恒等——
                 // 每页一起放大、间距等比，天然不重叠（复测「每张照片放大导致重叠」）。
                 zoomEnabled: () => false,
                 // 阅读器级加载记录：item 被 SPL 回收重建后仍按真实高度渲染，
@@ -6913,7 +6934,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   /// 阅读模式选择：弹出白色底部面板，用 ChoiceChip 列出 5 种模式
   ///（用户决策：与小说阅读器一致的形式）。
   void _showReadingModePicker(AppLocalizations l10n) {
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -6934,7 +6955,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     spacing: AppTokens.spaceSm,
                     runSpacing: AppTokens.spaceSm,
                     children: ReadingMode.values.map((m) {
-                      return ChoiceChip(
+                      return AppFilterChip(
                         label: Text(_readingModeLabel(l10n, m)),
                         selected: _prefs.readingMode == m,
                         onSelected: (_) {

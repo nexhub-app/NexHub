@@ -16,6 +16,7 @@ import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
 import 'app_animations.dart';
 import 'favorite_group_manage_sheet.dart' show promptGroupName;
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 唤起条目分组指定底部面板。条目未收藏时静默不弹。
 Future<void> showFavoriteGroupAssignSheet(
@@ -134,8 +135,7 @@ class _GroupAssignSheetState extends State<_GroupAssignSheet> {
               // 该模块还没有任何分类夹时给出引导，避免面板看起来是空的。
               if (groups.isEmpty)
                 Padding(
-                  padding:
-                      const EdgeInsets.only(bottom: AppTokens.spaceSm),
+                  padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
                   child: Text(
                     l10n.noGroupsHint,
                     textAlign: TextAlign.center,
@@ -151,7 +151,8 @@ class _GroupAssignSheetState extends State<_GroupAssignSheet> {
                     runSpacing: AppTokens.spaceXs,
                     children: <Widget>[
                       for (final FavoriteGroup g in groups)
-                        FilterChip(
+                        AppFilterChip(
+                          multiSelect: true,
                           label: Text(g.name),
                           selected: _selected.contains(g.id),
                           onSelected: (bool on) => setState(() {

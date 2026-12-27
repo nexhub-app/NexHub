@@ -10,10 +10,10 @@ import '../../../core/settings/general_settings.dart';
 import '../../../core/services/source_repository.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import './settings_privacy_screen.dart';
 import './settings_advanced_screen.dart';
 import './widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// 隐私与安全汇总页：隐私设置 / 高级设置入口 + 年龄限制。
 ///
@@ -44,7 +44,7 @@ class SettingsPrivacySecurityScreen extends StatelessWidget {
                     title: l10n.privacySettingsTitle,
                     subtitle: l10n.privacySettingsDesc,
                     onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                         builder: (_) => const SettingsPrivacyScreen(),
                       ),
                     ),
@@ -55,7 +55,7 @@ class SettingsPrivacySecurityScreen extends StatelessWidget {
                     title: l10n.advancedSettingsTitle,
                     subtitle: l10n.advancedSettingsDesc,
                     onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                         builder: (_) => const SettingsAdvancedScreen(),
                       ),
                     ),
@@ -107,7 +107,7 @@ class _AgeRestrictionSectionState extends State<_AgeRestrictionSection> {
   }
 
   Future<bool> _showAgeRestrictionDisclaimer(AppLocalizations l10n) async {
-    final bool? agreed = await showDialog<bool>(
+    final bool? agreed = await showNexSettingsDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (BuildContext ctx) =>

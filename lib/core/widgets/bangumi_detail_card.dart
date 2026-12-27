@@ -21,6 +21,7 @@ import '../utils/app_haptics.dart';
 import 'app_card.dart';
 import 'bangumi_bind_sheet.dart';
 import 'bangumi_subject_sheet.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 解析状态机。
 enum _ResolveState { loading, resolved, candidates, noMatch, error }
@@ -270,8 +271,7 @@ class _BangumiDetailCardState extends State<BangumiDetailCard> {
                 contentPadding: EdgeInsets.zero,
                 leading: c.image != null
                     ? ClipRRect(
-                        borderRadius:
-                            BorderRadius.circular(AppTokens.radiusSm),
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
                         child: Image.network(
                           c.image!,
                           width: 32,
@@ -625,7 +625,8 @@ class _BangumiSyncPanelState extends State<_BangumiSyncPanel> {
     } on BangumiApiException catch (e) {
       // 鉴权失败单列提示（令牌被拒 / 会话已失效），其余仍按同步失败处理。
       if (mounted) {
-        _showSnack(e.isUnauthorized ? l10n.loginExpired : l10n.bangumiSyncFailed);
+        _showSnack(
+            e.isUnauthorized ? l10n.loginExpired : l10n.bangumiSyncFailed);
       }
     } catch (_) {
       if (mounted) _showSnack(l10n.bangumiSyncFailed);
@@ -656,7 +657,8 @@ class _BangumiSyncPanelState extends State<_BangumiSyncPanel> {
       }
     } on BangumiApiException catch (e) {
       if (mounted) {
-        _showSnack(e.isUnauthorized ? l10n.loginExpired : l10n.bangumiSyncFailed);
+        _showSnack(
+            e.isUnauthorized ? l10n.loginExpired : l10n.bangumiSyncFailed);
       }
     } catch (_) {
       if (mounted) _showSnack(l10n.bangumiSyncFailed);
@@ -704,7 +706,7 @@ class _BangumiSyncPanelState extends State<_BangumiSyncPanel> {
             runSpacing: AppTokens.spaceXs,
             children: <Widget>[
               for (final (int value, String label) in types)
-                ChoiceChip(
+                AppFilterChip(
                   label: Text(label),
                   selected: _type == value,
                   onSelected: (_) => setState(() => _type = value),
@@ -734,9 +736,8 @@ class _BangumiSyncPanelState extends State<_BangumiSyncPanel> {
               ),
               IconButton(
                 icon: const Icon(Icons.remove_rounded),
-                onPressed: _progress > 0
-                    ? () => setState(() => _progress--)
-                    : null,
+                onPressed:
+                    _progress > 0 ? () => setState(() => _progress--) : null,
               ),
               SizedBox(
                 width: 36,
@@ -852,8 +853,8 @@ class _StatChip extends StatelessWidget {
         Text(
           label,
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
+                color: scheme.onSurfaceVariant,
+              ),
         ),
       ],
     );

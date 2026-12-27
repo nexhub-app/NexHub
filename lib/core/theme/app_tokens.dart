@@ -86,6 +86,16 @@ class AppTokens {
   // ─────────────────────── 组件固定尺寸 ───────────────────────
   static const double coverAspectRatio = 0.7; // 封面宽高比（漫画/小说）
 
+  /// 内容封面统一基准宽度（逻辑像素）：网格/横排卡片共用同一封面宽，
+  /// 封面高 = 宽 / [coverAspectRatio]（112×160）。宽屏时网格居中留白，
+  /// 不再把封面随屏幕拉伸。
+  static const double contentCoverWidth = 112;
+
+  /// 单行输入框 / 搜索框的统一定高：与并排图标按钮的 40 视觉尺寸对齐
+  /// （M3 / M3E 图标按钮内容区均为 40×40），避免输入框随平台密度 / 字号
+  /// 收缩（桌面端会被压到 34），与旁边按钮高低、宽窄不齐。
+  static const double inputHeight = 40;
+
   /// 阅读器设置弹窗最大高度占屏比（小说 / 漫画共用，保证两处高度同步）。
   static const double readerSettingsMaxHeightFactor = 0.85;
   static const double coverRadius = radiusMd;

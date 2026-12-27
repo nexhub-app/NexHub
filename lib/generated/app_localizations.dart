@@ -107,7 +107,7 @@ abstract class AppLocalizations {
   /// No description provided for @navBrowse.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get navBrowse;
 
   /// No description provided for @navNovel.
@@ -137,7 +137,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeTitle.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get homeTitle;
 
   /// No description provided for @settingsTitle.
@@ -277,6 +277,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sniff web videos and play them in-app'**
   String get browseSniffSubtitle;
+
+  /// No description provided for @homeRecentReading.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Read'**
+  String get homeRecentReading;
+
+  /// No description provided for @homeRecentEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing read yet'**
+  String get homeRecentEmpty;
+
+  /// No description provided for @homeRecentEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Works you open will appear here — tap one to jump right back in'**
+  String get homeRecentEmptyHint;
+
+  /// No description provided for @homeTools.
+  ///
+  /// In en, this message translates to:
+  /// **'Toolbox'**
+  String get homeTools;
+
+  /// No description provided for @homeCustomize.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize'**
+  String get homeCustomize;
+
+  /// No description provided for @homeCustomizeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Customize Home'**
+  String get homeCustomizeTitle;
+
+  /// No description provided for @homeCustomizeDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag the handle to reorder; use the switch to show or hide'**
+  String get homeCustomizeDesc;
+
+  /// No description provided for @homeCustomizeDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get homeCustomizeDone;
+
+  /// No description provided for @homeEmptyWidgets.
+  ///
+  /// In en, this message translates to:
+  /// **'All widgets are hidden. Tap Customize at the top right to show them again'**
+  String get homeEmptyWidgets;
+
+  /// No description provided for @homeWidgetRecentDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently read works in a horizontal row; tap to open'**
+  String get homeWidgetRecentDesc;
+
+  /// No description provided for @homeWidgetOverviewDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Total time, works and sessions (novel + media + comic)'**
+  String get homeWidgetOverviewDesc;
+
+  /// No description provided for @homeWidgetActivityDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Active works in the last 7 / 30 days and active days (all modules)'**
+  String get homeWidgetActivityDesc;
+
+  /// No description provided for @homeWidgetPaceDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Average session, best day and current streak (all modules)'**
+  String get homeWidgetPaceDesc;
+
+  /// No description provided for @homeWidgetTrendDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Reading time trend over the last 7 / 30 days (all modules)'**
+  String get homeWidgetTrendDesc;
+
+  /// No description provided for @homeWidgetToolsDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Local files, network files, web scrape, RSS and sniffer'**
+  String get homeWidgetToolsDesc;
 
   /// No description provided for @subTabLocal.
   ///
@@ -1208,6 +1298,162 @@ abstract class AppLocalizations {
   /// **'Translucent blurred nav rail/bar with content scrolling behind; turn off on low-end devices'**
   String get glassEffectDesc;
 
+  /// No description provided for @appearanceBasicSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Basic appearance'**
+  String get appearanceBasicSection;
+
+  /// No description provided for @appearanceEnhancedSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Enhanced appearance (glass effects may affect performance)'**
+  String get appearanceEnhancedSection;
+
+  /// No description provided for @chromeStyleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Interface chrome style'**
+  String get chromeStyleTitle;
+
+  /// No description provided for @chromeStyleSurface.
+  ///
+  /// In en, this message translates to:
+  /// **'Opaque solid (default)'**
+  String get chromeStyleSurface;
+
+  /// No description provided for @chromeStyleGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Frosted glass (translucent blur)'**
+  String get chromeStyleGlass;
+
+  /// No description provided for @chromeStyleLiquidGlass.
+  ///
+  /// In en, this message translates to:
+  /// **'Liquid glass (refraction)'**
+  String get chromeStyleLiquidGlass;
+
+  /// No description provided for @chromeStyleSurfaceDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom bar, side rail and top bar stay opaque; the background does not show through (default)'**
+  String get chromeStyleSurfaceDesc;
+
+  /// No description provided for @chromeStyleGlassDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom bar, side rail and top bar become translucent and blurred; background colors and images show through'**
+  String get chromeStyleGlassDesc;
+
+  /// No description provided for @chromeStyleLiquidGlassDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses refractive glass on supported platforms; falls back to opaque elsewhere'**
+  String get chromeStyleLiquidGlassDesc;
+
+  /// No description provided for @liquidGlassUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Liquid glass is not available on this platform yet; enabling it falls back to opaque'**
+  String get liquidGlassUnsupported;
+
+  /// No description provided for @backgroundImageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background image'**
+  String get backgroundImageTitle;
+
+  /// No description provided for @backgroundStyleTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background style'**
+  String get backgroundStyleTitle;
+
+  /// No description provided for @backgroundStyleSolid.
+  ///
+  /// In en, this message translates to:
+  /// **'Solid (follows Monet colors)'**
+  String get backgroundStyleSolid;
+
+  /// No description provided for @backgroundStyleFlow.
+  ///
+  /// In en, this message translates to:
+  /// **'Flowing (follows Monet colors)'**
+  String get backgroundStyleFlow;
+
+  /// No description provided for @backgroundStyleImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom background image'**
+  String get backgroundStyleImage;
+
+  /// No description provided for @backgroundImageDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Shown behind non-reading/playback pages; off by default'**
+  String get backgroundImageDesc;
+
+  /// No description provided for @backgroundImagePick.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose background image'**
+  String get backgroundImagePick;
+
+  /// No description provided for @backgroundImageClear.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear background image'**
+  String get backgroundImageClear;
+
+  /// No description provided for @backgroundImageImportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read this image; keeping the current background'**
+  String get backgroundImageImportFailed;
+
+  /// No description provided for @backgroundImageNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get backgroundImageNone;
+
+  /// No description provided for @backgroundDimTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background dim'**
+  String get backgroundDimTitle;
+
+  /// No description provided for @backgroundBlurTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background blur'**
+  String get backgroundBlurTitle;
+
+  /// No description provided for @backgroundSeedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Color from background image'**
+  String get backgroundSeedTitle;
+
+  /// No description provided for @backgroundSeedDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Derive the theme color from the background image; off keeps the current theme'**
+  String get backgroundSeedDesc;
+
+  /// No description provided for @glassNeedsChromeStyle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose Frosted glass or Liquid glass in \"Interface chrome style\" first; this option only works then'**
+  String get glassNeedsChromeStyle;
+
+  /// No description provided for @backgroundNeedsImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs a background image first'**
+  String get backgroundNeedsImage;
+
   /// No description provided for @sourceDragSplitTitle.
   ///
   /// In en, this message translates to:
@@ -1219,6 +1465,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Split the source card with live corner updates while reordering; off keeps the card intact (simpler effect)'**
   String get sourceDragSplitDesc;
+
+  /// No description provided for @floatingBottomNavTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Floating bottom bar'**
+  String get floatingBottomNavTitle;
+
+  /// No description provided for @floatingBottomNavDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected'**
+  String get floatingBottomNavDesc;
 
   /// No description provided for @statusBarTapToTopTitle.
   ///
@@ -1232,17 +1490,95 @@ abstract class AppLocalizations {
   /// **'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top'**
   String get statusBarTapToTopDesc;
 
-  /// No description provided for @glassBlurStrength.
+  /// No description provided for @searchConditionDisplayTitle.
   ///
   /// In en, this message translates to:
-  /// **'Blur strength'**
+  /// **'Search condition display'**
+  String get searchConditionDisplayTitle;
+
+  /// No description provided for @searchConditionDisplayFollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll with results (default)'**
+  String get searchConditionDisplayFollow;
+
+  /// No description provided for @searchConditionDisplayFollowDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Source picker and category chips scroll together with the result list'**
+  String get searchConditionDisplayFollowDesc;
+
+  /// No description provided for @searchConditionDisplayAutoHide.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto hide/show (may stutter)'**
+  String get searchConditionDisplayAutoHide;
+
+  /// No description provided for @searchConditionDisplayAutoHideDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse when scrolling down and show when scrolling up'**
+  String get searchConditionDisplayAutoHideDesc;
+
+  /// Slider title: blur strength for bottom navigation bar and side rail
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom bar / side rail blur strength'**
   String get glassBlurStrength;
 
-  /// No description provided for @glassBarOpacity.
+  /// Slider subtitle explaining the numeric blur strength for bottom bar / side rail
   ///
   /// In en, this message translates to:
-  /// **'Bar opacity'**
+  /// **'Current {value}: higher makes the content behind the bottom bar and side rail blurrier; 0 = no blur'**
+  String glassBlurStrengthSubtitle(String value);
+
+  /// Slider title: opacity for bottom navigation bar and side rail glass tint
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom bar / side rail opacity'**
   String get glassBarOpacity;
+
+  /// Slider subtitle explaining opacity for bottom bar / side rail
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: lower makes the bottom bar and side rail more see-through so the background shows more'**
+  String glassBarOpacitySubtitle(String value);
+
+  /// No description provided for @topBarGlassAlways.
+  ///
+  /// In en, this message translates to:
+  /// **'Always show top bar glass'**
+  String get topBarGlassAlways;
+
+  /// No description provided for @topBarGlassAlwaysDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'On: the top bar stays translucent and blurred. Off: it only blurs when the page scrolls up and content passes under it. If glass is off, turning this on switches the chrome style to Frosted glass automatically'**
+  String get topBarGlassAlwaysDesc;
+
+  /// No description provided for @topBarGlassOpacity.
+  ///
+  /// In en, this message translates to:
+  /// **'Top bar opacity'**
+  String get topBarGlassOpacity;
+
+  /// Slider subtitle explaining top bar opacity
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: lower makes the top bar more see-through so the background shows more; dragging turns on Frosted glass automatically'**
+  String topBarGlassOpacitySubtitle(String value);
+
+  /// No description provided for @topBarGlassBlurStrength.
+  ///
+  /// In en, this message translates to:
+  /// **'Top bar blur strength'**
+  String get topBarGlassBlurStrength;
+
+  /// Slider subtitle explaining top bar blur strength
+  ///
+  /// In en, this message translates to:
+  /// **'Current {value}: higher makes what is behind the top bar blurrier; 0 = no blur; dragging turns on Frosted glass automatically'**
+  String topBarGlassBlurStrengthSubtitle(String value);
 
   /// No description provided for @customColor.
   ///
@@ -3665,7 +4001,7 @@ abstract class AppLocalizations {
   /// No description provided for @browsePageTitle.
   ///
   /// In en, this message translates to:
-  /// **'Browse'**
+  /// **'Home'**
   String get browsePageTitle;
 
   /// No description provided for @rssSubscribeTitle.
@@ -12139,6 +12475,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto (title color)'**
   String get novelEmphasisColorAuto;
+
+  /// No description provided for @novelSectionShadow.
+  ///
+  /// In en, this message translates to:
+  /// **'Shadow'**
+  String get novelSectionShadow;
 
   /// No description provided for @novelSectionShadowUnderline.
   ///

@@ -17,6 +17,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/theme_controller.dart';
 import '../../../core/theme/palette_style.dart';
 import '../../../core/locale/locale_controller.dart';
+import '../../../core/settings/background_image_store.dart';
 import '../../../core/settings/detail_appearance_settings.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/platform/platform_service.dart';
@@ -24,12 +25,12 @@ import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import './widgets/settings_widgets.dart';
 import './widgets/settings_search_target.dart';
 import './settings_hero_screen.dart';
 import './settings_widget_screen.dart';
 import 'package:nexhub/generated/app_localizations.dart';
+import 'widgets/nex_settings_motion.dart';
 
 class SettingsAppearanceScreen extends StatefulWidget {
   const SettingsAppearanceScreen({super.key});
@@ -62,7 +63,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
   void _openColorPicker(
       BuildContext context, ThemeController c, AppLocalizations l10n) {
     Color pickerColor = c.seed;
-    showDialog(
+    showNexSettingsDialog(
       context: context,
       builder: (BuildContext ctx) => AppAlertDialog(
         title: Text(l10n.customColor),
@@ -106,7 +107,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     required ValueChanged<T> onSelected,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    return showModalBottomSheet<void>(
+    return showNexSettingsSheet<void>(
       context: context,
       builder: (BuildContext ctx) => SafeArea(
         child: Column(
@@ -176,6 +177,16 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
         PaletteStyle.fruitSalad => l10n.paletteStyleFruitSalad,
       };
 
+  /// 搜索条件显示方式当前选的展示名（设置行 subtitle 用）。
+  String _searchConditionDesc(
+          AppLocalizations l10n, SearchConditionDisplayMode m) =>
+      switch (m) {
+        SearchConditionDisplayMode.followScroll =>
+          l10n.searchConditionDisplayFollowDesc,
+        SearchConditionDisplayMode.autoHide =>
+          l10n.searchConditionDisplayAutoHideDesc,
+      };
+
   String _launchLabel(AppLocalizations l10n, LaunchTab t) => switch (t) {
         LaunchTab.browse => l10n.navBrowse,
         LaunchTab.novel => l10n.navNovel,
@@ -231,7 +242,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme textTheme = Theme.of(context).textTheme;
     final String currentId = controller.appFontId;
-    return showModalBottomSheet<void>(
+    return showNexSettingsSheet<void>(
       context: context,
       builder: (BuildContext ctx) => SafeArea(
         child: Column(
@@ -364,6 +375,78 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
     }
   }
 
+  /// 外壳档位显示名。
+  String _chromeStyleLabel(AppLocalizations l10n, NexChromeStyle style) {
+    switch (style) {
+      case NexChromeStyle.surface:
+        return l10n.chromeStyleSurface;
+      case NexChromeStyle.glass:
+        return l10n.chromeStyleGlass;
+      case NexChromeStyle.liquidGlass:
+        return l10n.chromeStyleLiquidGlass;
+    }
+  }
+
+  /// 背景样式显示名（设置行 subtitle 用）。
+  String _backgroundStyleLabel(AppLocalizations l10n, NexBackgroundMode m) =>
+      switch (m) {
+        NexBackgroundMode.solid => l10n.backgroundStyleSolid,
+        NexBackgroundMode.flow => l10n.backgroundStyleFlow,
+        NexBackgroundMode.image => l10n.backgroundStyleImage,
+      };
+
+  /// 取路径最后一段作为背景图显示名。
+  String _fileName(String path) {
+    final List<String> parts = path.split(RegExp(r'[\\/]'));
+    return parts.isEmpty ? path : parts.last;
+  }
+
+  /// 选择背景图：先复制进应用私有目录并校验可解码（P4-2），成功后才切换
+  /// 设置并清理旧副本；校验失败弹提示并保持原背景。取消选择不做改动。
+  Future<void> _pickBackgroundImage(
+    BuildContext context,
+    GeneralSettingsStore store,
+  ) async {
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(type: FileType.image);
+    } on Object {
+      return; // 选择器被打断 / 平台不可用，视为取消。
+    }
+    if (result == null) return; // 用户取消。
+    final String? path = result.files.single.path;
+    if (path == null) return; // Web 等无路径平台不支持持久化。
+    final BackgroundImageStore imageStore = BackgroundImageStore();
+    final String? copied = await imageStore.importFrom(path);
+    if (copied == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text(
+                  AppLocalizations.of(context).backgroundImageImportFailed)),
+        );
+      }
+      return;
+    }
+    final String? previous = store.backgroundImagePath;
+    await store.setBackgroundImagePath(copied);
+    if (previous != null && previous != copied) {
+      await imageStore.deleteIfManaged(previous);
+    }
+  }
+
+  /// 清除背景图并删除私有目录内的旧副本（不动用户源文件）。
+  Future<void> _clearBackgroundImage(
+    BuildContext context,
+    GeneralSettingsStore store,
+  ) async {
+    final String? previous = store.backgroundImagePath;
+    await store.setBackgroundImagePath(null);
+    if (previous != null) {
+      await BackgroundImageStore().deleteIfManaged(previous);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -418,80 +501,6 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                         controller.setUseMonet(v);
                       },
                     ),
-                  ),
-                  // 界面毛玻璃效果：开关 + 模糊强度 / 不透明度自定义，
-                  // 监听通用设置即时生效（侧栏与底栏共用这套参数）。
-                  ListenableBuilder(
-                    listenable: GeneralSettingsStore.instance,
-                    builder: (context, _) {
-                      final GeneralSettingsStore store =
-                          GeneralSettingsStore.instance;
-                      final bool glassOn = store.settings.glassEffectEnabled;
-                      const Divider hairline = Divider(
-                        height: 1,
-                        thickness: 1,
-                        indent: AppTokens.spaceLg,
-                        endIndent: AppTokens.spaceLg,
-                      );
-                      return Column(
-                        children: <Widget>[
-                          SettingsTile(
-                            icon: Icons.blur_on_rounded,
-                            title: l10n.glassEffectTitle,
-                            subtitle: l10n.glassEffectDesc,
-                            trailing: Switch(
-                              value: glassOn,
-                              onChanged: (bool v) {
-                                v
-                                    ? AppHaptics.toggleOn()
-                                    : AppHaptics.toggleOff();
-                                store.setGlassEffectEnabled(v);
-                              },
-                            ),
-                          ),
-                          if (glassOn) ...<Widget>[
-                            hairline,
-                            SettingsTile(
-                              icon: Icons.blur_linear_rounded,
-                              title: l10n.glassBlurStrength,
-                              subtitle:
-                                  '${store.settings.glassBlurSigma.round()}',
-                              trailing: SizedBox(
-                                width: 160,
-                                child: Slider(
-                                  min: 0,
-                                  max: 40,
-                                  divisions: 8,
-                                  value: store.settings.glassBlurSigma
-                                      .clamp(0.0, 40.0),
-                                  onChangeStart: (_) => AppHaptics.light(),
-                                  onChanged: store.setGlassBlurSigma,
-                                ),
-                              ),
-                            ),
-                            hairline,
-                            SettingsTile(
-                              icon: Icons.opacity_rounded,
-                              title: l10n.glassBarOpacity,
-                              subtitle:
-                                  '${(store.settings.glassBarOpacity * 100).round()}%',
-                              trailing: SizedBox(
-                                width: 160,
-                                child: Slider(
-                                  min: 0.4,
-                                  max: 0.95,
-                                  divisions: 11,
-                                  value: store.settings.glassBarOpacity
-                                      .clamp(0.4, 0.95),
-                                  onChangeStart: (_) => AppHaptics.light(),
-                                  onChanged: store.setGlassBarOpacity,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      );
-                    },
                   ),
                   // 源管理拖拽排序的「断卡」动效（低配设备可关闭为简化效果）。
                   ListenableBuilder(
@@ -554,6 +563,388 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                 ],
               ),
 
+              // ── 基础外观（P1）：外壳档位 / 背景样式 / 取色 ──
+              ListenableBuilder(
+                listenable: GeneralSettingsStore.instance,
+                builder: (context, _) {
+                  final GeneralSettingsStore store =
+                      GeneralSettingsStore.instance;
+                  final NexChromeStyle style = store.chromeStyle;
+                  final NexBackgroundMode bgMode = store.backgroundMode;
+                  final bool imageMode = bgMode == NexBackgroundMode.image;
+                  final String? bgPath = store.backgroundImagePath;
+                  final bool bgReady = imageMode &&
+                      bgPath != null &&
+                      bgPath.trim().isNotEmpty;
+                  const Divider hairline = Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: AppTokens.spaceLg,
+                    endIndent: AppTokens.spaceLg,
+                  );
+                  return SettingsGroup(
+                    key: const ValueKey<String>('appearance.basic'),
+                    header: l10n.appearanceBasicSection,
+                    children: <Widget>[
+                      SettingsTile(
+                        icon: Icons.layers_rounded,
+                        title: l10n.chromeStyleTitle,
+                        subtitle: _chromeStyleLabel(l10n, style),
+                        onTap: () => _showRadioSheet<NexChromeStyle>(
+                          context: context,
+                          title: l10n.chromeStyleTitle,
+                          options: <(NexChromeStyle, String)>[
+                            (
+                              NexChromeStyle.surface,
+                              l10n.chromeStyleSurfaceDesc
+                            ),
+                            (NexChromeStyle.glass, l10n.chromeStyleGlassDesc),
+                            if (store.liquidGlassSupported)
+                              (
+                                NexChromeStyle.liquidGlass,
+                                l10n.chromeStyleLiquidGlassDesc
+                              ),
+                          ],
+                          selected: style,
+                          onSelected: store.setChromeStyle,
+                        ),
+                      ),
+                      hairline,
+                      // 悬浮底栏：底栏脱离屏幕边缘，以圆角胶囊浮在内容之上。
+                      SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.floatingBottomNav'),
+                        icon: Icons.call_to_action_rounded,
+                        title: l10n.floatingBottomNavTitle,
+                        subtitle: l10n.floatingBottomNavDesc,
+                        trailing: Switch(
+                          value: store.floatingBottomNav,
+                          onChanged: (bool v) {
+                            v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                            store.setFloatingBottomNav(v);
+                          },
+                        ),
+                      ),
+                      hairline,
+                      // 搜索条件显示：源选择 + 分类行「跟随滑动 / 自动隐显」。
+                      SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.searchConditionDisplay'),
+                        icon: Icons.tune_rounded,
+                        title: l10n.searchConditionDisplayTitle,
+                        subtitle: _searchConditionDesc(
+                          l10n,
+                          store.searchConditionDisplay,
+                        ),
+                        onTap: () => _showRadioSheet<SearchConditionDisplayMode>(
+                          context: context,
+                          title: l10n.searchConditionDisplayTitle,
+                          options: <(SearchConditionDisplayMode, String)>[
+                            (
+                              SearchConditionDisplayMode.followScroll,
+                              l10n.searchConditionDisplayFollow
+                            ),
+                            (
+                              SearchConditionDisplayMode.autoHide,
+                              l10n.searchConditionDisplayAutoHide
+                            ),
+                          ],
+                          selected: store.searchConditionDisplay,
+                          onSelected: store.setSearchConditionDisplay,
+                        ),
+                      ),
+                      hairline,
+                      // 背景样式：纯色 / 流动（均跟随莫奈动态取色）/ 自定义背景图。
+                      SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.backgroundStyle'),
+                        icon: Icons.wallpaper_rounded,
+                        title: l10n.backgroundStyleTitle,
+                        subtitle: _backgroundStyleLabel(l10n, bgMode),
+                        onTap: () => _showRadioSheet<NexBackgroundMode>(
+                          context: context,
+                          title: l10n.backgroundStyleTitle,
+                          options: <(NexBackgroundMode, String)>[
+                            (
+                              NexBackgroundMode.solid,
+                              l10n.backgroundStyleSolid
+                            ),
+                            (NexBackgroundMode.flow, l10n.backgroundStyleFlow),
+                            (
+                              NexBackgroundMode.image,
+                              l10n.backgroundStyleImage
+                            ),
+                          ],
+                          selected: bgMode,
+                          onSelected: (NexBackgroundMode m) async {
+                            if (m == NexBackgroundMode.image &&
+                                !store.hasReadableBackgroundImage) {
+                              // 还没选过图（或图已失效）：直接弹选图，
+                              // 选成功会自动切到自定义背景图；取消则保持原样。
+                              await _pickBackgroundImage(context, store);
+                              return;
+                            }
+                            await store.setBackgroundMode(m);
+                          },
+                        ),
+                      ),
+                      // 图片相关项只在「自定义背景图」模式下展开。
+                      if (imageMode) ...<Widget>[
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.image_search_rounded,
+                          title: l10n.backgroundImagePick,
+                          subtitle: bgReady
+                              ? _fileName(bgPath)
+                              : l10n.backgroundImageNone,
+                          onTap: () => _pickBackgroundImage(context, store),
+                        ),
+                        if (bgPath != null) ...<Widget>[
+                          hairline,
+                          SettingsTile(
+                            icon: Icons.hide_image_outlined,
+                            title: l10n.backgroundImageClear,
+                            onTap: () => _clearBackgroundImage(context, store),
+                          ),
+                        ],
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.brightness_low_rounded,
+                          title: l10n.backgroundDimTitle,
+                          subtitle: bgReady
+                              ? '${(store.backgroundDim * 100).round()}%'
+                              : l10n.backgroundNeedsImage,
+                          trailing: SizedBox(
+                            width: 160,
+                            child: Slider(
+                              min: kBackgroundDimMin,
+                              max: kBackgroundDimMax,
+                              divisions: 8,
+                              value: store.backgroundDim
+                                  .clamp(kBackgroundDimMin, kBackgroundDimMax),
+                              onChangeStart:
+                                  bgReady ? (_) => AppHaptics.light() : null,
+                              onChanged: bgReady ? store.setBackgroundDim : null,
+                            ),
+                          ),
+                        ),
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.blur_on_rounded,
+                          title: l10n.backgroundBlurTitle,
+                          subtitle: bgReady
+                              ? '${store.backgroundBlur.round()}'
+                              : l10n.backgroundNeedsImage,
+                          trailing: SizedBox(
+                            width: 160,
+                            child: Slider(
+                              min: kBackgroundBlurMin,
+                              max: kBackgroundBlurMax,
+                              divisions: 8,
+                              value: store.backgroundBlur
+                                  .clamp(kBackgroundBlurMin, kBackgroundBlurMax),
+                              onChangeStart:
+                                  bgReady ? (_) => AppHaptics.light() : null,
+                              onChanged: bgReady ? store.setBackgroundBlur : null,
+                            ),
+                          ),
+                        ),
+                        hairline,
+                        SettingsTile(
+                          icon: Icons.color_lens_outlined,
+                          title: l10n.backgroundSeedTitle,
+                          subtitle: l10n.backgroundSeedDesc,
+                          trailing: Switch(
+                            value: store.backgroundSeedEnabled,
+                            onChanged: bgReady
+                                ? (bool v) {
+                                    v
+                                        ? AppHaptics.toggleOn()
+                                        : AppHaptics.toggleOff();
+                                    store.setBackgroundSeedEnabled(v);
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
+
+              // ── 增强外观（可能影响性能）：玻璃模糊 / 不透明度 / 液态玻璃 ──
+              ListenableBuilder(
+                listenable: GeneralSettingsStore.instance,
+                builder: (context, _) {
+                  final GeneralSettingsStore store =
+                      GeneralSettingsStore.instance;
+                  final NexChromeStyle style = store.chromeStyle;
+                  final bool glassOn = style != NexChromeStyle.surface;
+                  final bool liquidSupported = store.liquidGlassSupported;
+                  const Divider hairline = Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: AppTokens.spaceLg,
+                    endIndent: AppTokens.spaceLg,
+                  );
+                  return SettingsGroup(
+                    key: const ValueKey<String>('appearance.enhanced'),
+                    header: l10n.appearanceEnhancedSection,
+                    children: <Widget>[
+                      SettingsTile(
+                        icon: Icons.blur_linear_rounded,
+                        title: l10n.glassBlurStrength,
+                        subtitle: glassOn
+                            ? l10n.glassBlurStrengthSubtitle(
+                                '${store.glassBlurSigma.round()}',
+                              )
+                            : l10n.glassNeedsChromeStyle,
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kGlassBlurSigmaMin,
+                            max: kGlassBlurSigmaMax,
+                            divisions: 8,
+                            value: store.glassBlurSigma
+                                .clamp(kGlassBlurSigmaMin, kGlassBlurSigmaMax),
+                            onChangeStart:
+                                glassOn ? (_) => AppHaptics.light() : null,
+                            onChanged: glassOn ? store.setGlassBlurSigma : null,
+                          ),
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.opacity_rounded,
+                        title: l10n.glassBarOpacity,
+                        subtitle: glassOn
+                            ? l10n.glassBarOpacitySubtitle(
+                                '${(store.glassBarOpacity * 100).round()}%',
+                              )
+                            : l10n.glassNeedsChromeStyle,
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kGlassBarOpacityMin,
+                            max: kGlassBarOpacityMax,
+                            divisions: 11,
+                            value: store.glassBarOpacity.clamp(
+                                kGlassBarOpacityMin, kGlassBarOpacityMax),
+                            onChangeStart:
+                                glassOn ? (_) => AppHaptics.light() : null,
+                            onChanged:
+                                glassOn ? store.setGlassBarOpacity : null,
+                          ),
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.vertical_align_top_rounded,
+                        title: l10n.topBarGlassAlways,
+                        subtitle: l10n.topBarGlassAlwaysDesc,
+                        trailing: Switch(
+                          value: glassOn && store.topBarGlassAlways,
+                          onChanged: (bool v) async {
+                            v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                            if (v) {
+                              // 未开启毛玻璃时直接打开本项：自动切到毛玻璃，
+                              // 避免「开关是开的但没效果」。
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassAlways(true);
+                            } else {
+                              await store.setTopBarGlassAlways(false);
+                            }
+                          },
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.gradient_rounded,
+                        title: l10n.topBarGlassOpacity,
+                        subtitle: l10n.topBarGlassOpacitySubtitle(
+                          '${(store.topBarGlassOpacity * 100).round()}%',
+                        ),
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kTopBarGlassOpacityMin,
+                            max: kTopBarGlassOpacityMax,
+                            divisions: 14,
+                            value: store.topBarGlassOpacity.clamp(
+                              kTopBarGlassOpacityMin,
+                              kTopBarGlassOpacityMax,
+                            ),
+                            onChangeStart: (_) => AppHaptics.light(),
+                            onChanged: (double v) async {
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassOpacity(v);
+                            },
+                          ),
+                        ),
+                      ),
+                      hairline,
+                      SettingsTile(
+                        icon: Icons.blur_on_rounded,
+                        title: l10n.topBarGlassBlurStrength,
+                        subtitle: l10n.topBarGlassBlurStrengthSubtitle(
+                          '${store.topBarGlassBlurSigma.round()}',
+                        ),
+                        trailing: SizedBox(
+                          width: 160,
+                          child: Slider(
+                            min: kTopBarGlassBlurSigmaMin,
+                            max: kTopBarGlassBlurSigmaMax,
+                            divisions: 8,
+                            value: store.topBarGlassBlurSigma.clamp(
+                              kTopBarGlassBlurSigmaMin,
+                              kTopBarGlassBlurSigmaMax,
+                            ),
+                            onChangeStart: (_) => AppHaptics.light(),
+                            onChanged: (double v) async {
+                              if (!glassOn) {
+                                await store
+                                    .setChromeStyle(NexChromeStyle.glass);
+                              }
+                              await store.setTopBarGlassBlurSigma(v);
+                            },
+                          ),
+                        ),
+                      ),
+                      hairline,
+                      Opacity(
+                        opacity: liquidSupported ? 1.0 : 0.5,
+                        child: SettingsTile(
+                          icon: Icons.water_drop_outlined,
+                          title: l10n.chromeStyleLiquidGlass,
+                          subtitle: liquidSupported
+                              ? l10n.chromeStyleLiquidGlassDesc
+                              : l10n.liquidGlassUnsupported,
+                          trailing: Switch(
+                            value: style == NexChromeStyle.liquidGlass,
+                            onChanged: liquidSupported
+                                ? (bool v) {
+                                    v
+                                        ? AppHaptics.toggleOn()
+                                        : AppHaptics.toggleOff();
+                                    store.setChromeStyle(v
+                                        ? NexChromeStyle.liquidGlass
+                                        : NexChromeStyle.glass);
+                                  }
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
               // ── 桌面卡片 ──
               SettingsGroup(
                 header: l10n.settingsCatWidget,
@@ -565,7 +956,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     onTap: () {
                       AppHaptics.selectionClick();
                       Navigator.of(context).push(
-                        AppPageRoute<void>(
+                        NexM3ESettingsPageRoute<void>(
                           builder: (_) => const SettingsWidgetScreen(),
                         ),
                       );
@@ -656,8 +1047,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     endIndent: AppTokens.spaceLg,
                   );
                   return SettingsGroup(
-                    key: const ValueKey<String>(
-                        'appearance.detailAppearance'),
+                    key: const ValueKey<String>('appearance.detailAppearance'),
                     header: l10n.settingsCatDetailAppearance,
                     children: <Widget>[
                       // 双栏详情：宽屏（平板横屏 / 宽窗口）时详情在右侧栏
@@ -715,8 +1105,8 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                                           kDetailBlurSigmaMin) ~/
                                       5)
                                   .round(),
-                              value: s.backgroundBlurSigma
-                                  .clamp(kDetailBlurSigmaMin, kDetailBlurSigmaMax),
+                              value: s.backgroundBlurSigma.clamp(
+                                  kDetailBlurSigmaMin, kDetailBlurSigmaMax),
                               onChangeStart: (_) => AppHaptics.light(),
                               onChanged: store.setBackgroundBlurSigma,
                             ),
@@ -727,7 +1117,8 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                       // （语言选择同款底部单选弹窗）。
                       hairline,
                       SettingsTile(
-                        key: const ValueKey<String>('appearance.detailLeftSwipe'),
+                        key: const ValueKey<String>(
+                            'appearance.detailLeftSwipe'),
                         icon: Icons.swipe_left_rounded,
                         title: l10n.detailAppearanceLeftSwipe,
                         subtitle:
@@ -736,10 +1127,14 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                           context: context,
                           title: l10n.detailAppearanceLeftSwipe,
                           options: <(DetailSwipeAction, String)>[
-                            (DetailSwipeAction.download,
-                                l10n.swipeActionDownload),
-                            (DetailSwipeAction.bookmark,
-                                l10n.swipeActionBookmark),
+                            (
+                              DetailSwipeAction.download,
+                              l10n.swipeActionDownload
+                            ),
+                            (
+                              DetailSwipeAction.bookmark,
+                              l10n.swipeActionBookmark
+                            ),
                             (DetailSwipeAction.read, l10n.swipeActionRead),
                           ],
                           selected: s.leftSwipeAction,
@@ -757,10 +1152,14 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                           context: context,
                           title: l10n.detailAppearanceRightSwipe,
                           options: <(DetailSwipeAction, String)>[
-                            (DetailSwipeAction.download,
-                                l10n.swipeActionDownload),
-                            (DetailSwipeAction.bookmark,
-                                l10n.swipeActionBookmark),
+                            (
+                              DetailSwipeAction.download,
+                              l10n.swipeActionDownload
+                            ),
+                            (
+                              DetailSwipeAction.bookmark,
+                              l10n.swipeActionBookmark
+                            ),
                             (DetailSwipeAction.read, l10n.swipeActionRead),
                           ],
                           selected: s.rightSwipeAction,
@@ -781,8 +1180,8 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     icon: Icons.font_download_rounded,
                     title: l10n.appearanceFont,
                     subtitle: _fontLabel(l10n, controller, isZh),
-                    onTap: () => _showFontSheet(
-                        context, controller, l10n, isZh),
+                    onTap: () =>
+                        _showFontSheet(context, controller, l10n, isZh),
                   ),
                 ],
               ),
@@ -797,7 +1196,7 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                     title: l10n.heroSettingsTitle,
                     subtitle: l10n.heroEmptyHint,
                     onTap: () => Navigator.of(context).push(
-                      AppPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                         builder: (_) => const SettingsHeroScreen(),
                       ),
                     ),

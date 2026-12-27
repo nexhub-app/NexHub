@@ -14,6 +14,7 @@ import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
 import 'app_animations.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 唤起书架筛选底部面板，返回用户确认后的筛选状态；取消则返回 null。
 ///
@@ -116,161 +117,162 @@ class _BookshelfFilterSheetState extends State<_BookshelfFilterSheet> {
 
     return AppSheetBody(
       child: SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppTokens.spaceMd,
-          AppTokens.spaceSm,
-          AppTokens.spaceMd,
-          AppTokens.spaceMd,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _Handle(),
-            const SizedBox(height: AppTokens.spaceSm),
-            Text(
-              l10n.filterTitle,
-              style: theme.textTheme.titleMedium,
-            ),
-            const SizedBox(height: AppTokens.spaceMd),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _Section(
-                      label: l10n.sortBy,
-                      children: <Widget>[
-                        for (final BookshelfSort s in availableSortsFor(widget.sourceType))
-                          // 「手动」仅在列表布局下有意义（网格拖拽为长按手势），故隐藏。
-                          if (s != BookshelfSort.manual ||
-                              LayoutSettingsStore.instance.settings.layoutMode ==
-                                  LayoutMode.list)
-                            _ChoiceChip(
-                              label: _sortLabel(s, l10n),
-                              selected: _filter.sort == s,
-                              onSelected: (_) => setState(() => _filter =
-                                  _filter.copyWith(sort: s)),
-                            ),
-                      ],
-                    ),
-                    const SizedBox(height: AppTokens.spaceMd),
-                    _Section(label: l10n.filterByStatus, children: <Widget>[
-                      _ChoiceChip(
-                        label: l10n.allLabel,
-                        selected: _filter.status == null,
-                        onSelected: (_) => setState(() =>
-                            _filter = _filter.copyWith(status: null)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.spaceMd,
+            AppTokens.spaceSm,
+            AppTokens.spaceMd,
+            AppTokens.spaceMd,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _Handle(),
+              const SizedBox(height: AppTokens.spaceSm),
+              Text(
+                l10n.filterTitle,
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: AppTokens.spaceMd),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      _Section(
+                        label: l10n.sortBy,
+                        children: <Widget>[
+                          for (final BookshelfSort s
+                              in availableSortsFor(widget.sourceType))
+                            // 「手动」仅在列表布局下有意义（网格拖拽为长按手势），故隐藏。
+                            if (s != BookshelfSort.manual ||
+                                LayoutSettingsStore
+                                        .instance.settings.layoutMode ==
+                                    LayoutMode.list)
+                              _ChoiceChip(
+                                label: _sortLabel(s, l10n),
+                                selected: _filter.sort == s,
+                                onSelected: (_) => setState(
+                                    () => _filter = _filter.copyWith(sort: s)),
+                              ),
+                        ],
                       ),
-                      _ChoiceChip(
-                        label: l10n.statusOngoing,
-                        selected: _filter.status == l10n.statusOngoing,
-                        onSelected: (_) => setState(() => _filter =
-                            _filter.copyWith(status: l10n.statusOngoing)),
-                      ),
-                      _ChoiceChip(
-                        label: l10n.statusCompleted,
-                        selected: _filter.status == l10n.statusCompleted,
-                        onSelected: (_) => setState(() => _filter =
-                            _filter.copyWith(status: l10n.statusCompleted)),
-                      ),
-                    ]),
-                    if (widget.categories.length > 1) ...<Widget>[
                       const SizedBox(height: AppTokens.spaceMd),
-                      _Section(label: l10n.filterByCategory, children: <
-                          Widget>[
+                      _Section(label: l10n.filterByStatus, children: <Widget>[
                         _ChoiceChip(
                           label: l10n.allLabel,
-                          selected: _filter.category == null,
-                          onSelected: (_) => setState(() =>
-                              _filter = _filter.copyWith(category: null)),
+                          selected: _filter.status == null,
+                          onSelected: (_) => setState(
+                              () => _filter = _filter.copyWith(status: null)),
                         ),
-                        ...widget.categories.map(
-                          (String c) => _ChoiceChip(
-                            label: c,
-                            selected: _filter.category == c,
-                            onSelected: (_) => setState(() =>
-                                _filter = _filter.copyWith(category: c)),
-                          ),
+                        _ChoiceChip(
+                          label: l10n.statusOngoing,
+                          selected: _filter.status == l10n.statusOngoing,
+                          onSelected: (_) => setState(() => _filter =
+                              _filter.copyWith(status: l10n.statusOngoing)),
+                        ),
+                        _ChoiceChip(
+                          label: l10n.statusCompleted,
+                          selected: _filter.status == l10n.statusCompleted,
+                          onSelected: (_) => setState(() => _filter =
+                              _filter.copyWith(status: l10n.statusCompleted)),
                         ),
                       ]),
-                    ],
-                    if (widget.groups.isNotEmpty) ...<Widget>[
+                      if (widget.categories.length > 1) ...<Widget>[
+                        const SizedBox(height: AppTokens.spaceMd),
+                        _Section(
+                            label: l10n.filterByCategory,
+                            children: <Widget>[
+                              _ChoiceChip(
+                                label: l10n.allLabel,
+                                selected: _filter.category == null,
+                                onSelected: (_) => setState(() =>
+                                    _filter = _filter.copyWith(category: null)),
+                              ),
+                              ...widget.categories.map(
+                                (String c) => _ChoiceChip(
+                                  label: c,
+                                  selected: _filter.category == c,
+                                  onSelected: (_) => setState(() =>
+                                      _filter = _filter.copyWith(category: c)),
+                                ),
+                              ),
+                            ]),
+                      ],
+                      if (widget.groups.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: AppTokens.spaceMd),
+                        _Section(label: l10n.filterByGroup, children: <Widget>[
+                          _ChoiceChip(
+                            label: l10n.groupAll,
+                            selected: _filter.groupIds.isEmpty,
+                            onSelected: (_) => setState(() => _filter =
+                                _filter.copyWith(groupIds: const <String>{})),
+                          ),
+                          _ChoiceChip(
+                            label: l10n.groupUngrouped,
+                            selected: _filter.groupIds.contains(kUngroupedId),
+                            onSelected: (_) => _toggleGroup(kUngroupedId),
+                          ),
+                          ...widget.groups.map(
+                            (FavoriteGroup g) => _ChoiceChip(
+                              label: g.name,
+                              selected: _filter.groupIds.contains(g.id),
+                              onSelected: (_) => _toggleGroup(g.id),
+                            ),
+                          ),
+                        ]),
+                      ],
                       const SizedBox(height: AppTokens.spaceMd),
-                      _Section(label: l10n.filterByGroup, children: <Widget>[
+                      _Section(label: l10n.filterByProgress, children: <Widget>[
                         _ChoiceChip(
-                          label: l10n.groupAll,
-                          selected: _filter.groupIds.isEmpty,
-                          onSelected: (_) => setState(() => _filter = _filter
-                              .copyWith(groupIds: const <String>{})),
+                          label: l10n.allLabel,
+                          selected: _filter.progress == null,
+                          onSelected: (_) => setState(
+                              () => _filter = _filter.copyWith(progress: null)),
                         ),
                         _ChoiceChip(
-                          label: l10n.groupUngrouped,
+                          label: l10n.progressReading,
                           selected:
-                              _filter.groupIds.contains(kUngroupedId),
-                          onSelected: (_) => _toggleGroup(kUngroupedId),
+                              _filter.progress == BookshelfProgress.reading,
+                          onSelected: (_) => setState(() => _filter = _filter
+                              .copyWith(progress: BookshelfProgress.reading)),
                         ),
-                        ...widget.groups.map(
-                          (FavoriteGroup g) => _ChoiceChip(
-                            label: g.name,
-                            selected: _filter.groupIds.contains(g.id),
-                            onSelected: (_) => _toggleGroup(g.id),
-                          ),
+                        _ChoiceChip(
+                          label: l10n.progressNotStarted,
+                          selected:
+                              _filter.progress == BookshelfProgress.notStarted,
+                          onSelected: (_) => setState(() => _filter =
+                              _filter.copyWith(
+                                  progress: BookshelfProgress.notStarted)),
                         ),
                       ]),
                     ],
-                    const SizedBox(height: AppTokens.spaceMd),
-                    _Section(label: l10n.filterByProgress, children: <Widget>[
-                      _ChoiceChip(
-                        label: l10n.allLabel,
-                        selected: _filter.progress == null,
-                        onSelected: (_) => setState(() =>
-                            _filter = _filter.copyWith(progress: null)),
-                      ),
-                      _ChoiceChip(
-                        label: l10n.progressReading,
-                        selected:
-                            _filter.progress == BookshelfProgress.reading,
-                        onSelected: (_) => setState(() => _filter =
-                            _filter.copyWith(
-                                progress: BookshelfProgress.reading)),
-                      ),
-                      _ChoiceChip(
-                        label: l10n.progressNotStarted,
-                        selected: _filter.progress ==
-                            BookshelfProgress.notStarted,
-                        onSelected: (_) => setState(() => _filter =
-                            _filter.copyWith(
-                                progress: BookshelfProgress.notStarted)),
-                      ),
-                    ]),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: AppTokens.spaceMd),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => setState(() => _filter = _filter.reset()),
-                    child: Text(l10n.filterReset),
+              const SizedBox(height: AppTokens.spaceMd),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () =>
+                          setState(() => _filter = _filter.reset()),
+                      child: Text(l10n.filterReset),
+                    ),
                   ),
-                ),
-                const SizedBox(width: AppTokens.spaceSm),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () =>
-                        Navigator.of(context).pop(_filter),
-                    child: Text(l10n.filterApply),
+                  const SizedBox(width: AppTokens.spaceSm),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(context).pop(_filter),
+                      child: Text(l10n.filterApply),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -285,7 +287,10 @@ class _Handle extends StatelessWidget {
         height: 4,
         margin: const EdgeInsets.only(bottom: AppTokens.spaceXs),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.4),
+          color: Theme.of(context)
+              .colorScheme
+              .onSurfaceVariant
+              .withValues(alpha: 0.4),
           borderRadius: BorderRadius.circular(2),
         ),
       ),
@@ -334,7 +339,7 @@ class _ChoiceChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ChoiceChip(
+    return AppFilterChip(
       label: Text(label),
       selected: selected,
       onSelected: (v) {

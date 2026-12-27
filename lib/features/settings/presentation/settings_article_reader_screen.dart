@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../rss/presentation/article_reading_settings_panel.dart';
+import '../../../core/widgets/app_animations.dart';
 
 class SettingsArticleReaderScreen extends StatelessWidget {
   const SettingsArticleReaderScreen({super.key});
@@ -16,8 +17,8 @@ class SettingsArticleReaderScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.rssArticleReadingSettings)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.rssArticleReadingSettings),
       body: const ArticleReadingSettingsPanel(),
     );
   }

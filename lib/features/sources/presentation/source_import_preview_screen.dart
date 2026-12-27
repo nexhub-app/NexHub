@@ -6,6 +6,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/models/plugin_config.dart';
@@ -115,7 +116,7 @@ class _SourceImportPreviewScreenState extends State<SourceImportPreviewScreen> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.importPreviewTitle(widget.items.length)),
         actions: <Widget>[
           if (_validCount > 0) ...<Widget>[
@@ -166,7 +167,7 @@ class _SourceImportPreviewScreenState extends State<SourceImportPreviewScreen> {
           const Divider(height: 1),
           Expanded(
             child: ListView.builder(
-              padding: context.pageInset(AppTokens.spaceSm),
+              padding: context.contentPageInset(AppTokens.spaceSm),
               itemCount: widget.items.length,
               itemBuilder: (context, i) {
                 final item = widget.items[i];
@@ -238,7 +239,7 @@ class _SourceImportPreviewScreenState extends State<SourceImportPreviewScreen> {
           ),
           // 底部操作栏
           Container(
-            padding: context.pageInset(AppTokens.spaceMd),
+            padding: context.contentPageInset(AppTokens.spaceMd),
             decoration: BoxDecoration(
               border: Border(
                 top: BorderSide(

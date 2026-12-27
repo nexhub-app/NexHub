@@ -31,6 +31,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -58,6 +59,7 @@ import '../../../core/platform/ohos_public_storage.dart'
 import '../../../core/progress/unified_progress_repository.dart';
 import '../../../core/resolver/webview_resolver.dart';
 import '../../../core/settings/detail_appearance_settings.dart';
+import '../../../core/settings/layout_settings.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/services/bangumi/bangumi_sync_service.dart';
 import '../../../core/scraper/media_api_service.dart';
@@ -74,6 +76,7 @@ import '../../../core/widgets/bangumi_full_tab.dart';
 import '../../../core/widgets/chapter_list_section.dart';
 import '../../../core/widgets/comments_tabbed_section.dart';
 import '../../../core/widgets/content_card.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/content_detail_tabbed_shell.dart';
 import '../../../core/widgets/detail_action_utils.dart';
 import '../../../core/widgets/download_selection_sheet.dart';
@@ -1435,21 +1438,28 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
   }
 
   /// 题材标签 chips：有真实标签链接时打开该标签页，否则回退关键词搜索。
+  /// 行首显示类别名「标签」，与导演 / 主演 / 作者等元信息行保持统一排版。
   List<Widget> _buildTags(MediaItem item, AppLocalizations l10n) {
     final List<String>? tags = item.tags;
     if (tags == null || tags.isEmpty) return const <Widget>[];
     final List<String> tagUrls = item.tagUrls ?? const <String>[];
     return <Widget>[
-      for (int i = 0; i < tags.length; i++)
-        TranslatableTagChip(
-          label: tags[i],
-          tooltip: l10n.searchByTag,
-          onPressed: () =>
-              (i < tagUrls.length && tagUrls[i].trim().isNotEmpty)
-                  ? _openSourceUrl(
-                      tagUrls[i].trim(), '${l10n.tagColon}${tags[i]}')
-                  : _openUnifiedSearch(tags[i], field: 'tags'),
-        ),
+      _detailLabeledRow(
+        context,
+        label: l10n.tagLabel,
+        chips: <Widget>[
+          for (int i = 0; i < tags.length; i++)
+            TranslatableTagChip(
+              label: tags[i],
+              tooltip: l10n.searchByTag,
+              onPressed: () =>
+                  (i < tagUrls.length && tagUrls[i].trim().isNotEmpty)
+                      ? _openSourceUrl(
+                          tagUrls[i].trim(), '${l10n.tagColon}${tags[i]}')
+                      : _openUnifiedSearch(tags[i], field: 'tags'),
+            ),
+        ],
+      ),
     ];
   }
 
@@ -1620,7 +1630,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 旧数据兜底：sourceId 缺失（历史 / 收藏入库时未持久化）→ 明确提示。
     if (item.sourceId == null || item.sourceId!.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.contentExpired,
           onRetry: _closeSelf,
@@ -1632,7 +1642,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 渲染后抽取请求 → 「抓取本页渲染内容」引导（webview-html 源）。
     if (_htmlCaptureRequest != null) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.captureHint,
           onRetry: () async {
@@ -1655,7 +1665,7 @@ class _ContentDetailScreenState extends State<ContentDetailScreen> {
     // 遮蔽可用目录形成「从历史进入必撞验证」的循环。
     if (_verificationError != null && _chapters.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(item.title)),
+        appBar: AppTopBar(title: Text(item.title)),
         body: AppErrorState(
           message: l10n.errorVerification,
           onRetry: () async {
@@ -2145,81 +2155,114 @@ class _RecommendationList extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final TextTheme textTheme = Theme.of(context).textTheme;
-    const double cardW = 100;
-    const double cardH = cardW / AppTokens.coverAspectRatio + 48;
+    const double cardW = kCoverStripCardWidth;
 
     Widget title(String text) => Text(text, style: textTheme.titleMedium);
 
-    return FutureBuilder<List<RelatedGroup>>(
-      future: future,
-      builder: (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              title(l10n.recommendations),
-              const SizedBox(height: AppTokens.spaceMd),
-              const Center(child: CircularProgressIndicator()),
-            ],
-          );
-        }
-        final List<RelatedGroup> groups = <RelatedGroup>[
-          for (final group in snap.data ?? const <RelatedGroup>[])
-            if (group.items.isNotEmpty) group,
-        ];
-        if (groups.isEmpty) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              title(l10n.recommendations),
-              const SizedBox(height: AppTokens.spaceMd),
-              Text(
-                l10n.noRecommendation,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
-              if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
-              title(groups[gi].title.trim().isEmpty
-                  ? l10n.recommendations
-                  : groups[gi].title.trim()),
-              const SizedBox(height: AppTokens.spaceMd),
-              SizedBox(
-                height: cardH,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: groups[gi].items.length,
-                  separatorBuilder: (BuildContext _, int __) =>
-                      const SizedBox(width: AppTokens.spaceMd),
-                  itemBuilder: (BuildContext _, int i) {
-                    final MediaItem m = groups[gi].items[i];
-                    return ContentCard(
-                      coverUrl: m.coverUrl,
-                      title: m.title,
-                      subtitle: m.author,
-                      width: cardW,
-                      heroTag: 'rel-${m.id}',
-                      onTap: () => Navigator.of(context).push(
-                        AppPageRoute<void>(
-                          builder: (_) => ContentDetailScreen(
-                            item: m,
-                            heroTag: 'rel-${m.id}',
-                          ),
+    return ListenableBuilder(
+      listenable: LayoutSettingsStore.instance,
+      builder: (BuildContext context, Widget? _) {
+        final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+        final TextStyle? titleStyle = Theme.of(context).textTheme.bodyMedium;
+        // 每组是一行横排：行高按该组作品的最高标题行数（空组按最大行数占位）。
+        final double emptyCardH = contentCardHeight(
+          cardW,
+          layout,
+          titleLines: layout.titleMaxLines,
+        );
+        return FutureBuilder<List<RelatedGroup>>(
+          future: future,
+          builder:
+              (BuildContext context, AsyncSnapshot<List<RelatedGroup>> snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  title(l10n.recommendations),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  const Center(child: CircularProgressIndicator()),
+                ],
+              );
+            }
+            // 空组也保留：整行占住同样高度（即使没有横行也要占位）。
+            final List<RelatedGroup> groups =
+                snap.data ?? const <RelatedGroup>[];
+            if (groups.isEmpty) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  title(l10n.recommendations),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  SizedBox(
+                    height: emptyCardH,
+                    width: double.infinity,
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: Text(
+                        l10n.noRecommendation,
+                        style: textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ],
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
+                  if (gi > 0) const SizedBox(height: AppTokens.spaceLg),
+                  title(groups[gi].title.trim().isEmpty
+                      ? l10n.recommendations
+                      : groups[gi].title.trim()),
+                  const SizedBox(height: AppTokens.spaceMd),
+                  Builder(
+                    builder: (BuildContext context) {
+                      final int lines = coverStripTitleLines(
+                        groups[gi].items.map((MediaItem m) => m.title),
+                        layout,
+                        titleStyle: titleStyle,
+                      );
+                      final double cardH =
+                          contentCardHeight(cardW, layout, titleLines: lines);
+                      return SizedBox(
+                        height: cardH,
+                        child: groups[gi].items.isEmpty
+                            ? null
+                            : ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: groups[gi].items.length,
+                                separatorBuilder: (BuildContext _, int __) =>
+                                    const SizedBox(width: AppTokens.spaceMd),
+                                itemBuilder: (BuildContext _, int i) {
+                                  final MediaItem m = groups[gi].items[i];
+                                  return ContentCard(
+                                    coverUrl: m.coverUrl,
+                                    title: m.title,
+                                    subtitle: m.author,
+                                    width: cardW,
+                                    titleLines: lines,
+                                    heroTag: 'rel-${m.id}',
+                                    onTap: () => Navigator.of(context).push(
+                                      AppPageRoute<void>(
+                                        builder: (_) => ContentDetailScreen(
+                                          item: m,
+                                          heroTag: 'rel-${m.id}',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            );
+          },
         );
       },
     );
@@ -2312,7 +2355,7 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
         ? item.authorUrl!.split(',')
         : const <String>[];
 
-    final List<Widget> staticChips = <Widget>[
+    final List<Widget> authorChips = <Widget>[
       for (int i = 0; i < authors.length; i++)
         GestureDetector(
           onLongPress: widget.onAuthorLongPress == null
@@ -2327,12 +2370,6 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
             ),
           ),
         ),
-      if (item.year != null && item.year!.isNotEmpty)
-        Chip(label: Text(item.year!)),
-      if (item.wordCount != null && item.wordCount!.isNotEmpty)
-        Chip(label: Text('${l10n.wordCount} ${item.wordCount}')),
-      if (widget.episodeCount > 0)
-        Chip(label: Text(l10n.updatedTo(widget.episodeCount))),
     ];
 
     return Column(
@@ -2360,11 +2397,43 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
             onTap: widget.onActorTap,
             searchTip: l10n.searchByActor,
           ),
-        if (staticChips.isNotEmpty)
-          Wrap(
-            spacing: AppTokens.spaceSm,
-            runSpacing: AppTokens.spaceSm,
-            children: staticChips,
+        if (authorChips.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.searchFieldAuthor,
+              chips: authorChips,
+            ),
+          ),
+        if (item.year != null && item.year!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.novelHfTime,
+              chips: <Widget>[Chip(label: Text(item.year!))],
+            ),
+          ),
+        if (item.wordCount != null && item.wordCount!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.wordCount,
+              chips: <Widget>[Chip(label: Text(item.wordCount!))],
+            ),
+          ),
+        if (widget.episodeCount > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
+            child: _detailLabeledRow(
+              context,
+              label: l10n.filterByProgress,
+              chips: <Widget>[
+                Chip(label: Text(l10n.updatedTo(widget.episodeCount))),
+              ],
+            ),
           ),
       ],
     );
@@ -2415,27 +2484,36 @@ class _InfoChipsSectionState extends State<_InfoChipsSection> {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: AppTokens.spaceSm),
-            child: Text(
-              label,
-              style:
-                  textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-          const SizedBox(width: AppTokens.spaceSm),
-          Expanded(
-            child: Wrap(
-              spacing: AppTokens.spaceSm,
-              runSpacing: AppTokens.spaceSm,
-              children: chips,
-            ),
-          ),
-        ],
+      child: _detailLabeledRow(
+        context,
+        label: label,
+        chips: chips,
       ),
     );
   }
+}
+
+/// 详情页元信息 / 题材标签的统一「类别 + 内容」行。
+/// 类别与胶囊共用同一 labelStyle，并按中线居中对齐，避免手写 top 偏移
+/// 导致类别中文与胶囊中文上下错位。
+Widget _detailLabeledRow(
+  BuildContext context, {
+  required String label,
+  required List<Widget> chips,
+}) {
+  final ColorScheme scheme = Theme.of(context).colorScheme;
+  final TextStyle? chipLabelStyle =
+      ChipTheme.of(context).labelStyle ?? Theme.of(context).textTheme.labelLarge;
+  return Wrap(
+    spacing: AppTokens.spaceSm,
+    runSpacing: AppTokens.spaceSm,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: <Widget>[
+      Text(
+        label,
+        style: chipLabelStyle?.copyWith(color: scheme.onSurfaceVariant),
+      ),
+      ...chips,
+    ],
+  );
 }

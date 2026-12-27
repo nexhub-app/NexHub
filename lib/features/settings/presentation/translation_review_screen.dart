@@ -21,6 +21,8 @@ import '../../novel/domain/novel_ai_review_service.dart';
 import '../../novel/domain/novel_review_service.dart';
 import '../../novel/domain/novel_summary_settings.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'widgets/nex_settings_motion.dart';
+import 'widgets/settings_widgets.dart';
 
 class TranslationReviewScreen extends StatefulWidget {
   const TranslationReviewScreen({super.key});
@@ -194,7 +196,9 @@ class _TranslationReviewScreenState extends State<TranslationReviewScreen> {
         createdAt: DateTime.now().millisecondsSinceEpoch,
         chaptersReviewed: reviewed,
         findings: truncated
-            ? outcome.findings.take(NovelReviewManager.summaryMaxFindings).toList()
+            ? outcome.findings
+                .take(NovelReviewManager.summaryMaxFindings)
+                .toList()
             : outcome.findings,
         truncated: truncated,
         engine: 'ai',
@@ -216,7 +220,7 @@ class _TranslationReviewScreenState extends State<TranslationReviewScreen> {
   }
 
   Future<void> _showReport(TranslationReviewReport report) async {
-    await showModalBottomSheet<void>(
+    await showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _ReviewReportSheet(
@@ -224,6 +228,43 @@ class _TranslationReviewScreenState extends State<TranslationReviewScreen> {
         translations: _translations,
         lang: _lang,
       ),
+    );
+  }
+
+  Widget _bookTile(BuildContext context, String id, AppLocalizations l10n) {
+    final scheme = Theme.of(context).colorScheme;
+    final findings = _findingCounts[id];
+    return ListTile(
+      title: Text(
+        id,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        findings == null
+            ? l10n.reviewBookChapters(_chapterCounts[id] ?? 0)
+            : l10n.reviewBookFindings(findings),
+        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+      ),
+      trailing: _reviewing
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : _aiReviewingId == id
+              ? Text(
+                  l10n.reviewAiProgress(_aiDone, _aiTotal),
+                  style: TextStyle(fontSize: 12, color: scheme.primary),
+                )
+              : TextButton(
+                  onPressed: (_reviewing || _aiReviewingId != null)
+                      ? null
+                      : () => _reviewBookAi(id),
+                  child: Text(l10n.reviewAiAction),
+                ),
+      onTap:
+          (_reviewing || _aiReviewingId != null) ? null : () => _reviewBook(id),
     );
   }
 
@@ -247,53 +288,15 @@ class _TranslationReviewScreenState extends State<TranslationReviewScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
+              : ListView(
                   padding: context.pageInset(AppTokens.spaceLg),
-                  itemCount: books.length,
-                  itemBuilder: (context, i) {
-                    final id = books[i];
-                    final findings = _findingCounts[id];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: AppTokens.spaceSm),
-                      child: ListTile(
-                        title: Text(
-                          id,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(
-                          findings == null
-                              ? l10n.reviewBookChapters(_chapterCounts[id] ?? 0)
-                              : l10n.reviewBookFindings(findings),
-                          style: TextStyle(
-                              fontSize: 12, color: scheme.onSurfaceVariant),
-                        ),
-                        trailing: _reviewing
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : _aiReviewingId == id
-                                ? Text(
-                                    l10n.reviewAiProgress(_aiDone, _aiTotal),
-                                    style: TextStyle(
-                                        fontSize: 12, color: scheme.primary),
-                                  )
-                                : TextButton(
-                                    onPressed:
-                                        (_reviewing || _aiReviewingId != null)
-                                            ? null
-                                            : () => _reviewBookAi(id),
-                                    child: Text(l10n.reviewAiAction),
-                                  ),
-                        onTap: (_reviewing || _aiReviewingId != null)
-                            ? null
-                            : () => _reviewBook(id),
-                      ),
-                    );
-                  },
+                  children: <Widget>[
+                    SettingsGroup(
+                      children: <Widget>[
+                        for (final id in books) _bookTile(context, id, l10n),
+                      ],
+                    ),
+                  ],
                 ),
     );
   }
@@ -322,26 +325,25 @@ class _ReviewReportSheetState extends State<_ReviewReportSheet> {
 
   /// 把采纳的影子修订写回章节缓存；返回实际应用的条数。
   Future<int> _apply(Iterable<TranslationReviewFinding> accepted) async {
-    final targets =
-        accepted.where((f) => f.revision.isNotEmpty).toList();
+    final targets = accepted.where((f) => f.revision.isNotEmpty).toList();
     if (targets.isEmpty) return 0;
     final byChapter = <String, List<TranslationReviewFinding>>{};
     for (final f in targets) {
-      byChapter.putIfAbsent(f.chapterId, () => <TranslationReviewFinding>[]).add(f);
+      byChapter
+          .putIfAbsent(f.chapterId, () => <TranslationReviewFinding>[])
+          .add(f);
     }
     var applied = 0;
     for (final entry in byChapter.entries) {
-      final chapter = await widget.translations.load(
-          widget.report.novelId, entry.key,
-          lang: widget.report.lang);
+      final chapter = await widget.translations
+          .load(widget.report.novelId, entry.key, lang: widget.report.lang);
       if (chapter == null) continue;
       final fixed =
           NovelAiReviewFixer.apply(chapter: chapter, accepted: entry.value);
       if (identical(fixed, chapter)) continue;
       await widget.translations.save(fixed);
       // 修订后旧润色失效。
-      await widget.translations.clearPolished(
-          widget.report.novelId, entry.key,
+      await widget.translations.clearPolished(widget.report.novelId, entry.key,
           lang: widget.report.lang);
       applied += entry.value.length;
     }
@@ -349,8 +351,8 @@ class _ReviewReportSheetState extends State<_ReviewReportSheet> {
     if (applied > 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text(
-                AppLocalizations.of(context).reviewAppliedCount(applied))),
+            content:
+                Text(AppLocalizations.of(context).reviewAppliedCount(applied))),
       );
     }
     return applied;
@@ -366,8 +368,7 @@ class _ReviewReportSheetState extends State<_ReviewReportSheet> {
     if (_applying) return;
     setState(() => _applying = true);
     try {
-      final revisable =
-          _findings.where((f) => f.revision.isNotEmpty).toList();
+      final revisable = _findings.where((f) => f.revision.isNotEmpty).toList();
       await _apply(revisable);
       if (!mounted) return;
       setState(() => _findings.removeWhere(revisable.contains));
@@ -382,15 +383,17 @@ class _ReviewReportSheetState extends State<_ReviewReportSheet> {
       padding: const EdgeInsets.symmetric(
           horizontal: AppTokens.spaceSm, vertical: AppTokens.spaceXxs),
       decoration: BoxDecoration(
-        color: highlight ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        color: highlight
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
       ),
       child: Text(label, style: text.labelMedium),
     );
   }
 
-  Widget _typeChip(
-      TranslationReviewFinding f, AppLocalizations l10n, ColorScheme scheme, TextTheme text) {
+  Widget _typeChip(TranslationReviewFinding f, AppLocalizations l10n,
+      ColorScheme scheme, TextTheme text) {
     final label = switch (f.type) {
       ReviewFindingType.glossary => l10n.reviewTypeGlossary,
       ReviewFindingType.missing => l10n.reviewTypeMissing,
@@ -480,89 +483,91 @@ class _ReviewReportSheetState extends State<_ReviewReportSheet> {
             Expanded(
               child: _findings.isEmpty
                   ? Center(child: Text(l10n.reviewNoFindings))
-                  : ListView.builder(
+                  : ListView(
                       padding: const EdgeInsets.all(AppTokens.spaceMd),
-                      itemCount: _findings.length,
-                      itemBuilder: (context, i) {
-                        final f = _findings[i];
-                        return Card(
-                          margin: const EdgeInsets.only(
-                              bottom: AppTokens.spaceSm),
-                          child: Padding(
-                            padding: const EdgeInsets.all(AppTokens.spaceSm),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Row(
+                      children: <Widget>[
+                        SettingsGroup(
+                          children: <Widget>[
+                            for (final f in _findings)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.all(AppTokens.spaceSm),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
-                                    _typeChip(f, l10n, scheme, text),
-                                    const SizedBox(width: AppTokens.spaceSm),
-                                    Expanded(
-                                      child: Text(
-                                        '${f.chapterTitle} · #${f.paragraphIndex + 1}',
-                                        style: text.labelMedium,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                    Row(
+                                      children: <Widget>[
+                                        _typeChip(f, l10n, scheme, text),
+                                        const SizedBox(
+                                            width: AppTokens.spaceSm),
+                                        Expanded(
+                                          child: Text(
+                                            '${f.chapterTitle} · #${f.paragraphIndex + 1}',
+                                            style: text.labelMedium,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                                const SizedBox(height: AppTokens.spaceXs),
-                                Text(f.detail, style: text.bodySmall),
-                                if (f.source.isNotEmpty) ...<Widget>[
-                                  const SizedBox(height: AppTokens.spaceXs),
-                                  Text(f.source,
-                                      maxLines: 3,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: text.bodySmall
-                                          ?.copyWith(height: 1.4)),
-                                ],
-                                if (f.translation.isNotEmpty) ...<Widget>[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    f.translation,
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: text.bodySmall?.copyWith(
-                                        height: 1.4, color: scheme.primary),
-                                  ),
-                                ],
-                                if (f.revision.isNotEmpty) ...<Widget>[
-                                  const SizedBox(height: AppTokens.spaceXs),
-                                  Text(
-                                    l10n.reviewRevision,
-                                    style: text.labelMedium
-                                        ?.copyWith(color: scheme.primary),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    f.revision,
-                                    maxLines: 6,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: text.bodySmall
-                                        ?.copyWith(height: 1.4),
-                                  ),
-                                  const SizedBox(height: AppTokens.spaceXs),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: <Widget>[
-                                      TextButton(
-                                        onPressed: () =>
-                                            setState(() => _findings.remove(f)),
-                                        child: Text(l10n.reviewIgnore),
-                                      ),
-                                      TextButton(
-                                        onPressed: () => _accept(f),
-                                        child: Text(l10n.reviewAccept),
+                                    const SizedBox(height: AppTokens.spaceXs),
+                                    Text(f.detail, style: text.bodySmall),
+                                    if (f.source.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: AppTokens.spaceXs),
+                                      Text(f.source,
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: text.bodySmall
+                                              ?.copyWith(height: 1.4)),
+                                    ],
+                                    if (f.translation.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        f.translation,
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall?.copyWith(
+                                            height: 1.4, color: scheme.primary),
                                       ),
                                     ],
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                                    if (f.revision.isNotEmpty) ...<Widget>[
+                                      const SizedBox(height: AppTokens.spaceXs),
+                                      Text(
+                                        l10n.reviewRevision,
+                                        style: text.labelMedium
+                                            ?.copyWith(color: scheme.primary),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        f.revision,
+                                        maxLines: 6,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall
+                                            ?.copyWith(height: 1.4),
+                                      ),
+                                      const SizedBox(height: AppTokens.spaceXs),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: <Widget>[
+                                          TextButton(
+                                            onPressed: () => setState(
+                                                () => _findings.remove(f)),
+                                            child: Text(l10n.reviewIgnore),
+                                          ),
+                                          TextButton(
+                                            onPressed: () => _accept(f),
+                                            child: Text(l10n.reviewAccept),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
             ),
           ],

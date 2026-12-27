@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -153,7 +154,7 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
     // 渲染后抽取请求 → 显示「抓取本页渲染内容」引导（webview-html 源）。
     if (_htmlCaptureRequest != null) {
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           title: AutoTranslatedText(
             text: season.title,
             kind: TranslatableTextKind.title,
@@ -181,7 +182,7 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
     // 验证异常 → 显示验证引导。
     if (_verificationError != null) {
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           title: AutoTranslatedText(
             text: season.title,
             kind: TranslatableTextKind.title,
@@ -205,7 +206,7 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
           title: AutoTranslatedText(
             text: season.title,
             kind: TranslatableTextKind.title,
@@ -243,7 +244,7 @@ class _SeasonDetailScreenState extends State<SeasonDetailScreen> {
   Widget _buildEpisodeGrid(BuildContext context, List<Episode> episodes) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return GridView.builder(
-      padding: context.pageInset(AppTokens.spaceLg),
+      padding: context.contentPageInset(AppTokens.spaceLg),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 140,
         childAspectRatio: 2.0,

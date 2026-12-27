@@ -14,6 +14,8 @@ import '../../../core/novel/novel_chinese_converter.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/highlight_text.dart' show searchHitSpans;
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import '../../../core/widgets/app_search_field.dart';
 
 /// 书内搜索结果项。
 class InBookSearchResult {
@@ -47,10 +49,13 @@ class InBookSearchResult {
 enum InBookSearchScope {
   /// 仅当前章节。
   currentChapter,
+
   /// 全书。
   wholeBook,
+
   /// 当前章及之后。
   fromCurrent,
+
   /// 自定义起止章。
   range;
 }
@@ -274,7 +279,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
         if (mounted) {
           setState(() => _searching = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(AppLocalizations.of(context).searchRegexInvalid)),
+            SnackBar(
+                content: Text(AppLocalizations.of(context).searchRegexInvalid)),
           );
         }
         return;
@@ -457,13 +463,14 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isLandscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     final sheetHeight = isLandscape ? 0.85 : 0.7;
     return AppSheetBody(
       child: Padding(
         padding: EdgeInsets.only(
           bottom: math.max(MediaQuery.of(context).viewInsets.bottom,
-            MediaQuery.paddingOf(context).bottom),
+              MediaQuery.paddingOf(context).bottom),
         ),
         child: DraggableScrollableSheet(
           initialChildSize: sheetHeight,
@@ -483,18 +490,10 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                 child: Row(
                   children: <Widget>[
                     Expanded(
-                      child: TextField(
+                      child: AppSearchField(
                         controller: _controller,
-                        decoration: InputDecoration(
-                          hintText: l10n.searchInBook,
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          border: const OutlineInputBorder(),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          isDense: true,
-                        ),
+                        hint: l10n.searchInBook,
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         onSubmitted: (_) => _search(),
                       ),
                     ),
@@ -514,42 +513,54 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
               ),
               // ───── 范围选择 ─────
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: AppTokens.spaceMd),
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: <Widget>[
-                      _buildScopeChip(l10n.currentChapter, InBookSearchScope.currentChapter),
+                      _buildScopeChip(l10n.currentChapter,
+                          InBookSearchScope.currentChapter),
                       const SizedBox(width: AppTokens.spaceXs),
-                      _buildScopeChip(l10n.searchScopeAll, InBookSearchScope.wholeBook),
+                      _buildScopeChip(
+                          l10n.searchScopeAll, InBookSearchScope.wholeBook),
                       const SizedBox(width: AppTokens.spaceXs),
-                      _buildScopeChip(l10n.searchScopeFromHere, InBookSearchScope.fromCurrent),
+                      _buildScopeChip(l10n.searchScopeFromHere,
+                          InBookSearchScope.fromCurrent),
                       const SizedBox(width: AppTokens.spaceXs),
-                      _buildScopeChip(l10n.searchScopeRange, InBookSearchScope.range),
+                      _buildScopeChip(
+                          l10n.searchScopeRange, InBookSearchScope.range),
                       const SizedBox(width: AppTokens.spaceSm),
                       // 正则开关
-                      Text(l10n.searchUseRegex, style: Theme.of(context).textTheme.bodySmall),
+                      Text(l10n.searchUseRegex,
+                          style: Theme.of(context).textTheme.bodySmall),
                       const SizedBox(width: 4),
                       SizedBox(
                         height: 24,
                         child: Switch(
                           value: _useRegex,
                           onChanged: (v) {
-                            v == true ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
+                            v == true
+                                ? AppHaptics.toggleOn()
+                                : AppHaptics.toggleOff();
                             setState(() => _useRegex = v);
                           },
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.shrinkWrap,
                         ),
                       ),
                     ],
                   ),
                 ),
               ),
-                    // ───── 起止章范围输入 ─────
+              // ───── 起止章范围输入 ─────
               if (_scope == InBookSearchScope.range)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    AppTokens.spaceMd, AppTokens.spaceXs, AppTokens.spaceMd, 0,
+                    AppTokens.spaceMd,
+                    AppTokens.spaceXs,
+                    AppTokens.spaceMd,
+                    0,
                   ),
                   child: Row(
                     children: <Widget>[
@@ -560,7 +571,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                             labelText: '起始章',
                             border: OutlineInputBorder(),
                             isDense: true,
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
                           ),
                           onChanged: (v) => _rangeStart = int.tryParse(v),
                         ),
@@ -573,7 +585,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                             labelText: '结束章',
                             border: OutlineInputBorder(),
                             isDense: true,
-                            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
                           ),
                           onChanged: (v) => _rangeEnd = int.tryParse(v),
                         ),
@@ -587,7 +600,10 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                   _history.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
-                    AppTokens.spaceMd, AppTokens.spaceXs, AppTokens.spaceMd, 0,
+                    AppTokens.spaceMd,
+                    AppTokens.spaceXs,
+                    AppTokens.spaceMd,
+                    0,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,7 +655,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                             const SizedBox(
                               width: 24,
                               height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.5),
                             ),
                             Padding(
                               padding: const EdgeInsets.only(top: 8),
@@ -656,15 +673,20 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                               height: 28,
                               child: FilledButton.icon(
                                 style: FilledButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12),
                                 ),
                                 onPressed: _togglePause,
                                 icon: Icon(
-                                  _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                                  _paused
+                                      ? Icons.play_arrow_rounded
+                                      : Icons.pause_rounded,
                                   size: 16,
                                 ),
                                 label: Text(
-                                  _paused ? l10n.searchResume : l10n.searchPause,
+                                  _paused
+                                      ? l10n.searchResume
+                                      : l10n.searchPause,
                                   style: const TextStyle(fontSize: 12),
                                 ),
                               ),
@@ -709,7 +731,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                                         height: 26,
                                         child: FilledButton.icon(
                                           style: FilledButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 8),
                                           ),
                                           onPressed: _togglePause,
                                           icon: Icon(
@@ -722,7 +745,8 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                                             _paused
                                                 ? l10n.searchResume
                                                 : l10n.searchPause,
-                                            style: const TextStyle(fontSize: 11),
+                                            style:
+                                                const TextStyle(fontSize: 11),
                                           ),
                                         ),
                                       ),
@@ -802,7 +826,7 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
   /// 构建范围选择芯片（适配手机紧凑布局）。
   Widget _buildScopeChip(String label, InBookSearchScope scope) {
     final selected = _scope == scope;
-    return ChoiceChip(
+    return AppFilterChip(
       label: Text(label, style: const TextStyle(fontSize: 12)),
       selected: selected,
       onSelected: (_) => setState(() => _scope = scope),

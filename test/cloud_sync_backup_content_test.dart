@@ -11,6 +11,7 @@ import 'package:nexhub/core/services/auto_sync_scheduler.dart';
 import 'package:nexhub/core/services/backup_archive.dart';
 import 'package:nexhub/core/services/cloud_sync_service.dart';
 import 'package:nexhub/features/settings/presentation/settings_cloud_sync_screen.dart';
+import 'package:nexhub/features/settings/presentation/widgets/settings_widgets.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -93,7 +94,8 @@ void main() {
 
     // 与数据分类同一张卡。
     final Finder card =
-        find.ancestor(of: _checkbox('源与订阅'), matching: find.byType(Card));
+        find.ancestor(
+            of: _checkbox('源与订阅'), matching: find.byType(SettingsCard));
     expect(
       find.descendant(of: card, matching: _checkbox('划线笔记')),
       findsOneWidget,
@@ -110,7 +112,7 @@ void main() {
       find.descendant(of: card, matching: find.text('上传备份')),
       findsOneWidget,
     );
-    expect(find.byType(Card), findsOneWidget);
+    expect(find.byType(SettingsCard), findsOneWidget);
 
     // 旧的独立「划线笔记同步」按钮与状态卡、独立上传开关都不在了。
     expect(find.text('同步划线笔记'), findsNothing);

@@ -38,6 +38,7 @@ import 'translation_glossary_screen.dart';
 import 'translation_review_screen.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 /// AI 配图尺寸档位。
 const List<String> _kIllustrationSizes = <String>[
@@ -156,7 +157,7 @@ class _SettingsAiScreenState extends State<SettingsAiScreen> {
   Future<void> _clearTranslationCaches(AppLocalizations l10n) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.translationCacheClear),
@@ -283,8 +284,7 @@ class _SettingsAiScreenState extends State<SettingsAiScreen> {
     final mediaBak = await _settings.getMediaTranslationBackupConfig();
     // 问AI：仅回显功能级专用端点（与通用一致时留空）。
     final askCfg = await _settings.getAskAiConfig();
-    final askBase =
-        askCfg.baseUrl == defaultCfg.baseUrl ? '' : askCfg.baseUrl;
+    final askBase = askCfg.baseUrl == defaultCfg.baseUrl ? '' : askCfg.baseUrl;
     final askKey = askCfg.apiKey == defaultCfg.apiKey ? '' : askCfg.apiKey;
     final askModel = askCfg.model == defaultCfg.model ? '' : askCfg.model;
     final flags = TranslationFeatureFlags.instance;
@@ -850,7 +850,7 @@ class _SettingsAiScreenState extends State<SettingsAiScreen> {
                 OutlinedButton.icon(
                   onPressed: () async {
                     await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                           builder: (_) => const TranslationGlossaryScreen()),
                     );
                   },
@@ -861,7 +861,7 @@ class _SettingsAiScreenState extends State<SettingsAiScreen> {
                 OutlinedButton.icon(
                   onPressed: () async {
                     await Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      NexM3ESettingsPageRoute<void>(
                           builder: (_) => const TranslationReviewScreen()),
                     );
                   },

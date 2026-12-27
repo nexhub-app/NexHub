@@ -19,6 +19,9 @@ import '../../../core/widgets/app_glass_bar.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/motion_effects_adjustments.dart';
 import 'widgets/settings_search_target.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 漫画阅读器默认设置页面。
 class SettingsComicReaderScreen extends StatefulWidget {
@@ -192,7 +195,8 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
 
   /// 是否显示「音量键翻页」设置：Android / 鸿蒙手机（都有原生拦截通道）。
   bool get _showVolumeKey =>
-      PlatformService.instance.isAndroid || PlatformService.instance.isOHOSPhone;
+      PlatformService.instance.isAndroid ||
+      PlatformService.instance.isOHOSPhone;
 
   /// 阅读模式切换联动：切到竖排 / 长条时双页拆分不再生效，自动关闭。
   /// （与阅读器内联面板行为一致）
@@ -212,17 +216,15 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.comicReaderSettingsTitle),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.restore_rounded),
-            tooltip: l10n.restoreDefault,
-            onPressed: _confirmReset,
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.comicReaderSettingsTitle),
+      actions: <Widget>[
+        IconButton(
+          icon: const Icon(Icons.restore_rounded),
+          tooltip: l10n.restoreDefault,
+          onPressed: _confirmReset,
+        ),
+      ],
       body: _loaded
           ? SettingsAutoScroll(
               child: ListView(
@@ -244,7 +246,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerMode,
                         ReadingMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_readingModeLabel(l10n, m)),
                             selected: _settings.readingMode == m,
                             onSelected: (_) {
@@ -259,7 +261,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerBackground,
                         ReaderBackgroundColor.values.map((b) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_backgroundLabel(l10n, b)),
                             selected: _settings.comicBackground == b,
                             onSelected: (_) {
@@ -274,7 +276,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerOrientation,
                         ScreenOrientation.values.map((o) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_orientationLabel(l10n, o)),
                             selected: _settings.comicOrientation == o,
                             onSelected: (_) {
@@ -335,7 +337,8 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                     index: 1,
                     initiallyExpanded: false,
                     children: <Widget>[
-                      MotionEffectsAdjustments(
+                      ...MotionEffectsAdjustments.buildItems(
+                        context,
                         settings: _settings.comicMotionEffects,
                         onChanged: (next) => _update(
                             _settings.copyWith(comicMotionEffects: next)),
@@ -357,7 +360,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerMode,
                         ReadingMode.values.map((m) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_readingModeLabel(l10n, m)),
                             selected: _settings.readingMode == m,
                             onSelected: (_) {
@@ -374,7 +377,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerBackground,
                         ReaderBackgroundColor.values.map((b) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_backgroundLabel(l10n, b)),
                             selected: _settings.comicBackground == b,
                             onSelected: (_) {
@@ -391,7 +394,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerOrientation,
                         ScreenOrientation.values.map((o) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_orientationLabel(l10n, o)),
                             selected: _settings.comicOrientation == o,
                             onSelected: (_) {
@@ -420,7 +423,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                           ReaderTapZoneLayout.bothSides,
                           ReaderTapZoneLayout.off,
                         ].map((t) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_tapZoneLayoutLabel(l10n, t)),
                             selected: _settings.comicTapZoneLayout == t,
                             onSelected: (_) {
@@ -459,7 +462,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerTapInvert,
                         TapZoneInvert.values.map((inv) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_tapZoneInvertLabel(l10n, inv)),
                             selected: _settings.comicTapZoneInvert == inv,
                             onSelected: (_) {
@@ -498,7 +501,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerInitialZoom,
                         ComicInitialZoom.values.map((z) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_initialZoomLabel(l10n, z)),
                             selected: _settings.comicInitialZoom == z,
                             onSelected: (_) {
@@ -515,7 +518,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerZoomStart,
                         ZoomStart.values.map((z) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_zoomStartLabel(l10n, z)),
                             selected: _settings.comicZoomStart == z,
                             onSelected: (_) {
@@ -543,7 +546,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                           context,
                           l10n.readerLongPressZoomPosition,
                           LongPressZoomPosition.values.map((p) {
-                            return ChoiceChip(
+                            return AppFilterChip(
                               label: Text(_longPressZoomPositionLabel(l10n, p)),
                               selected:
                                   _settings.comicLongPressZoomPosition == p,
@@ -563,7 +566,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerPageAnimation,
                         ReaderPageAnimation.values.map((a) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_pageAnimationLabel(l10n, a)),
                             selected: _settings.comicPageAnimation == a,
                             onSelected: (_) {
@@ -742,7 +745,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         context,
                         l10n.readerColorProfile,
                         ReaderColorProfile.values.map((c) {
-                          return ChoiceChip(
+                          return AppFilterChip(
                             label: Text(_colorProfileLabel(l10n, c)),
                             selected: _settings.comicColorProfile == c,
                             onSelected: (_) {
@@ -763,9 +766,8 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                         onChanged: (bool v) {
                           v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
                           _update(_settings.copyWith(
-                            comicUpscaleMode: v
-                                ? _lastUpscaleMode
-                                : MangaUpscaleMode.off,
+                            comicUpscaleMode:
+                                v ? _lastUpscaleMode : MangaUpscaleMode.off,
                           ));
                         },
                       ),
@@ -841,7 +843,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                           context,
                           l10n.readerEInkRefreshStyle,
                           ReaderEInkRefreshStyle.values.map((s) {
-                            return ChoiceChip(
+                            return AppFilterChip(
                               label: Text(_einkStyleLabel(l10n, s)),
                               selected: _settings.comicEinkRefreshStyle == s,
                               onSelected: (_) {
@@ -1081,7 +1083,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                             context,
                             l10n.readerWheelAction,
                             MouseWheelAction.values.map((a) {
-                              return ChoiceChip(
+                              return AppFilterChip(
                                 label: Text(_mouseWheelActionLabel(l10n, a)),
                                 selected: _settings.comicMouseWheelAction == a,
                                 onSelected: (_) {
@@ -1099,7 +1101,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                           context,
                           l10n.comicDefaultScrollWheel,
                           <Widget>[
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(l10n.comicWheelNatural),
                               selected: _settings.comicScrollWheel ==
                                   ComicScrollWheel.natural,
@@ -1110,7 +1112,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                                         ComicScrollWheel.natural));
                               },
                             ),
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(l10n.comicWheelInverted),
                               selected: _settings.comicScrollWheel ==
                                   ComicScrollWheel.inverted,
@@ -1201,7 +1203,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                               context,
                               l10n.readerClockPosition,
                               <Widget>[
-                                ChoiceChip(
+                                AppFilterChip(
                                   label: Text(l10n.readerClockPosTopLeft),
                                   selected:
                                       _settings.comicClockBatteryPosition ==
@@ -1213,7 +1215,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                                             ClockBatteryPosition.topLeft));
                                   },
                                 ),
-                                ChoiceChip(
+                                AppFilterChip(
                                   label: Text(l10n.readerClockPosTopRight),
                                   selected:
                                       _settings.comicClockBatteryPosition ==
@@ -1225,7 +1227,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                                             ClockBatteryPosition.topRight));
                                   },
                                 ),
-                                ChoiceChip(
+                                AppFilterChip(
                                   label: Text(l10n.readerClockPosBottomLeft),
                                   selected:
                                       _settings.comicClockBatteryPosition ==
@@ -1237,7 +1239,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
                                             ClockBatteryPosition.bottomLeft));
                                   },
                                 ),
-                                ChoiceChip(
+                                AppFilterChip(
                                   label: Text(l10n.readerClockPosBottomRight),
                                   selected:
                                       _settings.comicClockBatteryPosition ==
@@ -1379,7 +1381,7 @@ class _SettingsComicReaderScreenState extends State<SettingsComicReaderScreen> {
 
   void _confirmReset() {
     final l10n = AppLocalizations.of(context);
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.restoreDefault),

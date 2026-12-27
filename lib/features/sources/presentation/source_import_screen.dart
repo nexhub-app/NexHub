@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -343,9 +344,9 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.importSource)),
+      appBar: AppTopBar(title: Text(l10n.importSource)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           AppSegmentedTabs<_ImportTab>(
             selected: <_ImportTab>{_tab},

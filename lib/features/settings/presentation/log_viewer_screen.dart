@@ -21,6 +21,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'widgets/nex_settings_motion.dart';
 
 class LogViewerScreen extends StatefulWidget {
   const LogViewerScreen({super.key});
@@ -86,7 +87,7 @@ class _LogViewerScreenState extends State<LogViewerScreen> {
   }
 
   Future<void> _clear(AppLocalizations l10n) async {
-    final bool ok = await showDialog<bool>(
+    final bool ok = await showNexSettingsDialog<bool>(
           context: context,
           builder: (ctx) => AppAlertDialog(
             title: Text(l10n.crashLogClear),
@@ -112,27 +113,25 @@ class _LogViewerScreenState extends State<LogViewerScreen> {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.runtimeLog),
-        actions: <Widget>[
-          IconButton(
-            tooltip: l10n.crashLogCopyAll,
-            icon: const Icon(Icons.copy_all_rounded),
-            onPressed: () => _copyAll(l10n),
-          ),
-          IconButton(
-            tooltip: l10n.logExportFile,
-            icon: const Icon(Icons.ios_share_rounded),
-            onPressed: _entries.isEmpty ? null : () => _export(l10n),
-          ),
-          IconButton(
-            tooltip: l10n.crashLogClear,
-            icon: const Icon(Icons.delete_sweep_rounded),
-            onPressed: () => _clear(l10n),
-          ),
-        ],
-      ),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.runtimeLog),
+      actions: <Widget>[
+        IconButton(
+          tooltip: l10n.crashLogCopyAll,
+          icon: const Icon(Icons.copy_all_rounded),
+          onPressed: () => _copyAll(l10n),
+        ),
+        IconButton(
+          tooltip: l10n.logExportFile,
+          icon: const Icon(Icons.ios_share_rounded),
+          onPressed: _entries.isEmpty ? null : () => _export(l10n),
+        ),
+        IconButton(
+          tooltip: l10n.crashLogClear,
+          icon: const Icon(Icons.delete_sweep_rounded),
+          onPressed: () => _clear(l10n),
+        ),
+      ],
       body: _entries.isEmpty
           ? AppEmptyState(
               icon: Icons.article_rounded,

@@ -3,7 +3,8 @@
 /// 搜索不区分「聚合/单源」两种模式：以勾选源为准，勾选了哪些源就搜哪些源
 /// （详情页跳转默认只勾选当前源；常规进入默认全选）。各勾选源并发检索，
 /// 结果逐源到达即展示，不再等全部源搜完才显示。
-/// 影视模块的媒体服务器作为一种可选源并列在源勾选条里，勾选才参与搜索。
+/// 影视模块的媒体服务器作为一种可选源与普通源并列在源选择弹层里，勾选才参与搜索。
+/// 源勾选入口为字段分类左侧的源下拉（点击弹出 M3E 风格多选弹层），不再单占一行。
 /// 小说/媒体/漫画三模块共用，布局偏好与书架/设置页共用 [LayoutSettingsStore] 单例。
 /// 输入过程不触发检索，回车/搜索键提交后才跨源搜索。
 library;
@@ -26,6 +27,7 @@ import '../../../core/scraper/search_paging.dart';
 import '../../../core/scraper/search_result_merger.dart';
 import '../../../core/scraper/verification_navigator.dart';
 import '../../../core/services/config_loader.dart';
+import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/layout_settings.dart';
 import '../../../core/utils/concurrency_limiter.dart';
 import '../../../core/widgets/layout_picker_button.dart';
@@ -34,6 +36,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/source_failure_report.dart';
 import '../../features/media_server/media_server_search_section.dart';
 import '../../features/shuyuan/analyze/load_cancel.dart';
@@ -45,9 +48,12 @@ import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_cover_image.dart';
 import '../../../core/widgets/content_card.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/highlight_text.dart';
 import '../../../core/widgets/module_search_screen.dart';
 import '../../features/verification/presentation/verification_handler.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'package:nexhub/core/widgets/search_source_picker_sheet.dart';
 
 /// 搜索范围枚举已移除：搜索一律按源勾选集执行，不再区分聚合/单源。
 
@@ -55,13 +61,17 @@ class ModuleSourceSearchScreen extends StatefulWidget {
   final SourceType sourceType;
   final String title;
   final String? initialQuery;
+
   /// 定向搜索字段（author/tag/actor/director）；null 表示通用关键词搜索。
   final String? searchField;
+
   /// 直达地址：调用方已取得的真实页面链接（如详情页抓取到的作者/标签落地页），
   /// 非空时进入直达模式，直接用它检索并信任返回结果。
   final String? extractedUrl;
+
   /// 进入时默认只勾选该源（如从详情页跳转搜索，默认只搜当前这个源）。
   final bool startSingle;
+
   /// 配合 [startSingle] 预勾选的源 id。
   final String? initialSourceId;
   final void Function(MediaItem item, String? heroTag) onItemTap;
@@ -83,62 +93,80 @@ class ModuleSourceSearchScreen extends StatefulWidget {
       _ModuleSourceSearchScreenState();
 }
 
-class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
+class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
   bool _grid = true;
+
   /// 网络源搜索进行中：结果逐源到达即插入列表，全部源落定后置 false。
   bool _loading = false;
   List<MediaItem> _results = const <MediaItem>[];
+
   /// 本轮搜索的跨页/跨源合并器（新搜索重建；负责去重、优先级排序与上限）。
   SearchResultMerger? _merger;
+
   /// 本地内容结果的来源标记（合并器里恒排最前）。
   static const String _localOriginId = '__local__';
-  /// 源勾选条滚动控制器，桌面端滚轮/拖动可横滚。
-  final ScrollController _sourceScrollController = ScrollController();
-  /// 详情页预勾选源 chip 的 key，供 [Scrollable.ensureVisible] 定位。
-  final GlobalKey _selectedSourceKey = GlobalKey();
 
   /// 勾选参与搜索的源 id 集合（多选；空集=不搜网络源）。
   final Set<String> _checkedSourceIds = <String>{};
+
   /// 勾选集是否已按入口初始化（详情页单源 / 常规全选），只初始化一次。
   bool _selectionInitialized = false;
+
   /// 媒体服务器是否参与本次搜索（仅影视模块；作为可选源与普通源并列勾选）。
   bool _mediaServerChecked = false;
+
   /// 进度计算缓存（按 "id#list" / "id#showProgress" 维度），避免列表/网格重复计算。
   final Map<String, Future<double?>> _progressFutures =
       <String, Future<double?>>{};
+
   /// 当前字段筛选（null=关键词；tags/author/director/actors/title）。
   String? _searchField;
+
+  /// 字段分类胶囊行的滚动控制器：桌面端支持鼠标拖动与滚轮横向滚动。
+  final ScrollController _fieldScrollController = ScrollController();
+
   /// 未勾选任何源时的提示标记。
   bool _needSource = false;
+
   /// 已加载页码（从 1 开始）。源路由声明了 `{page}` 时滚动触底自动翻页，
   /// 修复「搜索不全（还有下一页）」——此前搜索恒定只取第 1 页。
   int _page = 1;
+
   /// 仍可能有下一页的源 id 集合（非空才展示/触发「加载更多」）。
   final Set<String> _sourcesWithMore = <String>{};
+
   /// 追加加载中标记（避免滚动回调重复触发）。
   bool _loadingMore = false;
+
   /// 搜索代际：每次新搜索递增；过期搜索的迟到结果按代际丢弃，防止串台。
   int _searchGen = 0;
 
   /// 本轮搜索的协作取消令牌（审计 U32）：换关键词/退出页面时取消在飞请求，
   /// 不再让旧关键词继续打源站。
   int _cancelToken = 0;
+
   /// 本轮搜索的并发闸门：勾选的源可能几十个，一次性全量并发会同时拉起几十套
   /// JS 运行时 / WebView，CPU 与内存瞬时打满导致界面卡顿。闸门把同时在检索的
   /// 源压到 [_sourceConcurrency]，其余排队，结果仍逐源到达即显示。
   ConcurrencyLimiter? _searchLimiter;
+
   /// 结果刷新节流定时器：多个源几乎同时落定时合并成一次重排 + 一次重建，
   /// 避免「每来一个源就全表排序 + 整列表重建」的抖动。
   Timer? _resultsFlushTimer;
+
   /// 结果刷新节流间隔（约 8 次/秒，肉眼仍觉是逐源即时出现）。
   static const Duration _resultsFlushInterval = Duration(milliseconds: 120);
+
   /// 小说模块繁简转换：按全局阅读偏好的转换方向，仅作用于
   /// 搜索结果的标题/作者展示与本地匹配归一，不改写入库/收藏的原始数据。
   ChineseConvertMode _novelConvertMode = ChineseConvertMode.none;
+
   /// 单源搜索简繁兜底（扩展）：首搜为空、用简↔繁互转关键词命中后，
   /// 记录实际生效关键词，后续翻页沿用，避免「下一页又回到原词导致结果错位」。
   String? _networkKeyword;
+
   /// 验证弹窗串行链：并发多源搜索同时命中验证时排队逐个处理，避免弹窗叠加。
   Future<void> _verificationChain = Future<void>.value();
 
@@ -149,18 +177,89 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 点开提示条还能看到每个源的完整原因。
   final List<SourceFailure> _failedSources = <SourceFailure>[];
 
+  /// 搜索页条件栏（源选择 + 字段分类）显示方式：跟随滑动（默认，嵌在结果
+  /// 列表顶部随内容滚走）/ 自动隐显（固定条 + 高度动画，可能卡顿）。
+  SearchConditionDisplayMode _conditionDisplay =
+      SearchConditionDisplayMode.followScroll;
+
+  /// 当前是否为「跟随滑动」显示方式。
+  bool get _followScroll =>
+      _conditionDisplay == SearchConditionDisplayMode.followScroll;
+
+  /// 头部（字段分类行）的滚动显隐状态：
+  /// 向下浏览结果累计超过阈值 → 收起；向上回看或回到顶部 → 显现。
+  /// 与悬浮底栏共用同一套判定，手势语义保持一致。
+  final NavBarAutoHideState _chromeAutoHide = NavBarAutoHideState();
+
+  /// 收起动画控制器：0 = 完全显现（初始值），1 = 完全收起。
+  /// 用 SizeTransition 裁切高度（不压缩子节点约束，避免溢出）。
+  /// 时长比 durBase 略长、配 easeInOutCubic 匀速感：头部高度变化会带动结果区
+  /// 顶部一起移动，起步太陡的曲线会让列表「一瞬间猛跳一大截」。
+  late final AnimationController _chromeHideController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  bool _chromeHidden = false;
+
+  /// 承接结果区（含建议面板）的垂直滚动通知，驱动头部显隐。
+  /// 返回 false 让通知继续冒泡，不影响结果区的「加载更多」监听。
+  bool _onChromeScroll(ScrollNotification n) {
+    // 跟随滑动模式不使用高度动画显隐，滚动不驱动头部状态。
+    if (_followScroll) return false;
+    if (!_chromeAutoHide.handleScroll(n)) return false;
+    if (!mounted) return false;
+    final bool hidden = _chromeAutoHide.hidden;
+    setState(() => _chromeHidden = hidden);
+    if (hidden) {
+      _chromeHideController.forward();
+    } else {
+      _chromeHideController.reverse();
+    }
+    return false;
+  }
+
+  /// 新一轮搜索 / 清空输入时强制显现头部（不单独触发重建，由调用方的 setState 统一刷新）。
+  void _resetChrome() {
+    _chromeAutoHide.expand();
+    _chromeHidden = false;
+    _chromeHideController.reverse();
+  }
+
+  /// 滚动收起的头部容器：收起后不占高度、不响应点击，子节点始终保留状态与滚动位置。
+  Widget _collapsibleChrome(Widget child) => SizeTransition(
+        sizeFactor: Tween<double>(begin: 1, end: 0).animate(
+          CurvedAnimation(
+            parent: _chromeHideController,
+            curve: Curves.easeInOutCubic,
+          ),
+        ),
+        alignment: Alignment.topCenter,
+        child: IgnorePointer(ignoring: _chromeHidden, child: child),
+      );
+
   @override
   void initState() {
     super.initState();
     // 与书架/设置页共用同一 LayoutSettingsStore 单例，布局全局统一。
     _grid = LayoutSettingsStore.instance.settings.layoutMode == LayoutMode.grid;
     LayoutSettingsStore.instance.addListener(_onLayoutStoreChanged);
+    // 条件栏显示方式：设置页切换后即时生效（默认跟随滑动）。
+    _conditionDisplay =
+        GeneralSettingsStore.instance.settings.searchConditionDisplay;
+    GeneralSettingsStore.instance.addListener(_onGeneralStoreChanged);
+    if (!GeneralSettingsStore.instance.loaded) {
+      GeneralSettingsStore.instance.load().then((GeneralSettings s) {
+        if (!mounted) return;
+        if (s.searchConditionDisplay != _conditionDisplay) {
+          setState(() => _conditionDisplay = s.searchConditionDisplay);
+        }
+      });
+    }
     _searchField = widget.searchField;
     // 小说模块读取全局繁简转换偏好，用于结果标题/作者展示转换。
     if (widget.sourceType == SourceType.novelSource) {
-      ReaderDefaultSettingsStore()
-          .load()
-          .then((ReaderDefaultSettings s) {
+      ReaderDefaultSettingsStore().load().then((ReaderDefaultSettings s) {
         if (!mounted) return;
         setState(() {
           _novelConvertMode = switch (s.novelChineseConversion) {
@@ -177,23 +276,6 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     // 直接带入搜索，跳过关键词输入与客户端收窄（服务端已按该页过滤；
     // 见 _fetchSourcePage 内对 widget.extractedUrl 的使用）。
     // 详情页跳转搜索：默认只勾选当前源（勾选集初始化见 _ensureSelectionInit）。
-    // 从详情页进入搜索：预勾选源 chip 自动滚入可视区域。
-    if (widget.startSingle && widget.initialSourceId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final srcs = context.read<SourceRepository>().byType(widget.sourceType);
-        final idx = srcs.indexWhere((s) => s.id == widget.initialSourceId);
-        if (idx < 0) return;
-        final ctx = _selectedSourceKey.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.5,
-            duration: const Duration(milliseconds: 250),
-          );
-        }
-      });
-    }
     final String? q = widget.initialQuery;
     if (q != null && q.isNotEmpty) {
       _controller.text = q;
@@ -205,9 +287,25 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   void _onLayoutStoreChanged() {
     if (mounted) {
       setState(() {
-        _grid = LayoutSettingsStore.instance.settings.layoutMode == LayoutMode.grid;
+        _grid =
+            LayoutSettingsStore.instance.settings.layoutMode == LayoutMode.grid;
       });
     }
+  }
+
+  /// 设置页切换「搜索条件显示」后即时切换本页条件栏显示方式。
+  void _onGeneralStoreChanged() {
+    if (!mounted) return;
+    final SearchConditionDisplayMode next =
+        GeneralSettingsStore.instance.settings.searchConditionDisplay;
+    if (next == _conditionDisplay) return;
+    setState(() {
+      _conditionDisplay = next;
+      if (next == SearchConditionDisplayMode.followScroll) {
+        // 切回跟随滑动：清掉自动隐显遗留的收起态。
+        _resetChrome();
+      }
+    });
   }
 
   /// 按全局小说转换偏好转换展示文本（标题/作者/高亮关键词）。
@@ -225,9 +323,11 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     // 退出搜索页：取消所有在飞请求（代际 +1，探针立刻返回 true）。
     ShuyuanLoadCancel.cancel('search_session');
     LayoutSettingsStore.instance.removeListener(_onLayoutStoreChanged);
+    GeneralSettingsStore.instance.removeListener(_onGeneralStoreChanged);
     _cancelResultsFlush();
     _controller.dispose();
-    _sourceScrollController.dispose();
+    _fieldScrollController.dispose();
+    _chromeHideController.dispose();
     super.dispose();
   }
 
@@ -284,6 +384,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _cancelResultsFlush();
       _searchLimiter = null;
       if (mounted) {
+        _resetChrome();
         setState(() {
           _results = const <MediaItem>[];
           _merger = null;
@@ -327,6 +428,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     // 本地内容（导入 + 已下载）即时匹配，先入列表；网络结果由各源
     // 并发检索、先完成先并入（_runSourceSearch）。
     final localResults = _searchLocalContent(trimmed);
+    _resetChrome();
     setState(() {
       _loading = checked.isNotEmpty;
       _needSource = false;
@@ -414,7 +516,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     // 不再白占一个名额去发无用的请求。
     if (!mounted || gen != _searchGen) return 0;
     try {
-      List<MediaItem> items = await _fetchSourcePage(source, keyword, page, gen: gen);
+      List<MediaItem> items =
+          await _fetchSourcePage(source, keyword, page, gen: gen);
       // 简繁兜底：单源首搜为空时，用简↔繁互转关键词再试一次；命中则后续
       // 翻页沿用转换后关键词（_networkKeyword），避免翻页与首搜错位。
       if (cnFallback && page == 1 && items.isEmpty) {
@@ -478,8 +581,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   }
 
   /// 该源是否支持搜索翻页（判定规则见 [sourceSupportsSearchPaging]）。
-  bool _sourcePaged(PluginConfig source) =>
-      sourceSupportsSearchPaging(source);
+  bool _sourcePaged(PluginConfig source) => sourceSupportsSearchPaging(source);
 
   /// 滚动触底追加下一页：仍可能有下一页的源并发拉取，结果逐源并入。
   Future<void> _loadMore() async {
@@ -488,8 +590,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final targets = sourceRepo
         .byType(widget.sourceType)
         .where((s) =>
-            _checkedSourceIds.contains(s.id) &&
-            _sourcesWithMore.contains(s.id))
+            _checkedSourceIds.contains(s.id) && _sourcesWithMore.contains(s.id))
         .toList();
     if (targets.isEmpty) return;
     // 简繁兜底命中后，后续翻页沿用转换后的关键词（见首搜处的 _networkKeyword 赋值）。
@@ -709,10 +810,10 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       final normTitle = title.toLowerCase().replaceAll(RegExp(r'\s+'), '');
       if (normTitle.contains(qNorm)) return true;
       if (qSimp == null || qSimp.isEmpty || qSimp == qNorm) return false;
-      final titleSimp = convertChinese(
-              title, ChineseConvertMode.traditionalToSimplified)
-          .toLowerCase()
-          .replaceAll(RegExp(r'\s+'), '');
+      final titleSimp =
+          convertChinese(title, ChineseConvertMode.traditionalToSimplified)
+              .toLowerCase()
+              .replaceAll(RegExp(r'\s+'), '');
       return titleSimp.contains(qSimp);
     }
 
@@ -797,74 +898,77 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final l10n = AppLocalizations.of(context);
 
     // 布局切换已移入 header 区域（显眼分段按钮），AppBar 不再放图标。
-    return ModuleSearchScreen(
-      title: widget.title,
-      searchController: _controller,
-      onQueryChanged: _doSearch,
-      hint: l10n.search,
-      isGrid: _grid,
-      onLayoutChanged: (v) {
-        setState(() => _grid = v);
-      },
-      gridTooltip: l10n.gridView,
-      listTooltip: l10n.listView,
-      layoutButton: const LayoutPickerButton(),
-      results: _buildResults(context, l10n),
-      sourceType: widget.sourceType,
-      header: _buildHeader(context, l10n),
-      // 无痕模式：仅勾选单个源且该源已开启无痕时跳过搜索历史记录；
-      // 多源/媒体服务器搜索恒记录。
-      shouldRecordSearch: () {
-        final checked = context
-            .read<SourceRepository>()
-            .byType(widget.sourceType)
-            .where((s) => _checkedSourceIds.contains(s.id))
-            .toList();
-        if (checked.length == 1 &&
-            ConfigLoader.instance.isIncognito(checked.first)) {
-          return false;
-        }
-        return true;
-      },
+    // 外层监听垂直滚动：自动隐显模式下头部（源下拉 + 字段分类）/ 失败原因条
+    // 向下浏览时收起、向上回看时显现；跟随滑动模式改为嵌进结果滚动区。
+    // 跟随滑动且已提交关键词：条件栏作为结果列表首项随列表滚走（无高度动画，
+    // 不卡顿）；未输入关键词时建议面板无结果列表可随滚，仍固定在建议上方。
+    final bool embedHeader = _followScroll && _controller.text.isNotEmpty;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onChromeScroll,
+      child: ModuleSearchScreen(
+        title: widget.title,
+        searchController: _controller,
+        onQueryChanged: _doSearch,
+        hint: l10n.search,
+        isGrid: _grid,
+        onLayoutChanged: (v) {
+          setState(() => _grid = v);
+        },
+        gridTooltip: l10n.gridView,
+        listTooltip: l10n.listView,
+        layoutButton: const LayoutPickerButton(),
+        results: _buildResults(context, l10n, embedHeader: embedHeader),
+        sourceType: widget.sourceType,
+        header: embedHeader
+            ? null
+            : (_followScroll
+                ? _buildHeader(context, l10n)
+                : _collapsibleChrome(_buildHeader(context, l10n))),
+        // 无痕模式：仅勾选单个源且该源已开启无痕时跳过搜索历史记录；
+        // 多源/媒体服务器搜索恒记录。
+        shouldRecordSearch: () {
+          final checked = context
+              .read<SourceRepository>()
+              .byType(widget.sourceType)
+              .where((s) => _checkedSourceIds.contains(s.id))
+              .toList();
+          if (checked.length == 1 &&
+              ConfigLoader.instance.isIncognito(checked.first)) {
+            return false;
+          }
+          return true;
+        },
+      ),
     );
   }
 
   /// 搜索页头部控件（与搜索框 padding 一致）。
   ///
-  /// 行1：源勾选条 [ 全选/全不选 | 各源勾选 chip | 媒体服务器（仅影视） ]
-  ///      —— 不再区分聚合/单源，勾选了哪些源就搜哪些源；
-  /// 行2：字段筛选胶囊(全部/标签/作者/导演/主演/作品)。
-  Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
+  /// 单行横向滚动：源下拉（点击弹出源选择弹层，快速勾选参与搜索的源）
+  /// 与字段筛选胶囊(全部/标签/作者/导演/主演/作品)同处一条横向列表，
+  /// 左右滚动时一起移动（源下拉不钉死在左侧）；源选择不再单独占据一行。
+  /// 桌面端允许鼠标拖动与滚轮横向滚动，避免只能靠触摸横滑。
+  ///
+  /// [inline] 为 true 时用于嵌入结果列表首项（跟随滑动）：不再自带左右内边距，
+  /// 由列表的统一内边距提供，保持与搜索框对齐。
+  Widget _buildHeader(BuildContext context, AppLocalizations l10n,
+      {bool inline = false}) {
     final sourceRepo = context.read<SourceRepository>();
     final sources = sourceRepo.byType(widget.sourceType);
     _ensureSelectionInit(sources);
-    final bool hasMediaServer = widget.sourceType.isMediaFamily;
-    final int itemCount = sources.length + 1 + (hasMediaServer ? 1 : 0);
+    final List<(String, String?)> fields = _fieldEntries(l10n);
 
     return Padding(
       // 与搜索框的 EdgeInsets.symmetric(horizontal: spaceLg) 完全对齐
-      padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
+      padding: EdgeInsets.symmetric(
+          horizontal: inline ? 0 : AppTokens.spaceLg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // ── 行1：源勾选条（桌面端滚轮/拖动可横滚）──
           SizedBox(
             height: 40,
             child: Listener(
-              onPointerSignal: (signal) {
-                if (signal is PointerScrollEvent &&
-                    _sourceScrollController.hasClients) {
-                  final offset = signal.scrollDelta.dx;
-                  if (offset != 0) {
-                    _sourceScrollController.jumpTo(
-                      (_sourceScrollController.offset - offset).clamp(
-                        0,
-                        _sourceScrollController.position.maxScrollExtent,
-                      ),
-                    );
-                  }
-                }
-              },
+              onPointerSignal: _onFieldPointerSignal,
               child: ScrollConfiguration(
                 behavior: ScrollConfiguration.of(context).copyWith(
                   dragDevices: <PointerDeviceKind>{
@@ -875,58 +979,21 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
                   },
                 ),
                 child: ListView.separated(
-                  controller: _sourceScrollController,
+                  controller: _fieldScrollController,
                   scrollDirection: Axis.horizontal,
-                  itemCount: itemCount,
+                  // 首项为源下拉，其余为字段筛选胶囊（按模块类型显示对应字段）：
+                  // 小说/漫画：标签 + 作者（无导演/主演概念）
+                  // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
+                  itemCount: fields.length + 1,
                   separatorBuilder: (_, __) =>
                       const SizedBox(width: AppTokens.spaceXs),
                   itemBuilder: (_, i) {
-                    if (i == 0) return _selectAllChip(l10n, sources);
-                    final int idx = i - 1;
-                    if (hasMediaServer && idx == sources.length) {
-                      return _mediaServerChip(l10n);
-                    }
-                    final s = sources[idx];
-                    return FilterChip(
-                      key: (widget.startSingle &&
-                              s.id == widget.initialSourceId)
-                          ? _selectedSourceKey
-                          : null,
-                      label: Text(s.name),
-                      selected: _checkedSourceIds.contains(s.id),
-                      onSelected: (bool value) {
-                        AppHaptics.selectionClick();
-                        setState(() {
-                          if (value) {
-                            _checkedSourceIds.add(s.id);
-                          } else {
-                            _checkedSourceIds.remove(s.id);
-                          }
-                        });
-                        _doSearch(_controller.text);
-                      },
-                    );
+                    if (i == 0) return _sourceDropdown(l10n, sources);
+                    final entry = fields[i - 1];
+                    return _fieldPill(entry.$1, entry.$2);
                   },
                 ),
               ),
-            ),
-          ),
-
-          // ── 行2：字段筛选胶囊（按模块类型显示对应字段）──
-          // 小说/漫画：标签 + 作者（无导演/主演概念）
-          // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
-          const SizedBox(height: AppTokens.spaceSm),
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _fieldEntries(l10n).length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: AppTokens.spaceXs),
-              itemBuilder: (_, i) {
-                final entry = _fieldEntries(l10n)[i];
-                return _fieldPill(entry.$1, entry.$2);
-              },
             ),
           ),
           const SizedBox(height: AppTokens.spaceSm),
@@ -935,52 +1002,93 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     );
   }
 
-  /// 「全选 / 全不选」快捷 chip：一键勾选/清空全部源（含媒体服务器）。
-  Widget _selectAllChip(AppLocalizations l10n, List<PluginConfig> sources) {
-    final bool allChecked =
-        _checkedSourceIds.containsAll(sources.map((s) => s.id)) &&
-            (widget.sourceType != SourceType.animeSource ||
-                _mediaServerChecked);
-    return ActionChip(
-      label: Text(allChecked ? l10n.deselectAll : l10n.selectAll),
-      onPressed: () {
-        AppHaptics.selectionClick();
-        setState(() {
-          if (allChecked) {
-            _checkedSourceIds.clear();
-            _mediaServerChecked = false;
-          } else {
-            _checkedSourceIds
-              ..clear()
-              ..addAll(sources.map((s) => s.id));
-            if (widget.sourceType.isMediaFamily) {
-              _mediaServerChecked = true;
-            }
-          }
-        });
-        _doSearch(_controller.text);
-      },
+  /// 字段分类行滚轮横向滚动（触控板左右滑）：只处理横向分量，
+  /// 纵向滚轮仍交给页面滚动，避免同时滚动列表与页面。
+  void _onFieldPointerSignal(PointerSignalEvent signal) {
+    if (signal is! PointerScrollEvent || !_fieldScrollController.hasClients) {
+      return;
+    }
+    final double dx = signal.scrollDelta.dx;
+    if (dx == 0) return;
+    final ScrollPosition position = _fieldScrollController.position;
+    final double target = (_fieldScrollController.offset - dx)
+        .clamp(0.0, position.maxScrollExtent);
+    if (target != _fieldScrollController.offset) {
+      _fieldScrollController.jumpTo(target);
+    }
+  }
+
+  /// 是否勾选了全部源（影视模块还要求媒体服务器一并勾选）。
+  bool _allSourcesSelected(List<PluginConfig> sources) =>
+      sources.every((s) => _checkedSourceIds.contains(s.id)) &&
+      (!widget.sourceType.isMediaFamily || _mediaServerChecked);
+
+  /// 源下拉触发器（M3E 药丸）：显示当前勾选概况，点击弹出源选择弹层。
+  ///
+  /// 文案：全选 →「全部源」；未选 →「选择源」；仅勾选一个源 → 该源名；
+  /// 其余 →「N 个源」。未全选时着色高亮，提示当前源范围已被收窄。
+  Widget _sourceDropdown(AppLocalizations l10n, List<PluginConfig> sources) {
+    final bool allSelected = _allSourcesSelected(sources);
+    final int count = _checkedSourceIds.length + (_mediaServerChecked ? 1 : 0);
+    final String label;
+    if (allSelected) {
+      label = l10n.sourceExportScopeAll;
+    } else if (count == 0) {
+      label = l10n.sourceExportScopePick;
+    } else if (count == 1 && _checkedSourceIds.length == 1) {
+      final id = _checkedSourceIds.first;
+      final idx = sources.indexWhere((s) => s.id == id);
+      label = idx >= 0 ? sources[idx].name : l10n.sourceGroupCount(count);
+    } else {
+      label = l10n.sourceGroupCount(count);
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 152),
+      child: AppFilterChip(
+        selected: !allSelected,
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(Icons.arrow_drop_down_rounded, size: 18),
+          ],
+        ),
+        tooltip: l10n.switchSource,
+        onSelected: (_) => _openSourcePicker(sources),
+      ),
     );
   }
 
-  /// 媒体服务器源 chip（仅影视模块）：作为可选源与普通源并列，勾选才参与
-  /// 搜索，不再无条件插入结果顶部。
-  Widget _mediaServerChip(AppLocalizations l10n) {
-    return FilterChip(
-      avatar: const Icon(Icons.dns_rounded, size: 16),
-      label: Text(l10n.mediaServerSettings),
-      selected: _mediaServerChecked,
-      onSelected: (bool value) {
-        AppHaptics.selectionClick();
-        setState(() => _mediaServerChecked = value);
-        _doSearch(_controller.text);
-      },
+  /// 打开源选择弹层，确认后更新勾选集并立即按新范围重搜。
+  Future<void> _openSourcePicker(List<PluginConfig> sources) async {
+    AppHaptics.selectionClick();
+    final SearchSourceSelection? picked = await showSearchSourcePicker(
+      context,
+      sources: sources,
+      selectedIds: _checkedSourceIds,
+      mediaServerSelected: _mediaServerChecked,
+      showMediaServer: widget.sourceType.isMediaFamily,
     );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _checkedSourceIds
+        ..clear()
+        ..addAll(picked.sourceIds);
+      _mediaServerChecked = picked.mediaServer;
+    });
+    _doSearch(_controller.text);
   }
 
   Widget _fieldPill(String label, String? field) {
     final selected = _searchField == field;
-    return ChoiceChip(
+    return AppFilterChip(
       label: Text(label),
       selected: selected,
       onSelected: (_) {
@@ -1030,10 +1138,22 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   void _showFailedSourcesSheet() =>
       showSourceFailureSheet(context, List<SourceFailure>.of(_failedSources));
 
-  Widget _buildResults(BuildContext context, AppLocalizations l10n) {
+  Widget _buildResults(
+    BuildContext context,
+    AppLocalizations l10n, {
+    bool embedHeader = false,
+  }) {
     if (_needSource) {
-      return AppEmptyState(
+      final Widget empty = AppEmptyState(
           icon: Icons.source_rounded, message: l10n.searchSelectSource);
+      if (!embedHeader) return empty;
+      // 跟随滑动但无结果列表可随滚：条件栏仍固定展示（用于重新选源）。
+      return Column(
+        children: <Widget>[
+          _buildHeader(context, l10n),
+          Expanded(child: empty),
+        ],
+      );
     }
 
     Widget mainBody;
@@ -1056,7 +1176,28 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
           onSecondaryAction: _showFailedSourcesSheet,
         );
       }
+      if (embedHeader) {
+        // 跟随滑动：结果列表尚未出现（加载中/空态/全失败），条件栏先固定在
+        // 内容上方；等结果列表出现后再并入列表首项随内容滚动。
+        mainBody = Column(
+          children: <Widget>[
+            _buildHeader(context, l10n),
+            Expanded(child: mainBody),
+          ],
+        );
+      }
     } else {
+      // 跟随滑动：条件栏（含失败原因条）作为滚动首项，随结果列表一起滚走。
+      final Widget? leading = embedHeader
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _buildHeader(context, l10n, inline: true),
+                if (_failedSources.isNotEmpty)
+                  _buildFailedSourcesBar(context, l10n),
+              ],
+            )
+          : null;
       // 结果逐源到达即插入列表；仍有源在搜/翻页追加时底部细进度条提示。
       mainBody = NotificationListener<ScrollNotification>(
         onNotification: (n) {
@@ -1071,9 +1212,19 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         },
         child: Column(
           children: <Widget>[
-            if (_failedSources.isNotEmpty)
-              _buildFailedSourcesBar(context, l10n),
-            Expanded(child: _grid ? _buildGrid(context) : _buildList(context)),
+            // 自动隐显模式保留折叠动画；跟随滑动模式已并入列表首项。
+            if (!embedHeader && _failedSources.isNotEmpty)
+              _collapsibleChrome(_buildFailedSourcesBar(context, l10n)),
+            Expanded(
+              child: KeyedSubtree(
+                // 跟随滑动：条件栏在列表首项，新一轮搜索从顶部开始，避免列表
+                // 停在旧位置导致条件栏留在屏幕外。
+                key: ValueKey<int>(embedHeader ? _searchGen : 0),
+                child: _grid
+                    ? _buildGrid(context, leading: leading)
+                    : _buildList(context, leading: leading),
+              ),
+            ),
             if (_loading || _loadingMore)
               const LinearProgressIndicator(minHeight: 2),
           ],
@@ -1095,76 +1246,85 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     );
   }
 
-  Widget _buildGrid(BuildContext context) {
+  Widget _buildGrid(BuildContext context, {Widget? leading}) {
     final layout = LayoutSettingsStore.instance.settings;
     final l10n = AppLocalizations.of(context);
-    final cross = layout.gridColumns;
-    final spacing = layout.gridSpacing;
-    final width = MediaQuery.of(context).size.width;
-    final itemW =
-        (width - AppTokens.spaceLg * 2 - spacing * (cross - 1)) / cross;
 
-    // 文本区高度：标题(可多行) + 作者 + 进度条 + 来源 + 间距，避免裁切/溢出。
-    // 网格间距/圆角/字号/标题行数/作者/进度均同步跟随全局布局设置。
-    final double textH =
-        (layout.showTitle ? layout.titleMaxLines * (layout.titleFontSize + 6) : 0.0) +
-        (layout.showAuthor ? 18.0 : 0.0) +
-        (layout.showProgress && layout.progressDisplay == ProgressDisplayMode.bar
-            ? 9.0
-            : 0.0) +
-        14.0 + // 来源(meta) 通常存在
-        12.0; // 间距
-
-    return GridView.builder(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: cross,
-        mainAxisSpacing: spacing,
-        crossAxisSpacing: spacing,
-        childAspectRatio: itemW / (itemW / AppTokens.coverAspectRatio + textH),
-      ),
-      itemCount: _results.length,
-      itemBuilder: (_, i) {
-        final item = _results[i];
-        final source =
-            context.read<SourceRepository>().getById(item.sourceId ?? '');
-        final String progKey = '${item.id}#${layout.showProgress}';
-        final future = _progressFutures.putIfAbsent(
-          progKey,
-          () => layout.showProgress
-              ? _computeProgress(item)
-              : Future<double?>.value(null),
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        final CoverGridGeometry geo = resolveCoverGrid(
+          availableWidth: c.maxWidth,
+          layout: layout,
+          horizontalPadding: AppTokens.spaceLg,
+          hasMeta: true, // 来源名/「本地」meta 槽位
         );
-        // 本地结果（导入/下载）无在线源，meta 显示「本地」标识。
-        final bool isLocal = item.extra?['isLocal'] == true;
-        return FutureBuilder<double?>(
-          future: future,
-          builder: (ctx, snap) => ContentCard(
-            coverUrl: item.coverUrl,
-            source: source,
-            title: _convText(item.title),
-            subtitle: _convText(item.author),
-            meta: isLocal ? l10n.subTabLocal : source?.name,
-            progress: snap.data,
-            width: itemW,
-            heroTag: 'search-${item.heroKey()}',
-            highlightQuery: _convText(_controller.text),
-            onTap: () => widget.onItemTap(item, 'search-${item.heroKey()}'),
+        final int placeholders = geo.placeholderCountFor(_results.length);
+        return CoverGrid(
+          geometry: geo,
+          titles: <String>[for (final item in _results) _convText(item.title)],
+          cellCount: _results.length + placeholders,
+          hasMeta: true, // 来源名/「本地」meta 槽位
+          titleStyle: Theme.of(context).textTheme.bodyMedium,
+          // 有前导条件栏时顶部内边距交给列表首项（条件栏紧贴搜索框），
+          // 无前导时保持原顶部留白。
+          padding: EdgeInsets.only(
+            top: leading == null ? AppTokens.spaceLg : 0,
+            bottom: AppTokens.spaceLg,
           ),
+          leading: leading,
+          cellBuilder: (BuildContext context, int i, int rowTitleLines) {
+            if (i >= _results.length) return const SizedBox.shrink();
+            final item = _results[i];
+            final source =
+                context.read<SourceRepository>().getById(item.sourceId ?? '');
+            final String progKey = '${item.id}#${layout.showProgress}';
+            final future = _progressFutures.putIfAbsent(
+              progKey,
+              () => layout.showProgress
+                  ? _computeProgress(item)
+                  : Future<double?>.value(null),
+            );
+            // 本地结果（导入/下载）无在线源，meta 显示「本地」标识。
+            final bool isLocal = item.extra?['isLocal'] == true;
+            return FutureBuilder<double?>(
+              future: future,
+              builder: (ctx, snap) => ContentCard(
+                coverUrl: item.coverUrl,
+                source: source,
+                title: _convText(item.title),
+                subtitle: _convText(item.author),
+                meta: isLocal ? l10n.subTabLocal : source?.name,
+                progress: snap.data,
+                width: geo.itemWidth,
+                titleLines: rowTitleLines,
+                heroTag: 'search-${item.heroKey()}',
+                highlightQuery: _convText(_controller.text),
+                onTap: () => widget.onItemTap(item, 'search-${item.heroKey()}'),
+              ),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _buildList(BuildContext context) {
+  Widget _buildList(BuildContext context, {Widget? leading}) {
     final layout = LayoutSettingsStore.instance.settings;
     final l10n = AppLocalizations.of(context);
     final isCompact = layout.listStyle == ListLayoutStyle.compact;
+    final bool hasLeading = leading != null;
     return ListView.separated(
-      padding: const EdgeInsets.all(AppTokens.spaceLg),
-      itemCount: _results.length,
+      padding: EdgeInsets.fromLTRB(
+        AppTokens.spaceLg,
+        hasLeading ? 0 : AppTokens.spaceLg,
+        AppTokens.spaceLg,
+        AppTokens.spaceLg,
+      ),
+      itemCount: _results.length + (hasLeading ? 1 : 0),
       separatorBuilder: (_, __) => const SizedBox(height: AppTokens.spaceMd),
-      itemBuilder: (_, i) {
+      itemBuilder: (_, int index) {
+        if (hasLeading && index == 0) return leading;
+        final int i = hasLeading ? index - 1 : index;
         final item = _results[i];
         final source =
             context.read<SourceRepository>().getById(item.sourceId ?? '');
@@ -1178,7 +1338,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
               vertical: isCompact ? AppTokens.spaceXs : AppTokens.spaceSm,
             ),
             leading: ClipRRect(
-              borderRadius: BorderRadius.circular(layout.coverRadius.toDouble()),
+              borderRadius:
+                  BorderRadius.circular(layout.coverRadius.toDouble()),
               child: SizedBox(
                 width: isCompact ? 40 : 56,
                 height: isCompact ? 56 : 78,
@@ -1238,7 +1399,8 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
                     },
                   )
                 : const Icon(Icons.chevron_right_rounded),
-            onTap: () => widget.onItemTap(item, 'search-${item.heroKey()}-list'),
+            onTap: () =>
+                widget.onItemTap(item, 'search-${item.heroKey()}-list'),
           ),
         );
       },
@@ -1267,8 +1429,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         final p = await NovelProgressManager().get(item.id);
         if (p != null) {
           if (p.totalChapters != null && p.totalChapters! > 0) {
-            return ((p.chapterIndex + 1) / p.totalChapters!)
-                .clamp(0.0, 1.0);
+            return ((p.chapterIndex + 1) / p.totalChapters!).clamp(0.0, 1.0);
           }
           if (p.chapterIndex > 0) return 0.02;
         }
@@ -1279,8 +1440,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         final p = await ComicProgressManager().get(item.id);
         if (p != null) {
           if (p.totalChapters != null && p.totalChapters! > 0) {
-            return ((p.chapterIndex + 1) / p.totalChapters!)
-                .clamp(0.0, 1.0);
+            return ((p.chapterIndex + 1) / p.totalChapters!).clamp(0.0, 1.0);
           }
           if (p.chapterIndex > 0) return 0.02;
         }

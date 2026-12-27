@@ -16,6 +16,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:nexhub/core/models/episode.dart';
@@ -38,6 +39,7 @@ import 'package:nexhub/features/player/presentation/video_player_screen.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 黑夜模式下注入网页的暗色样式（反向滤镜 + 媒体二次反转发回原色）。
 ///
@@ -174,9 +176,8 @@ class _BrowseSnifferScreenState extends State<BrowseSnifferScreen> {
       _env = WebviewSourceNetwork.instance.activeEnvironment;
       _envReady = true;
     } else {
-      _applyFuture = WebviewSourceNetwork.instance
-          .applyForSource(source)
-          .then((_) async {
+      _applyFuture =
+          WebviewSourceNetwork.instance.applyForSource(source).then((_) async {
         final env = WebviewSourceNetwork.instance.activeEnvironment;
         if (mounted) {
           setState(() {
@@ -369,8 +370,7 @@ class _BrowseSnifferScreenState extends State<BrowseSnifferScreen> {
             break;
           }
         }
-        final bytes =
-            lenValues == null ? null : int.tryParse(lenValues.first);
+        final bytes = lenValues == null ? null : int.tryParse(lenValues.first);
         if (bytes != null && mounted) {
           _sizes[m.url] = bytes;
           setState(() {});
@@ -420,13 +420,13 @@ class _BrowseSnifferScreenState extends State<BrowseSnifferScreen> {
     // 已就位；webViewEnvironment 是创建期参数，创建后再挂无效。
     if (_hookJs == null || !_envReady) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.snifferTitle)),
+        appBar: AppTopBar(title: Text(l10n.snifferTitle)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),
           tooltip: l10n.cancel,
@@ -847,7 +847,7 @@ class _BrowseSnifferScreenState extends State<BrowseSnifferScreen> {
     return Wrap(
       spacing: AppTokens.spaceXs,
       children: chips.entries.map((e) {
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(e.value),
           selected: _filter == e.key,
           visualDensity: VisualDensity.compact,

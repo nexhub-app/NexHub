@@ -87,7 +87,7 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
         .toList();
 
     return ListView(
-      padding: context.pageInset(AppTokens.spaceMd),
+      padding: context.contentPageInset(AppTokens.spaceMd),
       children: <Widget>[
         _buildImportBar(l10n),
         const SizedBox(height: AppTokens.spaceMd),
@@ -330,7 +330,7 @@ class _SourceManagerPanelState extends State<SourceManagerPanel> {
   Widget _buildImportPreview(AppLocalizations l10n) {
     final scheme = Theme.of(context).colorScheme;
     return ListView(
-      padding: context.pageInset(AppTokens.spaceMd),
+      padding: context.contentPageInset(AppTokens.spaceMd),
       children: <Widget>[
         if (_ageBlockedCount > 0)
           Container(

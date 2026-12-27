@@ -8,11 +8,13 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_m3e.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_search_field.dart';
 import 'package:nexhub/generated/app_localizations.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/platform/platform_service.dart';
 import './widgets/hero_carousel.dart';
@@ -57,6 +59,7 @@ import '../../sources/presentation/source_manager_screen.dart';
 import '../../home/presentation/browse_web_scrape_screen.dart';
 import '../../stats/presentation/stats_overview_screen.dart';
 import './widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -64,10 +67,13 @@ class SettingsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool expressive = NexSurfaceScope.isExpressive(context);
 
     final List<_Category> categories = _buildCategories(context, l10n);
 
     return AppShrinkTitleScaffold(
+      // Expressive 表面透出 HomeScreen 的主题色氛围底；Focus 保持纯色。
+      backgroundColor: expressive ? Colors.transparent : null,
       title: Text(l10n.settingsTitle),
       actions: <Widget>[
         IconButton(
@@ -79,8 +85,7 @@ class SettingsScreen extends StatelessWidget {
       // Legado MD3 观感：分类入口合并进一张连体卡（组内发丝分隔线）。
       body: ListView(
         // 文字列表：移动端避让玻璃底栏。
-        padding:
-            const EdgeInsets.all(AppTokens.spaceLg) + context.glassBarInset,
+        padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[
           const _HeroSection(),
           const SizedBox(height: AppTokens.spaceLg),
@@ -99,7 +104,8 @@ class SettingsScreen extends StatelessWidget {
                     onTap: () {
                       AppHaptics.selectionClick();
                       Navigator.of(context).push(
-                        AppPageRoute<void>(builder: (_) => c.builder()),
+                        NexM3ESettingsPageRoute<void>(
+                            builder: (_) => c.builder()),
                       );
                     },
                   ),
@@ -156,14 +162,18 @@ class SettingsScreen extends StatelessWidget {
   void _showSettingsSearch(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final List<_SettingEntry> entries = _buildSettingsRegistry(l10n);
-    showModalBottomSheet<void>(
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppTokens.radiusLg),
-        ),
-      ),
+      showDragHandle: expressive,
+      shape: expressive
+          ? NexM3E.sheetShape
+          : const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppTokens.radiusLg),
+              ),
+            ),
       builder: (BuildContext ctx) => _SettingsSearchSheet(entries: entries),
     );
   }
@@ -242,7 +252,15 @@ class SettingsScreen extends StatelessWidget {
       _SettingEntry(
         icon: Icons.font_download_rounded,
         title: l10n.appearanceFont,
-        keywords: const <String>['字体', '界面字体', 'font', '得意黑', '霞鹜文楷', '思源黑体', '自定义字体'],
+        keywords: const <String>[
+          '字体',
+          '界面字体',
+          'font',
+          '得意黑',
+          '霞鹜文楷',
+          '思源黑体',
+          '自定义字体'
+        ],
         builder: (_) => const SettingsAppearanceScreen(),
         scrollKeyId: 'appearance.font',
       ),
@@ -286,6 +304,23 @@ class SettingsScreen extends StatelessWidget {
         keywords: const <String>['背景图', 'hero', '头图'],
         builder: (_) => const SettingsAppearanceScreen(),
         scrollKeyId: 'appearance.hero',
+      ),
+      _SettingEntry(
+        icon: Icons.tune_rounded,
+        title: l10n.searchConditionDisplayTitle,
+        desc: l10n.searchConditionDisplayFollowDesc,
+        keywords: const <String>[
+          '搜索条件',
+          '搜索',
+          '源选择',
+          '分类',
+          '跟随滑动',
+          '自动隐显',
+          '隐藏',
+          '收起'
+        ],
+        builder: (_) => const SettingsAppearanceScreen(),
+        scrollKeyId: 'appearance.basic',
       ),
 
       // ───────────────── 详情页外观（外观与语言内分组） ─────────────────
@@ -528,7 +563,18 @@ class SettingsScreen extends StatelessWidget {
       _SettingEntry(
         icon: Icons.text_fields_rounded,
         title: l10n.novelSectionFont,
-        keywords: const <String>['字号', '字体', '行距', '段距', '字距', 'font'],
+        keywords: const <String>[
+          '字号',
+          '字体',
+          '行距',
+          '段距',
+          '字距',
+          'font',
+          '粗体',
+          '斜体',
+          '下划线',
+          '字重',
+        ],
         builder: (_) => const SettingsNovelReaderScreen(),
         scrollKeyId: 'novel.font',
       ),
@@ -990,10 +1036,10 @@ class SettingsScreen extends StatelessWidget {
       ),
       _SettingEntry(
         icon: Icons.format_underlined_rounded,
-        title: l10n.novelUnderlineDashed,
+        title: l10n.novelUnderlineStyle,
         keywords: const <String>['下划线', '虚线', '着重号'],
         builder: (_) => const SettingsNovelReaderScreen(),
-        scrollKeyId: 'novel.shadowUnderline',
+        scrollKeyId: 'novel.font',
       ),
       _SettingEntry(
         icon: Icons.title_rounded,
@@ -1047,8 +1093,8 @@ class SettingsScreen extends StatelessWidget {
       ),
       _SettingEntry(
         icon: Icons.blur_on_rounded,
-        title: l10n.novelSectionShadowUnderline,
-        keywords: const <String>['阴影', '下划线'],
+        title: l10n.novelSectionShadow,
+        keywords: const <String>['阴影', '文字阴影'],
         builder: (_) => const SettingsNovelReaderScreen(),
         scrollKeyId: 'novel.shadowUnderline',
       ),
@@ -1106,7 +1152,7 @@ class SettingsScreen extends StatelessWidget {
         title: l10n.novelUnderlineColor,
         keywords: const <String>['下划线颜色', '着重色'],
         builder: (_) => const SettingsNovelReaderScreen(),
-        scrollKeyId: 'novel.shadowUnderline',
+        scrollKeyId: 'novel.font',
       ),
       _SettingEntry(
         icon: Icons.format_color_fill_rounded,
@@ -1198,21 +1244,21 @@ class SettingsScreen extends StatelessWidget {
         title: l10n.novelUnderlineThickness,
         keywords: const <String>['下划线粗细'],
         builder: (_) => const SettingsNovelReaderScreen(),
-        scrollKeyId: 'novel.shadowUnderline',
+        scrollKeyId: 'novel.font',
       ),
       _SettingEntry(
         icon: Icons.horizontal_rule_rounded,
         title: l10n.novelUnderlineDashLength,
         keywords: const <String>['下划线长度', '虚线长'],
         builder: (_) => const SettingsNovelReaderScreen(),
-        scrollKeyId: 'novel.shadowUnderline',
+        scrollKeyId: 'novel.font',
       ),
       _SettingEntry(
         icon: Icons.horizontal_rule_rounded,
         title: l10n.novelUnderlineDashGap,
         keywords: const <String>['下划线间隔', '虚线间隔'],
         builder: (_) => const SettingsNovelReaderScreen(),
-        scrollKeyId: 'novel.shadowUnderline',
+        scrollKeyId: 'novel.font',
       ),
       _SettingEntry(
         icon: Icons.horizontal_rule_rounded,
@@ -4603,22 +4649,20 @@ class _SettingsSearchSheetState extends State<_SettingsSearchSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              TextField(
+              AppSearchField(
                 controller: _controller,
                 autofocus: true,
-                decoration: InputDecoration(
-                  hintText: l10n.search,
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear_rounded),
-                          onPressed: () {
-                            _controller.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                ),
+                hint: l10n.search,
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _controller.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
                 onChanged: (String v) => setState(() => _query = v),
               ),
               const SizedBox(height: AppTokens.spaceMd),
@@ -4658,7 +4702,7 @@ class _SettingsSearchSheetState extends State<_SettingsSearchSheet> {
                               }
                               Navigator.of(ctx).pop();
                               Navigator.of(context).push(
-                                AppPageRoute<void>(
+                                NexM3ESettingsPageRoute<void>(
                                   builder: e.builder,
                                 ),
                               );
@@ -4706,9 +4750,16 @@ class _HeroSection extends StatelessWidget {
       animation: store,
       builder: (BuildContext context, _) {
         final ColorScheme scheme = Theme.of(context).colorScheme;
+        final bool expressive = NexSurfaceScope.isExpressive(context);
+        final double heroRadius =
+            expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusLg;
         return Stack(
           children: <Widget>[
-            HeroCarousel(imageUrls: store.settings.heroImageUrls),
+            HeroCarousel(
+              imageUrls: store.settings.heroImageUrls,
+              height: expressive ? 220 : 200,
+              borderRadius: BorderRadius.circular(heroRadius),
+            ),
             Positioned(
               top: AppTokens.spaceSm,
               right: AppTokens.spaceSm,
@@ -4716,7 +4767,7 @@ class _HeroSection extends StatelessWidget {
                 tooltip: l10n.heroSettingsTitle,
                 onTap: () {
                   Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const SettingsHeroScreen(),
                     ),
                   );
@@ -4730,9 +4781,9 @@ class _HeroSection extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.all(AppTokens.spaceLg),
                 decoration: BoxDecoration(
-                  borderRadius: const BorderRadius.only(
-                    bottomLeft: Radius.circular(AppTokens.radiusLg),
-                    bottomRight: Radius.circular(AppTokens.radiusLg),
+                  borderRadius: BorderRadius.only(
+                    bottomLeft: Radius.circular(heroRadius),
+                    bottomRight: Radius.circular(heroRadius),
                   ),
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
@@ -4752,8 +4803,10 @@ class _HeroSection extends StatelessWidget {
                       'NexHub',
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
                             color: Colors.white,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.5,
+                            fontWeight:
+                                expressive ? FontWeight.w800 : FontWeight.w600,
+                            fontSize: expressive ? 28 : null,
+                            letterSpacing: expressive ? -0.2 : 0.5,
                           ),
                     ),
                     const SizedBox(height: 2),

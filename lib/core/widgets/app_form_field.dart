@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 
 /// 统一表单字段：标签 + 输入框。聚焦时边框变主色加粗、底色轻微上染、标签变主色，
 /// 平滑过渡，与 [AppSearchField] 手感一致。
@@ -57,36 +59,38 @@ class _AppFormFieldState extends State<AppFormField> {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color borderColor = _focused ? scheme.primary : scheme.outline;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    final bool reduceMotion = NexSurfaceScope.reduceMotionOf(context);
+    final Color borderColor = _focused
+        ? scheme.primary
+        : (expressive ? scheme.outlineVariant : scheme.outline);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         AnimatedDefaultTextStyle(
-          duration: AppTokens.durFast,
+          duration: reduceMotion ? Duration.zero : AppTokens.durFast,
           curve: Curves.easeOutCubic,
-          style: Theme.of(context)
-                  .textTheme
-                  .labelMedium
-                  ?.copyWith(
-                    color:
-                        _focused ? scheme.primary : scheme.onSurfaceVariant,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: _focused ? scheme.primary : scheme.onSurfaceVariant,
                   ) ??
               const TextStyle(),
           child: Text(widget.label),
         ),
         const SizedBox(height: AppTokens.spaceSm),
         AnimatedContainer(
-          duration: AppTokens.durFast,
+          duration: reduceMotion ? Duration.zero : AppTokens.durFast,
           curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            borderRadius: BorderRadius.circular(
+              expressive ? NexM3E.radiusLarge : AppTokens.radiusMd,
+            ),
             border: Border.all(
               color: borderColor,
               width: _focused ? 2 : 1,
             ),
-            color: _focused
-                ? scheme.primary.withValues(alpha: 0.06)
-                : null,
+            color: expressive
+                ? scheme.surfaceContainerHighest
+                : (_focused ? scheme.primary.withValues(alpha: 0.06) : null),
           ),
           child: TextField(
             controller: widget.controller,
@@ -99,9 +103,10 @@ class _AppFormFieldState extends State<AppFormField> {
               prefixIcon: widget.prefixIcon,
               suffixIcon: widget.suffixIcon,
               border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.spaceSm,
-                vertical: AppTokens.spaceXs + 4,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: expressive ? AppTokens.spaceLg : AppTokens.spaceSm,
+                vertical:
+                    expressive ? AppTokens.spaceMd : AppTokens.spaceXs + 4,
               ),
             ),
           ),

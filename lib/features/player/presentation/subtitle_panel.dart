@@ -16,6 +16,7 @@ import '../../../core/player/subtitle_offline_pipeline.dart';
 import '../../../core/player/subtitle_translation_controller.dart';
 import '../../../core/settings/player_settings.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import '../../../core/widgets/app_animations.dart';
@@ -57,7 +58,7 @@ class SubtitlePanel extends StatefulWidget {
     SubtitleTranslationController? translator,
     String? videoPath,
   }) {
-    return showModalBottomSheet<void>(
+    return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -157,58 +158,47 @@ class _SubtitlePanelState extends State<SubtitlePanel> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.85,
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _header(context, l10n, theme),
-          Flexible(
-            child: AppSheetBody(
-              child: AnimatedBuilder(
-                animation: widget.controller,
-                builder: (BuildContext context, _) {
-                  return ListView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppTokens.spaceLg,
-                      vertical: AppTokens.spaceSm,
-                    ),
-                    children: <Widget>[
-                      _trackSection(l10n, theme),
-                      const Divider(height: 1),
-                      _styleSection(l10n, theme),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      _offsetSection(l10n, theme),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      _visibleSection(l10n, theme),
-                      if (widget.translator != null) ...<Widget>[
-                        const SizedBox(height: AppTokens.spaceXs),
-                        const Divider(height: 1),
-                        _translationSection(l10n, theme),
-                      ],
-                      if ((widget.videoPath ?? '').isNotEmpty) ...<Widget>[
-                        const SizedBox(height: AppTokens.spaceXs),
-                        const Divider(height: 1),
-                        _offlineSection(l10n, theme),
-                      ],
-                      const SizedBox(height: AppTokens.spaceLg),
-                    ],
-                  );
-                },
+      child: AppSheetBody(
+        child: AnimatedBuilder(
+          animation: widget.controller,
+          builder: (BuildContext context, _) {
+            return ListView(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceLg,
+                vertical: AppTokens.spaceSm,
               ),
-            ),
-          ),
-        ],
+              children: <Widget>[
+                // 顶栏随内容一起滚动，不固定吸顶。
+                _header(context, l10n, theme),
+                _trackSection(l10n, theme),
+                const Divider(height: 1),
+                _styleSection(l10n, theme),
+                const SizedBox(height: AppTokens.spaceMd),
+                _offsetSection(l10n, theme),
+                const SizedBox(height: AppTokens.spaceXs),
+                _visibleSection(l10n, theme),
+                if (widget.translator != null) ...<Widget>[
+                  const SizedBox(height: AppTokens.spaceXs),
+                  const Divider(height: 1),
+                  _translationSection(l10n, theme),
+                ],
+                if ((widget.videoPath ?? '').isNotEmpty) ...<Widget>[
+                  const SizedBox(height: AppTokens.spaceXs),
+                  const Divider(height: 1),
+                  _offlineSection(l10n, theme),
+                ],
+                const SizedBox(height: AppTokens.spaceLg),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 
   Widget _header(BuildContext context, AppLocalizations l10n, ThemeData theme) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTokens.spaceLg,
-        AppTokens.spaceMd,
-        AppTokens.spaceSm,
-        AppTokens.spaceSm,
-      ),
+      padding: const EdgeInsets.only(bottom: AppTokens.spaceSm),
       child: Row(
         children: <Widget>[
           Expanded(

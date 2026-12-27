@@ -33,9 +33,10 @@ import '../../../core/theme/app_tokens.dart';
 import '../../downloads/presentation/download_list_screen.dart';
 import '../../downloads/presentation/downloaded_content_screen.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
 import 'widgets/settings_widgets.dart';
 import 'widgets/settings_search_target.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 下载管理主页面。
 class SettingsDownloadScreen extends StatelessWidget {
@@ -45,8 +46,8 @@ class SettingsDownloadScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.downloadManagementTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.downloadManagementTitle),
       body: SettingsAutoScroll(
         child: ListView(
           padding: context.pageInset(AppTokens.spaceLg),
@@ -61,7 +62,7 @@ class SettingsDownloadScreen extends StatelessWidget {
                   title: l10n.downloadListTitle,
                   subtitle: l10n.downloads,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const DownloadListScreen(),
                     ),
                   ),
@@ -71,7 +72,7 @@ class SettingsDownloadScreen extends StatelessWidget {
                   icon: Icons.download_done_rounded,
                   title: l10n.downloadedContent,
                   onTap: () => Navigator.of(context).push(
-                    AppPageRoute<void>(
+                    NexM3ESettingsPageRoute<void>(
                       builder: (_) => const DownloadedContentScreen(),
                     ),
                   ),
@@ -320,9 +321,8 @@ class _DownloadPathSettingState extends State<_DownloadPathSetting> {
       try {
         setState(() {
           _path = applied;
-          _displayName = picked.isEmpty
-              ? ''
-              : l10n.storageLocationSystemDownloads;
+          _displayName =
+              picked.isEmpty ? '' : l10n.storageLocationSystemDownloads;
         });
         await context.read<DownloadManager>().setDownloadBasePath(applied);
         if (mounted) {
@@ -428,9 +428,7 @@ class _DownloadPathSettingState extends State<_DownloadPathSetting> {
     final l10n = AppLocalizations.of(context);
     final String subtitle = _displayName.isNotEmpty
         ? _displayName
-        : (isOhosDocPath(_path)
-            ? l10n.storageLocationSystemDownloads
-            : _path);
+        : (isOhosDocPath(_path) ? l10n.storageLocationSystemDownloads : _path);
     return SettingsTile(
       icon: Icons.folder_rounded,
       title: l10n.downloadPath,
@@ -469,7 +467,7 @@ class _DownloaderTypeSettingState extends State<_DownloaderTypeSetting> {
       };
 
   Future<void> _showDialog(AppLocalizations l10n) async {
-    final selected = await showDialog<DownloaderType>(
+    final selected = await showNexSettingsDialog<DownloaderType>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(l10n.downloaderSelectTitle),
@@ -716,7 +714,7 @@ class _AutoDeleteExcludeSettingState extends State<_AutoDeleteExcludeSetting> {
       );
     }
 
-    await showModalBottomSheet<void>(
+    await showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -895,7 +893,7 @@ class _ComicFormatSetting extends StatelessWidget {
       );
     }
 
-    await showModalBottomSheet<void>(
+    await showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -982,7 +980,7 @@ class _NovelFormatSetting extends StatelessWidget {
       );
     }
 
-    await showModalBottomSheet<void>(
+    await showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(

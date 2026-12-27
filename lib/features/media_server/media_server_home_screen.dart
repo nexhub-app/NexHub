@@ -7,6 +7,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -24,6 +25,7 @@ import '../settings/presentation/media_server_manage_screen.dart';
 import 'media_server_detail_screen.dart';
 import 'media_server_library_screen.dart';
 import 'media_server_widgets.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 首页一次性加载的数据块。
 class _HomeData {
@@ -151,7 +153,7 @@ class _MediaServerHomeScreenState extends State<MediaServerHomeScreen> {
     final logged = auth.servers.where((s) => s.loggedIn).toList();
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.mediaServerSettings)),
+      appBar: AppTopBar(title: Text(l10n.mediaServerSettings)),
       body: logged.isEmpty
           ? _EmptyServers(onAdd: _openManage)
           : _buildBody(context, logged, l10n),
@@ -210,7 +212,7 @@ class _MediaServerHomeScreenState extends State<MediaServerHomeScreen> {
           for (final s in logged)
             Padding(
               padding: const EdgeInsets.only(right: AppTokens.spaceSm),
-              child: ChoiceChip(
+              child: AppFilterChip(
                 label: Text(s.name),
                 selected: s.id == _active?.id,
                 onSelected: (_) {
@@ -480,8 +482,8 @@ class _ResumeCard extends StatelessWidget {
       final remainingMin =
           ((runtime - ticks) ~/ 10000 ~/ 1000 ~/ 60).clamp(0, 100000);
       if (remainingMin > 0) {
-        subtitle = AppLocalizations.of(context)
-            .mediaServerRemaining('$remainingMin');
+        subtitle =
+            AppLocalizations.of(context).mediaServerRemaining('$remainingMin');
       }
     }
     return _PosterTile(
@@ -531,7 +533,11 @@ class _LibraryGrid extends StatelessWidget {
 
   const _LibraryGrid({required this.client, required this.libraries});
 
-  static const Set<String> _supported = <String>{'movies', 'tvshows', 'boxsets'};
+  static const Set<String> _supported = <String>{
+    'movies',
+    'tvshows',
+    'boxsets'
+  };
 
   @override
   Widget build(BuildContext context) {

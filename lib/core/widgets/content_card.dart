@@ -2,10 +2,50 @@ import 'package:material_ui/material_ui.dart';
 import '../models/plugin_config.dart';
 import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
+import '../theme/nex_m3e.dart';
+import '../theme/nex_surface_scope.dart';
 import '../utils/utf16_sanitizer.dart';
 import 'app_animations.dart';
 import 'app_cover_image.dart';
 import 'highlight_text.dart';
+
+// 卡片文字区固定槽位高度（与 [ContentCard] 内部布局一一对应，改槽位需同步改这里）。
+const double _kAuthorLineHeight = 16; // bodySmall 11 * height 1.45 ≈ 16
+const double _kMetaLineHeight = 14; // labelSmall 10 * height 1.4 = 14
+const double _kProgressSlotHeight = 5;
+
+/// 卡片封面下方文字区固定总高：同一行卡片等高，封面不因标题行数而变高变矮。
+///
+/// [hasMeta] 表示该卡片带 meta（来源/年份）槽位。
+/// [titleLines] 为该行作品实际占用的最高标题行数（缺省用布局设置的最大行数）。
+/// 网格单元格高度、固定高度横排容器都按此函数计算，保证卡片内容与行高严丝合缝。
+double contentCardTextHeight(
+  LayoutSettings layout, {
+  bool hasMeta = false,
+  int? titleLines,
+}) {
+  final int lines = (titleLines ?? layout.titleMaxLines).clamp(1, 3);
+  double h = AppTokens.spaceXs; // 封面与标题间距
+  if (layout.showTitle) {
+    h += layout.titleFontSize * 1.5 * lines;
+  }
+  if (layout.showAuthor) h += AppTokens.spaceXxs + _kAuthorLineHeight;
+  if (hasMeta) h += AppTokens.spaceXxs + _kMetaLineHeight;
+  if (layout.showProgress && layout.progressDisplay == ProgressDisplayMode.bar) {
+    h += AppTokens.spaceXs + _kProgressSlotHeight;
+  }
+  return h;
+}
+
+/// 指定封面宽度的 [ContentCard] 固定总高（固定比例封面 + 文字槽位）。
+double contentCardHeight(
+  double width,
+  LayoutSettings layout, {
+  bool hasMeta = false,
+  int? titleLines,
+}) =>
+    width / AppTokens.coverAspectRatio +
+    contentCardTextHeight(layout, hasMeta: hasMeta, titleLines: titleLines);
 
 /// 内容卡片（封面 + 标题 + 元信息 + 进度条/徽标）。
 /// 动漫 / 漫画 / 小说 / 影视 四模块共用的统一卡片。
@@ -21,6 +61,9 @@ class ContentCard extends StatelessWidget {
   final VoidCallback? onTap;
   final String? heroTag;
   final double width;
+
+  /// 标题占位行数：由所在行作品的最高标题行数决定（缺省用布局最大行数）。
+  final int? titleLines;
 
   /// 搜索关键词高亮：非空时标题中命中的片段以主题色加粗强调
   /// （搜索结果列表用；普通卡片不传保持原样）。
@@ -40,6 +83,7 @@ class ContentCard extends StatelessWidget {
     this.heroTag,
     this.source,
     this.width = 120,
+    this.titleLines,
     this.entranceKey,
     this.highlightQuery,
   });
@@ -48,6 +92,14 @@ class ContentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final LayoutSettings layout = LayoutSettingsStore.instance.settings;
+    final bool expressive = NexSurfaceScope.isExpressive(context);
+    // M3E：封面统一至少 16 圆角（respect 用户更大的自定义值），
+    // 让书架/搜索结果里的卡片一眼区别于旧 MD3 小圆角。
+    final double coverRadius = expressive
+        ? (layout.coverRadius < NexM3E.radiusLarge
+            ? NexM3E.radiusLarge
+            : layout.coverRadius)
+        : layout.coverRadius;
     // 渲染层兜底：标题/副标题来自各种持久化与网络入口，若含孤立 UTF-16
     // 代理项（鸿蒙引擎会抛 `string is not well-formed UTF-16` 并闪退），
     // 在此统一替换为 U+FFFD，避免卡片 Text 崩溃。
@@ -57,18 +109,26 @@ class ContentCard extends StatelessWidget {
     final bool _showProg =
         layout.showProgress && progress != null && progress! > 0;
     final bool _asBar = layout.progressDisplay == ProgressDisplayMode.bar;
+    // 封面锁死为固定比例（宽 / coverAspectRatio），不随标题行数或父级高度伸缩。
+    final double coverHeight = width / AppTokens.coverAspectRatio;
+    final int effectiveTitleLines =
+        (titleLines ?? layout.titleMaxLines).clamp(1, 3);
+    final double titleSlotHeight =
+        layout.titleFontSize * 1.5 * effectiveTitleLines;
     final Widget body = SizedBox(
       width: width,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        borderRadius: BorderRadius.circular(
+          expressive ? NexM3E.radiusExtraLarge : AppTokens.radiusMd,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            // 封面用 Expanded 占满父约束（网格单元 200px）剩余高度，
-            // 避免「固定封面高(≈171) + 标题/作者/年份几行文字」超出单元高度导致 RenderFlex 溢出。
-            Expanded(
+            SizedBox(
+              width: width,
+              height: coverHeight,
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
@@ -77,74 +137,124 @@ class ContentCard extends StatelessWidget {
                     source: source,
                     title: safeTitle,
                     width: width,
-                    height: null,
+                    height: coverHeight,
                     heroTag: heroTag,
-                    radius: layout.coverRadius,
+                    radius: coverRadius,
                   ),
                   // 封面左下角：进度百分比徽标（仅"文字"显示方式时）
                   if (_showProg && !_asBar)
                     Positioned(
-                    left: AppTokens.spaceSm,
-                    bottom: AppTokens.spaceSm,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.spaceSm, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: scheme.primary.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      ),
-                      child: Text(
-                        '${(progress! * 100).toInt()}%',
-                        style:
-                            TextStyle(color: scheme.onPrimary, fontSize: 11),
+                      left: AppTokens.spaceSm,
+                      bottom: AppTokens.spaceSm,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.spaceSm,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary
+                              .withValues(alpha: expressive ? 0.94 : 0.88),
+                          borderRadius: BorderRadius.circular(
+                            expressive ? NexM3E.radiusFull : AppTokens.radiusSm,
+                          ),
+                        ),
+                        child: Text(
+                          '${(progress! * 100).toInt()}%',
+                          style: TextStyle(
+                            color: scheme.onPrimary,
+                            fontSize: expressive ? 12 : 11,
+                            fontWeight:
+                                expressive ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppTokens.spaceXs),
-            if (layout.showTitle)
-              HighlightText(
-                text: safeTitle,
-                query: highlightQuery,
-                maxLines: layout.titleMaxLines,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontSize: layout.titleFontSize,
-                    ),
+                ],
               ),
-            if (subtitle != null && layout.showAuthor) ...<Widget>[
+            ),
+            const SizedBox(height: AppTokens.spaceXs),
+            // 以下文字槽位高度固定（见 [contentCardTextHeight]）：
+            // 标题不足最大行数、无作者/无来源时也保留空槽，同行卡片封面等高。
+            if (layout.showTitle)
+              SizedBox(
+                height: titleSlotHeight,
+                width: double.infinity,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: HighlightText(
+                    text: safeTitle,
+                    query: highlightQuery,
+                    maxLines: effectiveTitleLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: layout.titleFontSize,
+                          fontWeight: expressive ? FontWeight.w700 : null,
+                          letterSpacing: expressive ? -0.1 : null,
+                        ),
+                  ),
+                ),
+              ),
+            if (layout.showAuthor) ...<Widget>[
               const SizedBox(height: AppTokens.spaceXxs),
-              Text(safeSubtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
+              SizedBox(
+                height: _kAuthorLineHeight,
+                width: double.infinity,
+                child: safeSubtitle == null
+                    ? null
+                    : Align(
+                        alignment: Alignment.topLeft,
+                        child: Text(safeSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant)),
+                      ),
+              ),
             ],
             if (meta != null) ...<Widget>[
               const SizedBox(height: AppTokens.spaceXxs),
-              Text(meta!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .labelSmall
-                      ?.copyWith(color: scheme.onSurfaceVariant)),
-            ],
-            // 底部线性进度条（仅"进度条"显示方式时）
-            if (_showProg && _asBar) ...<Widget>[
-              const SizedBox(height: AppTokens.spaceXs),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 3,
-                  backgroundColor: scheme.surfaceContainerHighest,
-                  color: scheme.primary,
+              SizedBox(
+                height: _kMetaLineHeight,
+                width: double.infinity,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Text(meta!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant)),
                 ),
+              ),
+            ],
+            // 底部线性进度条槽位（仅"进度条"显示方式时）：无进度也保留同高。
+            if (layout.showProgress && _asBar) ...<Widget>[
+              const SizedBox(height: AppTokens.spaceXs),
+              SizedBox(
+                height: _kProgressSlotHeight,
+                width: double.infinity,
+                child: _showProg
+                    ? Center(
+                        child: SizedBox(
+                          height: expressive ? 5 : 3,
+                          width: double.infinity,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              expressive ? NexM3E.radiusFull : 2,
+                            ),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: expressive ? 5 : 3,
+                              backgroundColor: scheme.surfaceContainerHighest,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ),
+                      )
+                    : null,
               ),
             ],
           ],

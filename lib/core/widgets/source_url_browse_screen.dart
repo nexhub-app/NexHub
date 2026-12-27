@@ -8,6 +8,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../models/media_item.dart';
@@ -20,6 +21,7 @@ import '../services/config_loader.dart';
 import '../settings/layout_settings.dart';
 import '../theme/app_tokens.dart';
 import 'content_card.dart';
+import 'content_grid.dart';
 
 /// 用真实页面网址直接浏览该页内容（作者页 / 标签页 / 任意列表页）。
 ///
@@ -163,18 +165,6 @@ class _SourceUrlBrowseScreenState extends State<SourceUrlBrowseScreen> {
     return seed.endsWith('/') ? '${seed}page/$page' : '$seed/page/$page';
   }
 
-  double _textAreaHeight(LayoutSettings layout) {
-    if (!layout.showTitle && !layout.showAuthor) return 4;
-    final lineHeight = layout.titleFontSize * 1.4;
-    var lines = 0.0;
-    if (layout.showTitle) lines += layout.titleMaxLines.toDouble();
-    if (layout.showAuthor) lines += 1.0;
-    if (layout.showProgress && layout.progressDisplay == ProgressDisplayMode.bar) {
-      lines += 0.3;
-    }
-    return lineHeight * lines + 12;
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -182,7 +172,7 @@ class _SourceUrlBrowseScreenState extends State<SourceUrlBrowseScreen> {
     final bool busy = _loading;
     final bool footer = busy || (!_hasMore && _items.isNotEmpty);
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppTopBar(title: Text(widget.title)),
       body: _initialLoaded && _items.isEmpty
           ? Center(
               child: _error != null
@@ -205,27 +195,29 @@ class _SourceUrlBrowseScreenState extends State<SourceUrlBrowseScreen> {
             )
           : LayoutBuilder(
               builder: (c, constraints) {
-                final width = constraints.maxWidth;
-                final cross = layout.layoutMode == LayoutMode.list
-                    ? 1
-                    : layout.gridColumns;
-                final spacing = layout.gridSpacing;
-                final itemW = layout.layoutMode == LayoutMode.list
-                    ? width - AppTokens.spaceLg * 2
-                    : (width - AppTokens.spaceLg * 2 - spacing * (cross - 1)) / cross;
-                final childAspectRatio =
-                    itemW / (itemW / AppTokens.coverAspectRatio + _textAreaHeight(layout));
-                return GridView.builder(
+                // 网格：封面锁死、列数跟随布局设置；列表模式退化为单列全宽卡片。
+                final bool listMode = layout.layoutMode == LayoutMode.list;
+                final CoverGridGeometry geo = resolveCoverGrid(
+                  availableWidth: constraints.maxWidth,
+                  layout: listMode
+                      ? layout.copyWith(gridColumns: 1)
+                      : layout,
+                  horizontalPadding: AppTokens.spaceLg,
+                  maxContentWidth: listMode ? double.infinity : null,
+                );
+                final int totalCells = _items.length + (footer ? 1 : 0);
+                final int placeholders = geo.placeholderCountFor(totalCells);
+                return CoverGrid(
+                  geometry: geo,
+                  titles: <String>[for (final item in _items) item.title],
+                  cellCount: totalCells + placeholders,
+                  titleStyle: Theme.of(context).textTheme.bodyMedium,
                   controller: _scroll,
-                  padding: const EdgeInsets.all(AppTokens.spaceLg),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cross,
-                    mainAxisSpacing: spacing,
-                    crossAxisSpacing: spacing,
-                    childAspectRatio: childAspectRatio,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppTokens.spaceLg,
                   ),
-                  itemCount: _items.length + (footer ? 1 : 0),
-                  itemBuilder: (ctx, i) {
+                  cellBuilder: (BuildContext ctx, int i, int rowTitleLines) {
+                    if (i >= totalCells) return const SizedBox.shrink();
                     if (i >= _items.length) {
                       if (busy) {
                         return const Center(
@@ -244,7 +236,8 @@ class _SourceUrlBrowseScreenState extends State<SourceUrlBrowseScreen> {
                       coverUrl: item.coverUrl,
                       source: widget.source,
                       subtitle: layout.showAuthor ? item.author : null,
-                      width: itemW,
+                      width: geo.itemWidth,
+                      titleLines: rowTitleLines,
                       heroTag: '${widget.title}-${item.id}',
                       onTap: () => widget.onItemTap(item, '${widget.title}-${item.id}'),
                     );

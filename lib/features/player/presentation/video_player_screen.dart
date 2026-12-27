@@ -15,6 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../../core/async_session.dart';
+import '../../../core/widgets/app_filter_chip.dart';
+import '../../../core/widgets/app_list_tile.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/danmaku/bilibili_danmaku_service.dart';
 import '../../../core/comic/image_favorite_manager.dart';
@@ -42,6 +44,7 @@ import '../../../core/player/pip_actions_bridge.dart';
 import '../../../core/player/play_queue_store.dart';
 import '../../../core/player/subtitle_translation_controller.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/platform/harmony_continuation.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/player_settings.dart';
@@ -65,11 +68,13 @@ import '../../verification/presentation/webview_verification_screen.dart';
 import 'audio_lyrics_view.dart';
 import '../../../core/settings/danmaku_config.dart';
 import '../../../core/theme/app_tokens.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_log.dart';
 import '../../../core/local/local_content_manager.dart' show isDocUri;
 import '../../../core/local/saf_bridge.dart' show resolveSafVideoFile;
 import '../../../core/widgets/app_error_state.dart';
 import '../../../core/player/player_runtime.dart';
+import 'video_auto_next_countdown.dart';
 import '../../../core/platform/ohos_public_storage.dart'
     show OhosPublicStorage, isOhosDocPath, ohosDocJoin, ohosDocToPlainPath;
 import '../../../core/platform/ohos_storage_location_sheet.dart';
@@ -134,7 +139,7 @@ const List<Color> _danmakuPresetColors = <Color>[
 /// 下一集等在线专属按钮，保留弹幕（可选）、进度记忆（用 [itemId] =
 /// `'local_${file.path.hashCode}'`）、播放器设置。调用方需将 [itemId] 设为
 /// `'local_${file.path.hashCode}'`，[episode] 可用文件名构造占位 Episode。
-class VideoPlayerScreen extends StatefulWidget {
+class VideoPlayerScreen extends StatefulWidget implements FocusSurfacePage {
   final String title;
   final Episode episode;
   final String sourceId;
@@ -222,7 +227,7 @@ class VideoPlayerScreen extends StatefulWidget {
 }
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   // 注意：_controller 不在 initState 同步创建，而是在 _init() 中、等上一次播放器
   // 原生释放完成后再创建。否则新 Player 的 mpv 上下文会与尚未释放的旧 surface
   // 重叠，连续多次打开会在第三次冲突杀进程（Lost connection to device）。
@@ -302,20 +307,27 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 与按分钟模式互斥，跨集保留（配合 ）；播完一集递减，归零暂停。
   int _sleepEpisodesRemaining = 0;
 
-  /// 自动连播倒计时：播完一集后按设置的秒数延迟连播，期间底部
-  /// SnackBar 实时显示剩余秒数并可取消；0（未配置）时保持立即连播。
+  /// 自动连播倒计时：播完一集后按设置的秒数延迟连播，期间左下角提示条
+  /// 实时显示剩余秒数并可取消；0（未配置）时保持立即连播。
   Timer? _autoNextCountdownTimer;
 
-  /// 倒计时剩余秒数（SnackBar 内容实时刷新用）。
+  /// 倒计时剩余秒数（提示条内容实时刷新用）。
   final ValueNotifier<int> _autoNextCountdownLeft = ValueNotifier<int>(0);
+
+  /// 倒计时总秒数（进度环用）；[_autoNextWorkTitle] 非空表示跨作品连播，
+  /// 回调显示下一部作品名。
+  int _autoNextCountdownTotal = 0;
+  String? _autoNextWorkTitle;
 
   StreamSubscription<Duration>? _positionSub;
   StreamSubscription<bool>? _completedSub;
   StreamSubscription<void>? _stallSub;
+
   /// 直播追回订阅：长暂停恢复 / 持续缓冲时由边缘监控触发，重开回直播
   /// 边缘（见 [PlayerController.liveRejoinStream]）。
   StreamSubscription<LiveRejoinReason>? _liveRejoinSub;
   StreamSubscription<String>? _decodeFallbackSub;
+
   /// 底层流错误订阅：mpv 端流死亡（连接中断 / 直播流到期）可能既不触发
   /// completed 也不满足 stall 检测条件（playing=false 时 stall 检测跳过），
   /// 此前没有任何恢复路径——「断流卡死不恢复」的缺口，统一路由到自动重连。
@@ -414,6 +426,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 控制栏隐藏租约计数：拖动进度 / 打开菜单时递增，禁止自动隐藏；
   /// 释放归零后重启自动隐藏倒计时。
   int _panelHoldCount = 0;
+
+  /// 控制栏上方「倍速直选列表」展开状态（不弹底部窗口，点选即生效）。
+  bool _speedPickerOpen = false;
+
+  /// 倍速列表从控制栏向上延伸的展开动画（0=收起，1=展开）。
+  late final AnimationController _speedPickerController;
+  late final Animation<double> _speedPickerAnim;
 
   /// 持有控制栏：禁止自动隐藏（拖动进度条 / 菜单打开期间调用）。
   void _acquirePanelHold() {
@@ -801,6 +820,14 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _speedPickerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    _speedPickerAnim = CurvedAnimation(
+      parent: _speedPickerController,
+      curve: Curves.easeOutCubic,
+    );
     // 首帧后把默认弹幕设置（字号/不透明度/区域）同步到弹幕层，
     // 否则覆盖层会沿用 canvas_danmaku 的默认值（区域=全屏、字号=16）。
     // 注意：此时 _controller 尚未创建（在 _init 中等旧播放器释放后才建），
@@ -1999,7 +2026,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final opCtl = TextEditingController(text: _fmtMmSs(_skipOpEndSec));
     final edCtl = TextEditingController(text: _fmtMmSs(_skipEdStartSec));
     var auto = _skipAuto;
-    final saved = await showDialog<bool>(
+    final saved = await showNexFocusDialog<bool>(
       context: context,
       builder: (BuildContext dialogCtx) => StatefulBuilder(
         builder: (BuildContext ctx, StateSetter setDlg) => AppAlertDialog(
@@ -2344,7 +2371,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       BuildContext ctx, AppLocalizations l10n) async {
     final settings = MediaServerPlaybackSettings.instance;
     await settings.load();
-    final picked = await showDialog<MediaServerBitrateTier>(
+    final picked = await showNexFocusDialog<MediaServerBitrateTier>(
       context: ctx,
       builder: (dialogCtx) => SimpleDialog(
         title: Text(l10n.mediaServerBitrateTier),
@@ -2406,7 +2433,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       final streams =
           _serverLastInfo?.audioStreams ?? const <ServerMediaStream>[];
       if (streams.isEmpty) return;
-      final picked = await showModalBottomSheet<int>(
+      final picked = await showNexFocusPanel<int>(
         context: ctx,
         isScrollControlled: true,
         builder: (sheetCtx) => SafeArea(
@@ -2442,7 +2469,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         .toList();
     if (tracks.isEmpty) return;
     final current = _controller.currentAudioTrack;
-    final picked = await showModalBottomSheet<AudioTrack>(
+    final picked = await showNexFocusPanel<AudioTrack>(
       context: ctx,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
@@ -2504,7 +2531,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     // 直播流不存在「播完」：媒体结束事件实为断流（mpv end-file），走
     // 自动重连从直播边缘续播，而不是清进度 / 推进集数 / 连播。
     if (_controller.isLive) {
-      if (!_reconnecting && !_reconnectExhausted &&
+      if (!_reconnecting &&
+          !_reconnectExhausted &&
           !_controller.isWithinSeekGrace) {
         AppLog.instance.w('[直播] 流结束事件，按断流自动重连');
         unawaited(_reconnect());
@@ -2594,34 +2622,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 归零后播放下一集。期间控制层常显，便于用户看清提示。
   void _startAutoNextCountdown(int seconds) {
     _cancelAutoNextCountdown();
+    _autoNextWorkTitle = null;
+    _autoNextCountdownTotal = seconds;
     _autoNextCountdownLeft.value = seconds;
     _uiHideTimer?.cancel();
     if (mounted) {
       setState(() => _uiVisible = true);
-      try {
-        final l10n = AppLocalizations.of(context);
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              duration: Duration(seconds: seconds + 1),
-              // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
-              // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
-              persist: false,
-              content: ValueListenableBuilder<int>(
-                valueListenable: _autoNextCountdownLeft,
-                builder: (BuildContext ctx, int left, Widget? child) =>
-                    Text(l10n.playerAutoNextCountdown(left)),
-              ),
-              action: SnackBarAction(
-                label: l10n.cancel,
-                onPressed: _cancelAutoNextCountdown,
-              ),
-            ),
-          );
-      } on Object {
-        // context 已失活则只走静默倒计时。
-      }
     }
     _autoNextCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = _autoNextCountdownLeft.value - 1;
@@ -2631,12 +2637,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
       _cancelAutoNextCountdown();
       if (!mounted || _disposed) return;
-      try {
-        // 倒计时归零切集前撤下提示条，避免盖住切集提示。
-        ScaffoldMessenger.of(context).clearSnackBars();
-      } on Object {
-        // context 已失活则忽略。
-      }
       _goNextEpisode();
     });
   }
@@ -2740,34 +2740,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   /// 跨作品连播倒计时（复用自动连播倒计时机制，提示下一部作品名）。
   void _showNextWorkCountdown(QueuedWork next, int seconds) {
     _cancelAutoNextCountdown();
+    _autoNextWorkTitle = next.title;
+    _autoNextCountdownTotal = seconds;
     _autoNextCountdownLeft.value = seconds;
     _uiHideTimer?.cancel();
     if (mounted) {
       setState(() => _uiVisible = true);
-      try {
-        final l10n = AppLocalizations.of(context);
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              duration: Duration(seconds: seconds + 1),
-              // 3.38 起带 action 的 SnackBar 默认常驻（persist 隐式为 true），
-              // 显式关闭以恢复「到时自动消失」，避免手动切集/退出后残留。
-              persist: false,
-              content: ValueListenableBuilder<int>(
-                valueListenable: _autoNextCountdownLeft,
-                builder: (BuildContext c, int left, Widget? child) =>
-                    Text('${l10n.playerAutoNextWork(next.title)} ($left)'),
-              ),
-              action: SnackBarAction(
-                label: l10n.cancel,
-                onPressed: _cancelAutoNextCountdown,
-              ),
-            ),
-          );
-      } on Object {
-        // context 已失活则只走静默倒计时。
-      }
     }
     _autoNextCountdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final left = _autoNextCountdownLeft.value - 1;
@@ -2777,11 +2755,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       }
       _cancelAutoNextCountdown();
       if (!mounted || _disposed) return;
-      try {
-        ScaffoldMessenger.of(context).clearSnackBars();
-      } on Object {
-        // ignore
-      }
       unawaited(_queueStore.getQueue().then((q) {
         if (q.isEmpty) return;
         unawaited(_replaceWithQueuedWork(q.first, q));
@@ -2892,7 +2865,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final queue = await _queueStore.getQueue();
     final current = await _queueStore.getCurrent();
     if (!mounted) return;
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -3121,6 +3094,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         unawaited(_reconnect());
     }
   }
+
   ///
   /// 瞬态错误（可恢复的 demuxer 抖动 / 单帧失败）下播放会自行恢复，不去
   /// 动播放器；真正断流时 mpv 进入 idle 态——此前这条路径上没有任何恢复
@@ -3138,8 +3112,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       if (_controller.isWithinSeekGrace) return;
       try {
         final idle = await _controller.backend.getProperty('idle-active');
-     // mpv 字符串格式布尔为 yes/no（media_kit 个别版本回传 true/false），二者
-     // 都认；其余值按瞬态处理，不冒险重连。
+        // mpv 字符串格式布尔为 yes/no（media_kit 个别版本回传 true/false），二者
+        // 都认；其余值按瞬态处理，不冒险重连。
         if (idle != 'yes' && idle != 'true') {
           return;
         }
@@ -3868,7 +3842,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         const Duration(milliseconds: 600)) {
       return;
     }
-    setState(() => _uiVisible = !_uiVisible);
+    setState(() {
+      _uiVisible = !_uiVisible;
+      if (!_uiVisible) _closeSpeedPicker();
+    });
     if (_uiVisible) {
       _scheduleUiHide();
     } else {
@@ -4113,95 +4090,122 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
   }
 
-  /// 倍速选择面板（底部弹出，点击即生效）。
-  void _showSpeedPicker(AppLocalizations l10n) {
-    const speeds = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
-    final current = _controller.playbackSpeed;
+  /// 切换控制栏上方的倍速直选列表（不弹底部窗口，点选即生效）。
+  void _toggleSpeedPicker() {
+    setState(() => _speedPickerOpen = !_speedPickerOpen);
+    if (_speedPickerOpen) {
+      _acquirePanelHold();
+      unawaited(_speedPickerController.forward());
+    } else {
+      unawaited(_speedPickerController.reverse());
+      _releasePanelHold();
+    }
+  }
 
-    // 面板打开期间持有控制栏，禁止自动隐藏。
-    _acquirePanelHold();
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (BuildContext ctx) {
-        final mq = MediaQuery.of(ctx);
-        return SafeArea(
+  /// 收起倍速直选列表（控制栏隐藏 / 打开其他面板时调用）。
+  void _closeSpeedPicker() {
+    if (!_speedPickerOpen) return;
+    _speedPickerOpen = false;
+    unawaited(_speedPickerController.reverse());
+    _releasePanelHold();
+  }
+
+  /// 应用倍速并收起直选列表。
+  void _selectSpeed(double s) {
+    setState(() {
+      _speedPickerOpen = false;
+      _playerSettings = _playerSettings.copyWith(playbackSpeed: s);
+    });
+    unawaited(_speedPickerController.reverse());
+    _releasePanelHold();
+    unawaited(_controller.setPlaybackSpeed(s));
+    unawaited(_saveEpisodeSetting('playbackSpeed', s));
+    _applyDanmakuOption();
+  }
+
+  /// 倍速竖向列表：从控制栏当前位置向上延伸展开，带高度 / 淡入 / 上滑动画。
+  Widget _buildSpeedPickerList() {
+    const speeds = <double>[0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+    double current = 1.0;
+    try {
+      current = _controller.playbackSpeed;
+    } on Object {
+      // 读取失败回退 1.0。
+    }
+    final theme = Theme.of(context);
+    final Widget panel = Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(
+          right: AppTokens.spaceMd,
+          bottom: AppTokens.spaceSm,
+        ),
+        child: Container(
+          width: 96,
+          padding: const EdgeInsets.all(AppTokens.spaceXs),
+          decoration: BoxDecoration(
+            color: Colors.black54,
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          ),
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: mq.size.height * 0.85),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Padding(
-                  padding: const EdgeInsets.all(AppTokens.spaceMd),
-                  child: Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Text(
-                          l10n.playerPlaybackSpeed,
-                          style: Theme.of(context).textTheme.titleMedium,
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (final s in speeds)
+                    Material(
+                      color: s == current
+                          ? theme.colorScheme.primary
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                      child: InkWell(
+                        onTap: () => _selectSpeed(s),
+                        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Center(
+                            child: Text(
+                              '${s}x',
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                color: s == current
+                                    ? theme.colorScheme.onPrimary
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      Text(
-                        '${current}x',
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                      ),
-                      const SizedBox(width: AppTokens.spaceSm),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: speeds
-                        .map((s) => ListTile(
-                              dense: true,
-                              // 选中态=主题色强调（不加行内 √，保证居中行对齐一致）。
-                              title: Center(
-                                child: Text(
-                                  '${s}x',
-                                  style: s == current
-                                      ? TextStyle(
-                                          color: Theme.of(ctx)
-                                              .colorScheme
-                                              .primary)
-                                      : null,
-                                ),
-                              ),
-                              onTap: () {
-                                unawaited(_controller.setPlaybackSpeed(s));
-                                _playerSettings =
-                                    _playerSettings.copyWith(playbackSpeed: s);
-                                unawaited(
-                                    _saveEpisodeSetting('playbackSpeed', s));
-                                _applyDanmakuOption();
-                                Navigator.pop(ctx);
-                              },
-                            ))
-                        .toList(),
-                  ),
-                ),
-                const SizedBox(height: AppTokens.spaceSm),
-              ],
+                    ),
+                ],
+              ),
             ),
           ),
-        );
-      },
-    )
-        // 面板关闭后释放控制栏租约。
-        .whenComplete(_releasePanelHold);
+        ),
+      ),
+    );
+    // 展开/收起动画由外层 SizeTransition + FadeTransition 驱动。
+    return panel;
+  }
+
+  /// 倍速列表容器：底边贴住控制栏，从当前位置向上延伸并淡入。
+  Widget _buildAnimatedSpeedPicker() {
+    return SizeTransition(
+      sizeFactor: _speedPickerAnim,
+      alignment: Alignment.bottomCenter,
+      child: FadeTransition(
+        opacity: _speedPickerAnim,
+        child: _buildSpeedPickerList(),
+      ),
+    );
   }
 
   /// 功能5：选择长按自定义倍速值（更多菜单入口）。
   Future<void> _pickLongPressSpeed(BuildContext ctx) async {
     const options = <double>[1.5, 2.0, 2.5, 3.0];
-    final selected = await showModalBottomSheet<double>(
+    final selected = await showNexFocusPanel<double>(
       context: ctx,
       isScrollControlled: true,
       builder: (BuildContext sheetCtx) => SafeArea(
@@ -4220,9 +4224,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                           '${s}x',
                           style: s == _playerSettings.longPressSpeed
                               ? TextStyle(
-                                  color: Theme.of(sheetCtx)
-                                      .colorScheme
-                                      .primary)
+                                  color: Theme.of(sheetCtx).colorScheme.primary)
                               : null,
                         ),
                       ),
@@ -4344,6 +4346,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _sleepEpisodesRemaining = 0;
     _gestureIndicatorTimer?.cancel();
     _uiHideTimer?.cancel();
+    _speedPickerController.dispose();
     _positionSub?.cancel();
     _completedSub?.cancel();
     _stallSub?.cancel();
@@ -4402,66 +4405,68 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: FutureBuilder<void>(
-        future: _initFuture,
-        builder: (BuildContext c, AsyncSnapshot<void> snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            // 初始化转圈期间叠加解析进度条（功能3），让用户看到"找视频地址"的进度。
-            // 音频模式无画面可看，只保留顶部进度条，不弹全屏加载符号。
-            return Stack(
-              children: <Widget>[
-                if (!widget.isAudio)
-                  const Center(child: CircularProgressIndicator()),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: ValueListenableBuilder<double?>(
-                    valueListenable: _resolveProgress,
-                    builder: (BuildContext _, double? v, Widget? __) {
-                      if (v == null) return const SizedBox.shrink();
-                      return LinearProgressIndicator(
-                        value: v >= 0 ? v : null,
-                        minHeight: 3,
-                        backgroundColor: Colors.white24,
-                        valueColor:
-                            const AlwaysStoppedAnimation<Color>(Colors.white),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            );
-          }
-          if (snap.hasError || _videoController == null) {
-            // 本地 / 直链模式直接打开失败（如 media_kit 打开超时、文件不可读）
-            // 时，展示具体错误而非"视频已失效"，让用户能看懂原因并重试。
-            final bool unavailable = snap.error is PlayerUnavailableException;
-            final String msg = unavailable
-                ? l10n.playerOhosUnsupported
-                : (_isDirectMode && snap.error != null)
-                    ? snap.error.toString()
-                    : l10n.playerVideoExpired;
-            return _buildErrorPage(
-              AppErrorState(
-                message: msg,
-                // 注意：setState 的回调必须是 void，不能写 `() => _initFuture = _init()`
-                // （赋值表达式会返回 _init() 这个 Future，触发「setState callback returned a Future」崩溃）。
-                // 内核不可用（鸿蒙降级）时重试必然失败，不提供重试按钮。
-                onRetry: unavailable
-                    ? null
-                    : () {
-                        setState(() {
-                          _initFuture = _init();
-                        });
+    return NexSurfaceScope.focus(
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: FutureBuilder<void>(
+          future: _initFuture,
+          builder: (BuildContext c, AsyncSnapshot<void> snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              // 初始化转圈期间叠加解析进度条（功能3），让用户看到"找视频地址"的进度。
+              // 音频模式无画面可看，只保留顶部进度条，不弹全屏加载符号。
+              return Stack(
+                children: <Widget>[
+                  if (!widget.isAudio)
+                    const Center(child: CircularProgressIndicator()),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: ValueListenableBuilder<double?>(
+                      valueListenable: _resolveProgress,
+                      builder: (BuildContext _, double? v, Widget? __) {
+                        if (v == null) return const SizedBox.shrink();
+                        return LinearProgressIndicator(
+                          value: v >= 0 ? v : null,
+                          minHeight: 3,
+                          backgroundColor: Colors.white24,
+                          valueColor:
+                              const AlwaysStoppedAnimation<Color>(Colors.white),
+                        );
                       },
-              ),
-            );
-          }
-          return _buildPlayer(l10n);
-        },
+                    ),
+                  ),
+                ],
+              );
+            }
+            if (snap.hasError || _videoController == null) {
+              // 本地 / 直链模式直接打开失败（如 media_kit 打开超时、文件不可读）
+              // 时，展示具体错误而非"视频已失效"，让用户能看懂原因并重试。
+              final bool unavailable = snap.error is PlayerUnavailableException;
+              final String msg = unavailable
+                  ? l10n.playerOhosUnsupported
+                  : (_isDirectMode && snap.error != null)
+                      ? snap.error.toString()
+                      : l10n.playerVideoExpired;
+              return _buildErrorPage(
+                AppErrorState(
+                  message: msg,
+                  // 注意：setState 的回调必须是 void，不能写 `() => _initFuture = _init()`
+                  // （赋值表达式会返回 _init() 这个 Future，触发「setState callback returned a Future」崩溃）。
+                  // 内核不可用（鸿蒙降级）时重试必然失败，不提供重试按钮。
+                  onRetry: unavailable
+                      ? null
+                      : () {
+                          setState(() {
+                            _initFuture = _init();
+                          });
+                        },
+                ),
+              );
+            }
+            return _buildPlayer(l10n);
+          },
+        ),
       ),
     );
   }
@@ -4771,35 +4776,43 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 ),
 
               // 功能2：缓冲加载动画（播放中缓冲时显示中央转圈）+ 实时网速。
+              // 转圈与中央播放/暂停按钮（56×56，Alignment.center）严格同心；
+              // 网速文字绝对定位在下方，避免推挤圆心造成错位。
               // 音频模式不显示加载转圈（播放键自身表达状态，对齐 md3）。
               if (_isBuffering && !_controller.isLocked && !_audioMode)
                 Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const SizedBox(
-                        width: 56,
-                        height: 56,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(Colors.white70),
-                        ),
-                      ),
-                      // 缓冲时显示实时网速（mpv cache-speed，平台不支持则隐藏）。
-                      if (_bufferingSpeedText != null)
-                        Padding(
-                          padding:
-                              const EdgeInsets.only(top: AppTokens.spaceSm),
-                          child: Text(
-                            _bufferingSpeedText!,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                  child: SizedBox(
+                    width: 120,
+                    height: 120,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        const SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(Colors.white70),
                           ),
                         ),
-                    ],
+                        // 缓冲时显示实时网速（mpv cache-speed，平台不支持则隐藏）。
+                        if (_bufferingSpeedText != null)
+                          Positioned(
+                            top: 84,
+                            left: 0,
+                            right: 0,
+                            child: Text(
+                              _bufferingSpeedText!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
 
@@ -4939,6 +4952,26 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                       valueColor:
                           const AlwaysStoppedAnimation<Color>(Colors.white),
                     ),
+                  ),
+                ),
+
+              // 自动连播倒计时提示条：固定左下角、内容自适应宽度的紧凑条，
+              // 不再占用全宽 SnackBar，避免居中观感与底部栏进出场的割裂。
+              if (!_controller.isLocked && !pipMode)
+                Positioned(
+                  left: AppTokens.spaceLg,
+                  bottom: _uiVisible ? 96 : 28,
+                  child: PlayerAutoNextCountdown(
+                    leftListenable: _autoNextCountdownLeft,
+                    totalSeconds: _autoNextCountdownTotal,
+                    cancelLabel: l10n.cancel,
+                    labelBuilder: (int left) {
+                      final String? workTitle = _autoNextWorkTitle;
+                      return workTitle == null
+                          ? l10n.playerAutoNextCountdown(left)
+                          : '${l10n.playerAutoNextWork(workTitle)} ($left)';
+                    },
+                    onCancel: _cancelAutoNextCountdown,
                   ),
                 ),
             ],
@@ -5151,12 +5184,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       onSettings: _openDanmakuSettings,
       onLongPressSettings: _openDanmakuSource,
     );
-    // 倍速（弹出选择面板）
+    // 倍速（控制栏上方直接展开可选列表）
     final Widget speedButton = _ControlButton(
       key: const Key('player_quick_speed'),
       icon: Icons.speed_rounded,
       tooltip: '${l10n.playerPlaybackSpeed} ${_controller.playbackSpeed}x',
-      onTap: () => _showSpeedPicker(l10n),
+      onTap: _toggleSpeedPicker,
     );
     // 比例（循环 default / 4:3 / 16:9 / fill）
     final Widget aspectButton = _ControlButton(
@@ -5287,6 +5320,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
+            // 倍速直选竖向列表（从当前位置向上延伸，不弹独立窗口）
+            _buildAnimatedSpeedPicker(),
             // 解析二级进度（加载态可见，复用 State 级 _resolveProgress）
             ValueListenableBuilder<double?>(
               valueListenable: _resolveProgress,

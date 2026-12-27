@@ -8,6 +8,7 @@
 /// 非默认筛选/排序/显示设置时按钮上显示角标 dot。
 library;
 
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
@@ -17,6 +18,7 @@ import '../settings/detail_appearance_settings.dart';
 import '../settings/general_settings.dart';
 import '../theme/app_tokens.dart';
 import '../theme/app_theme.dart';
+import '../theme/nex_surface_scope.dart';
 import 'app_animations.dart';
 import 'app_empty_state.dart';
 import 'app_loading_indicator.dart';
@@ -24,6 +26,7 @@ import 'app_search_field.dart';
 import 'detail_list_filter.dart';
 import '../utils/app_haptics.dart';
 import '../utils/utf16_sanitizer.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 章节列表区。支持搜索过滤 + 筛选/排序/显示组合 + 可选的线路分组。
 class ChapterListSection extends StatefulWidget {
@@ -603,7 +606,8 @@ class _ChapterListSectionState extends State<ChapterListSection> {
       controller: _chipScrollCtrl,
       children: <Widget>[
         for (int i = 0; i < ranges.length; i++) ...<Widget>[
-          FilterChip(
+          AppFilterChip(
+            multiSelect: true,
             key: _chipKey(i + 1),
             label: Text(
                 '${ranges[i] + 1}-${ranges[i] + _rangeSize > totalCount ? totalCount : ranges[i] + _rangeSize}'),
@@ -651,7 +655,7 @@ class _ChapterListSectionState extends State<ChapterListSection> {
     return _buildScrollableChipRow(
       children: <Widget>[
         for (final line in lineNames) ...<Widget>[
-          ChoiceChip(
+          AppFilterChip(
             label: Text(line),
             selected: _selectedLine == line,
             onSelected: (bool selected) {
@@ -1087,16 +1091,57 @@ class _SwipeActionRow extends StatefulWidget {
   State<_SwipeActionRow> createState() => _SwipeActionRowState();
 }
 
-class _SwipeActionRowState extends State<_SwipeActionRow> {
-  /// 当前水平位移。>0 右滑（露出左侧动作），<0 左滑（露出右侧动作）。
-  double _dragExtent = 0;
-
+class _SwipeActionRowState extends State<_SwipeActionRow>
+    with SingleTickerProviderStateMixin {
   /// 单个动作槽位宽度（逻辑像素）。
   static const double _actionExtent = 72.0;
 
   /// 满滑触发阈值：拖到槽位的 80% 松手 = 直接触发对应动作
   /// （必须小于槽位上限，否则满滑永远够不到阈值）。
   static double get _triggerThreshold => _actionExtent * 0.8;
+
+  /// 松手初速度上限（px/s）：继承手势惯性，但避免甩动过快造成过冲过大。
+  static const double _maxReleaseVelocity = 1200.0;
+
+  /// 水平位移控制器：值即像素位移（>0 右滑、<0 左滑），
+  /// 正负各留 2 倍槽位余量，容纳 M3E 弹簧的轻微过冲。
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    lowerBound: -_actionExtent * 2,
+    upperBound: _actionExtent * 2,
+    value: 0,
+  );
+
+  /// 本次手势的滑动方向（+1 右滑 / -1 左滑 / 0 归位）。
+  /// 弹簧回弹越过 0 时立即清零，动作层不再随振荡反复显现。
+  int _activeSide = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onControllerTick);
+  }
+
+  /// 弹簧回弹第一次越过原位即收起动作层。
+  ///
+  /// 否则弹簧往复振荡时，动作按钮会随 extent 变号/回摆「闪几下」；
+  /// 拖拽期间控制器不在动画态，不会被误清。
+  void _onControllerTick() {
+    if (!_controller.isAnimating) return;
+    final double extent = _controller.value;
+    if (_activeSide == 1 && extent <= 0) {
+      _activeSide = 0;
+    } else if (_activeSide == -1 && extent >= 0) {
+      _activeSide = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onControllerTick);
+    _controller.dispose();
+    super.dispose();
+  }
 
   /// 按回调可用性构建完整动作池，并按偏好 [pref] 选取。
   ///
@@ -1144,12 +1189,12 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
   }
 
   /// 左滑（extent < 0，揭示在条目右侧）触发的动作：读左滑设置项。
-  _SwipeAction? get _leftAction => _resolveAction(
-      DetailAppearanceStore.instance.settings.leftSwipeAction);
+  _SwipeAction? get _leftAction =>
+      _resolveAction(DetailAppearanceStore.instance.settings.leftSwipeAction);
 
   /// 右滑（extent > 0，揭示在条目左侧）触发的动作：读右滑设置项。
-  _SwipeAction? get _rightAction => _resolveAction(
-      DetailAppearanceStore.instance.settings.rightSwipeAction);
+  _SwipeAction? get _rightAction =>
+      _resolveAction(DetailAppearanceStore.instance.settings.rightSwipeAction);
 
   void _onDragUpdate(DragUpdateDetails d) {
     // 单次 clamp，区间按两侧动作可用性动态收缩：
@@ -1157,17 +1202,24 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
     // 注意不能写成两段 clamp 链（交集恒为 0，条目将无法拖动）。
     final bool leftEnabled = _leftAction != null;
     final bool rightEnabled = _rightAction != null;
-    setState(() {
-      _dragExtent = (_dragExtent + d.delta.dx).clamp(
-        leftEnabled ? -_actionExtent : 0.0,
-        rightEnabled ? _actionExtent : 0.0,
-      );
-    });
+    final double extent = (_controller.value + d.delta.dx).clamp(
+      leftEnabled ? -_actionExtent : 0.0,
+      rightEnabled ? _actionExtent : 0.0,
+    );
+    // 跟手拖拽时接管控制器，停掉可能正在进行的回弹弹簧。
+    _controller.stop();
+    _controller.value = extent;
+    if (extent > 0) {
+      _activeSide = 1;
+    } else if (extent < 0) {
+      _activeSide = -1;
+    }
   }
 
   void _onDragEnd(DragEndDetails d) {
-    final double v = _dragExtent;
-    setState(() => _dragExtent = 0);
+    final double v = _controller.value;
+    // 松手统一走 M3E 弹簧回弹，再按满滑阈值触发对应动作。
+    _springBack(d.primaryVelocity ?? 0);
     // 满滑与露出点击触发同一动作（方向 → 设置动作一一对应），不存在重复。
     if (v >= _triggerThreshold) {
       final _SwipeAction? a = _rightAction;
@@ -1179,20 +1231,52 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
     // 未过阈值：仅回弹，无动作。
   }
 
-  /// 触发动作后执行：先触感反馈，再调用回调。
+  /// M3E Expressive 空间弹簧回弹到原位。
+  ///
+  /// 使用官方 [Springs.expressiveFastSpatial]（stiffness 800 / damping ratio 0.6），
+  /// 小尺度回弹带可感知的轻微过冲，并继承松手瞬间的手势速度；
+  /// Focus 表面与系统「减少动画」下直接归位，不挂载弹簧动效。
+  void _springBack(double releaseVelocity) {
+    if (!NexSurfaceScope.allowsExpressiveMotion(context)) {
+      _controller.stop();
+      _controller.value = 0;
+      _activeSide = 0;
+      return;
+    }
+    final double velocity =
+        releaseVelocity.clamp(-_maxReleaseVelocity, _maxReleaseVelocity);
+    _controller
+        .animateWith(
+          SpringSimulation(
+            Springs.expressiveFastSpatial,
+            _controller.value,
+            0.0,
+            velocity,
+          ),
+        )
+        .whenComplete(() {
+          // 仅在真正回到原位后清除方向，拖拽中途取消动画不会误清。
+          if (mounted && _controller.value.abs() < 0.5) _activeSide = 0;
+        });
+  }
+
+  /// 触发动作后执行：先触感反馈、弹簧归位，再调用回调。
   void _runAction(VoidCallback action) {
     AppHaptics.click();
-    setState(() => _dragExtent = 0);
+    _springBack(0);
     action();
   }
 
   /// 构建单个动作按钮（露出层里的图标块）。
-  Widget _buildActionButton(_SwipeAction action, double slotWidth) {
+  ///
+  /// 尺寸恒为 [_actionExtent] 宽，贴在条目背缘随条目一起平移，
+  /// 由外层 [ClipRect] 裁出可见部分，按钮与图标不会被拉伸或挤压。
+  Widget _buildActionButton(_SwipeAction action) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _runAction(action.onTap),
       child: Container(
-        width: slotWidth,
+        width: _actionExtent,
         height: double.infinity,
         color: action.background,
         alignment: Alignment.center,
@@ -1205,7 +1289,6 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
   Widget build(BuildContext context) {
     final _SwipeAction? left = _leftAction;
     final _SwipeAction? right = _rightAction;
-    final double extent = _dragExtent;
 
     // 两侧都无可用动作：直接返回原条目（外层 hasSwipeActions 已过滤回调级
     // 可用性，这里兜底设置动作与回调不匹配的情况）。
@@ -1214,46 +1297,51 @@ class _SwipeActionRowState extends State<_SwipeActionRow> {
     return GestureDetector(
       onHorizontalDragUpdate: _onDragUpdate,
       onHorizontalDragEnd: _onDragEnd,
-      child: Stack(
-        children: <Widget>[
-          // ── 动作层（揭示在条目下方）──────────────────────────
-          Positioned.fill(
-            child: ClipRect(
-              child: Row(
-                children: <Widget>[
-                  // 右滑动作（揭示在条目左侧，宽度随位移生长）。
-                  if (right != null)
-                    SizedBox(
-                      width: extent.clamp(0.0, _actionExtent),
-                      child: extent > 0
-                          ? _buildActionButton(
-                              right, extent.clamp(0.0, _actionExtent))
-                          : null,
-                    ),
-                  const Spacer(),
-                  // 左滑动作（揭示在条目右侧，从右缘向左生长）。
-                  if (left != null)
-                    SizedBox(
-                      width: (-extent).clamp(0.0, _actionExtent),
-                      child: extent < 0
-                          ? _buildActionButton(
-                              left, (-extent).clamp(0.0, _actionExtent))
-                          : null,
-                    ),
-                ],
+      onHorizontalDragCancel: () => _springBack(0),
+      child: AnimatedBuilder(
+        animation: _controller,
+        child: widget.child,
+        builder: (BuildContext context, Widget? child) {
+          final double extent = _controller.value;
+          // 动作按钮尺寸恒为 [_actionExtent]，与条目背缘对齐并随条目一起平移；
+          // 只通过裁剪露出，绝不随滑动距离被拉伸或压缩。
+          final bool showRight = right != null && _activeSide == 1 && extent > 0;
+          final bool showLeft = left != null && _activeSide == -1 && extent < 0;
+          return Stack(
+            children: <Widget>[
+              // ── 动作层（揭示在条目下方，随弹簧同步收起）────────
+              Positioned.fill(
+                child: ClipRect(
+                  child: Stack(
+                    children: <Widget>[
+                      if (showRight)
+                        Positioned(
+                          left: extent - _actionExtent,
+                          top: 0,
+                          bottom: 0,
+                          width: _actionExtent,
+                          child: _buildActionButton(right),
+                        ),
+                      if (showLeft)
+                        Positioned(
+                          right: -extent - _actionExtent,
+                          top: 0,
+                          bottom: 0,
+                          width: _actionExtent,
+                          child: _buildActionButton(left),
+                        ),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ),
-          // ── 条目层（随拖拽平移，松手回弹）──────────────────────
-          AnimatedContainer(
-            duration: _dragExtent == 0
-                ? const Duration(milliseconds: 180)
-                : Duration.zero,
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(_dragExtent, 0, 0),
-            child: widget.child,
-          ),
-        ],
+              // ── 条目层（跟手平移 + 松手 M3E 弹簧回弹）───────────
+              Transform.translate(
+                offset: Offset(extent, 0),
+                child: child,
+              ),
+            ],
+          );
+        },
       ),
     );
   }

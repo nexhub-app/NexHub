@@ -11,6 +11,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -142,9 +143,9 @@ class _SourceLoginScreenState extends State<SourceLoginScreen> {
     final bool isApiKey = widget.source.comments?.login?.sendTokenAs == 'key';
 
     return Scaffold(
-      appBar: AppBar(title: Text(widget.source.name)),
+      appBar: AppTopBar(title: Text(widget.source.name)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceLg),
+        padding: context.contentPageInset(AppTokens.spaceLg),
         children: <Widget>[
           // 登录状态卡片
           AppCard(

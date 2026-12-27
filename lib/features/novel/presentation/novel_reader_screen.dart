@@ -11,8 +11,7 @@ import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/local/saf_bridge.dart';
 import 'package:nexhub/core/local/text_encoding.dart';
-import 'package:nexhub/core/local/local_content_manager.dart'
-    show isDocUri;
+import 'package:nexhub/core/local/local_content_manager.dart' show isDocUri;
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -42,6 +41,7 @@ import '../../../core/models/episode.dart';
 import '../../../core/models/media_item.dart';
 import '../../../features/player/presentation/video_player_screen.dart';
 import '../../../core/navigation/app_page_route.dart';
+import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/models/novel_block.dart';
 import '../../../core/models/source_review.dart';
 import '../../../core/utils/app_log.dart';
@@ -89,6 +89,7 @@ import '../../../core/stats/stats_models.dart';
 import '../../../core/stats/stats_repository.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/theme/reader_tokens.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
 import '../../../core/widgets/chapter_list_sheet.dart';
@@ -134,6 +135,7 @@ import '../../settings/presentation/settings_ai_screen.dart';
 import '../../settings/presentation/translation_glossary_screen.dart';
 import '../../settings/presentation/widgets/settings_widgets.dart'
     show SettingsScopeNote;
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 // 内容编辑：正文编辑持久化管理器（Hive `novel_content_edits`）。
 
 /// 小说阅读器（Phase 4 — Task 19/20）。
@@ -153,7 +155,7 @@ import '../../settings/presentation/widgets/settings_widgets.dart'
 /// 聚合本地模式（B 阶段）：传入 [localChapterPaths]（多文件绝对路径列表，每个文件 =
 /// 一章）时同样进入本地模式，但保留目录/上下章导航；[chapters] 为对应的合成章节列表
 /// （每文件一章），按索引读取对应文件。与单文件本地模式的区别仅在于支持多章节切换。
-class NovelReaderScreen extends StatefulWidget {
+class NovelReaderScreen extends StatefulWidget implements FocusSurfacePage {
   final String novelId;
   final String title;
   final String sourceId;
@@ -244,7 +246,7 @@ Future<int?> _pickSleepMinutes({
   const List<int> presets = <int>[0, 15, 30, 45, 60, 90];
   bool customActive = current > 0 && !presets.contains(current);
   int? customValue = customActive ? current : null;
-  final int? result = await showDialog<int>(
+  final int? result = await showNexFocusDialog<int>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx2, setDialogState) => AppAlertDialog(
@@ -476,7 +478,6 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 段评（一次来回就是十几个请求）；缓存后同章只取一次，面板操作才强制刷新。
   final Map<String, Map<int, int>> _reviewCountsByChapter =
       <String, Map<int, int>>{};
-
 
   /// 内容编辑：正文编辑持久化管理器 + 「当前章是否被编辑过」标记
   /// （控制菜单「内容编辑 / 恢复原文」入口与已编辑角标）。
@@ -922,8 +923,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
     // 划线/笔记云同步：启动时静默拉取合并（远端新划线并入本地，
     // 并入后刷新本章渲染）；best-effort，失败不阻塞阅读。
-    unawaited(
-        _syncHighlightsWithCloud(refreshOnApplied: true));
+    unawaited(_syncHighlightsWithCloud(refreshOnApplied: true));
   }
 
   /// 划线/笔记 WebDAV 同步（启动 pull 合并 / 退后台与退出 push 共用
@@ -1008,11 +1008,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       _brightness = 0.5;
     }
     if (!mounted) return;
-    _brightnessSub = _brightnessPlugin.onApplicationScreenBrightnessChanged.listen(
+    _brightnessSub =
+        _brightnessPlugin.onApplicationScreenBrightnessChanged.listen(
       (double value) {
-        if (!_brightnessFollowSystem &&
-            !_brightnessChangedByUs &&
-            mounted) {
+        if (!_brightnessFollowSystem && !_brightnessChangedByUs && mounted) {
           setState(() => _brightness = value);
         }
         _brightnessChangedByUs = false;
@@ -1255,7 +1254,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// - TXT（[localTextPath]）：整文件作为扁平段落列表。
   /// - EPUB（[localEpubPath]）：经 [LocalNovelParser.parseEpub] 解析为章节，
   /// 章节标题与正文段落统一展平为 [NovelTextBlock]，复用同一套分页/渲染路径。
-  Future<void> _loadLocalText({int restorePage = 0, bool keepTts = false}) async {
+  Future<void> _loadLocalText(
+      {int restorePage = 0, bool keepTts = false}) async {
     // 与 [_loadChapter] 一致：用户跳章先停朗读（TTS 自身续章传 [keepTts]）。
     if (!keepTts && _tts.state != NovelTtsState.stopped) {
       await _tts.stop();
@@ -1810,7 +1810,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final out = <int, int>{};
     _reviewCounts.forEach((ordinal, count) {
       final int block = _blockIndexForTextOrdinal(ordinal);
-      if (_paragraphs[block.clamp(0, _paragraphs.length - 1)] is NovelTextBlock) {
+      if (_paragraphs[block.clamp(0, _paragraphs.length - 1)]
+          is NovelTextBlock) {
         out[block] = count;
       }
     });
@@ -1848,7 +1849,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final Map<int, NovelImageBlock> src = _inlineGlyphByTextOrdinal;
     if (src.isEmpty) return const <int, NovelImageBlock>{};
     final out = <int, NovelImageBlock>{};
-    src.forEach((ordinal, glyph) => out[_blockIndexForTextOrdinal(ordinal)] = glyph);
+    src.forEach(
+        (ordinal, glyph) => out[_blockIndexForTextOrdinal(ordinal)] = glyph);
     return out;
   }
 
@@ -2201,8 +2203,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     }
     final safeTitle = widget.title.replaceAll(RegExp(r'[\\/:*?"<>|\r\n]'), '_');
     final dir = await getTemporaryDirectory();
-    final file = File(p.join(dir.path,
-        'nexhub_notes_${now.millisecondsSinceEpoch}.md'));
+    final file =
+        File(p.join(dir.path, 'nexhub_notes_${now.millisecondsSinceEpoch}.md'));
     await file.writeAsString(buf.toString(), flush: true);
     if (!mounted) return;
     await Share.shareXFiles(
@@ -2276,7 +2278,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     ];
     merged.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     if (!mounted) return;
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -2296,117 +2298,119 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                           shrinkWrap: true,
                           itemCount: merged.length,
                           itemBuilder: (_, i) {
-                      final entry = merged[i];
-                      return ListTile(
-                        leading: Icon(
-                          entry.isHighlightNote
-                              ? Icons.highlight_alt_rounded
-                              : Icons.notes_rounded,
-                          size: 20,
-                          color: entry.isHighlightNote
-                              ? Theme.of(ctx).colorScheme.primary
-                              : null,
-                        ),
-                        title: Text(
-                          '${l10n.chapterN(entry.chapterIndex + 1)} · ${entry.chapterTitle}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Row(
-                              children: <Widget>[
-                                if (entry.quote.isNotEmpty)
-                                  Expanded(
-                                    child: Text(
-                                      entry.quote,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Theme.of(ctx)
-                                            .colorScheme
-                                            .onSurface
-                                            .withValues(alpha: 0.6),
+                            final entry = merged[i];
+                            return ListTile(
+                              leading: Icon(
+                                entry.isHighlightNote
+                                    ? Icons.highlight_alt_rounded
+                                    : Icons.notes_rounded,
+                                size: 20,
+                                color: entry.isHighlightNote
+                                    ? Theme.of(ctx).colorScheme.primary
+                                    : null,
+                              ),
+                              title: Text(
+                                '${l10n.chapterN(entry.chapterIndex + 1)} · ${entry.chapterTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      if (entry.quote.isNotEmpty)
+                                        Expanded(
+                                          child: Text(
+                                            entry.quote,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Theme.of(ctx)
+                                                  .colorScheme
+                                                  .onSurface
+                                                  .withValues(alpha: 0.6),
+                                            ),
+                                          ),
+                                        ),
+                                      Text(
+                                        _formatTimestamp(entry.createdAt),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Theme.of(ctx)
+                                              .colorScheme
+                                              .onSurface
+                                              .withValues(alpha: 0.4),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                Text(
-                                  _formatTimestamp(entry.createdAt),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Theme.of(ctx)
-                                        .colorScheme
-                                        .onSurface
-                                        .withValues(alpha: 0.4),
+                                  Text(
+                                    entry.note,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ),
-                              ],
-                            ),
-                            Text(
-                              entry.note,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IconButton(
-                              icon:
-                                  const Icon(Icons.edit_note_rounded, size: 20),
-                              onPressed: () {
-                                Navigator.of(ctx).pop();
-                                if (entry.isHighlightNote) {
-                                  // 划线笔记：通过 highlight key 查找并编辑
-                                  NovelHighlightManager()
-                                      .getByKey(entry.deleteKey)
-                                      .then((hl) {
-                                    if (hl != null && mounted)
-                                      _editHighlightNote(hl);
-                                  });
-                                } else {
-                                  // 独立笔记：暂不支持编辑（可删除后重建）
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                        content: Text(
-                                            AppLocalizations.of(context)
-                                                .noteEditUnsupported)),
-                                  );
+                                ],
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_note_rounded,
+                                        size: 20),
+                                    onPressed: () {
+                                      Navigator.of(ctx).pop();
+                                      if (entry.isHighlightNote) {
+                                        // 划线笔记：通过 highlight key 查找并编辑
+                                        NovelHighlightManager()
+                                            .getByKey(entry.deleteKey)
+                                            .then((hl) {
+                                          if (hl != null && mounted)
+                                            _editHighlightNote(hl);
+                                        });
+                                      } else {
+                                        // 独立笔记：暂不支持编辑（可删除后重建）
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                              content: Text(
+                                                  AppLocalizations.of(context)
+                                                      .noteEditUnsupported)),
+                                        );
+                                      }
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_rounded,
+                                        size: 20),
+                                    onPressed: () {
+                                      if (entry.isHighlightNote) {
+                                        NovelHighlightManager()
+                                            .remove(entry.deleteKey);
+                                      } else {
+                                        _notes.removeNote(entry.deleteKey);
+                                      }
+                                      Navigator.of(ctx).pop();
+                                      _showNoteList();
+                                    },
+                                  ),
+                                ],
+                              ),
+                              onTap: () {
+                                if (entry.chapterIndex != _chapterIndex) {
+                                  _chapterIndex = entry.chapterIndex;
+                                  _loadChapter(_chapterIndex);
                                 }
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_rounded, size: 20),
-                              onPressed: () {
-                                if (entry.isHighlightNote) {
-                                  NovelHighlightManager()
-                                      .remove(entry.deleteKey);
-                                } else {
-                                  _notes.removeNote(entry.deleteKey);
-                                }
                                 Navigator.of(ctx).pop();
-                                _showNoteList();
                               },
-                            ),
-                          ],
+                            );
+                          },
                         ),
-                        onTap: () {
-                          if (entry.chapterIndex != _chapterIndex) {
-                            _chapterIndex = entry.chapterIndex;
-                            _loadChapter(_chapterIndex);
-                          }
-                          Navigator.of(ctx).pop();
-                        },
-                      );
-                        },
                       ),
-                        ),
                     ],
                   ),
-              ),
+          ),
         );
       },
     );
@@ -2430,7 +2434,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     if (!mounted) return;
     final l10n = AppLocalizations.of(context);
-    showModalBottomSheet<void>(
+    showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -2450,108 +2454,110 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                           shrinkWrap: true,
                           itemCount: list.length,
                           itemBuilder: (_, i) {
-                      final h = list[i];
-                      final swatch = Color(h.color);
-                      final isUnderline = h.effect != 'bg';
-                      return ListTile(
-                        leading: isUnderline
-                            ? Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: swatch.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Icon(
-                                  Icons.format_underline_rounded,
-                                  size: 16,
-                                  color: swatch,
-                                ),
-                              )
-                            : Container(
-                                width: 4,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: swatch,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
+                            final h = list[i];
+                            final swatch = Color(h.color);
+                            final isUnderline = h.effect != 'bg';
+                            return ListTile(
+                              leading: isUnderline
+                                  ? Container(
+                                      width: 24,
+                                      height: 24,
+                                      decoration: BoxDecoration(
+                                        color: swatch.withValues(alpha: 0.2),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Icon(
+                                        Icons.format_underline_rounded,
+                                        size: 16,
+                                        color: swatch,
+                                      ),
+                                    )
+                                  : Container(
+                                      width: 4,
+                                      height: 36,
+                                      decoration: BoxDecoration(
+                                        color: swatch,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    ),
+                              title: Text(
+                                '${l10n.chapterN(h.chapterIndex + 1)} · ${h.chapterTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                        title: Text(
-                          '${l10n.chapterN(h.chapterIndex + 1)} · ${h.chapterTitle}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              h.quote,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (h.note != null && h.note!.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Text(
-                                  h.note!,
-                                  maxLines: 5,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontStyle: FontStyle.italic,
-                                    color: Theme.of(ctx)
-                                        .colorScheme
-                                        .onSurface
-                                        .withValues(alpha: 0.7),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    h.quote,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ),
+                                  if (h.note != null && h.note!.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        h.note!,
+                                        maxLines: 5,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontStyle: FontStyle.italic,
+                                          color: Theme.of(ctx)
+                                              .colorScheme
+                                              .onSurface
+                                              .withValues(alpha: 0.7),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            IconButton(
-                              icon: const Icon(Icons.edit_note_rounded),
-                              onPressed: () {
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  IconButton(
+                                    icon: const Icon(Icons.edit_note_rounded),
+                                    onPressed: () {
+                                      Navigator.of(ctx).pop();
+                                      _editHighlightNote(h);
+                                    },
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_rounded),
+                                    onPressed: () async {
+                                      await NovelHighlightManager()
+                                          .remove(h.key);
+                                      if (!mounted) return;
+                                      Navigator.of(ctx).pop();
+                                      _showHighlightList();
+                                    },
+                                  ),
+                                ],
+                              ),
+                              onTap: () {
                                 Navigator.of(ctx).pop();
-                                _editHighlightNote(h);
+                                if (h.chapterIndex != _chapterIndex) {
+                                  _chapterIndex = h.chapterIndex;
+                                  _loadChapter(_chapterIndex);
+                                }
+                                // 使用搜索关键词跳转到选中文本位置
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                  if (mounted) {
+                                    _searchKeyword = h.quote;
+                                    _searchRegex = null;
+                                    _startSearchHighlightTimer();
+                                    // 在分页模式下尝试跳转到包含引文的页面
+                                    if (!_prefs.pageAnimation.isScroll &&
+                                        _pagination != null) {
+                                      _jumpToQuote(h.quote);
+                                    }
+                                  }
+                                });
                               },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_rounded),
-                              onPressed: () async {
-                                await NovelHighlightManager().remove(h.key);
-                                if (!mounted) return;
-                                Navigator.of(ctx).pop();
-                                _showHighlightList();
-                              },
-                            ),
-                          ],
+                            );
+                          },
                         ),
-                        onTap: () {
-                          Navigator.of(ctx).pop();
-                          if (h.chapterIndex != _chapterIndex) {
-                            _chapterIndex = h.chapterIndex;
-                            _loadChapter(_chapterIndex);
-                          }
-                          // 使用搜索关键词跳转到选中文本位置
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted) {
-                              _searchKeyword = h.quote;
-                              _searchRegex = null;
-                              _startSearchHighlightTimer();
-                              // 在分页模式下尝试跳转到包含引文的页面
-                              if (!_prefs.pageAnimation.isScroll &&
-                                  _pagination != null) {
-                                _jumpToQuote(h.quote);
-                              }
-                            }
-                          });
-                        },
-                      );
-                        },
                       ),
-                        ),
                     ],
                   ),
           ),
@@ -2565,7 +2571,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     if (!mounted) return;
     final l10n = AppLocalizations.of(context);
     final controller = TextEditingController(text: hl.note ?? '');
-    final result = await showDialog<String?>(
+    final result = await showNexFocusDialog<String?>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.highlightEditNote),
@@ -2690,7 +2696,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _systemBrightnessSub?.cancel();
     // 异步方法，异常在后续微任务抛出，同步 try/catch 抓不到；用 .catchError 兜底，
     // 避免「Uncaught zone error」在 release 下升级为进程崩溃。
-    _brightnessPlugin.resetApplicationScreenBrightness().catchError((Object _) {});
+    _brightnessPlugin
+        .resetApplicationScreenBrightness()
+        .catchError((Object _) {});
     _tts.removeListener(_onTtsChanged);
     // 退出阅读器释放通知栏媒体会话（若朗读仍在后台，系统通知随之移除）。
     if (_ttsAudioToken != null) {
@@ -2820,7 +2828,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       );
     }
     final TextEditingController noteCtl = TextEditingController();
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showNexFocusDialog<bool>(
       context: context,
       builder: (BuildContext ctx) {
         return AppAlertDialog(
@@ -2892,7 +2900,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       );
       return;
     }
-    await showModalBottomSheet<void>(
+    await showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -2990,7 +2998,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // MD3「Thunk」：长按呼出书签操作菜单。
     AppHaptics.thunk();
     final l10n = AppLocalizations.of(sheetCtx);
-    final String? action = await showModalBottomSheet<String>(
+    final String? action = await showNexFocusModalBottomSheet<String>(
       context: sheetCtx,
       builder: (BuildContext c) => SafeArea(
         child: Column(
@@ -3091,7 +3099,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final targetLang =
         await NovelSummarySettings.instance.getTranslationTargetLanguage();
     if (!mounted) return;
-    await showModalBottomSheet<void>(
+    await showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (_) => _NovelTranslationSheet(
@@ -3303,7 +3311,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 内容编辑记录并重载（图文混排显示；重复生成覆盖旧图）。
   Future<void> _generateAiIllustration() async {
     final l10n = AppLocalizations.of(context);
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showNexFocusDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: Text(l10n.novelAiIllustrate),
@@ -3390,7 +3398,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// （Hive `novel_content_edits`），随后重载本章使编辑生效。
   Future<void> _showContentEditor() async {
     final l10n = AppLocalizations.of(context);
-    final String? editedText = await showDialog<String>(
+    final String? editedText = await showNexFocusDialog<String>(
       context: context,
       builder: (BuildContext ctx) => _NovelContentEditDialog(
         initialText:
@@ -3429,7 +3437,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 内容编辑：移除本章的编辑记录并重载（恢复源站原文）。
   Future<void> _restoreOriginalContent() async {
     final l10n = AppLocalizations.of(context);
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showNexFocusDialog<bool>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: Text(l10n.novelContentEditRestore),
@@ -3465,10 +3473,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     if (source == null || _isLocalMode) return;
     final MediaApiService api = context.read<MediaApiService>();
     if (!api.canRunSourceCallback(source)) return;
-    final Episode? chapter =
-        index >= 0 && index < widget.chapters.length
-            ? widget.chapters[index]
-            : null;
+    final Episode? chapter = index >= 0 && index < widget.chapters.length
+        ? widget.chapters[index]
+        : null;
     Future<void> run(String event) async {
       try {
         final SourceCallbackResult r = await api.runSourceCallback(
@@ -3504,10 +3511,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final MediaApiService api = context.read<MediaApiService>();
     if (!api.canRunSourceCallback(source)) return;
     final int index = _chapterIndex;
-    final Episode? chapter =
-        index >= 0 && index < widget.chapters.length
-            ? widget.chapters[index]
-            : null;
+    final Episode? chapter = index >= 0 && index < widget.chapters.length
+        ? widget.chapters[index]
+        : null;
     try {
       final SourceCallbackResult r = await api.runSourceCallback(
         source,
@@ -3943,8 +3949,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final RenderObject? ro = ctx?.findRenderObject();
     if (ro is RenderBox && ro.attached && ro.hasSize) {
       try {
-        final RenderAbstractViewport viewport =
-            RenderAbstractViewport.of(ro);
+        final RenderAbstractViewport viewport = RenderAbstractViewport.of(ro);
         final double offset = viewport.getOffsetToReveal(ro, 0.0).offset;
         seg.lastTopPixels = offset;
         return offset;
@@ -4035,8 +4040,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     if (_scrollSegments.length <= 1) {
       // 单章（无后续段）时列表尾部还有「底部留白 + 尾项」，滚到章末并不
       // 等于滚到 maxScrollExtent；分母扣掉这两段空白，章末才能到 100%。
-      final double scrollable =
-          max - _prefs.margin - _kScrollFooterHeight;
+      final double scrollable = max - _prefs.margin - _kScrollFooterHeight;
       if (scrollable <= 1) return 1.0;
       return (pos.pixels / scrollable).clamp(0.0, 1.0);
     }
@@ -4054,18 +4058,15 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     if (height == null || scrollable <= 1) {
       // 段高测不到（新段未布局 / 段短于一屏）：用「内容末尾扣尾部留白」
       // 近似当章末，保证比例仍随滚动变化——绝不能返回旧值把进度卡死。
-      final double approxEnd = max +
-          pos.viewportDimension -
-          _prefs.margin -
-          _kScrollFooterHeight;
+      final double approxEnd =
+          max + pos.viewportDimension - _prefs.margin - _kScrollFooterHeight;
       final double denom = approxEnd - top - pos.viewportDimension;
       if (denom > 1) {
         return ((pos.pixels - top) / denom).clamp(0.0, 1.0);
       }
       return pos.pixels >= top ? 1.0 : 0.0;
     }
-    final double ratio =
-        ((pos.pixels - top) / scrollable).clamp(0.0, 1.0);
+    final double ratio = ((pos.pixels - top) / scrollable).clamp(0.0, 1.0);
     // 读到 98.5% 以上即视为本章读完：显示层四舍五入不该把「已到章末」
     // 呈现成 99%，也避免最后几像素的测量误差让进度卡在 99%。
     return ratio >= 0.985 ? 1.0 : ratio;
@@ -4161,8 +4162,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         await _preDownloader.cached(widget.novelId, ep.id);
     if (cached != null) return cached;
     final nextChapterUrl = index + 1 < chs.length ? chs[index + 1].url : null;
-    final NovelContentResult fetched =
-        await _service.fetchNovelContentDetailed(
+    final NovelContentResult fetched = await _service.fetchNovelContentDetailed(
       source,
       novelId: widget.novelId,
       chapterUrl: ep.url,
@@ -4207,8 +4207,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       if (ci < 0) {
         return <NovelBlock>[
           for (final ch in book.chapters) ...<NovelBlock>[
-            if (ch.title.isNotEmpty)
-              NovelTextBlock(ch.title, isHeading: true),
+            if (ch.title.isNotEmpty) NovelTextBlock(ch.title, isHeading: true),
             for (final p in ch.content)
               if (p.trim().isNotEmpty) _localBlockFromLine(p),
           ],
@@ -4225,8 +4224,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // 单文件（EPUB / TXT）：解析结果已在内存，按章切片。
     final List<LocalNovelChapter>? parsed = _localParsedChapters;
     if (parsed == null || parsed.isEmpty) return null;
-    final LocalNovelChapter ch =
-        parsed[index.clamp(0, parsed.length - 1)];
+    final LocalNovelChapter ch = parsed[index.clamp(0, parsed.length - 1)];
     return <NovelBlock>[
       if (ch.title.isNotEmpty) NovelTextBlock(ch.title, isHeading: true),
       for (final p in ch.content)
@@ -4294,11 +4292,10 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       if (_paginationChapterIndex != _chapterIndex) return;
       final int total = _pagination?.pages.length ?? 0;
       final double liveRatio = _chapterScrollRatio(pos);
-      final int page = total > 0
-          ? (liveRatio * (total - 1)).round().clamp(0, total - 1)
-          : 0;
-      final bool changed = page != _currentPage ||
-          (liveRatio - _scrollFraction).abs() > 0.005;
+      final int page =
+          total > 0 ? (liveRatio * (total - 1)).round().clamp(0, total - 1) : 0;
+      final bool changed =
+          page != _currentPage || (liveRatio - _scrollFraction).abs() > 0.005;
       if (changed) {
         setState(() {
           _currentPage = page;
@@ -4359,10 +4356,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     } else if (atEnd && _scrollSegments.isNotEmpty) {
       child = Text(
         l10n.novelScrollEndOfBook,
-        style: Theme.of(context)
-            .textTheme
-            .bodySmall
-            ?.copyWith(color: _prefs.resolveTextColor(bg).withValues(alpha: 0.6)),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: _prefs.resolveTextColor(bg).withValues(alpha: 0.6)),
       );
     } else {
       child = const SizedBox.shrink();
@@ -4721,7 +4716,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 显示高亮颜色选择器弹窗（背景高亮效果），点击色块直接落盘。
   Future<void> _showColorPicker() async {
     final l10n = AppLocalizations.of(context);
-    final result = await showDialog<int>(
+    final result = await showNexFocusDialog<int>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
@@ -4800,7 +4795,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final l10n = AppLocalizations.of(context);
     HighlightEffect selectedEffect = HighlightEffect.underline;
     int selectedColor = _highlightPalette.first;
-    final result = await showDialog<MapEntry<int, HighlightEffect>>(
+    final result = await showNexFocusDialog<MapEntry<int, HighlightEffect>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
@@ -4825,7 +4820,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                         HighlightEffect.wavy,
                         HighlightEffect.dotted
                       ])
-                        ChoiceChip(
+                        AppFilterChip(
                           label: Text(_effectLabel(eff, l10n),
                               style: const TextStyle(fontSize: 12)),
                           selected: eff == selectedEffect,
@@ -5038,7 +5033,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       _showSelectionToolbar = false;
       _uiVisible = true; // 恢复控制面板
     });
-    await showDialog<void>(
+    await showNexFocusDialog<void>(
       context: context,
       builder: (_) => _SelectionTranslateDialog(
         text: quote,
@@ -5061,7 +5056,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         ? chs[_chapterIndex].title
         : '';
     final chapterText = _paragraphs.join('\n');
-    await showDialog<void>(
+    await showNexFocusDialog<void>(
       context: context,
       builder: (_) => NovelSelectionAiDialog(
         bookTitle: widget.title,
@@ -5109,7 +5104,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final isMobile = MediaQuery.of(context).size.width < 600;
     double coverScale = 1.0; // 封面缩放比例
     // 用 StatefulBuilder 使自定义封面选择后实时更新预览
-    await showDialog<void>(
+    await showNexFocusDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
@@ -5912,7 +5907,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final invert = _prefs.tapZoneInvert;
     final isVertical = _prefs.pageAnimation.isScroll;
 
-    showDialog<void>(
+    showNexFocusDialog<void>(
       context: context,
       builder: (BuildContext ctx) {
         return StatefulBuilder(
@@ -6235,7 +6230,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   /// 媒体章节脚手架（legado type=1/4）：标题 + 播放卡片，点击拉起
   /// 播放器 directUrl 直链模式（音频/视频同屏，mpv 解码自适应）。
-  Widget _buildMediaChapterScaffold(BuildContext context, AppLocalizations l10n) {
+  Widget _buildMediaChapterScaffold(
+      BuildContext context, AppLocalizations l10n) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = _prefs.resolveBackgroundColor(isDark);
     final chapters = _effectiveChapters;
@@ -6255,7 +6251,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             Icon(
               isAudio ? Icons.headphones_rounded : Icons.movie_rounded,
               size: 72,
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.6),
+              color:
+                  Theme.of(context).colorScheme.primary.withValues(alpha: 0.6),
             ),
             const SizedBox(height: AppTokens.spaceLg),
             Text(
@@ -6270,7 +6267,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                         AppPageRoute<void>(
                           builder: (_) => VideoPlayerScreen(
                             title: title,
-                            episode: Episode(id: title, title: title, url: _mediaUrl ?? ''),
+                            episode: Episode(
+                                id: title, title: title, url: _mediaUrl ?? ''),
                             sourceId: widget.sourceId,
                             itemId: widget.novelId,
                             directUrl: _mediaUrl,
@@ -6303,39 +6301,43 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     // 媒体章节（legado bookSourceType=1/4）：正文即媒体直链，渲染播放
     // 卡片而非分页阅读（点击拉起播放器 directUrl 模式）。
     if (_isMediaChapter) {
-      return _buildMediaChapterScaffold(context, l10n);
+      return NexSurfaceScope.focus(
+        child: _buildMediaChapterScaffold(context, l10n),
+      );
     }
 
     // TTS 状态变化时重建 Stack：TTS 激活时底部栏内嵌朗读控件（避免重叠）。
-    return Scaffold(
-      backgroundColor: bg,
-      body: ListenableBuilder(
-        listenable: _tts,
-        builder: (BuildContext context, Widget? _) {
-          final ttsActive = _tts.state != NovelTtsState.stopped;
-          return Stack(
-            children: <Widget>[
-              _buildContent(l10n, bg, textColor),
-              if (_uiVisible)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildTopBar(l10n, bg),
-                ),
-              if (_uiVisible)
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: _buildBottomBar(l10n, bg, ttsActive: ttsActive),
-                ),
-              if (_showBrightnessIndicator) _buildBrightnessIndicator(l10n),
-              if (_showInlineSettings)
-                _buildInlineSettings(l10n, bg, textColor),
-            ],
-          );
-        },
+    return NexSurfaceScope.focus(
+      child: Scaffold(
+        backgroundColor: bg,
+        body: ListenableBuilder(
+          listenable: _tts,
+          builder: (BuildContext context, Widget? _) {
+            final ttsActive = _tts.state != NovelTtsState.stopped;
+            return Stack(
+              children: <Widget>[
+                _buildContent(l10n, bg, textColor),
+                if (_uiVisible)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildTopBar(l10n, bg),
+                  ),
+                if (_uiVisible)
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _buildBottomBar(l10n, bg, ttsActive: ttsActive),
+                  ),
+                if (_showBrightnessIndicator) _buildBrightnessIndicator(l10n),
+                if (_showInlineSettings)
+                  _buildInlineSettings(l10n, bg, textColor),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -6856,8 +6858,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             }
             // 定位所在段与段内偏移。
             int si = 0;
-            while (si + 1 < segments.length &&
-                _scrollSegStarts[si + 1] <= i) {
+            while (si + 1 < segments.length && _scrollSegStarts[si + 1] <= i) {
               si++;
             }
             final _NovelScrollSegment seg = segments[si];
@@ -7001,8 +7002,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
                         Directionality.of(ctx),
                         MediaQuery.textScalerOf(ctx),
                       );
-                      final double left =
-                          (textEndX + 4).clamp(0.0, (maxW - 18).clamp(0.0, maxW));
+                      final double left = (textEndX + 4)
+                          .clamp(0.0, (maxW - 18).clamp(0.0, maxW));
                       return Stack(
                         clipBehavior: Clip.none,
                         children: <Widget>[
@@ -7254,10 +7255,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: <Color>[
-            bg.withValues(alpha: 0.95),
-            bg.withValues(alpha: 0)
-          ],
+          colors: <Color>[bg.withValues(alpha: 0.95), bg.withValues(alpha: 0)],
         ),
       ),
       padding: const EdgeInsets.symmetric(
@@ -7593,10 +7591,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         gradient: LinearGradient(
           begin: Alignment.bottomCenter,
           end: Alignment.topCenter,
-          colors: <Color>[
-            bg.withValues(alpha: 0.95),
-            bg.withValues(alpha: 0)
-          ],
+          colors: <Color>[bg.withValues(alpha: 0.95), bg.withValues(alpha: 0)],
         ),
       ),
       padding: const EdgeInsets.symmetric(
@@ -7938,7 +7933,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
       for (final c in chapters) !downloaded.contains(c.title)
     ];
 
-    final List<int>? indices = await showDialog<List<int>?>(
+    final List<int>? indices = await showNexFocusDialog<List<int>?>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSt) {
@@ -8061,7 +8056,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   Future<void> _showPageAnimationPicker() async {
     final l10n = AppLocalizations.of(context);
     final current = _prefs.pageAnimation;
-    final picked = await showDialog<NovelPageAnimation>(
+    final picked = await showNexFocusDialog<NovelPageAnimation>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.novelPageAnimation),
@@ -8071,7 +8066,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
             runSpacing: AppTokens.spaceSm,
             children: <Widget>[
               for (final anim in NovelPageAnimation.values)
-                ChoiceChip(
+                AppFilterChip(
                   label: Text(_animLabel(anim, l10n)),
                   selected: anim == current,
                   onSelected: (_) => Navigator.of(ctx).pop(anim),
@@ -8295,7 +8290,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
     if (!mounted) return;
 
-    await showModalBottomSheet<void>(
+    await showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -8319,7 +8314,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   /// 切换后重建展开目录并回到当前章节（目录结构变化，页码按新章节重分）。
   Future<void> _showAggChapterModePicker() async {
     final l10n = AppLocalizations.of(context);
-    final picked = await showModalBottomSheet<_AggChapterMode>(
+    final picked = await showNexFocusModalBottomSheet<_AggChapterMode>(
       context: context,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
@@ -8635,7 +8630,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         _prefs.bottomToolbarSlots)
       ..removeWhere((NovelBottomTool t) => t == NovelBottomTool.bookmarkList);
 
-    await showModalBottomSheet<void>(
+    await showNexFocusModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext sheetCtx) {
@@ -8960,7 +8955,7 @@ class _ReadingOverviewPanelState extends State<_ReadingOverviewPanel> {
   /// 跳转 AI 配置页（速览模式 / 通用与速览接口统一在 AI 配置页管理）。
   void _openAiSettings() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const SettingsAiScreen()),
+      AppPageRoute<void>(builder: (_) => const SettingsAiScreen()),
     );
   }
 
@@ -9947,10 +9942,10 @@ class _NovelPageWidget extends StatelessWidget {
         // 段尾浮层：源内嵌图标优先（它自带上限/点击动作），否则画内置段评气泡。
         final TextStyle lineStyle =
             item.line.isHeading ? headingStyle : textStyle;
-        final NovelImageBlock? glyph = (item.line.isLastLine &&
-                !item.line.isHeading)
-            ? inlineGlyphs[item.line.paragraphIndex]
-            : null;
+        final NovelImageBlock? glyph =
+            (item.line.isLastLine && !item.line.isHeading)
+                ? inlineGlyphs[item.line.paragraphIndex]
+                : null;
         final int reviewCount = (glyph == null &&
                 item.line.isLastLine &&
                 !item.line.isHeading &&
@@ -10397,6 +10392,18 @@ const List<String> _kNovelSecFontTerms = <String>[
   '粗体',
   '斜体',
   '下划线',
+  '下划线样式',
+  '下划线颜色',
+  '下划线线宽',
+  '实线',
+  '虚线',
+  '波浪',
+  '点线',
+  '线宽',
+  '颜色',
+  '实线段长',
+  '间隙',
+  '比例',
   '字体',
   '字体文件',
   '字族',
@@ -10414,11 +10421,6 @@ const List<String> _kNovelSecTypographyTerms = <String>[
   '断行',
   '中文',
   '禁则',
-  '下划线',
-  '实线',
-  '虚线',
-  '波浪',
-  '点线',
   '插图',
   '滚动',
   '图片',
@@ -10433,8 +10435,6 @@ const List<String> _kNovelSecTypographyTerms = <String>[
   '靠右',
   '卡片式',
   '对齐方式',
-  '下划线样式',
-  '波浪线',
   '自然',
   '接续',
   '下一章',
@@ -10476,22 +10476,17 @@ const List<String> _kNovelSecHeaderFooterTerms = <String>[
   '颜色',
   '边距',
 ];
-const List<String> _kNovelSecShadowUnderlineTerms = <String>[
+const List<String> _kNovelSecShadowTerms = <String>[
   '阴影',
-  '下划线',
   '颜色',
-  '虚线',
   '阴影色',
+  '阴影颜色',
   '文字阴影',
   '模糊',
   '半径',
   '偏移',
   '水平',
   '垂直',
-  '线宽',
-  '实线段长',
-  '间隙',
-  '比例',
   '自动',
   '半透明',
 ];
@@ -10585,9 +10580,11 @@ class _NovelInlineSettings extends StatelessWidget {
   final VoidCallback? onShowTapZonePreview;
   final String novelId;
   final String novelName;
+
   /// 当前源 id / 名称：用于配置「仅本源」净化规则。
   final String sourceId;
   final String sourceName;
+
   /// 净化规则变更后的回调（重新应用规则并保持阅读位置）。
   final VoidCallback? onPurgeChanged;
 
@@ -10647,8 +10644,7 @@ class _NovelInlineSettings extends StatelessWidget {
         groupMatches(l10n.novelSectionTitle, _kNovelSecTitleTerms) ||
         groupMatches(
             l10n.novelSectionHeaderFooter, _kNovelSecHeaderFooterTerms) ||
-        groupMatches(
-            l10n.novelSectionShadowUnderline, _kNovelSecShadowUnderlineTerms) ||
+        groupMatches(l10n.novelSectionShadow, _kNovelSecShadowTerms) ||
         groupMatches(l10n.novelSectionPage, _kNovelSecPageTerms) ||
         groupMatches(l10n.novelSectionTts, _kNovelSecTtsTerms) ||
         groupMatches(l10n.novelSectionMisc, _kNovelSecMiscTerms) ||
@@ -10672,6 +10668,10 @@ class _NovelInlineSettings extends StatelessWidget {
                     decoration: InputDecoration(
                       hintText: l10n.novelSettingsSearch,
                       prefixIcon: const Icon(Icons.search_rounded),
+                      prefixIconConstraints: const BoxConstraints.tightFor(
+                        width: AppTokens.inputHeight,
+                        height: AppTokens.inputHeight,
+                      ),
                       isDense: true,
                       border: const OutlineInputBorder(),
                       contentPadding: const EdgeInsets.symmetric(
@@ -10741,7 +10741,7 @@ class _NovelInlineSettings extends StatelessWidget {
                           for (int i = 0;
                               i < ReaderTokens.bgPresets.length;
                               i++)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: <Widget>[
@@ -10787,7 +10787,7 @@ class _NovelInlineSettings extends StatelessWidget {
                                 : ReaderTokens.bgPresets[prefs.bgPresetIndex
                                     .clamp(
                                         0, ReaderTokens.bgPresets.length - 1)];
-                            final color = await showDialog<Color>(
+                            final color = await showNexFocusDialog<Color>(
                               context: context,
                               builder: (ctx) => StatefulBuilder(
                                 builder: (ctx2, setDialogState) =>
@@ -10869,7 +10869,7 @@ class _NovelInlineSettings extends StatelessWidget {
                                     prefs.customTextColor != null
                                         ? Color(prefs.customTextColor!)
                                         : const Color(0xFF1A1A1A);
-                                final color = await showDialog<Color>(
+                                final color = await showNexFocusDialog<Color>(
                                   context: context,
                                   builder: (ctx) => StatefulBuilder(
                                     builder: (ctx2, setDialogState) =>
@@ -11046,7 +11046,8 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontBold),
                             // 加粗是唯一开关：开启后按下方字重滑块渲染，
                             // 关闭即恢复默认字重，可随时关掉。
@@ -11054,13 +11055,15 @@ class _NovelInlineSettings extends StatelessWidget {
                             onSelected: (v) =>
                                 onChanged(prefs.copyWith(fontBold: v)),
                           ),
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontItalic),
                             selected: prefs.fontItalic,
                             onSelected: (v) =>
                                 onChanged(prefs.copyWith(fontItalic: v)),
                           ),
-                          FilterChip(
+                          AppFilterChip(
+                            multiSelect: true,
                             label: Text(l10n.fontUnderline),
                             selected: prefs.fontUnderline,
                             onSelected: (v) =>
@@ -11086,6 +11089,90 @@ class _NovelInlineSettings extends StatelessWidget {
                               prefs.copyWith(fontWeightValue: v.round())),
                         ),
                       ],
+                      // 下划线参数紧跟下划线开关，自上而下展开；样式选择、
+                      // 颜色、线宽与虚线段参数统一收拢在字体样式组。
+                      if (prefs.fontUnderline) ...<Widget>[
+                        const SizedBox(height: AppTokens.spaceMd),
+                        Text(l10n.novelUnderlineStyle,
+                            style: Theme.of(context).textTheme.bodyMedium),
+                        const SizedBox(height: AppTokens.spaceXs),
+                        Wrap(
+                          spacing: AppTokens.spaceSm,
+                          runSpacing: AppTokens.spaceSm,
+                          children: <Widget>[
+                            for (final s in NovelUnderlineStyle.values)
+                              AppFilterChip(
+                                label: Text(switch (s) {
+                                  NovelUnderlineStyle.solid =>
+                                    l10n.novelUnderlineStyleSolid,
+                                  NovelUnderlineStyle.dashed =>
+                                    l10n.novelUnderlineStyleDashed,
+                                  NovelUnderlineStyle.wavy =>
+                                    l10n.novelUnderlineStyleWavy,
+                                  NovelUnderlineStyle.dotted =>
+                                    l10n.novelUnderlineStyleDotted,
+                                }),
+                                selected: prefs.underlineStyle == s,
+                                onSelected: (_) => onChanged(
+                                    prefs.copyWith(underlineStyle: s)),
+                              ),
+                          ],
+                        ),
+                        _colorTile(
+                          context: context,
+                          l10n: l10n,
+                          title: l10n.novelUnderlineColor,
+                          subtitle: prefs.underlineColor == null
+                              ? l10n.novelUnderlineColorAuto
+                              : null,
+                          current: prefs.underlineColor,
+                          fallback: const Color(0xFF1A1A1A),
+                          onPicked: (c) =>
+                              onChanged(prefs.copyWith(underlineColor: c)),
+                          onClear: () =>
+                              onChanged(prefs.copyWith(underlineColor: null)),
+                          clearTooltip: l10n.novelUnderlineColorAuto,
+                        ),
+                        _SliderRow(
+                          label: l10n.novelUnderlineThickness,
+                          value: prefs.underlineThickness,
+                          min: 0.5,
+                          max: 6,
+                          divisions: 22,
+                          unit: 'px',
+                          onChanged: (v) => onPreview
+                              ?.call(prefs.copyWith(underlineThickness: v)),
+                          onChangeEnd: (v) =>
+                              onChanged(prefs.copyWith(underlineThickness: v)),
+                        ),
+                        if (prefs.underlineStyle ==
+                            NovelUnderlineStyle.dashed) ...<Widget>[
+                          _SliderRow(
+                            label: l10n.novelUnderlineDashLength,
+                            value: prefs.underlineDashLength,
+                            min: 1,
+                            max: 16,
+                            divisions: 30,
+                            unit: 'px',
+                            onChanged: (v) => onPreview
+                                ?.call(prefs.copyWith(underlineDashLength: v)),
+                            onChangeEnd: (v) => onChanged(
+                                prefs.copyWith(underlineDashLength: v)),
+                          ),
+                          _SliderRow(
+                            label: l10n.novelUnderlineDashGap,
+                            value: prefs.underlineDashGap,
+                            min: 0,
+                            max: 16,
+                            divisions: 32,
+                            unit: 'px',
+                            onChanged: (v) => onPreview
+                                ?.call(prefs.copyWith(underlineDashGap: v)),
+                            onChangeEnd: (v) =>
+                                onChanged(prefs.copyWith(underlineDashGap: v)),
+                          ),
+                        ],
+                      ],
                       // 自定义字体
                       const SizedBox(height: AppTokens.spaceMd),
                       Text(l10n.customFont,
@@ -11095,19 +11182,19 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.fontSystem),
                             selected: prefs.fontFamily == null,
                             onSelected: (_) =>
                                 onChanged(prefs.copyWith(fontFamily: null)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.fontSerif),
                             selected: prefs.fontFamily == 'serif',
                             onSelected: (_) =>
                                 onChanged(prefs.copyWith(fontFamily: 'serif')),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.fontMonospace),
                             selected: prefs.fontFamily == 'monospace',
                             onSelected: (_) => onChanged(
@@ -11140,14 +11227,14 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelTextAlignStart),
                             selected:
                                 prefs.textAlignMode == NovelTextAlignMode.start,
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 textAlignMode: NovelTextAlignMode.start)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelTextAlignJustify),
                             selected: prefs.textAlignMode ==
                                 NovelTextAlignMode.justify,
@@ -11165,47 +11252,20 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelLineBreakStandard),
                             selected: prefs.lineBreakMode ==
                                 NovelLineBreakMode.standard,
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 lineBreakMode: NovelLineBreakMode.standard)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelLineBreakCjkStrict),
                             selected: prefs.lineBreakMode ==
                                 NovelLineBreakMode.cjkStrict,
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 lineBreakMode: NovelLineBreakMode.cjkStrict)),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: AppTokens.spaceMd),
-                      // 下划线样式
-                      Text(l10n.novelUnderlineStyle,
-                          style: Theme.of(context).textTheme.bodyMedium),
-                      const SizedBox(height: AppTokens.spaceXs),
-                      Wrap(
-                        spacing: AppTokens.spaceSm,
-                        runSpacing: AppTokens.spaceSm,
-                        children: <Widget>[
-                          for (final s in NovelUnderlineStyle.values)
-                            ChoiceChip(
-                              label: Text(switch (s) {
-                                NovelUnderlineStyle.solid =>
-                                  l10n.novelUnderlineStyleSolid,
-                                NovelUnderlineStyle.dashed =>
-                                  l10n.novelUnderlineStyleDashed,
-                                NovelUnderlineStyle.wavy =>
-                                  l10n.novelUnderlineStyleWavy,
-                                NovelUnderlineStyle.dotted =>
-                                  l10n.novelUnderlineStyleDotted,
-                              }),
-                              selected: prefs.underlineStyle == s,
-                              onSelected: (_) =>
-                                  onChanged(prefs.copyWith(underlineStyle: s)),
-                            ),
                         ],
                       ),
                       const SizedBox(height: AppTokens.spaceMd),
@@ -11217,14 +11277,14 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelScrollImageModeBanner),
                             selected: prefs.scrollImageMode ==
                                 NovelScrollImageMode.banner,
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 scrollImageMode: NovelScrollImageMode.banner)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelScrollImageModeCard),
                             selected: prefs.scrollImageMode ==
                                 NovelScrollImageMode.card,
@@ -11242,14 +11302,14 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelScrollImageAlignLeft),
                             selected: prefs.scrollImageAlign ==
                                 NovelScrollImageAlign.left,
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 scrollImageAlign: NovelScrollImageAlign.left)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelScrollImageAlignCenter),
                             selected: prefs.scrollImageAlign ==
                                 NovelScrollImageAlign.center,
@@ -11257,7 +11317,7 @@ class _NovelInlineSettings extends StatelessWidget {
                                 scrollImageAlign:
                                     NovelScrollImageAlign.center)),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.novelScrollImageAlignRight),
                             selected: prefs.scrollImageAlign ==
                                 NovelScrollImageAlign.right,
@@ -11311,7 +11371,7 @@ class _NovelInlineSettings extends StatelessWidget {
                           runSpacing: AppTokens.spaceSm,
                           children: <Widget>[
                             for (final a in NovelTitleAlign.values)
-                              ChoiceChip(
+                              AppFilterChip(
                                 label: Text(_titleAlignLabel(a, l10n)),
                                 selected: prefs.titleAlign == a,
                                 onSelected: (_) =>
@@ -11443,7 +11503,7 @@ class _NovelInlineSettings extends StatelessWidget {
                                   final Color initial = prefs.titleColor != null
                                       ? Color(prefs.titleColor!)
                                       : ReaderTokens.emphasisDefault;
-                                  final color = await showDialog<Color>(
+                                  final color = await showNexFocusDialog<Color>(
                                     context: context,
                                     builder: (ctx) => StatefulBuilder(
                                       builder: (ctx2, setDialogState) =>
@@ -11588,13 +11648,13 @@ class _NovelInlineSettings extends StatelessWidget {
                       ),
                     ],
                   ),
-                  // ── 阴影与下划线组 ──
+                  // ── 阴影组 ──
                   _buildSettingsGroup(
                     context,
-                    l10n.novelSectionShadowUnderline,
+                    l10n.novelSectionShadow,
                     searchQuery: searchController.text,
                     leading: Icons.format_color_text_rounded,
-                    searchTerms: _kNovelSecShadowUnderlineTerms,
+                    searchTerms: _kNovelSecShadowTerms,
                     children: <Widget>[
                       // 文字阴影开关（从「颜色与背景」组移入）
                       SwitchListTile(
@@ -11634,7 +11694,7 @@ class _NovelInlineSettings extends StatelessWidget {
                                       prefs.shadowColor != null
                                           ? Color(prefs.shadowColor!)
                                           : const Color(0x4D000000);
-                                  final color = await showDialog<Color>(
+                                  final color = await showNexFocusDialog<Color>(
                                     context: context,
                                     builder: (ctx) => StatefulBuilder(
                                       builder: (ctx2, setDialogState) =>
@@ -11731,67 +11791,6 @@ class _NovelInlineSettings extends StatelessWidget {
                               onChanged(prefs.copyWith(shadowOffsetY: v)),
                         ),
                       ],
-                      const Divider(height: 1),
-                      const SizedBox(height: AppTokens.spaceSm),
-                      // fontUnderline 开关已移至「字体样式」组，
-                      // 这里保留下划线颜色 / 线宽 / 段长 / 间隙；
-                      // 下划线样式（solid/dashed/wavy/dotted）已独立到「排版样式」组。
-                      if (prefs.fontUnderline) ...<Widget>[
-                        _colorTile(
-                          context: context,
-                          l10n: l10n,
-                          title: l10n.novelUnderlineColor,
-                          subtitle: prefs.underlineColor == null
-                              ? l10n.novelUnderlineColorAuto
-                              : null,
-                          current: prefs.underlineColor,
-                          fallback: const Color(0xFF1A1A1A),
-                          onPicked: (c) =>
-                              onChanged(prefs.copyWith(underlineColor: c)),
-                          onClear: () =>
-                              onChanged(prefs.copyWith(underlineColor: null)),
-                          clearTooltip: l10n.novelUnderlineColorAuto,
-                        ),
-                        _SliderRow(
-                          label: l10n.novelUnderlineThickness,
-                          value: prefs.underlineThickness,
-                          min: 0.5,
-                          max: 6,
-                          divisions: 22,
-                          unit: 'px',
-                          onChanged: (v) => onPreview
-                              ?.call(prefs.copyWith(underlineThickness: v)),
-                          onChangeEnd: (v) =>
-                              onChanged(prefs.copyWith(underlineThickness: v)),
-                        ),
-                        if (prefs.underlineStyle ==
-                            NovelUnderlineStyle.dashed) ...<Widget>[
-                          _SliderRow(
-                            label: l10n.novelUnderlineDashLength,
-                            value: prefs.underlineDashLength,
-                            min: 1,
-                            max: 16,
-                            divisions: 30,
-                            unit: 'px',
-                            onChanged: (v) => onPreview
-                                ?.call(prefs.copyWith(underlineDashLength: v)),
-                            onChangeEnd: (v) => onChanged(
-                                prefs.copyWith(underlineDashLength: v)),
-                          ),
-                          _SliderRow(
-                            label: l10n.novelUnderlineDashGap,
-                            value: prefs.underlineDashGap,
-                            min: 0,
-                            max: 16,
-                            divisions: 32,
-                            unit: 'px',
-                            onChanged: (v) => onPreview
-                                ?.call(prefs.copyWith(underlineDashGap: v)),
-                            onChangeEnd: (v) =>
-                                onChanged(prefs.copyWith(underlineDashGap: v)),
-                          ),
-                        ],
-                      ],
                     ],
                   ),
                   // ── 翻页与交互组 ──
@@ -11811,7 +11810,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final anim in NovelPageAnimation.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_animLabel(anim, l10n)),
                               selected: prefs.pageAnimation == anim,
                               onSelected: (_) => onChanged(
@@ -11838,7 +11837,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final layout in ReaderTapZoneLayout.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_tapLayoutLabel(l10n, layout)),
                               selected: prefs.tapZoneLayout == layout,
                               onSelected: (_) => onChanged(
@@ -11856,7 +11855,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final invert in TapZoneInvert.values)
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(_tapInvertLabel(l10n, invert)),
                               selected: prefs.tapZoneInvert == invert,
                               onSelected: (_) => onChanged(
@@ -11887,7 +11886,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
                           for (final v in const <int>[0, 3, 5, 10, 15])
-                            ChoiceChip(
+                            AppFilterChip(
                               label: Text(v == 0 ? l10n.autoPageOff : '${v}s'),
                               selected: prefs.autoPageInterval == v,
                               onSelected: (_) => onChanged(
@@ -12011,18 +12010,16 @@ class _NovelInlineSettings extends StatelessWidget {
                                 v == true
                                     ? AppHaptics.toggleOn()
                                     : AppHaptics.toggleOff();
-                                onChanged(prefs
-                                    .copyWith(ttsRememberPosition: v));
+                                onChanged(
+                                    prefs.copyWith(ttsRememberPosition: v));
                               },
                             ),
                             ListTile(
                               contentPadding: EdgeInsets.zero,
-                              leading:
-                                  const Icon(Icons.theater_comedy_rounded),
+                              leading: const Icon(Icons.theater_comedy_rounded),
                               title: Text(l10n.ttsCastTitle),
                               subtitle: Text(l10n.ttsCastSubtitle),
-                              trailing:
-                                  const Icon(Icons.chevron_right_rounded),
+                              trailing: const Icon(Icons.chevron_right_rounded),
                               onTap: onOpenTtsCast,
                             ),
                           ],
@@ -12046,20 +12043,20 @@ class _NovelInlineSettings extends StatelessWidget {
                         spacing: AppTokens.spaceSm,
                         runSpacing: AppTokens.spaceSm,
                         children: <Widget>[
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.noConvert),
                             selected: prefs.chineseConvert == 'none',
                             onSelected: (_) => onChanged(
                                 prefs.copyWith(chineseConvert: 'none')),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.traditionalToSimplified),
                             selected: prefs.chineseConvert ==
                                 'traditionalToSimplified',
                             onSelected: (_) => onChanged(prefs.copyWith(
                                 chineseConvert: 'traditionalToSimplified')),
                           ),
-                          ChoiceChip(
+                          AppFilterChip(
                             label: Text(l10n.simplifiedToTraditional),
                             selected: prefs.chineseConvert ==
                                 'simplifiedToTraditional',
@@ -12081,7 +12078,7 @@ class _NovelInlineSettings extends StatelessWidget {
                         onTap: () async {
                           await Navigator.push(
                             context,
-                            MaterialPageRoute(
+                            AppPageRoute<void>(
                               builder: (_) => NovelReplaceRuleScreen(
                                 bookId: novelId,
                                 bookName: novelName,
@@ -12188,7 +12185,7 @@ class _NovelInlineSettings extends StatelessWidget {
         await NovelPreDownloadPreferences.load();
     if (!context.mounted) return;
     NovelPreDownloadPreferences? draft;
-    await showDialog<void>(
+    await showNexFocusDialog<void>(
       context: context,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx2, StateSetter setDialogState) {
@@ -12315,7 +12312,7 @@ class _NovelInlineSettings extends StatelessWidget {
                 runSpacing: AppTokens.spaceSm,
                 children: <Widget>[
                   for (int i = 0; i < ReaderTokens.bgPresets.length; i++)
-                    ChoiceChip(
+                    AppFilterChip(
                       label: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
@@ -12354,7 +12351,7 @@ class _NovelInlineSettings extends StatelessWidget {
                 runSpacing: AppTokens.spaceSm,
                 children: <Widget>[
                   for (final anim in NovelPageAnimation.values)
-                    ChoiceChip(
+                    AppFilterChip(
                       label: Text(_animLabel(anim, l10n)),
                       selected: prefs.pageAnimation == anim,
                       onSelected: (_) =>
@@ -12409,7 +12406,7 @@ class _NovelInlineSettings extends StatelessWidget {
           runSpacing: AppTokens.spaceSm,
           children: <Widget>[
             for (final f in NovelThemeFollow.values)
-              ChoiceChip(
+              AppFilterChip(
                 label: Text(_themeFollowLabel(f, l10n)),
                 selected: prefs.themeFollow == f,
                 onSelected: (_) => onChanged(prefs.copyWith(themeFollow: f)),
@@ -12452,7 +12449,7 @@ class _NovelInlineSettings extends StatelessWidget {
               // onColorChanged 同步写入局部变量，避免滑块回弹。
               Color? pickedColor;
               final Color initial = displayed;
-              final result = await showDialog<Color>(
+              final result = await showNexFocusDialog<Color>(
                 context: context,
                 builder: (ctx) => StatefulBuilder(
                   builder: (BuildContext ctx2, StateSetter setDialogState) {
@@ -12588,7 +12585,7 @@ class _NovelInlineSettings extends StatelessWidget {
       title: Text(label),
       trailing: Text(_hfContentLabel(value, l10n)),
       onTap: () async {
-        final picked = await showDialog<NovelHeaderFooterContent>(
+        final picked = await showNexFocusDialog<NovelHeaderFooterContent>(
           context: context,
           builder: (ctx) => AppAlertDialog(
             title: Text(label),
@@ -12836,9 +12833,8 @@ class _SliderRowState extends State<_SliderRow> {
                     ? '${v.toStringAsFixed(v < 10 ? 1 : 0)}${widget.unit}'
                     : v.toStringAsFixed(1),
                 style: theme.textTheme.titleSmall?.copyWith(
-                  color: enabled
-                      ? theme.colorScheme.primary
-                      : theme.disabledColor,
+                  color:
+                      enabled ? theme.colorScheme.primary : theme.disabledColor,
                 ),
               ),
             ],
@@ -12960,8 +12956,8 @@ class _StableLongPressDetectorState extends State<_StableLongPressDetector> {
     // 识别器用公共大容忍版（core/widgets/tolerant_long_press.dart）：
     // 40px 预接受容忍，手指自然抖动不打断长按。
     _gestures = <Type, GestureRecognizerFactory>{
-      TolerantLongPressGestureRecognizer:
-          GestureRecognizerFactoryWithHandlers<TolerantLongPressGestureRecognizer>(
+      TolerantLongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<
+          TolerantLongPressGestureRecognizer>(
         () => TolerantLongPressGestureRecognizer(),
         // initializer 每次 _syncAll 都会执行；回调读取 widget 最新配置，
         // 因此组件重建（换行/换块）后长按仍绑定到新的行/块。
@@ -13294,28 +13290,24 @@ class _SelectionTranslateDialogState extends State<_SelectionTranslateDialog> {
                       children: <Widget>[
                         Text(
                           l10n.selTranslateSource,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
                         const SizedBox(height: 4),
                         SelectableText(widget.text),
                         const SizedBox(height: 16),
                         Text(
                           l10n.selTranslateResult,
-                          style: Theme.of(context)
-                              .textTheme
-                              .labelSmall
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
                         ),
                         const SizedBox(height: 4),
                         SelectableText(
@@ -14089,7 +14081,7 @@ class _NovelTranslationSheetState extends State<_NovelTranslationSheet> {
 
   Future<void> _openGlossary() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (_) => TranslationGlossaryScreen(workId: widget.novelId),
       ),
     );

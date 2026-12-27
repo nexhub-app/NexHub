@@ -201,19 +201,21 @@ extension _VideoLines on _VideoPlayerScreenState {
 
   /// 弹出选集 + 线路 sheet（FR-3.4）。
   ///
-  /// 行为（Bug F 修复）：
-  /// - 上半：剧集列表，只显示**当前选中线路**的集。
-  /// - 下半：播放线路分组。点击线路**只切换上方要显示的集分组**——
-  /// 面板不关闭、也**不立即解析**；只有点完某一集，才由 [_changeEpisode]
-  /// 走视频嗅探解析并播放。
+  /// M3E 统一列表形式：
+  /// - 线路 > 1 时，线路以横向滚动芯片行展示，点击只切换显示的集分组，
+  ///   不关闭面板、也不立即解析；
+  /// - 剧集列表项用 [AppListTile]（M3E 选中态 + 圆形序号），点选某集才由
+  ///   [_changeEpisode] 解析并播放；
+  /// - 不再显示「正在播放路线」。
   ///
   /// 线路分组键使用全集各 `Episode.lineName` 的**原始值**（而非
-  /// [_controller.lines] 里被 canonicalize 过的名字），这样与上方剧集过滤
+  /// [_controller.lines] 里被 canonicalize 过的名字），这样与剧集过滤
   /// 用的是同一把钥匙，空串线路名也能正确对上。
   ///
   /// 本地合并多集（[_isDirectMode] 且 [widget.episodes] 非空）也走此面板切换集；
   /// 单集 / 无全集列表时调用方（控件区）已隐藏入口，不会触发。
   void _showLineSheet(AppLocalizations l10n) {
+    _closeSpeedPicker();
     final allEpisodes = widget.episodes ?? <Episode>[];
     // 全集按 lineName 分组（保留原始值作为分组键）。
     final byLine = <String, List<int>>{};
@@ -228,7 +230,7 @@ extension _VideoLines on _VideoPlayerScreenState {
 
     // 选集面板打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -239,12 +241,15 @@ extension _VideoLines on _VideoPlayerScreenState {
             final currentPosInLine = filteredIndices.contains(_episodeIndex)
                 ? filteredIndices.indexOf(_episodeIndex) + 1
                 : 0;
+            final theme = Theme.of(ctx);
+
             return SafeArea(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.of(ctx).size.height * 0.85,
                 ),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Padding(
                       padding: const EdgeInsets.all(AppTokens.spaceMd),
@@ -253,7 +258,7 @@ extension _VideoLines on _VideoPlayerScreenState {
                           Expanded(
                             child: Text(
                               l10n.playerEpisodes,
-                              style: Theme.of(ctx).textTheme.titleMedium,
+                              style: theme.textTheme.titleMedium,
                             ),
                           ),
                           if (selectedLine.isNotEmpty &&
@@ -261,134 +266,23 @@ extension _VideoLines on _VideoPlayerScreenState {
                             Text(
                               l10n.playerLineEpisodesProgress(
                                   currentPosInLine, filteredIndices.length),
-                              style:
-                                  Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                                        color: Theme.of(ctx)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                             ),
                         ],
                       ),
                     ),
                     const Divider(height: 1),
-                    // 当前播放线路切换（手动选源，按集记忆）。
-                    // 仅当候选线路 > 1 时显示；点选即切换正在播放的线路并记住。
-                    if (_controller.lines.length > 1)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(AppTokens.spaceMd,
-                            AppTokens.spaceSm, AppTokens.spaceMd, 0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              l10n.playerCurrentPlayingLine,
-                              style:
-                                  Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                                        color: Theme.of(ctx)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                      ),
-                            ),
-                            const SizedBox(height: AppTokens.spaceXs),
-                            SizedBox(
-                              height: 36,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _controller.lines.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(width: AppTokens.spaceSm),
-                                itemBuilder: (BuildContext _, int i) {
-                                  final line = _controller.lines[i];
-                                  final active =
-                                      i == _controller.currentLineIndex;
-                                  return ChoiceChip(
-                                    label: Text(line.name),
-                                    selected: active,
-                                    onSelected: (bool _) async {
-                                      AppHaptics.selectionClick();
-                                      if (i == _controller.currentLineIndex) {
-                                        return;
-                                      }
-                                      // 关闭面板后切换（与选集同理：点选即生效）。
-                                      Navigator.pop(ctx);
-                                      await _switchActiveLine(i);
-                                    },
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      const SizedBox.shrink(),
-                    const Divider(height: 1),
-                    // 上半：当前线路的剧集列表（仅显示过滤后的集）。
-                    Expanded(
-                      child: filteredIndices.isEmpty
-                          ? _buildLineHint(
-                              ctx,
-                              icon: Icons.error_rounded,
-                              text: l10n.playerLineEmpty,
-                            )
-                          : ListView.builder(
-                              itemCount: filteredIndices.length,
-                              itemBuilder: (BuildContext _, int j) {
-                                final globalIdx = filteredIndices[j];
-                                final ep = allEpisodes[globalIdx];
-                                final selected = globalIdx == _episodeIndex;
-                                final lineLabel = selectedLine.isEmpty
-                                    ? _lineName(0)
-                                    : selectedLine;
-                                return ListTile(
-                                  dense: true,
-                                  leading: CircleAvatar(
-                                    backgroundColor: selected
-                                        ? Theme.of(ctx).colorScheme.primary
-                                        : null,
-                                    child: Text('${j + 1}'),
-                                  ),
-                                  title: Text(ep.title),
-                                  // 选中态统一：primary 色 check（与设置页一致）。
-                                  trailing: selected
-                                      ? Icon(Icons.check_rounded,
-                                          color:
-                                              Theme.of(ctx).colorScheme.primary)
-                                      : null,
-                                  subtitle: selectedLine.isNotEmpty
-                                      ? Text(
-                                          lineLabel,
-                                          style: Theme.of(ctx)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                color: Theme.of(ctx)
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
-                                        )
-                                      : null,
-                                  onTap: () {
-                                    // 点集才关闭面板并解析播放。
-                                    Navigator.pop(ctx);
-                                    if (globalIdx != _episodeIndex) {
-                                      _changeEpisode(globalIdx);
-                                    }
-                                  },
-                                );
-                              },
-                            ),
-                    ),
-                    const Divider(height: 1),
-                    // 播放线路：横向 Chip 行（节省垂直空间，集数区可显示更多）。
+                    // 线路：横向滚动 M3E 芯片行，点击只切换显示的集分组。
                     if (distinctLines.length > 1)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(
-                            AppTokens.spaceMd,
-                            AppTokens.spaceSm,
-                            AppTokens.spaceMd,
-                            AppTokens.spaceSm),
+                          AppTokens.spaceMd,
+                          AppTokens.spaceSm,
+                          AppTokens.spaceMd,
+                          AppTokens.spaceSm,
+                        ),
                         child: SizedBox(
                           height: 40,
                           child: ListView.separated(
@@ -401,12 +295,12 @@ extension _VideoLines on _VideoPlayerScreenState {
                               final displayName =
                                   rawLine.isEmpty ? _lineName(i) : rawLine;
                               final selected = rawLine == selectedLine;
-                              return ChoiceChip(
+                              return AppFilterChip(
                                 label: Text(displayName),
                                 selected: selected,
-                                onSelected: (bool selected) {
+                                onSelected: (bool picked) {
                                   AppHaptics.selectionClick();
-                                  if (!selected) return;
+                                  if (!picked) return;
                                   setStateSheet(() {
                                     selectedLine = rawLine;
                                   });
@@ -415,34 +309,78 @@ extension _VideoLines on _VideoPlayerScreenState {
                             },
                           ),
                         ),
-                      )
-                    else if (distinctLines.length == 1)
-                      // 单线路时仅显示标签名（不可点击），保持布局一致。
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                            AppTokens.spaceMd,
-                            AppTokens.spaceSm,
-                            AppTokens.spaceMd,
-                            AppTokens.spaceSm),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Icon(Icons.radio_button_checked_rounded,
-                                  size: 16,
-                                  color: Theme.of(ctx).colorScheme.primary),
-                              const SizedBox(width: AppTokens.spaceXs),
-                              Text(
-                                distinctLines.first.isEmpty
-                                    ? _lineName(0)
-                                    : distinctLines.first,
-                                style: Theme.of(ctx).textTheme.bodySmall,
-                              ),
-                            ],
-                          ),
-                        ),
                       ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: filteredIndices.isEmpty
+                          ? _buildLineHint(
+                              ctx,
+                              icon: Icons.error_rounded,
+                              text: l10n.playerLineEmpty,
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppTokens.spaceXs,
+                              ),
+                              itemCount: filteredIndices.length,
+                              itemBuilder: (BuildContext _, int j) {
+                                // 剧集区：M3E 列表项 + 圆形序号。
+                                final globalIdx = filteredIndices[j];
+                                final ep = allEpisodes[globalIdx];
+                                final selected = globalIdx == _episodeIndex;
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppTokens.spaceXs,
+                                  ),
+                                  child: AppListTile(
+                                    selected: selected,
+                                    leading: Container(
+                                      width: 36,
+                                      height: 36,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? theme.colorScheme.primary
+                                            : theme.colorScheme
+                                                .surfaceContainerHighest,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Text(
+                                        '${j + 1}',
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              color: selected
+                                                  ? theme.colorScheme.onPrimary
+                                                  : theme.colorScheme
+                                                      .onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                    title: Text(
+                                      ep.title,
+                                      style: selected
+                                          ? TextStyle(
+                                              color: theme.colorScheme.primary,
+                                              fontWeight: FontWeight.w600,
+                                            )
+                                          : null,
+                                    ),
+                                    trailing: selected
+                                        ? Icon(Icons.check_rounded,
+                                            color: theme.colorScheme.primary)
+                                        : null,
+                                    onTap: () {
+                                      // 点集才关闭面板并解析播放。
+                                      Navigator.pop(ctx);
+                                      if (globalIdx != _episodeIndex) {
+                                        _changeEpisode(globalIdx);
+                                      }
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
                   ],
                 ),
               ),

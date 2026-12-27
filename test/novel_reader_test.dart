@@ -13,6 +13,8 @@ import 'package:nexhub/core/models/plugin_config.dart';
 import 'package:nexhub/core/resolver/resolver_registry.dart';
 import 'package:nexhub/core/scraper/media_api_service.dart';
 import 'package:nexhub/core/services/source_repository.dart';
+import 'package:nexhub/core/theme/nex_surface_scope.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 import 'package:nexhub/features/novel/presentation/novel_reader_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -156,7 +158,20 @@ void main() {
 
     // 等待异步加载完成。
     await tester.pumpAndSettle();
+    // focus 表面下加载指示器按规范保持静止，不再用动画帧推进假时钟；
+    // 显式推进假时间等待 Fake 服务的 20ms 延迟，再收敛到内容帧。
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
 
+    // P2：小说阅读器整体处于 focus 表面。
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is NexSurfaceScope && w.style == NexSurfaceStyle.focus,
+      ),
+      findsOneWidget,
+    );
     // 验证小说内容已加载（页面中应包含段落文字）。
     expect(find.textContaining('第一段文字'), findsOneWidget);
 
@@ -178,5 +193,107 @@ void main() {
     await tester.tapAt(const Offset(400, 600));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.arrow_back_rounded), findsNothing);
+  });
+
+  testWidgets('内联阅读设置：下划线依赖项紧跟开关在字体样式组内自上而下展开', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'novel_prefs_n1':
+          '{"pageAnimation":"slide","fontSize":18.0,"lineHeight":1.8,"margin":24.0,"paragraphSpacing":16.0,"bgPresetIndex":2,"fontBold":false,"fontWeightValue":400,"volumeKeyPageTurn":true}',
+    });
+    tester.view.physicalSize = const Size(1200, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final source = PluginConfig.fromJson(<String, dynamic>{
+      'id': 'nsrc1',
+      'name': 'NS',
+      'type': 'novelSource',
+      'responseType': 'html',
+      'site': {
+        'domain': 'https://example.com',
+        'baseUrl': 'https://example.com',
+      },
+      'parser': {'type': 'builtin'},
+      'routes': {
+        'toc': '/book/{id}/toc',
+        'content': '/book/{id}/{chapter}',
+      },
+      'selectors': {
+        'chapters': 'li.chapter',
+        'content': '#content',
+      },
+    });
+    final repo = SourceRepository(<PluginConfig>[source]);
+    final service = FakeNovelMediaApiService();
+    final favorites = FavoritesManager(backend: InMemoryBackend());
+    await favorites.init();
+    const chapters = <Episode>[
+      Episode(id: 'ch1', title: '第1章 开端', url: '/ch1'),
+      Episode(id: 'ch2', title: '第2章 冒险', url: '/ch2'),
+    ];
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<MediaApiService>.value(value: service),
+          ChangeNotifierProvider<SourceRepository>.value(value: repo),
+          ChangeNotifierProvider<FavoritesManager>.value(value: favorites),
+        ],
+        child: const MaterialApp(
+          locale: Locale('zh'),
+          supportedLocales: <Locale>[Locale('zh'), Locale('en')],
+          localizationsDelegates: <LocalizationsDelegate<dynamic>>[
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: NovelReaderScreen(
+            novelId: 'n1',
+            title: '测试小说',
+            sourceId: 'nsrc1',
+            chapters: chapters,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+
+    // 点中心显示工具栏，打开内联设置面板。
+    await tester.tapAt(const Offset(600, 800));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.tune_rounded));
+    await tester.pumpAndSettle();
+
+    // 展开「字体样式」分组，打开加粗与下划线开关。
+    await tester.ensureVisible(find.text('字体样式').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('字体样式').first);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(AppFilterChip, '加粗'));
+    await tester.tap(find.widgetWithText(AppFilterChip, '加粗'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(AppFilterChip, '下划线'));
+    await tester.tap(find.widgetWithText(AppFilterChip, '下划线'));
+    await tester.pumpAndSettle();
+
+    final Finder fontWeight = find.text('加粗字重（100-900）');
+    final Finder underlineStyle = find.text('下划线样式');
+    final Finder underlineColor = find.text('下划线颜色');
+    final Finder underlineThickness = find.text('下划线线宽');
+    final Finder customFont = find.text('自定义字体');
+    expect(fontWeight, findsOneWidget);
+    expect(underlineStyle, findsOneWidget);
+    expect(underlineColor, findsOneWidget);
+    expect(underlineThickness, findsOneWidget);
+    expect(customFont, findsOneWidget);
+
+    double topOf(Finder finder) => tester.getTopLeft(finder).dy;
+    expect(topOf(fontWeight), lessThan(topOf(underlineStyle)));
+    expect(topOf(underlineStyle), lessThan(topOf(underlineColor)));
+    expect(topOf(underlineColor), lessThan(topOf(underlineThickness)));
+    expect(topOf(underlineThickness), lessThan(topOf(customFont)));
   });
 }

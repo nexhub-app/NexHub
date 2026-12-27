@@ -24,6 +24,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/media/media_kit_network.dart';
+import '../../../core/navigation/app_page_route.dart';
 import '../../../core/player/player_controller.dart';
 import '../../../core/player/player_runtime.dart';
 import '../../../core/theme/app_tokens.dart';
@@ -275,7 +276,7 @@ class _RssVideoPlayerState extends State<RssVideoPlayer> {
   Future<void> _openInAppBrowser(BuildContext context) async {
     if (!context.mounted) return;
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      AppPageRoute<void>(
         builder: (_) => HttpBrowserScreen(initialUrl: widget.url),
       ),
     );

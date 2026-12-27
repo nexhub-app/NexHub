@@ -249,8 +249,8 @@ class AppTheme {
     // 官方 Flutter SDK 的 TargetPlatform 不含 ohos（仅鸿蒙 fork 有该枚举值）。
     // 这里按运行时名称筛选，同一份代码在两套 SDK 下都能编译：非鸿蒙 SDK 下为空集，
     // 转场完全走各平台默认；鸿蒙 SDK 下命中 ohos 并关闭页面快照。
-    final ohosPlatforms = TargetPlatform.values
-        .where((platform) => platform.name == 'ohos');
+    final ohosPlatforms =
+        TargetPlatform.values.where((platform) => platform.name == 'ohos');
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
@@ -296,26 +296,9 @@ class AppTheme {
       iconTheme: IconThemeData(size: 22, color: colorScheme.onSurfaceVariant),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
           padding: const EdgeInsets.symmetric(
             horizontal: AppTokens.spaceLg,
             vertical: AppTokens.spaceMd,
-          ),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
           ),
         ),
       ),

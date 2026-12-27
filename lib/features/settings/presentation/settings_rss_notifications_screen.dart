@@ -18,6 +18,8 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_glass_bar.dart';
 import './widgets/settings_widgets.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 class SettingsRssNotificationsScreen extends StatelessWidget {
   const SettingsRssNotificationsScreen({super.key});
@@ -28,8 +30,8 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final checker = context.watch<RssUpdateChecker>();
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.rssNotificationsTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.rssNotificationsTitle),
       body: ListView(
         padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[
@@ -275,7 +277,7 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
   ) async {
     final l10n = AppLocalizations.of(context);
     final ctrl = TextEditingController();
-    await showDialog<void>(
+    await showNexSettingsDialog<void>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: Text(l10n.rssAutoReadAdd),
@@ -314,7 +316,7 @@ class SettingsRssNotificationsScreen extends StatelessWidget {
     RssUpdateChecker checker,
   ) {
     final l10n = AppLocalizations.of(context);
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(l10n.rssUpdateInterval),

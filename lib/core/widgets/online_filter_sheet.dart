@@ -12,6 +12,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
 import '../utils/app_haptics.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 /// 筛选条件（所有字段可选，null 表示不限定）。
 class OnlineFilter {
@@ -72,11 +73,31 @@ class OnlineFilterConfig {
     this.showSort = true,
     this.showStatus = true,
     this.yearOptions = const <String>[
-      '2025', '2024', '2023', '2022', '2021',
-      '2020', '2019', '2018', '2017', '2016',
-      '2015', '2014', '2013', '2012', '2011',
-      '2010', '2009', '2008', '2007', '2006',
-      '2005', '2004', '2003', '2002', '2001',
+      '2025',
+      '2024',
+      '2023',
+      '2022',
+      '2021',
+      '2020',
+      '2019',
+      '2018',
+      '2017',
+      '2016',
+      '2015',
+      '2014',
+      '2013',
+      '2012',
+      '2011',
+      '2010',
+      '2009',
+      '2008',
+      '2007',
+      '2006',
+      '2005',
+      '2004',
+      '2003',
+      '2002',
+      '2001',
       '2000',
     ],
     this.regionOptions = const <FilterRegionOption>[
@@ -247,102 +268,109 @@ class _OnlineFilterSheetState extends State<_OnlineFilterSheet> {
     final theme = Theme.of(context);
     return AppSheetBody(
       child: SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: AppTokens.spaceLg,
-          right: AppTokens.spaceLg,
-          top: AppTokens.spaceMd,
-          bottom: MediaQuery.of(context).viewInsets.bottom + AppTokens.spaceMd,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // 标题栏
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(
-                    l10n.filterTitle,
-                    style: theme.textTheme.titleMedium,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: AppTokens.spaceLg,
+            right: AppTokens.spaceLg,
+            top: AppTokens.spaceMd,
+            bottom:
+                MediaQuery.of(context).viewInsets.bottom + AppTokens.spaceMd,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // 标题栏
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Text(
+                      l10n.filterTitle,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+                const Divider(),
+
+                // 年份（多选）
+                if (widget.config.showYear) ...<Widget>[
+                  _sectionLabel(l10n.filterYear, theme),
+                  _wrapChips(
+                    items: widget.config.yearOptions,
+                    selected: _years,
+                    onToggle: _toggleYear,
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
+                  const SizedBox(height: AppTokens.spaceMd),
                 ],
-              ),
-              const Divider(),
 
-              // 年份（多选）
-              if (widget.config.showYear) ...<Widget>[
-                _sectionLabel(l10n.filterYear, theme),
-                _wrapChips(
-                  items: widget.config.yearOptions,
-                  selected: _years,
-                  onToggle: _toggleYear,
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-
-              // 地区（多选）
-              if (widget.config.showRegion) ...<Widget>[
-                _sectionLabel(l10n.filterRegion, theme),
-                _wrapLabeledChips(
-                  items: widget.config.regionOptions
-                      .map((e) => _LabeledValue(value: e.value, label: _regionLabel(l10n, e.labelKey)))
-                      .toList(),
-                  selected: _regions,
-                  onToggle: _toggleRegion,
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-
-              // 排序（单选）
-              if (widget.config.showSort) ...<Widget>[
-                _sectionLabel(l10n.filterSort, theme),
-                _wrapRadioChips(
-                  items: widget.config.sortOptions
-                      .map((e) => _LabeledValue(value: e.value, label: _sortLabel(l10n, e.labelKey)))
-                      .toList(),
-                  selected: _sort,
-                  onSelect: (v) => setState(() => _sort = v),
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-
-              // 状态（单选）
-              if (widget.config.showStatus) ...<Widget>[
-                _sectionLabel(l10n.filterByStatus, theme),
-                _wrapRadioChips(
-                  items: widget.config.statusOptions
-                      .map((e) => _LabeledValue(value: e.value, label: _statusLabel(l10n, e.labelKey)))
-                      .toList(),
-                  selected: _status,
-                  onSelect: (v) => setState(() => _status = v),
-                ),
-                const SizedBox(height: AppTokens.spaceMd),
-              ],
-
-              // 底部按钮
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  TextButton(
-                    onPressed: _reset,
-                    child: Text(l10n.filterReset),
+                // 地区（多选）
+                if (widget.config.showRegion) ...<Widget>[
+                  _sectionLabel(l10n.filterRegion, theme),
+                  _wrapLabeledChips(
+                    items: widget.config.regionOptions
+                        .map((e) => _LabeledValue(
+                            value: e.value,
+                            label: _regionLabel(l10n, e.labelKey)))
+                        .toList(),
+                    selected: _regions,
+                    onToggle: _toggleRegion,
                   ),
-                  FilledButton(
-                    onPressed: _apply,
-                    child: Text(l10n.filterApply),
-                  ),
+                  const SizedBox(height: AppTokens.spaceMd),
                 ],
-              ),
-            ],
+
+                // 排序（单选）
+                if (widget.config.showSort) ...<Widget>[
+                  _sectionLabel(l10n.filterSort, theme),
+                  _wrapRadioChips(
+                    items: widget.config.sortOptions
+                        .map((e) => _LabeledValue(
+                            value: e.value,
+                            label: _sortLabel(l10n, e.labelKey)))
+                        .toList(),
+                    selected: _sort,
+                    onSelect: (v) => setState(() => _sort = v),
+                  ),
+                  const SizedBox(height: AppTokens.spaceMd),
+                ],
+
+                // 状态（单选）
+                if (widget.config.showStatus) ...<Widget>[
+                  _sectionLabel(l10n.filterByStatus, theme),
+                  _wrapRadioChips(
+                    items: widget.config.statusOptions
+                        .map((e) => _LabeledValue(
+                            value: e.value,
+                            label: _statusLabel(l10n, e.labelKey)))
+                        .toList(),
+                    selected: _status,
+                    onSelect: (v) => setState(() => _status = v),
+                  ),
+                  const SizedBox(height: AppTokens.spaceMd),
+                ],
+
+                // 底部按钮
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    TextButton(
+                      onPressed: _reset,
+                      child: Text(l10n.filterReset),
+                    ),
+                    FilledButton(
+                      onPressed: _apply,
+                      child: Text(l10n.filterApply),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -369,7 +397,7 @@ class _OnlineFilterSheetState extends State<_OnlineFilterSheet> {
       runSpacing: AppTokens.spaceXs,
       children: items.map((it) {
         final isSel = selected.contains(it);
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(it),
           selected: isSel,
           onSelected: (_) {
@@ -391,7 +419,7 @@ class _OnlineFilterSheetState extends State<_OnlineFilterSheet> {
       runSpacing: AppTokens.spaceXs,
       children: items.map((it) {
         final isSel = selected.contains(it.value);
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(it.label),
           selected: isSel,
           onSelected: (_) {
@@ -413,7 +441,7 @@ class _OnlineFilterSheetState extends State<_OnlineFilterSheet> {
       runSpacing: AppTokens.spaceXs,
       children: items.map((it) {
         final isSel = selected == it.value;
-        return ChoiceChip(
+        return AppFilterChip(
           label: Text(it.label),
           selected: isSel,
           onSelected: (_) {
@@ -597,8 +625,8 @@ class _DynamicFilterSheetState extends State<_DynamicFilterSheet> {
     super.initState();
     _selected = List<DynamicFilterSelection>.from(widget.initial.selections);
     _activeRoute = widget.initial.route;
-    final totalOptions = widget.groups
-        .fold<int>(0, (sum, g) => sum + g.options.length);
+    final totalOptions =
+        widget.groups.fold<int>(0, (sum, g) => sum + g.options.length);
     final expandAll = totalOptions <= _autoExpandOptionLimit;
     for (final g in widget.groups) {
       if (g.options.isEmpty) continue;
@@ -690,15 +718,12 @@ class _DynamicFilterSheetState extends State<_DynamicFilterSheet> {
 
   /// 折叠分组标题上展示的已选摘要（如「已选: 日本, 2024」）；无选中返回 null。
   String? _selectedSummary(AppLocalizations l10n, FilterGroupConfig g) {
-    final labels = _selected
-        .where((s) => s.groupId == g.id)
-        .map((s) {
-          for (final opt in g.options) {
-            if (opt.value == s.value) return opt.label;
-          }
-          return s.value;
-        })
-        .toList();
+    final labels = _selected.where((s) => s.groupId == g.id).map((s) {
+      for (final opt in g.options) {
+        if (opt.value == s.value) return opt.label;
+      }
+      return s.value;
+    }).toList();
     if (labels.isEmpty) return null;
     return '${l10n.filterSelectedPrefix}: ${labels.join(', ')}';
   }
@@ -774,7 +799,7 @@ class _DynamicFilterSheetState extends State<_DynamicFilterSheet> {
                     spacing: AppTokens.spaceXs,
                     runSpacing: AppTokens.spaceXs,
                     children: g.options.map((opt) {
-                      return ChoiceChip(
+                      return AppFilterChip(
                         label: Text(opt.label),
                         selected: _isSelected(g, opt.value),
                         onSelected: (_) {
@@ -798,58 +823,59 @@ class _DynamicFilterSheetState extends State<_DynamicFilterSheet> {
     final theme = Theme.of(context);
     return AppSheetBody(
       child: SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: AppTokens.spaceLg,
-          right: AppTokens.spaceLg,
-          top: AppTokens.spaceMd,
-          bottom: MediaQuery.of(context).viewInsets.bottom + AppTokens.spaceMd,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              // 标题栏
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Text(l10n.filterTitle, style: theme.textTheme.titleMedium),
-                  IconButton(
-                    icon: const Icon(Icons.close_rounded),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                ],
-              ),
-              const Divider(),
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: AppTokens.spaceLg,
+            right: AppTokens.spaceLg,
+            top: AppTokens.spaceMd,
+            bottom:
+                MediaQuery.of(context).viewInsets.bottom + AppTokens.spaceMd,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                // 标题栏
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    Text(l10n.filterTitle, style: theme.textTheme.titleMedium),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                  ],
+                ),
+                const Divider(),
 
-              // 动态分组（可折叠；折叠时不构建选项 Wrap，减少首次构建卡顿）
-              for (final g in widget.groups)
-                if (g.options.isNotEmpty)
-                  _buildGroup(
-                    l10n,
-                    g,
-                    expanded: _expandedGroups.contains(g.id),
-                  ),
+                // 动态分组（可折叠；折叠时不构建选项 Wrap，减少首次构建卡顿）
+                for (final g in widget.groups)
+                  if (g.options.isNotEmpty)
+                    _buildGroup(
+                      l10n,
+                      g,
+                      expanded: _expandedGroups.contains(g.id),
+                    ),
 
-              // 底部按钮
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  TextButton(
-                    onPressed: _reset,
-                    child: Text(l10n.filterReset),
-                  ),
-                  FilledButton(
-                    onPressed: _apply,
-                    child: Text(l10n.filterApply),
-                  ),
-                ],
-              ),
-            ],
+                // 底部按钮
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: <Widget>[
+                    TextButton(
+                      onPressed: _reset,
+                      child: Text(l10n.filterReset),
+                    ),
+                    FilledButton(
+                      onPressed: _apply,
+                      child: Text(l10n.filterApply),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

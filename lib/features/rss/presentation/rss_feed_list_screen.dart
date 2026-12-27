@@ -10,6 +10,7 @@ library;
 import 'dart:developer' as dev;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -31,6 +32,7 @@ import 'rss_discovery_screen.dart';
 import 'rss_search_screen.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class RssFeedListScreen extends StatefulWidget {
   /// 绑定的模块类型（null = 浏览页全局 RSS）。
@@ -97,7 +99,7 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
     };
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.rssFeedListTitle),
         actions: <Widget>[
           PopupMenuButton<String>(
@@ -148,10 +150,9 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
               message: l10n.emptyRssSubscribe,
             )
           : ListView.separated(
-              // 文字列表：移动端避让玻璃底栏。
-              padding:
-                  const EdgeInsets.all(AppTokens.spaceMd) +
-                  context.glassBarInset,
+              // 文字列表：顶部仅设计留白（不叠加状态栏高度，Scaffold 已让出
+              // 顶栏），底部避让玻璃底栏 / 系统导航条。
+              padding: context.contentPageInset(AppTokens.spaceMd),
               itemCount: feedsToShow.length + (canShowGroupBar ? 1 : 0),
               separatorBuilder: (_, __) =>
                   const SizedBox(height: AppTokens.spaceSm),
@@ -659,7 +660,8 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
       child: AppTapScale(
         scale: 0.94,
         duration: AppTokens.durFast,
-        child: FilterChip(
+        child: AppFilterChip(
+          multiSelect: true,
           label: Text(label),
           selected: selected,
           onSelected: (_) => onTap(),
@@ -730,7 +732,8 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
                             runSpacing: AppTokens.spaceXs,
                             children: <Widget>[
                               for (final g in groups)
-                                FilterChip(
+                                AppFilterChip(
+                                  multiSelect: true,
                                   label: Text(g),
                                   selected: selected.contains(g),
                                   onSelected: (on) => setSheet(() {
@@ -868,8 +871,7 @@ class _RssFeedListScreenState extends State<RssFeedListScreen> {
                                     index: i < 8 ? i : 8,
                                     onceKey: 'mgrp:$g',
                                     child: ListTile(
-                                      leading:
-                                          const Icon(Icons.folder_rounded),
+                                      leading: const Icon(Icons.folder_rounded),
                                       title: Text(g),
                                       subtitle:
                                           Text(l10n.rssGroupFeedCount(count)),

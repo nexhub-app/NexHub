@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../core/navigation/app_page_route.dart';
@@ -19,6 +20,7 @@ import '../../core/widgets/app_empty_state.dart';
 import '../../core/widgets/app_shimmer.dart';
 import 'media_server_detail_screen.dart';
 import 'media_server_widgets.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class MediaServerLibraryScreen extends StatefulWidget {
   final MediaServerClientBase client;
@@ -132,9 +134,11 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
         limit: _pageSize,
         sortBy: _sortBy,
         sortOrder: _sortOrder,
-        filters: _watchedFilter.isEmpty ? const <String>[] : <String>[
-          _watchedFilter,
-        ],
+        filters: _watchedFilter.isEmpty
+            ? const <String>[]
+            : <String>[
+                _watchedFilter,
+              ],
         genres: _genre.isEmpty ? const <String>[] : <String>[_genre],
         years: _year.isEmpty ? const <String>[] : <String>[_year],
       );
@@ -166,9 +170,11 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
         limit: _pageSize,
         sortBy: _sortBy,
         sortOrder: _sortOrder,
-        filters: _watchedFilter.isEmpty ? const <String>[] : <String>[
-          _watchedFilter,
-        ],
+        filters: _watchedFilter.isEmpty
+            ? const <String>[]
+            : <String>[
+                _watchedFilter,
+              ],
       );
       if (!mounted) return;
       setState(() {
@@ -196,7 +202,7 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(widget.library.name),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(64),
@@ -370,9 +376,8 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
                 children: <Widget>[
                   if (_genreOptions.isNotEmpty)
                     _dimensionChip(
-                      label: _genre.isEmpty
-                          ? l10n.mediaServerFilterGenre
-                          : _genre,
+                      label:
+                          _genre.isEmpty ? l10n.mediaServerFilterGenre : _genre,
                       active: _genre.isNotEmpty,
                       onTap: () => _pickDimension(
                         title: l10n.mediaServerFilterGenre,
@@ -385,9 +390,7 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
                     const SizedBox(width: AppTokens.spaceXs),
                   if (_yearOptions.isNotEmpty)
                     _dimensionChip(
-                      label: _year.isEmpty
-                          ? l10n.mediaServerFilterYear
-                          : _year,
+                      label: _year.isEmpty ? l10n.mediaServerFilterYear : _year,
                       active: _year.isNotEmpty,
                       onTap: () => _pickDimension(
                         title: l10n.mediaServerFilterYear,
@@ -444,7 +447,8 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
             children: <Widget>[
               Padding(
                 padding: const EdgeInsets.all(AppTokens.spaceMd),
-                child: Text(title, style: Theme.of(sheetCtx).textTheme.titleMedium),
+                child: Text(title,
+                    style: Theme.of(sheetCtx).textTheme.titleMedium),
               ),
               Flexible(
                 child: ListView(
@@ -501,9 +505,11 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
                 children: <Widget>[
                   _filterChip(l10n.mediaServerFilterAll, '', scheme),
                   const SizedBox(width: AppTokens.spaceXs),
-                  _filterChip(l10n.mediaServerFilterUnwatched, '-IsPlayed', scheme),
+                  _filterChip(
+                      l10n.mediaServerFilterUnwatched, '-IsPlayed', scheme),
                   const SizedBox(width: AppTokens.spaceXs),
-                  _filterChip(l10n.mediaServerFilterWatched, 'IsPlayed', scheme),
+                  _filterChip(
+                      l10n.mediaServerFilterWatched, 'IsPlayed', scheme),
                 ],
               ),
             ),
@@ -535,7 +541,7 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
   }
 
   Widget _filterChip(String label, String value, ColorScheme scheme) {
-    return ChoiceChip(
+    return AppFilterChip(
       label: Text(label),
       selected: _watchedFilter == value,
       onSelected: (_) {
@@ -567,9 +573,8 @@ class _MediaServerLibraryScreenState extends State<MediaServerLibraryScreen> {
             children: <Widget>[
               for (final (label, key) in options)
                 ListTile(
-                  leading: _sortBy == key
-                      ? const Icon(Icons.check_rounded)
-                      : null,
+                  leading:
+                      _sortBy == key ? const Icon(Icons.check_rounded) : null,
                   title: Text(label),
                   onTap: () => Navigator.of(sheetCtx).pop(key),
                 ),
@@ -710,7 +715,8 @@ class _LibrarySkeleton extends StatelessWidget {
 }
 
 /// 库加载失败 + 重试。
-class _LibraryError extends StatelessWidget {  final String message;
+class _LibraryError extends StatelessWidget {
+  final String message;
   final VoidCallback onRetry;
 
   const _LibraryError({required this.message, required this.onRetry});

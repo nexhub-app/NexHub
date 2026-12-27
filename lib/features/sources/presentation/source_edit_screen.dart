@@ -12,6 +12,7 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -281,7 +282,7 @@ class _SourceEditScreenState extends State<SourceEditScreen>
     final tabs = _visibleTabs;
     final tabController = _tabController;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.sourceEdit),
         actions: <Widget>[
           IconButton(
@@ -298,7 +299,7 @@ class _SourceEditScreenState extends State<SourceEditScreen>
         ],
       ),
       body: Padding(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[

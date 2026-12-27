@@ -10,6 +10,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -166,9 +167,9 @@ class _RssDiscoveryScreenState extends State<RssDiscoveryScreen> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.rssDiscoverTitle)),
+      appBar: AppTopBar(title: Text(l10n.rssDiscoverTitle)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         children: <Widget>[
           AppListTile(
             leading: const SettingsLeadingIcon(icon: Icons.language_rounded),

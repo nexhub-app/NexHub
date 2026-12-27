@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -141,7 +142,7 @@ class _DownloadedGroupScreenState extends State<DownloadedGroupScreen> {
 
     if (batches.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: Text(l10n.downloadedContent)),
+        appBar: AppTopBar(title: Text(l10n.downloadedContent)),
         body: const AppEmptyState(
           icon: Icons.download_done_rounded,
           message: '',
@@ -154,7 +155,7 @@ class _DownloadedGroupScreenState extends State<DownloadedGroupScreen> {
     final int totalChapters = _scanFiles.length;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(lead.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: <Widget>[
           AppIconButton(

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import '../models/plugin_config.dart';
 import '../search/search_history_store.dart';
@@ -149,7 +150,7 @@ class _ModuleSearchScreenState extends State<ModuleSearchScreen> {
     // 全高详情栏（含 AppBar 只占列表侧）；窄窗口行为不变（见 TwoPaneDetailHost）。
     return TwoPaneDetailHost(
       child: Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         leading: AppIconButton(
           icon: Icons.arrow_back_rounded,
           tooltip: widget.leadingTooltip ?? l10n.back,

@@ -5,6 +5,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -24,9 +25,9 @@ class DownloadSettingsScreen extends StatelessWidget {
     final prefs = manager.formatPrefs;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.downloadSettings)),
+      appBar: AppTopBar(title: Text(l10n.downloadSettings)),
       body: ListView(
-        padding: context.pageInset(AppTokens.spaceMd),
+        padding: context.contentPageInset(AppTokens.spaceMd),
         children: <Widget>[
           // ── 漫画格式 ──
           _SectionHeader(

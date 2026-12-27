@@ -41,7 +41,8 @@ String? consumePendingSettingsScrollKey() {
 }
 
 /// 在子树中查找首个 widget.key == [target] 的 [BuildContext]，找不到返回 null。
-BuildContext? findContextWithValueKey(BuildContext root, ValueKey<String> target) {
+BuildContext? findContextWithValueKey(
+    BuildContext root, ValueKey<String> target) {
   BuildContext? result;
   bool found = false;
   void visit(Element e) {
@@ -127,8 +128,17 @@ class _SettingsAutoScrollState extends State<SettingsAutoScroll> {
 
   /// 扫掠整个滚动范围的若干锚点，确保任意深度的目标子项都被挂载。
   /// 仅 jump 到末端会漏掉中间的懒构建项，故多锚点覆盖。
-  static const List<double> _sweepFractions =
-      <double>[1.0, 0.0, 0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875];
+  static const List<double> _sweepFractions = <double>[
+    1.0,
+    0.0,
+    0.5,
+    0.25,
+    0.75,
+    0.125,
+    0.375,
+    0.625,
+    0.875
+  ];
 
   void _hide() {
     if (!_hidden) setState(() => _hidden = true);
@@ -183,22 +193,22 @@ class _SettingsAutoScrollState extends State<SettingsAutoScroll> {
 
     pos
         .animateTo(
-          offset.clamp(0.0, max),
-          duration: const Duration(milliseconds: 650),
-          curve: _softSpring,
-        )
+      offset.clamp(0.0, max),
+      duration: const Duration(milliseconds: 650),
+      curve: _softSpring,
+    )
         .then((_) {
-          if (!mounted || overlay == null) return;
-          // 滚动结束后再测量目标卡片的真实全局矩形：此时卡片已落到最终位置，
-          // 高亮精确贴合该设置项本身，而不是用滚动前的近似值（会因页面顶部
-          // 标题/分组头等错位而把高亮范围放大成「整片」）。
-          final BuildContext? landed = findContextWithValueKey(context, _target!);
-          final RenderObject? landedObj = landed?.findRenderObject();
-          if (landedObj is RenderBox) {
-            final Offset topLeft = landedObj.localToGlobal(Offset.zero);
-            _showPulse(topLeft & landedObj.size, overlay);
-          }
-        });
+      if (!mounted || overlay == null) return;
+      // 滚动结束后再测量目标卡片的真实全局矩形：此时卡片已落到最终位置，
+      // 高亮精确贴合该设置项本身，而不是用滚动前的近似值（会因页面顶部
+      // 标题/分组头等错位而把高亮范围放大成「整片」）。
+      final BuildContext? landed = findContextWithValueKey(context, _target!);
+      final RenderObject? landedObj = landed?.findRenderObject();
+      if (landedObj is RenderBox) {
+        final Offset topLeft = landedObj.localToGlobal(Offset.zero);
+        _showPulse(topLeft & landedObj.size, overlay);
+      }
+    });
   }
 
   /// 给目标项叠加一次柔和的高亮脉冲（主题色淡入淡出 + 轻微放大），不拦截点击。
@@ -238,7 +248,8 @@ class _PulseHighlightState extends State<_PulseHighlight>
     vsync: this,
     duration: const Duration(milliseconds: 900),
   );
-  late final Animation<double> _opacity = TweenSequence<double>(<TweenSequenceItem<double>>[
+  late final Animation<double> _opacity =
+      TweenSequence<double>(<TweenSequenceItem<double>>[
     TweenSequenceItem<double>(
       tween: Tween<double>(begin: 0.0, end: 0.30),
       weight: 35,
@@ -249,7 +260,8 @@ class _PulseHighlightState extends State<_PulseHighlight>
     ),
   ]).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
   late final Animation<double> _scale = Tween<double>(begin: 1.0, end: 1.03)
-      .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+      .animate(
+          CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
 
   @override
   void initState() {
@@ -283,7 +295,8 @@ class _PulseHighlightState extends State<_PulseHighlight>
                 color: primary.withValues(alpha: _opacity.value),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: primary.withValues(alpha: (_opacity.value * 2.2).clamp(0.0, 1.0)),
+                  color: primary.withValues(
+                      alpha: (_opacity.value * 2.2).clamp(0.0, 1.0)),
                   width: 2,
                 ),
               ),

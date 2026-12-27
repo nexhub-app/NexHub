@@ -13,7 +13,8 @@ import '../../sources/presentation/source_export_sheet.dart';
 import '../../sources/presentation/source_import_screen.dart';
 import '../../sources/presentation/source_mirror_screen.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 插件管理主页面（总管理：展示所有类型的源）。
 class PluginManagementScreen extends StatefulWidget {
@@ -26,7 +27,7 @@ class PluginManagementScreen extends StatefulWidget {
 class _PluginManagementScreenState extends State<PluginManagementScreen> {
   Future<void> _openImport() async {
     await Navigator.of(context).push(
-      AppPageRoute<void>(builder: (_) => const SourceImportScreen()),
+      NexM3ESettingsPageRoute<void>(builder: (_) => const SourceImportScreen()),
     );
     if (mounted) setState(() {});
   }
@@ -42,8 +43,8 @@ class _PluginManagementScreenState extends State<PluginManagementScreen> {
     final repo = context.watch<SourceRepository>();
     final all = repo.all.where((c) => !repo.isAgeBlocked(c)).toList();
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.pluginManagement)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.pluginManagement),
       body: all.isEmpty
           ? AppEmptyState(
               icon: Icons.extension_rounded,
@@ -91,7 +92,7 @@ class _PluginManagementScreenState extends State<PluginManagementScreen> {
                         deprecatedLabel: l10n.deprecated,
                         mirrorSettingsTooltip: l10n.mirrorSettings,
                         onMirrorSettings: () => Navigator.of(context).push(
-                          AppPageRoute<void>(
+                          NexM3ESettingsPageRoute<void>(
                             builder: (_) => SourceMirrorScreen(source: s),
                           ),
                         ),

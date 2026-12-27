@@ -37,6 +37,8 @@ import '../../../core/theme/app_theme.dart';
 import 'widgets/settings_widgets.dart';
 import '../../../core/widgets/backup_category_selector.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 /// 「保留份数」可选值。
 const List<int> _kKeepOptions = <int>[3, 5, 10, 20];
@@ -169,7 +171,7 @@ class _SettingsImportExportScreenState
     final count = countBundleEntries(bundle);
     var merge = true; // 默认合并（更安全）
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setInner) => AppAlertDialog(
@@ -249,15 +251,10 @@ class _SettingsImportExportScreenState
   }
 
   Future<void> _showLocalBackups(AppLocalizations l10n) async {
-    final LocalBackupEntry? picked = await showModalBottomSheet<
-        LocalBackupEntry>(
+    final LocalBackupEntry? picked =
+        await showNexSettingsSheet<LocalBackupEntry>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppTokens.radiusXl),
-        ),
-      ),
       builder: (_) => _LocalBackupListSheet(service: _autoBackup),
     );
     // 列表里可能删过备份：回到页面后刷新入口摘要。
@@ -270,8 +267,7 @@ class _SettingsImportExportScreenState
   Future<void> _runBackup(AppLocalizations l10n, {bool force = false}) async {
     if (_backingUp) return;
     setState(() => _backingUp = true);
-    final LocalBackupResult result =
-        await _autoBackup.runIfDue(force: force);
+    final LocalBackupResult result = await _autoBackup.runIfDue(force: force);
     if (!mounted) return;
     setState(() => _backingUp = false);
     await _loadLocalBackups();
@@ -315,7 +311,7 @@ class _SettingsImportExportScreenState
 
   void _showIntervalPicker(AppLocalizations l10n) {
     final LocalBackupInterval current = _autoBackup.config.interval;
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(l10n.localBackupInterval),
@@ -350,7 +346,7 @@ class _SettingsImportExportScreenState
 
   void _showKeepPicker(AppLocalizations l10n) {
     final int current = _autoBackup.config.keep;
-    showDialog<void>(
+    showNexSettingsDialog<void>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(l10n.localBackupKeep),
@@ -387,14 +383,9 @@ class _SettingsImportExportScreenState
 
   Future<void> _showExportSheet() async {
     final l10n = AppLocalizations.of(context);
-    await showModalBottomSheet<void>(
+    await showNexSettingsSheet<void>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(AppTokens.radiusXl),
-        ),
-      ),
       builder: (_) => StatefulBuilder(
         builder: (_, setSheetState) => DraggableScrollableSheet(
           initialChildSize: 0.7,
@@ -477,14 +468,9 @@ class _SettingsImportExportScreenState
     }
     if (folder == null) {
       // 未设置自定义目录：询问默认 or 自定义
-      final choice = await showModalBottomSheet<String>(
+      final choice = await showNexSettingsSheet<String>(
         context: context,
         isScrollControlled: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppTokens.radiusXl),
-          ),
-        ),
         builder: (ctx) => ConstrainedBox(
           constraints:
               BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
@@ -522,14 +508,9 @@ class _SettingsImportExportScreenState
       }
     } else {
       // 已设置自定义目录：直接询问是否改用默认
-      final choice = await showModalBottomSheet<String>(
+      final choice = await showNexSettingsSheet<String>(
         context: context,
         isScrollControlled: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(AppTokens.radiusXl),
-          ),
-        ),
         builder: (ctx) => ConstrainedBox(
           constraints:
               BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
@@ -631,8 +612,8 @@ class _SettingsImportExportScreenState
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.dataImportExportTitle)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.dataImportExportTitle),
       body: AnimatedBuilder(
         animation: _autoBackup,
         builder: (context, _) {
@@ -712,8 +693,7 @@ class _SettingsImportExportScreenState
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : null,
                       onTap: _backingUp
@@ -747,7 +727,8 @@ class _SettingsImportExportScreenState
                 child: Container(
                   padding: const EdgeInsets.all(AppTokens.spaceMd),
                   decoration: BoxDecoration(
-                    color: AppTheme.cardContainer(Theme.of(context).colorScheme),
+                    color:
+                        AppTheme.cardContainer(Theme.of(context).colorScheme),
                     borderRadius: BorderRadius.circular(AppTokens.radiusLg),
                   ),
                   child: Row(
@@ -800,7 +781,7 @@ class _LocalBackupListSheetState extends State<_LocalBackupListSheet> {
 
   Future<void> _delete(LocalBackupEntry entry) async {
     final l10n = AppLocalizations.of(context);
-    final bool? confirmed = await showDialog<bool>(
+    final bool? confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.deleteConfirmTitle),
@@ -839,8 +820,8 @@ class _LocalBackupListSheetState extends State<_LocalBackupListSheet> {
     final l10n = AppLocalizations.of(context);
     return SafeArea(
       child: ConstrainedBox(
-        constraints:
-            BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+        constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.85),
         child: FutureBuilder<List<LocalBackupEntry>>(
           future: _future,
           builder: (context, snap) => ListView(

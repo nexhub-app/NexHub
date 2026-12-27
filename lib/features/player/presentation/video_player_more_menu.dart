@@ -30,6 +30,7 @@ class _PlayerMenuEntry {
 
 extension _VideoMoreMenu on _VideoPlayerScreenState {
   void _showMoreMenu(AppLocalizations l10n) {
+    _closeSpeedPicker();
     // 菜单打开期间持有控制栏，禁止自动隐藏；关闭后释放。
     _acquirePanelHold();
     // 按内核能力 + 运行时条件过滤声明式条目。
@@ -40,7 +41,7 @@ extension _VideoMoreMenu on _VideoPlayerScreenState {
         (e.visibilityPredicate?.call() ?? true);
     final List<_PlayerMenuEntry> entries =
         _buildMoreMenuEntries(l10n).where(visible).toList(growable: false);
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => SafeArea(
@@ -488,7 +489,7 @@ extension _VideoMoreMenu on _VideoPlayerScreenState {
   }) async {
     // 弹层打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    await showModalBottomSheet<void>(
+    await showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => SafeArea(

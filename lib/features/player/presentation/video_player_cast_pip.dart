@@ -20,7 +20,7 @@ extension _VideoCastPip on _VideoPlayerScreenState {
   void _showCastSheet(AppLocalizations l10n) {
     // 设备选择面板打开期间持有控制栏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => SafeArea(

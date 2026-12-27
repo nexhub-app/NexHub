@@ -138,6 +138,8 @@ extension _VideoAudioMode on _VideoPlayerScreenState {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                // 倍速直选竖向列表（从当前位置向上延伸，不弹独立窗口）
+                _buildAnimatedSpeedPicker(),
                 _AudioProgressSlider(
                   position: _position,
                   duration: _duration,
@@ -197,7 +199,7 @@ extension _VideoAudioMode on _VideoPlayerScreenState {
                               icon: Icons.speed_rounded,
                               label: '${_controller.playbackSpeed}x',
                               tooltip: l10n.playerPlaybackSpeed,
-                              onTap: () => _showSpeedPicker(l10n),
+                              onTap: _toggleSpeedPicker,
                             ),
                           ],
                         ),

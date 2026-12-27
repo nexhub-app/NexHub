@@ -2,6 +2,7 @@ import 'dart:io' show File;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/widgets/app_animations.dart';
 import 'package:nexhub/generated/app_localizations.dart';
@@ -598,7 +599,7 @@ class _BrowseLocalScreenState extends State<BrowseLocalScreen> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.browseLocalTitle),
         actions: <Widget>[
           AppIconButton(
@@ -647,7 +648,7 @@ class _BrowseLocalScreenState extends State<BrowseLocalScreen> {
             child: _files.isEmpty
                 ? AppEmptyState(icon: Icons.folder_open_rounded, message: l10n.browseLocalEmpty)
                 : GridView.builder(
-                    padding: context.pageInset(AppTokens.spaceLg),
+                    padding: context.contentPageInset(AppTokens.spaceLg),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
                       mainAxisSpacing: AppTokens.spaceMd,

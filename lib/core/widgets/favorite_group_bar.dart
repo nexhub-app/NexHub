@@ -17,6 +17,7 @@ import '../models/plugin_config.dart';
 import '../theme/app_tokens.dart';
 import 'app_animations.dart';
 import 'favorite_group_manage_sheet.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 class FavoriteGroupBar extends StatefulWidget {
   /// 当前选中的分组 id 集合（空集 = 全部；可含 [kUngroupedId]）。
@@ -51,8 +52,7 @@ class _FavoriteGroupBarState extends State<FavoriteGroupBar> {
   // 分组 chip 的 key 按 id 记忆化复用：既能跨 build 保持稳定（居中滚动可靠），
   // 又避免 GlobalObjectKey<String> 违反 GlobalKey<T extends State<...>> 约束。
   final Map<String, GlobalKey> _groupKeys = <String, GlobalKey>{};
-  GlobalKey _keyFor(String id) =>
-      _groupKeys.putIfAbsent(id, () => GlobalKey());
+  GlobalKey _keyFor(String id) => _groupKeys.putIfAbsent(id, () => GlobalKey());
 
   @override
   void dispose() {
@@ -163,7 +163,8 @@ class _GroupChip extends StatelessWidget {
       child: AppValuePulse(
         trigger: selected,
         from: 0.9,
-        child: FilterChip(
+        child: AppFilterChip(
+          multiSelect: true,
           label: Text(label),
           selected: selected,
           onSelected: (_) => onTap(),

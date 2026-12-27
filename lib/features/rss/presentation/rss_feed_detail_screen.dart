@@ -9,6 +9,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:nexhub/core/navigation/app_page_route.dart';
@@ -31,6 +32,7 @@ import '../../../core/widgets/scrolling_title.dart';
 import '../../home/presentation/browse_article_detail_screen.dart';
 import 'rss_article_tiles.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import 'package:nexhub/core/widgets/app_filter_chip.dart';
 
 enum _RssFilter { all, unread, favorites }
 
@@ -356,7 +358,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         // 长订阅名缓慢滚动，不再被省略号截断。
         title: ScrollingTitle(
           child: Text(widget.feed.title, maxLines: 1),
@@ -533,7 +535,8 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
             // 芯片按下缩一下、松手弹回，切换筛选有手感。
             scale: 0.92,
             duration: AppTokens.durFast,
-            child: FilterChip(
+            child: AppFilterChip(
+              multiSelect: true,
               label: Text(entry.value),
               selected: selected,
               onSelected: (_) => setState(() => _filter = entry.key),
@@ -569,7 +572,7 @@ class _RssFeedDetailScreenState extends State<RssFeedDetailScreen> {
         children: <Widget>[
           header,
           Padding(
-            padding: context.pageInset(AppTokens.spaceMd),
+            padding: context.contentPageInset(AppTokens.spaceMd),
             child: AppErrorState(
               message: l10n.loadFailed,
               onRetry: _loadFeed,

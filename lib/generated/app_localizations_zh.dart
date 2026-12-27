@@ -12,7 +12,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appTitle => 'NexHub';
 
   @override
-  String get navBrowse => '浏览';
+  String get navBrowse => '主页';
 
   @override
   String get navNovel => '小说';
@@ -27,7 +27,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get navSettings => '设置';
 
   @override
-  String get homeTitle => '浏览';
+  String get homeTitle => '主页';
 
   @override
   String get settingsTitle => '设置';
@@ -97,6 +97,51 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get browseSniffSubtitle => '嗅探网页视频并在应用内播放';
+
+  @override
+  String get homeRecentReading => '最近阅读';
+
+  @override
+  String get homeRecentEmpty => '还没有阅读记录';
+
+  @override
+  String get homeRecentEmptyHint => '读过的作品会出现在这里，点一下就能接着看';
+
+  @override
+  String get homeTools => '工具栏';
+
+  @override
+  String get homeCustomize => '自定义';
+
+  @override
+  String get homeCustomizeTitle => '自定义主页';
+
+  @override
+  String get homeCustomizeDesc => '拖动右侧手柄调整位置，开关控制显示';
+
+  @override
+  String get homeCustomizeDone => '完成';
+
+  @override
+  String get homeEmptyWidgets => '所有小组件都已隐藏，点右上角「自定义」重新显示';
+
+  @override
+  String get homeWidgetRecentDesc => '横向滚动展示最近阅读的作品，点按直接打开';
+
+  @override
+  String get homeWidgetOverviewDesc => '总时长、作品数、会话次数（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetActivityDesc => '近 7 天 / 近 30 天活跃与活跃天数（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetPaceDesc => '平均会话时长、最长单日与当前连续（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetTrendDesc => '近 7 天 / 近 30 天阅读时长趋势（小说 / 媒体 / 漫画合计）';
+
+  @override
+  String get homeWidgetToolsDesc => '本地文件、网络文件、网页爬取、RSS 与嗅探';
 
   @override
   String get subTabLocal => '本地';
@@ -602,10 +647,94 @@ class AppLocalizationsZh extends AppLocalizations {
   String get glassEffectDesc => '侧栏/底栏半透明模糊，内容从栏后滚过；低端设备可关闭';
 
   @override
+  String get appearanceBasicSection => '基础外观';
+
+  @override
+  String get appearanceEnhancedSection => '增强外观（毛玻璃效果，可能影响性能）';
+
+  @override
+  String get chromeStyleTitle => '界面外壳样式';
+
+  @override
+  String get chromeStyleSurface => '实色不透明（默认）';
+
+  @override
+  String get chromeStyleGlass => '毛玻璃（半透明模糊）';
+
+  @override
+  String get chromeStyleLiquidGlass => '液态玻璃（折射玻璃）';
+
+  @override
+  String get chromeStyleSurfaceDesc => '底栏、侧栏、顶栏全部不透明，背景不会透出来（默认）';
+
+  @override
+  String get chromeStyleGlassDesc => '底栏、侧栏、顶栏变为半透明模糊，背景颜色和背景图会透出来';
+
+  @override
+  String get chromeStyleLiquidGlassDesc => '支持的平台使用折射玻璃；不支持时自动改用实色';
+
+  @override
+  String get liquidGlassUnsupported => '当前平台暂不支持液态玻璃，开启后会退回实色';
+
+  @override
+  String get backgroundImageTitle => '背景图';
+
+  @override
+  String get backgroundStyleTitle => '背景样式';
+
+  @override
+  String get backgroundStyleSolid => '纯色（跟随莫奈取色）';
+
+  @override
+  String get backgroundStyleFlow => '流动（跟随莫奈取色）';
+
+  @override
+  String get backgroundStyleImage => '自定义背景图';
+
+  @override
+  String get backgroundImageDesc => '仅在非阅读/播放页面显示；默认关闭';
+
+  @override
+  String get backgroundImagePick => '选择背景图';
+
+  @override
+  String get backgroundImageClear => '清除背景图';
+
+  @override
+  String get backgroundImageImportFailed => '无法读取该图片，已保持原背景';
+
+  @override
+  String get backgroundImageNone => '未设置';
+
+  @override
+  String get backgroundDimTitle => '背景压暗强度';
+
+  @override
+  String get backgroundBlurTitle => '背景模糊';
+
+  @override
+  String get backgroundSeedTitle => '背景图取色';
+
+  @override
+  String get backgroundSeedDesc => '用背景图生成主题取色；关闭时保持当前主题';
+
+  @override
+  String get glassNeedsChromeStyle => '请先在“界面外壳样式”里选择“毛玻璃”或“液态玻璃”，这项才会生效';
+
+  @override
+  String get backgroundNeedsImage => '需要先设置背景图';
+
+  @override
   String get sourceDragSplitTitle => '拖动排序断开动效';
 
   @override
   String get sourceDragSplitDesc => '拖动源排序时卡片断开、圆角实时跟随；关闭后为简化效果，卡片保持完整';
+
+  @override
+  String get floatingBottomNavTitle => '悬浮底栏';
+
+  @override
+  String get floatingBottomNavDesc => '底栏脱离屏幕边缘，以圆角胶囊浮在内容上方；宽屏侧栏不受影响';
 
   @override
   String get statusBarTapToTopTitle => '轻点状态栏回到顶部';
@@ -614,10 +743,58 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statusBarTapToTopDesc => '鸿蒙设备上轻点系统状态栏，当前页面快速滚动回顶部';
 
   @override
-  String get glassBlurStrength => '模糊强度';
+  String get searchConditionDisplayTitle => '搜索条件显示';
 
   @override
-  String get glassBarOpacity => '栏位不透明度';
+  String get searchConditionDisplayFollow => '跟随滑动（默认）';
+
+  @override
+  String get searchConditionDisplayFollowDesc => '源选择和分类随结果列表一起滚动';
+
+  @override
+  String get searchConditionDisplayAutoHide => '自动隐显（可能出现卡顿）';
+
+  @override
+  String get searchConditionDisplayAutoHideDesc => '向下滚动收起、向上滚动显现';
+
+  @override
+  String get glassBlurStrength => '底栏 / 侧栏模糊强度';
+
+  @override
+  String glassBlurStrengthSubtitle(String value) {
+    return '当前 $value：数值越大，底栏和侧栏后面的画面越模糊；0 为不模糊';
+  }
+
+  @override
+  String get glassBarOpacity => '底栏 / 侧栏不透明度';
+
+  @override
+  String glassBarOpacitySubtitle(String value) {
+    return '当前 $value：数值越低，底栏和侧栏越透明，背景越明显';
+  }
+
+  @override
+  String get topBarGlassAlways => '顶栏常显毛玻璃';
+
+  @override
+  String get topBarGlassAlwaysDesc =>
+      '开启后顶栏始终半透明模糊；关闭后只在页面往上滚、内容经过顶栏下方时才模糊。未开启毛玻璃时，打开本项会自动切换为毛玻璃';
+
+  @override
+  String get topBarGlassOpacity => '顶栏不透明度';
+
+  @override
+  String topBarGlassOpacitySubtitle(String value) {
+    return '当前 $value：数值越低，顶栏越透明，背景越明显；拖动会自动开启毛玻璃';
+  }
+
+  @override
+  String get topBarGlassBlurStrength => '顶栏模糊强度';
+
+  @override
+  String topBarGlassBlurStrengthSubtitle(String value) {
+    return '当前 $value：数值越大，顶栏后面的画面越模糊；0 为不模糊；拖动会自动开启毛玻璃';
+  }
 
   @override
   String get customColor => '自定义颜色';
@@ -1872,7 +2049,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get browsePageTitle => '浏览';
+  String get browsePageTitle => '主页';
 
   @override
   String get rssSubscribeTitle => 'RSS 订阅';
@@ -6336,6 +6513,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get novelEmphasisColorAuto => '自动（标题色）';
+
+  @override
+  String get novelSectionShadow => '阴影';
 
   @override
   String get novelSectionShadowUnderline => '阴影与下划线';

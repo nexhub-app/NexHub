@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.15)
+set(PROJECT_NAME "pdfx")
+project(${PROJECT_NAME} LANGUAGES CXX)
+
+set(ARCH "x64")
+set(PDFIUM_VERSION "4690" CACHE STRING "Version of pdfium used")
+
+string(COMPARE GREATER_EQUAL ${PDFIUM_VERSION} "4690" PDFIUM_BINARY_NEW_FORMAT)
+
+# 国内网络无法访问 GitHub releases，pdfium 下载会失败导致 Windows 构建报错。
+# 已预制 pdfium 到本地目录 C:/pdfium/extracted（由 pdfium-win-x64.tgz 解压），
+# 直接引用本地目录，彻底绕过 ExternalProject 下载（pdfx 升级后需重新修改此处）。
+set(pdfium_SOURCE_DIR "C:/pdfium/extracted")
+if(NOT EXISTS "${pdfium_SOURCE_DIR}/PDFiumConfig.cmake")
+  message(FATAL_ERROR "pdfium 本地目录缺失：请确认 C:/pdfium/extracted/PDFiumConfig.cmake 存在")
+endif()
+
+# This value is used when generating builds using this plugin, so it must
+# not be changed
+set(PLUGIN_NAME "pdfx_plugin")
+
+include(${pdfium_SOURCE_DIR}/PDFiumConfig.cmake)
+
+add_library(${PLUGIN_NAME} SHARED
+  "pdfx.cpp"
+  "pdfx.h"
+  "pdfx_plugin.cpp"
+)
+apply_standard_settings(${PLUGIN_NAME})
+set_target_properties(${PLUGIN_NAME} PROPERTIES
+  CXX_VISIBILITY_PRESET hidden)
+target_compile_definitions(${PLUGIN_NAME} PRIVATE FLUTTER_PLUGIN_IMPL)
+target_include_directories(${PLUGIN_NAME} INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(${PLUGIN_NAME} PRIVATE pdfium flutter flutter_wrapper_plugin)
+
+# List of absolute paths to libraries that should be bundled with the plugin
+set(pdfx_bundled_libraries
+  "${PDFium_LIBRARY}"
+  PARENT_SCOPE
+)

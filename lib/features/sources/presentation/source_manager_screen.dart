@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -34,7 +35,6 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import '../../../core/widgets/app_narrow_content.dart';
 import '../../../core/widgets/app_segmented_tabs.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -1009,7 +1009,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
     if (widget.embedded) return _buildBody(l10n, scheme, filteredSources);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(l10n.sourceManagementTitle),
         actions: <Widget>[
           // 可用性检测只在总源管理页出现（模块内的源页签没有 AppBar）：
@@ -1055,74 +1055,91 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             onPressed: () => setState(() => _showHidden = !_showHidden),
           ),
         ],
+        toolbarHeight: Theme.of(context).appBarTheme.toolbarHeight,
+        // 总管理的四个页签并入顶栏 bottom，与标题栏共用同一层玻璃；
+        // 分模块嵌入模式无独立顶栏，由 _buildBody 内的 AppTopChromeBar 承载。
+        bottom: widget.filterType == null ? _buildModeTabBar(l10n) : null,
       ),
       body: _buildBody(l10n, scheme, filteredSources),
+    );
+  }
+
+  /// 总管理页顶栏底部的四页签（源列表 / 源库 / 网络导入 / 本地导入）。
+  PreferredSizeWidget _buildModeTabBar(AppLocalizations l10n) {
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    return PreferredSize(
+      preferredSize: const Size.fromHeight(48),
+      child: TabBar(
+        controller: _modeTabCtrl,
+        // 保持原下划线文字页签样式，不跟随全局 M3E 药丸页签主题。
+        labelColor: scheme.primary,
+        unselectedLabelColor: scheme.onSurfaceVariant,
+        indicatorSize: TabBarIndicatorSize.label,
+        indicator: UnderlineTabIndicator(
+          borderSide: BorderSide(color: scheme.primary, width: 3),
+        ),
+        dividerColor: scheme.outlineVariant,
+        onTap: (int i) {
+          AppHaptics.selectionClick();
+          if (_tab.index != i) {
+            setState(() => _tab = _SourceTab.values[i]);
+          }
+        },
+        tabs: <Widget>[
+          Tab(text: l10n.sourceListTab),
+          Tab(text: l10n.libraryBookmarks),
+          Tab(text: l10n.networkImportTab),
+          Tab(text: l10n.localImportTab),
+        ],
+      ),
     );
   }
 
   /// 构建主体内容（Tab 栏 + 内容区），供嵌入模式和完整模式共用。
   Widget _buildBody(AppLocalizations l10n, ColorScheme scheme,
       List<PluginConfig> filteredSources) {
-    // 顶部 Tab 切换：仅总管理（filterType == null，设置页入口）用下划线
-    // 文字页签；分区页面（各模块主页「源」页签嵌入）保留原胶囊分段样式
-    // （2026-10-04 定稿：格式互换只做总管理，分区还原）。
-    final bool isMaster = widget.filterType == null;
+    // 总管理的下划线页签已并入 AppTopBar.bottom；这里只处理分模块嵌入模式，
+    // 其胶囊分段栏位于 LibraryShell 顶栏下方，用同源玻璃层承载。
     return Column(
       children: <Widget>[
-        if (isMaster)
-          Material(
-            color: scheme.surface,
-            child: TabBar(
-              controller: _modeTabCtrl,
-              onTap: (int i) {
-                AppHaptics.selectionClick();
-                if (_tab.index != i) {
-                  setState(() => _tab = _SourceTab.values[i]);
-                }
-              },
-              tabs: <Widget>[
-                Tab(text: l10n.sourceListTab),
-                Tab(text: l10n.libraryBookmarks),
-                Tab(text: l10n.networkImportTab),
-                Tab(text: l10n.localImportTab),
-              ],
-            ),
-          )
-        else ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.spaceLg,
-              vertical: AppTokens.spaceSm,
-            ),
-            child: AppSegmentedTabs<_SourceTab>(
-              selected: <_SourceTab>{_tab},
-              onSelectionChanged: (sel) {
-                if (sel.isNotEmpty) {
-                  setState(() => _tab = sel.first);
-                }
-              },
-              segments: <ButtonSegment<_SourceTab>>[
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.list,
-                  icon: const Icon(Icons.list_rounded),
-                  label: Text(l10n.sourceListTab),
-                ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.library,
-                  icon: const Icon(Icons.cloud_rounded),
-                  label: Text(l10n.libraryBookmarks),
-                ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.network,
-                  icon: const Icon(Icons.cloud_download_rounded),
-                  label: Text(l10n.networkImportTab),
-                ),
-                ButtonSegment<_SourceTab>(
-                  value: _SourceTab.local,
-                  icon: const Icon(Icons.file_present_rounded),
-                  label: Text(l10n.localImportTab),
-                ),
-              ],
+        if (widget.filterType != null) ...<Widget>[
+          AppTopChromeBar(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTokens.spaceLg,
+                vertical: AppTokens.spaceSm,
+              ),
+              child: AppSegmentedTabs<_SourceTab>(
+                selected: <_SourceTab>{_tab},
+                translucent: true,
+                onSelectionChanged: (sel) {
+                  if (sel.isNotEmpty) {
+                    setState(() => _tab = sel.first);
+                  }
+                },
+                segments: <ButtonSegment<_SourceTab>>[
+                  ButtonSegment<_SourceTab>(
+                    value: _SourceTab.list,
+                    icon: const Icon(Icons.list_rounded),
+                    label: Text(l10n.sourceListTab),
+                  ),
+                  ButtonSegment<_SourceTab>(
+                    value: _SourceTab.library,
+                    icon: const Icon(Icons.cloud_rounded),
+                    label: Text(l10n.libraryBookmarks),
+                  ),
+                  ButtonSegment<_SourceTab>(
+                    value: _SourceTab.network,
+                    icon: const Icon(Icons.cloud_download_rounded),
+                    label: Text(l10n.networkImportTab),
+                  ),
+                  ButtonSegment<_SourceTab>(
+                    value: _SourceTab.local,
+                    icon: const Icon(Icons.file_present_rounded),
+                    label: Text(l10n.localImportTab),
+                  ),
+                ],
+              ),
             ),
           ),
           const Divider(height: 1),
@@ -1259,7 +1276,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ),
           );
         }
-        return AppNarrowContent(child: content);
+        return SizedBox.expand(child: content);
       }
       // 分组视图（默认）：每组一张圆角卡（卡头可折叠、组内拖拽重排），
       // 前置区块、搜索/管理栏与卡片并入同一条滚动流。
@@ -1345,7 +1362,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ],
           ),
         ),
-        Expanded(child: AppNarrowContent(child: categoryView)),
+        Expanded(child: SizedBox.expand(child: categoryView)),
       ],
     );
   }
@@ -1478,7 +1495,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               _updateLiveGap();
               return false;
             },
-            child: AppNarrowContent(
+            child: SizedBox.expand(
               child: CustomScrollView(
                 slivers: <Widget>[
                   if (leadingSection != null)

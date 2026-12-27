@@ -2,6 +2,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 
@@ -13,6 +14,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_cover_image.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_segmented_tabs.dart';
+import '../../../core/widgets/content_grid.dart';
 import '../../../core/widgets/layout_picker_button.dart';
 import '../../../core/settings/layout_settings.dart';
 import '../../../core/utils/app_haptics.dart';
@@ -82,7 +84,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
     final int selectTotal = groups.length;
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(_selectMode
             ? '${_selectedKeys.length} / $selectTotal'
             : l10n.downloadedContent),
@@ -193,7 +195,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
                       if (layout.layoutMode == LayoutMode.list) {
                         // 列表模式：横向卡片
                         return ListView.separated(
-                          padding: context.pageInset(AppTokens.spaceMd),
+                          padding: context.contentPageInset(AppTokens.spaceMd),
                           itemCount: groups.length,
                           separatorBuilder: (_, __) =>
                               const SizedBox(height: AppTokens.spaceSm),
@@ -206,23 +208,50 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
                           ),
                         );
                       }
-                      // 网格模式：按设置列数/间距渲染，高宽比跟随标题/作者开关
-                      return GridView.builder(
-                        padding: context.pageInset(AppTokens.spaceMd),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: layout.gridColumns.clamp(1, 8),
-                          childAspectRatio: _gridAspectRatio(layout),
-                          crossAxisSpacing: layout.gridSpacing,
-                          mainAxisSpacing: layout.gridSpacing,
-                        ),
-                        itemCount: groups.length,
-                        itemBuilder: (context, i) => _buildCard(
-                          groups[i],
-                          isArchivedTab,
-                          manager,
-                          l10n,
-                          listMode: false,
-                        ),
+                      // 网格模式：封面锁死、列数跟随布局；宽屏居中留白，末行空位补齐
+                      return LayoutBuilder(
+                        builder: (BuildContext context, BoxConstraints c) {
+                          final CoverGridGeometry geo = resolveCoverGrid(
+                            availableWidth: c.maxWidth,
+                            layout: layout,
+                            horizontalPadding: AppTokens.spaceMd,
+                          );
+                          final int placeholders =
+                              geo.placeholderCountFor(groups.length);
+                          final EdgeInsets inset =
+                              context.contentPageInset(AppTokens.spaceMd);
+                          return CoverGrid(
+                            geometry: geo,
+                            titles: <String>[for (final group in groups) group.title],
+                            cellCount: groups.length + placeholders,
+                            titleStyle: Theme.of(context).textTheme.bodyMedium,
+                            rowHeightForLines: (int lines) =>
+                                geo.itemWidth / AppTokens.coverAspectRatio +
+                                _cardTextHeight(
+                                  layout,
+                                  archived: isArchivedTab,
+                                  titleLines: lines,
+                                ),
+                            padding: EdgeInsets.only(
+                              top: inset.top,
+                              bottom: inset.bottom,
+                            ),
+                            cellBuilder:
+                                (BuildContext context, int i, int rowTitleLines) {
+                              if (i >= groups.length) {
+                                return const SizedBox.shrink();
+                              }
+                              return _buildCard(
+                                groups[i],
+                                isArchivedTab,
+                                manager,
+                                l10n,
+                                listMode: false,
+                                titleLines: rowTitleLines,
+                              );
+                            },
+                          );
+                        },
                       );
                     },
                   ),
@@ -232,13 +261,27 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
     );
   }
 
-  /// 根据布局设置计算网格卡片高宽比（封面 + 可变文本区）。
-  double _gridAspectRatio(LayoutSettings layout) {
-    // 封面区域固定占比约 0.65（3:2 封面+文字）
-    final baseRatio = 0.65;
-    if (layout.showTitle) return baseRatio; // 有标题时标准比例
-    if (layout.showAuthor) return 0.72; // 无标题有作者，稍长
-    return 0.58; // 全隐藏，更偏方形（接近纯封面）
+  /// 已下载卡片（网格）文字区固定高度：6px 内边距 ×2 + 标题槽位 + 元信息/操作行。
+  double _cardTextHeight(
+    LayoutSettings layout, {
+    required bool archived,
+    int? titleLines,
+  }) {
+    double h = 12;
+    final bool hasTitle = layout.showTitle;
+    if (hasTitle) {
+      h += layout.titleFontSize *
+          1.5 *
+          (titleLines ?? layout.titleMaxLines).clamp(1, 3);
+    }
+    if (archived) {
+      if (hasTitle) h += 4;
+      h += 32; // 恢复 / 彻底删除图标按钮行
+    } else if (layout.showAuthor) {
+      if (hasTitle) h += 4;
+      h += 14; // labelSmall 单行
+    }
+    return h;
   }
 
   /// 已下载页筛选已改为文件底部的 [showDownloadedFilterSheet]（底部弹窗）。
@@ -252,6 +295,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
     DownloadManager manager,
     AppLocalizations l10n, {
     required bool listMode,
+    int? titleLines,
   }) {
     final bool isSelected = _selectedKeys.contains(group.contentId);
     return _DownloadedCard(
@@ -260,6 +304,7 @@ class _DownloadedContentScreenState extends State<DownloadedContentScreen> {
       selectMode: _selectMode,
       isSelected: isSelected,
       isArchived: isArchivedTab,
+      titleLines: titleLines,
       onTap: () {
         if (_selectMode) {
           setState(() {
@@ -406,6 +451,7 @@ class _DownloadedCard extends StatelessWidget {
   final bool isSelected;
   final bool isArchived;
   final bool listMode;
+  final int? titleLines;
   final DownloadGroup group;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
@@ -420,6 +466,7 @@ class _DownloadedCard extends StatelessWidget {
     required this.onLongPress,
     this.isArchived = false,
     this.listMode = false,
+    this.titleLines,
     this.onRestore,
     this.onDeletePermanently,
   });
@@ -505,8 +552,9 @@ class _DownloadedCard extends StatelessWidget {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                flex: 3,
+              // 封面固定比例（宽 / coverAspectRatio），不再随卡片剩余空间伸缩。
+              AspectRatio(
+                aspectRatio: AppTokens.coverAspectRatio,
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
@@ -542,27 +590,50 @@ class _DownloadedCard extends StatelessWidget {
                   ],
                 ),
               ),
-              Expanded(
-                flex: 2,
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      if (layout.showTitle)
-                        Text(
-                          group.title,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontSize: layout.titleFontSize),
-                          maxLines: layout.titleMaxLines,
-                          overflow: TextOverflow.ellipsis,
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    if (layout.showTitle) ...<Widget>[
+                      SizedBox(
+                        height: layout.titleFontSize *
+                            1.5 *
+                            (titleLines ?? layout.titleMaxLines).clamp(1, 3),
+                        width: double.infinity,
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: Text(
+                            group.title,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontSize: layout.titleFontSize),
+                            maxLines:
+                                (titleLines ?? layout.titleMaxLines).clamp(1, 3),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      const Spacer(),
-                      _metaRow(context, scheme, l10n, layout),
+                      ),
+                      if (isArchived || layout.showAuthor)
+                        const SizedBox(height: 4),
                     ],
-                  ),
+                    if (isArchived)
+                      SizedBox(
+                        height: 32,
+                        width: double.infinity,
+                        child: _metaRow(context, scheme, l10n, layout),
+                      )
+                    else if (layout.showAuthor)
+                      SizedBox(
+                        height: 14,
+                        width: double.infinity,
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: _metaRow(context, scheme, l10n, layout),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],

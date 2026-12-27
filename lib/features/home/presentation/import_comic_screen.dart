@@ -8,6 +8,7 @@ import 'dart:io' show FileSystemException;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_chrome.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:nexhub/core/local/saf_bridge.dart';
 import 'package:path/path.dart' as p;
@@ -231,7 +232,7 @@ class _ImportComicScreenState extends State<ImportComicScreen> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.importComicTitle)),
+      appBar: AppTopBar(title: Text(l10n.importComicTitle)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(AppTokens.spaceXl),

@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../../../core/widgets/app_glass_bar.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,7 +33,8 @@ import 'widgets/settings_widgets.dart';
 import '../../../core/widgets/backup_category_selector.dart';
 import '../../../core/widgets/app_alert_dialog.dart';
 import './settings_import_export_screen.dart';
-import 'package:nexhub/core/navigation/app_page_route.dart';
+import 'widgets/nex_settings_motion.dart';
+import '../../../core/widgets/app_animations.dart';
 
 class SettingsCloudSyncScreen extends StatefulWidget {
   const SettingsCloudSyncScreen({super.key});
@@ -191,8 +193,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
       return;
     }
     setState(() => _syncing = true);
-    final ok =
-        _selected.isEmpty || await service.syncNow(scope: _selected);
+    final ok = _selected.isEmpty || await service.syncNow(scope: _selected);
     String? highlightResult;
     String? highlightError;
     if (ok && syncHighlights) {
@@ -269,7 +270,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
 
     // 3) 远端领先且本地有记录 → 需确认。
     if (result.requireConfirmation.isNotEmpty) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showNexSettingsDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(l10n.novelProgressConflictTitle),
@@ -332,7 +333,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
       );
       return;
     }
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showNexSettingsDialog<bool>(
       context: context,
       builder: (ctx) => AppAlertDialog(
         title: Text(l10n.pullNow),
@@ -416,7 +417,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
       );
       return;
     }
-    final choices = await showModalBottomSheet<Map<String, bool>?>(
+    final choices = await showNexSettingsSheet<Map<String, bool>?>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => _ConflictResolveSheet(report: report),
@@ -474,8 +475,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
           ],
         ),
         const SizedBox(height: AppTokens.spaceSm),
-        _statusRow(
-            l10n, l10n.cloudSyncStatusUpload, config.lastUpload, theme),
+        _statusRow(l10n, l10n.cloudSyncStatusUpload, config.lastUpload, theme),
         const SizedBox(height: AppTokens.spaceXs),
         _statusRow(
             l10n, l10n.cloudSyncStatusRestore, config.lastRestore, theme),
@@ -483,8 +483,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
           const SizedBox(height: AppTokens.spaceXs),
           Row(
             children: <Widget>[
-              Icon(Icons.schedule_rounded,
-                  size: 16, color: theme.hintColor),
+              Icon(Icons.schedule_rounded, size: 16, color: theme.hintColor),
               const SizedBox(width: AppTokens.spaceSm),
               Expanded(
                 child: Text(
@@ -558,10 +557,10 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
     final config = service.config;
     final hasError = service.lastError != null;
 
-    return Scaffold(
-      appBar: AppBar(title: Text(l10n.cloudSync)),
+    return AppShrinkTitleScaffold(
+      title: Text(l10n.cloudSync),
       body: ListView(
-        padding: const EdgeInsets.all(AppTokens.spaceLg),
+        padding: context.pageInset(AppTokens.spaceLg),
         children: <Widget>[
           TextField(
             controller: _urlController,
@@ -659,41 +658,43 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
 
           // ── 备份内容：数据分类 + 同步选项（划线笔记 / 小说导出上传）+
           //    同步状态摘要，收在同一张卡里 ──
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(AppTokens.spaceMd),
-              child: BackupCategorySelector(
-                selected: _selected,
-                onChanged: (next) => setState(() => _selected = next),
-                extraOptions: <BackupExtraOption>[
-                  BackupExtraOption(
-                    title: l10n.cloudSyncOptionHighlights,
-                    subtitle: _highlightStats.isEmpty
-                        ? l10n.cloudSyncOptionHighlightsDesc
-                        : _highlightStats,
-                    selected: config.highlightsSyncEnabled,
-                    // 「全选」会连发多个回调：必须基于 service.config 最新值
-                    // 叠加，用 build 时捕获的 config 会把前一个回调的修改盖掉。
-                    onChanged: (v) => service.updateConfig(
-                      service.config.copyWith(syncHighlights: v),
-                      null,
+          SettingsCard(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.all(AppTokens.spaceMd),
+                child: BackupCategorySelector(
+                  selected: _selected,
+                  onChanged: (next) => setState(() => _selected = next),
+                  extraOptions: <BackupExtraOption>[
+                    BackupExtraOption(
+                      title: l10n.cloudSyncOptionHighlights,
+                      subtitle: _highlightStats.isEmpty
+                          ? l10n.cloudSyncOptionHighlightsDesc
+                          : _highlightStats,
+                      selected: config.highlightsSyncEnabled,
+                      // 「全选」会连发多个回调：必须基于 service.config 最新值
+                      // 叠加，用 build 时捕获的 config 会把前一个回调的修改盖掉。
+                      onChanged: (v) => service.updateConfig(
+                        service.config.copyWith(syncHighlights: v),
+                        null,
+                      ),
                     ),
-                  ),
-                  BackupExtraOption(
-                    // 设置搜索「小说导出自动上传」的定位锚点。
-                    tileKey: const ValueKey<String>('cloud.novelAutoUpload'),
-                    title: l10n.cloudSyncAutoUploadNovelExports,
-                    subtitle: l10n.cloudSyncAutoUploadNovelExportsDesc,
-                    selected: config.autoUploadNovelExports,
-                    onChanged: (v) => service.updateConfig(
-                      service.config.copyWith(autoUploadNovelExports: v),
-                      null,
+                    BackupExtraOption(
+                      // 设置搜索「小说导出自动上传」的定位锚点。
+                      tileKey: const ValueKey<String>('cloud.novelAutoUpload'),
+                      title: l10n.cloudSyncAutoUploadNovelExports,
+                      subtitle: l10n.cloudSyncAutoUploadNovelExportsDesc,
+                      selected: config.autoUploadNovelExports,
+                      onChanged: (v) => service.updateConfig(
+                        service.config.copyWith(autoUploadNovelExports: v),
+                        null,
+                      ),
                     ),
-                  ),
-                ],
-                footer: _buildSyncStatus(config, l10n),
+                  ],
+                  footer: _buildSyncStatus(config, l10n),
+                ),
               ),
-            ),
+            ],
           ),
           const SizedBox(height: AppTokens.spaceMd),
 
@@ -814,7 +815,7 @@ class _SettingsCloudSyncScreenState extends State<SettingsCloudSyncScreen> {
                 icon: Icons.swap_vert_rounded,
                 title: l10n.dataImportExport,
                 onTap: () => Navigator.of(context).push(
-                  AppPageRoute<void>(
+                  NexM3ESettingsPageRoute<void>(
                     builder: (_) => const SettingsImportExportScreen(),
                   ),
                 ),
@@ -916,52 +917,54 @@ class _ConflictResolveSheetState extends State<_ConflictResolveSheet> {
     final category = conflicts.first.category;
     final choice = _choices[box] ?? _Choice.merge;
     return <Widget>[
-      Card(
-        child: Padding(
-          padding: const EdgeInsets.all(AppTokens.spaceMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(backupCategoryLabel(l10n, category),
-                        style: theme.textTheme.titleSmall),
-                  ),
-                  Text(
-                    l10n.cloudSyncConflictCount(conflicts.length),
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.hintColor),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppTokens.spaceSm),
-              SegmentedButton<_Choice>(
-                segments: <ButtonSegment<_Choice>>[
-                  ButtonSegment<_Choice>(
-                    value: _Choice.remote,
-                    label: Text(l10n.cloudSyncConflictUseRemote),
-                  ),
-                  ButtonSegment<_Choice>(
-                    value: _Choice.local,
-                    label: Text(l10n.cloudSyncConflictKeepLocal),
-                  ),
-                  ButtonSegment<_Choice>(
-                    value: _Choice.merge,
-                    label: Text(l10n.cloudSyncConflictMerge),
-                  ),
-                ],
-                selected: <_Choice>{choice},
-                onSelectionChanged: (sel) =>
-                    setState(() => _choices[box] = sel.first),
-              ),
-              const SizedBox(height: AppTokens.spaceSm),
-              for (final c in conflicts.take(3)) _sampleRow(c, l10n, theme),
-            ],
+      SettingsCard(
+        margin: const EdgeInsets.only(bottom: AppTokens.spaceMd),
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.all(AppTokens.spaceMd),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(backupCategoryLabel(l10n, category),
+                          style: theme.textTheme.titleSmall),
+                    ),
+                    Text(
+                      l10n.cloudSyncConflictCount(conflicts.length),
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.hintColor),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                SegmentedButton<_Choice>(
+                  segments: <ButtonSegment<_Choice>>[
+                    ButtonSegment<_Choice>(
+                      value: _Choice.remote,
+                      label: Text(l10n.cloudSyncConflictUseRemote),
+                    ),
+                    ButtonSegment<_Choice>(
+                      value: _Choice.local,
+                      label: Text(l10n.cloudSyncConflictKeepLocal),
+                    ),
+                    ButtonSegment<_Choice>(
+                      value: _Choice.merge,
+                      label: Text(l10n.cloudSyncConflictMerge),
+                    ),
+                  ],
+                  selected: <_Choice>{choice},
+                  onSelectionChanged: (sel) =>
+                      setState(() => _choices[box] = sel.first),
+                ),
+                const SizedBox(height: AppTokens.spaceSm),
+                for (final c in conflicts.take(3)) _sampleRow(c, l10n, theme),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
-      const SizedBox(height: AppTokens.spaceMd),
     ];
   }
 

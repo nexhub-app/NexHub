@@ -12,7 +12,7 @@ extension _VideoInfoStats on _VideoPlayerScreenState {
         '${dur ~/ 60}:${(dur % 60).toString().padLeft(2, '0')}';
     // 面板打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
@@ -79,7 +79,7 @@ extension _VideoInfoStats on _VideoPlayerScreenState {
     Timer? refreshTimer;
     // 面板打开期间持有控制栏，禁止自动隐藏。
     _acquirePanelHold();
-    showModalBottomSheet<void>(
+    showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => SafeArea(
