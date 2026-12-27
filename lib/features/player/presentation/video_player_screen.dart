@@ -664,23 +664,28 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
     final double shortestSide = MediaQuery.of(context).size.shortestSide;
     final bool isPhone = shortestSide < 600;
-    final List<DeviceOrientation>? orients = resolvePlayerOrientations(
+    final List<DeviceOrientation> orients = resolvePlayerOrientations(
       mode: PlayerLockOrientation.followVideo,
       isPhone: isPhone,
       videoWidth: w,
       videoHeight: h,
     );
-    if (orients == null) return;
     _autoOrientationApplied = true;
     _setBaseOrientations(orients);
     // 真机诊断：视频宽高 → 判定结果 → 是否真正下发给系统（非手机形态只记录
     // 全屏基准方向、不锁屏）。排查「不按宽高自动横竖屏」看这条即知断在哪环。
     final bool lockable = isPhone && PlatformService.instance.isMobile;
+    final bool targetPortrait = orients.length == 1 &&
+        orients.first == DeviceOrientation.portraitUp;
+    final bool alreadyMatched =
+        targetPortrait == (MediaQuery.of(context).orientation == Orientation.portrait);
     AppLog.instance.i('[播放方向] 跟随视频 ${w}x$h → ${_describeOrientations(orients)}'
         '（短边 ${shortestSide.toStringAsFixed(0)}，'
         '平台 ${PlatformService.instance.current.name}，'
-        '${lockable ? '已下发' : '非手机形态，不下发'}）');
+        '${lockable ? (alreadyMatched ? '方向已一致' : '已下发') : '非手机形态，不下发'}）');
     if (!lockable) return;
+    // 进入时已按横屏优先锁定，判定结果仍是横屏就不重复下发（避免切一次）。
+    if (alreadyMatched) return;
     await _applySystemOrientations(orients);
   }
 
@@ -1698,21 +1703,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final double shortestSide = MediaQuery.of(context).size.shortestSide;
     final bool isPhone = shortestSide < 600;
     // 本次会话已手动旋转过：以手动方向为准（设置改动 / 重试不夺回方向）。
-    final List<DeviceOrientation>? orients = _manualOrientationOverride ??
+    // 跟随视频且宽高未就绪时按「横屏优先」处理：先横屏沉浸，视频到手后
+    // 若为竖视频再由 _maybeApplyVideoOrientation 转回竖屏。
+    final List<DeviceOrientation> orients = _manualOrientationOverride ??
         resolvePlayerOrientations(
           mode: o,
           isPhone: isPhone,
           videoWidth: _videoWidth,
           videoHeight: _videoHeight,
         );
-    // 跟随视频且宽高未就绪：先不锁方向，等首个视频尺寸事件后再应用，
-    // 避免先锁错方向再旋转造成闪烁。
-    if (orients == null) {
-      _controller.setBaseOrientations(const <DeviceOrientation>[]);
-      AppLog.instance.i('[播放方向] 锁定模式=${o.name}，视频宽高未就绪，暂不锁方向'
-          '（平台 ${PlatformService.instance.current.name}）');
-      return;
-    }
     // 记录全屏切换时应用/恢复的方向（进入全屏沿用此方向，不再写死横屏）。
     _setBaseOrientations(orients);
     // 真机诊断：生效的锁定模式（含手动旋转覆盖）与解析结果；非手机形态只记录

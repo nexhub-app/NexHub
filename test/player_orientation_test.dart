@@ -113,13 +113,13 @@ void main() {
       );
     });
 
-    test('followVideo：宽高未就绪返回 null（暂缓，不锁错方向）', () {
+    test('followVideo：宽高未就绪时优先横屏', () {
       expect(
         resolvePlayerOrientations(
           mode: PlayerLockOrientation.followVideo,
           isPhone: true,
         ),
-        isNull,
+        landscape,
       );
       expect(
         resolvePlayerOrientations(
@@ -128,7 +128,7 @@ void main() {
           videoWidth: 0,
           videoHeight: 0,
         ),
-        isNull,
+        landscape,
       );
     });
   });

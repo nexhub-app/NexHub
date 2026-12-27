@@ -7,9 +7,9 @@ import '../settings/player_settings.dart';
 
 /// 根据「锁定方向」设置与视频宽高，解析应锁定的屏幕方向。
 ///
-/// 返回 `null` 表示暂缓：跟随视频模式下宽高尚未就绪，调用方应等待首个
-/// 视频尺寸事件后再解析，避免先锁一个方向再切换造成屏幕旋转闪烁。
-List<DeviceOrientation>? resolvePlayerOrientations({
+/// 跟随视频且宽高尚未就绪时**优先横屏**：进入播放页先按横屏沉浸显示，
+/// 等视频到手确认是竖视频后再转回竖屏（横视频全程不闪）。
+List<DeviceOrientation> resolvePlayerOrientations({
   required PlayerLockOrientation mode,
   required bool isPhone,
   int? videoWidth,
@@ -30,9 +30,9 @@ List<DeviceOrientation>? resolvePlayerOrientations({
     case PlayerLockOrientation.followVideo:
       final int w = videoWidth ?? 0;
       final int h = videoHeight ?? 0;
-      if (w <= 0 || h <= 0) return null;
-      // 正方形按横屏处理（竖屏锁定会额外浪费上下黑边）。
-      return h > w
+      // 宽高未就绪先横屏（横屏优先）；正方形按横屏处理（竖屏锁定会额外
+      // 浪费上下黑边）。
+      return (w > 0 && h > 0 && h > w)
           ? const <DeviceOrientation>[DeviceOrientation.portraitUp]
           : const <DeviceOrientation>[
               DeviceOrientation.landscapeLeft,
