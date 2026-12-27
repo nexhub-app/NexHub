@@ -3,7 +3,8 @@
 /// 搜索不区分「聚合/单源」两种模式：以勾选源为准，勾选了哪些源就搜哪些源
 /// （详情页跳转默认只勾选当前源；常规进入默认全选）。各勾选源并发检索，
 /// 结果逐源到达即展示，不再等全部源搜完才显示。
-/// 影视模块的媒体服务器作为一种可选源并列在源勾选条里，勾选才参与搜索。
+/// 影视模块的媒体服务器作为一种可选源与普通源并列在源选择弹层里，勾选才参与搜索。
+/// 源勾选入口为字段分类左侧的源下拉（点击弹出 M3E 风格多选弹层），不再单占一行。
 /// 小说/媒体/漫画三模块共用，布局偏好与书架/设置页共用 [LayoutSettingsStore] 单例。
 /// 输入过程不触发检索，回车/搜索键提交后才跨源搜索。
 library;
@@ -51,6 +52,7 @@ import '../../../core/widgets/highlight_text.dart';
 import '../../../core/widgets/module_search_screen.dart';
 import '../../features/verification/presentation/verification_handler.dart';
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'package:nexhub/core/widgets/search_source_picker_sheet.dart';
 
 /// 搜索范围枚举已移除：搜索一律按源勾选集执行，不再区分聚合/单源。
 
@@ -105,12 +107,6 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
   /// 本地内容结果的来源标记（合并器里恒排最前）。
   static const String _localOriginId = '__local__';
 
-  /// 源勾选条滚动控制器，桌面端滚轮/拖动可横滚。
-  final ScrollController _sourceScrollController = ScrollController();
-
-  /// 详情页预勾选源 chip 的 key，供 [Scrollable.ensureVisible] 定位。
-  final GlobalKey _selectedSourceKey = GlobalKey();
-
   /// 勾选参与搜索的源 id 集合（多选；空集=不搜网络源）。
   final Set<String> _checkedSourceIds = <String>{};
 
@@ -126,6 +122,9 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
 
   /// 当前字段筛选（null=关键词；tags/author/director/actors/title）。
   String? _searchField;
+
+  /// 字段分类胶囊行的滚动控制器：桌面端支持鼠标拖动与滚轮横向滚动。
+  final ScrollController _fieldScrollController = ScrollController();
 
   /// 未勾选任何源时的提示标记。
   bool _needSource = false;
@@ -177,7 +176,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
   /// 点开提示条还能看到每个源的完整原因。
   final List<SourceFailure> _failedSources = <SourceFailure>[];
 
-  /// 源选择条 / 类别筛选 / 失败原因条的滚动显隐状态：
+  /// 头部（字段分类行）的滚动显隐状态：
   /// 向下浏览结果累计超过阈值 → 收起；向上回看或回到顶部 → 显现。
   /// 与悬浮底栏共用同一套判定，手势语义保持一致。
   final NavBarAutoHideState _chromeAutoHide = NavBarAutoHideState();
@@ -253,23 +252,6 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
     // 直接带入搜索，跳过关键词输入与客户端收窄（服务端已按该页过滤；
     // 见 _fetchSourcePage 内对 widget.extractedUrl 的使用）。
     // 详情页跳转搜索：默认只勾选当前源（勾选集初始化见 _ensureSelectionInit）。
-    // 从详情页进入搜索：预勾选源 chip 自动滚入可视区域。
-    if (widget.startSingle && widget.initialSourceId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final srcs = context.read<SourceRepository>().byType(widget.sourceType);
-        final idx = srcs.indexWhere((s) => s.id == widget.initialSourceId);
-        if (idx < 0) return;
-        final ctx = _selectedSourceKey.currentContext;
-        if (ctx != null) {
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.5,
-            duration: const Duration(milliseconds: 250),
-          );
-        }
-      });
-    }
     final String? q = widget.initialQuery;
     if (q != null && q.isNotEmpty) {
       _controller.text = q;
@@ -304,7 +286,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
     LayoutSettingsStore.instance.removeListener(_onLayoutStoreChanged);
     _cancelResultsFlush();
     _controller.dispose();
-    _sourceScrollController.dispose();
+    _fieldScrollController.dispose();
     _chromeHideController.dispose();
     super.dispose();
   }
@@ -876,7 +858,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
     final l10n = AppLocalizations.of(context);
 
     // 布局切换已移入 header 区域（显眼分段按钮），AppBar 不再放图标。
-    // 外层监听垂直滚动：源选择 / 类别筛选 / 失败原因条向下浏览时收起、向上回看时显现。
+    // 外层监听垂直滚动：头部（源下拉 + 字段分类）/ 失败原因条向下浏览时收起、向上回看时显现。
     return NotificationListener<ScrollNotification>(
       onNotification: _onChromeScroll,
       child: ModuleSearchScreen(
@@ -914,15 +896,13 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
 
   /// 搜索页头部控件（与搜索框 padding 一致）。
   ///
-  /// 行1：源勾选条 [ 全选/全不选 | 各源勾选 chip | 媒体服务器（仅影视） ]
-  ///      —— 不再区分聚合/单源，勾选了哪些源就搜哪些源；
-  /// 行2：字段筛选胶囊(全部/标签/作者/导演/主演/作品)。
+  /// 单行：左侧源下拉（点击弹出源选择弹层，快速勾选参与搜索的源）
+  ///      + 右侧字段筛选胶囊(全部/标签/作者/导演/主演/作品)。
+  /// 源选择不再单独占据一行，节省纵向空间。
   Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
     final sourceRepo = context.read<SourceRepository>();
     final sources = sourceRepo.byType(widget.sourceType);
     _ensureSelectionInit(sources);
-    final bool hasMediaServer = widget.sourceType.isMediaFamily;
-    final int itemCount = sources.length + 1 + (hasMediaServer ? 1 : 0);
 
     return Padding(
       // 与搜索框的 EdgeInsets.symmetric(horizontal: spaceLg) 完全对齐
@@ -930,87 +910,43 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          // ── 行1：源勾选条（桌面端滚轮/拖动可横滚）──
           SizedBox(
             height: 40,
-            child: Listener(
-              onPointerSignal: (signal) {
-                if (signal is PointerScrollEvent &&
-                    _sourceScrollController.hasClients) {
-                  final offset = signal.scrollDelta.dx;
-                  if (offset != 0) {
-                    _sourceScrollController.jumpTo(
-                      (_sourceScrollController.offset - offset).clamp(
-                        0,
-                        _sourceScrollController.position.maxScrollExtent,
+            child: Row(
+              children: <Widget>[
+                _sourceDropdown(l10n, sources),
+                const SizedBox(width: AppTokens.spaceXs),
+                // 字段筛选胶囊（按模块类型显示对应字段）：
+                // 小说/漫画：标签 + 作者（无导演/主演概念）
+                // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
+                // 桌面端：允许鼠标拖动与滚轮横向滚动，避免只能靠触摸横滑。
+                Expanded(
+                  child: Listener(
+                    onPointerSignal: _onFieldPointerSignal,
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(
+                        dragDevices: <PointerDeviceKind>{
+                          PointerDeviceKind.touch,
+                          PointerDeviceKind.mouse,
+                          PointerDeviceKind.trackpad,
+                          PointerDeviceKind.stylus,
+                        },
                       ),
-                    );
-                  }
-                }
-              },
-              child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context).copyWith(
-                  dragDevices: <PointerDeviceKind>{
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.mouse,
-                    PointerDeviceKind.trackpad,
-                    PointerDeviceKind.stylus,
-                  },
+                      child: ListView.separated(
+                        controller: _fieldScrollController,
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _fieldEntries(l10n).length,
+                        separatorBuilder: (_, __) =>
+                            const SizedBox(width: AppTokens.spaceXs),
+                        itemBuilder: (_, i) {
+                          final entry = _fieldEntries(l10n)[i];
+                          return _fieldPill(entry.$1, entry.$2);
+                        },
+                      ),
+                    ),
+                  ),
                 ),
-                child: ListView.separated(
-                  controller: _sourceScrollController,
-                  scrollDirection: Axis.horizontal,
-                  itemCount: itemCount,
-                  separatorBuilder: (_, __) =>
-                      const SizedBox(width: AppTokens.spaceXs),
-                  itemBuilder: (_, i) {
-                    if (i == 0) return _selectAllChip(l10n, sources);
-                    final int idx = i - 1;
-                    if (hasMediaServer && idx == sources.length) {
-                      return _mediaServerChip(l10n);
-                    }
-                    final s = sources[idx];
-                    return AppFilterChip(
-                      multiSelect: true,
-                      key:
-                          (widget.startSingle && s.id == widget.initialSourceId)
-                              ? _selectedSourceKey
-                              : null,
-                      label: Text(s.name),
-                      selected: _checkedSourceIds.contains(s.id),
-                      onSelected: (bool value) {
-                        AppHaptics.selectionClick();
-                        setState(() {
-                          if (value) {
-                            _checkedSourceIds.add(s.id);
-                          } else {
-                            _checkedSourceIds.remove(s.id);
-                          }
-                        });
-                        _doSearch(_controller.text);
-                      },
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-
-          // ── 行2：字段筛选胶囊（按模块类型显示对应字段）──
-          // 小说/漫画：标签 + 作者（无导演/主演概念）
-          // 媒体（影视）：标签 + 导演 + 主演（无"作者"概念）
-          const SizedBox(height: AppTokens.spaceSm),
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _fieldEntries(l10n).length,
-              separatorBuilder: (_, __) =>
-                  const SizedBox(width: AppTokens.spaceXs),
-              itemBuilder: (_, i) {
-                final entry = _fieldEntries(l10n)[i];
-                return _fieldPill(entry.$1, entry.$2);
-              },
+              ],
             ),
           ),
           const SizedBox(height: AppTokens.spaceSm),
@@ -1019,47 +955,88 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
     );
   }
 
-  /// 「全选 / 全不选」快捷 chip：一键勾选/清空全部源（含媒体服务器）。
-  Widget _selectAllChip(AppLocalizations l10n, List<PluginConfig> sources) {
-    final bool allChecked = _checkedSourceIds
-            .containsAll(sources.map((s) => s.id)) &&
-        (widget.sourceType != SourceType.animeSource || _mediaServerChecked);
-    return ActionChip(
-      label: Text(allChecked ? l10n.deselectAll : l10n.selectAll),
-      onPressed: () {
-        AppHaptics.selectionClick();
-        setState(() {
-          if (allChecked) {
-            _checkedSourceIds.clear();
-            _mediaServerChecked = false;
-          } else {
-            _checkedSourceIds
-              ..clear()
-              ..addAll(sources.map((s) => s.id));
-            if (widget.sourceType.isMediaFamily) {
-              _mediaServerChecked = true;
-            }
-          }
-        });
-        _doSearch(_controller.text);
-      },
+  /// 字段分类行滚轮横向滚动（触控板左右滑）：只处理横向分量，
+  /// 纵向滚轮仍交给页面滚动，避免同时滚动列表与页面。
+  void _onFieldPointerSignal(PointerSignalEvent signal) {
+    if (signal is! PointerScrollEvent || !_fieldScrollController.hasClients) {
+      return;
+    }
+    final double dx = signal.scrollDelta.dx;
+    if (dx == 0) return;
+    final ScrollPosition position = _fieldScrollController.position;
+    final double target = (_fieldScrollController.offset - dx)
+        .clamp(0.0, position.maxScrollExtent);
+    if (target != _fieldScrollController.offset) {
+      _fieldScrollController.jumpTo(target);
+    }
+  }
+
+  /// 是否勾选了全部源（影视模块还要求媒体服务器一并勾选）。
+  bool _allSourcesSelected(List<PluginConfig> sources) =>
+      sources.every((s) => _checkedSourceIds.contains(s.id)) &&
+      (!widget.sourceType.isMediaFamily || _mediaServerChecked);
+
+  /// 源下拉触发器（M3E 药丸）：显示当前勾选概况，点击弹出源选择弹层。
+  ///
+  /// 文案：全选 →「全部源」；未选 →「选择源」；仅勾选一个源 → 该源名；
+  /// 其余 →「N 个源」。未全选时着色高亮，提示当前源范围已被收窄。
+  Widget _sourceDropdown(AppLocalizations l10n, List<PluginConfig> sources) {
+    final bool allSelected = _allSourcesSelected(sources);
+    final int count = _checkedSourceIds.length + (_mediaServerChecked ? 1 : 0);
+    final String label;
+    if (allSelected) {
+      label = l10n.sourceExportScopeAll;
+    } else if (count == 0) {
+      label = l10n.sourceExportScopePick;
+    } else if (count == 1 && _checkedSourceIds.length == 1) {
+      final id = _checkedSourceIds.first;
+      final idx = sources.indexWhere((s) => s.id == id);
+      label = idx >= 0 ? sources[idx].name : l10n.sourceGroupCount(count);
+    } else {
+      label = l10n.sourceGroupCount(count);
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 152),
+      child: AppFilterChip(
+        selected: !allSelected,
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 2),
+            const Icon(Icons.arrow_drop_down_rounded, size: 18),
+          ],
+        ),
+        tooltip: l10n.switchSource,
+        onSelected: (_) => _openSourcePicker(sources),
+      ),
     );
   }
 
-  /// 媒体服务器源 chip（仅影视模块）：作为可选源与普通源并列，勾选才参与
-  /// 搜索，不再无条件插入结果顶部。
-  Widget _mediaServerChip(AppLocalizations l10n) {
-    return AppFilterChip(
-      multiSelect: true,
-      avatar: const Icon(Icons.dns_rounded, size: 16),
-      label: Text(l10n.mediaServerSettings),
-      selected: _mediaServerChecked,
-      onSelected: (bool value) {
-        AppHaptics.selectionClick();
-        setState(() => _mediaServerChecked = value);
-        _doSearch(_controller.text);
-      },
+  /// 打开源选择弹层，确认后更新勾选集并立即按新范围重搜。
+  Future<void> _openSourcePicker(List<PluginConfig> sources) async {
+    AppHaptics.selectionClick();
+    final SearchSourceSelection? picked = await showSearchSourcePicker(
+      context,
+      sources: sources,
+      selectedIds: _checkedSourceIds,
+      mediaServerSelected: _mediaServerChecked,
+      showMediaServer: widget.sourceType.isMediaFamily,
     );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _checkedSourceIds
+        ..clear()
+        ..addAll(picked.sourceIds);
+      _mediaServerChecked = picked.mediaServer;
+    });
+    _doSearch(_controller.text);
   }
 
   Widget _fieldPill(String label, String? field) {
