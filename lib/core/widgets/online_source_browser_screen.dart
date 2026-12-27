@@ -22,7 +22,6 @@ import '../../../core/utils/app_log.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import '../../../core/widgets/app_narrow_content.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_search_field.dart';
 import '../../../core/widgets/detail_action_utils.dart';
@@ -256,11 +255,9 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       );
       // 与搜索中分支保持同一父链类型（ClipRRect > CustomScrollView），
       // 首字符切换分支时搜索框 element 原地复用，输入法不被断开。
-      body = AppNarrowContent(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-          child: CustomScrollView(slivers: slivers),
-        ),
+      body = ClipRRect(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        child: CustomScrollView(slivers: slivers),
       );
     } else {
       // 搜索进行中：跨组拍平的单卡连体列表（原行为，禁用分组卡头）。
@@ -334,11 +331,9 @@ class _OnlineSourceBrowserScreenState extends State<OnlineSourceBrowserScreen> {
       // 视口圆角裁剪：滚动中屏幕边缘始终圆滑；卡底只由源行分段自绘——
       // 有源的地方铺色、没有的地方不铺（短列表贴合内容高度）。
       // 媒体服务器入口卡独立于源卡之外，不并入连体卡。
-      body = AppNarrowContent(
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-          child: list,
-        ),
+      body = ClipRRect(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        child: list,
       );
     }
 

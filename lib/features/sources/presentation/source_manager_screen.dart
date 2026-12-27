@@ -35,7 +35,6 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_glass_bar.dart';
-import '../../../core/widgets/app_narrow_content.dart';
 import '../../../core/widgets/app_segmented_tabs.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_icon_button.dart';
@@ -1268,7 +1267,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ),
           );
         }
-        return AppNarrowContent(child: content);
+        return SizedBox.expand(child: content);
       }
       // 分组视图（默认）：每组一张圆角卡（卡头可折叠、组内拖拽重排），
       // 前置区块、搜索/管理栏与卡片并入同一条滚动流。
@@ -1354,7 +1353,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
             ],
           ),
         ),
-        Expanded(child: AppNarrowContent(child: categoryView)),
+        Expanded(child: SizedBox.expand(child: categoryView)),
       ],
     );
   }
@@ -1487,7 +1486,7 @@ class _SourceManagerScreenState extends State<SourceManagerScreen>
               _updateLiveGap();
               return false;
             },
-            child: AppNarrowContent(
+            child: SizedBox.expand(
               child: CustomScrollView(
                 slivers: <Widget>[
                   if (leadingSection != null)
