@@ -217,15 +217,15 @@ class _LibraryShellState extends State<LibraryShell> {
               const LayoutPickerButton(),
             ],
           ],
+          // 四页签与「本地 / 历史记录 / 收藏」分段并入顶栏 bottom，
+          // 与标题栏共用同一层 AppChrome 毛玻璃，观感完全一致、无接缝。
+          bottom: _buildTopChromeTabs(l10n, scheme),
         ),
       ),
       body: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
         child: Column(
           children: <Widget>[
-            _buildTopTabs(l10n, scheme),
-            if (_currentTopTab == LibraryTopTab.library && widget.showSubTabs)
-              _buildSubTabs(l10n),
             // 分组栏（仅收藏子段）：显隐用 AnimatedSize 平滑过渡。
             AnimatedSize(
               duration: AppTokens.durBase,
@@ -365,6 +365,28 @@ class _LibraryShellState extends State<LibraryShell> {
     }
   }
 
+  /// 顶栏 bottom：四页签 + 书架子分段，与标题栏共用同一层 [AppChrome]。
+  PreferredSizeWidget _buildTopChromeTabs(
+      AppLocalizations l10n, ColorScheme scheme) {
+    const double topHeight = 72;
+    final double subHeight = NexSurfaceScope.isExpressive(context) ? 64 : 56;
+    final bool showSub =
+        _currentTopTab == LibraryTopTab.library && widget.showSubTabs;
+    return PreferredSize(
+      preferredSize: Size.fromHeight(topHeight + (showSub ? subHeight : 0)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            height: topHeight,
+            child: Center(child: _buildTopTabs(l10n, scheme)),
+          ),
+          if (showSub) SizedBox(height: subHeight, child: _buildSubTabs(l10n)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTopTabs(AppLocalizations l10n, ColorScheme scheme) {
     // 选中短横线不再逐格淡入淡出：像源管理页签一样平滑滑动到新页签
     // （与 AppSegmentedTabs 胶囊同一套 AnimatedPositioned 灵动语言）。
@@ -452,6 +474,7 @@ class _LibraryShellState extends State<LibraryShell> {
       ),
       child: AppSegmentedTabs<LibrarySubTab>(
         selected: _sub,
+        translucent: true,
         onSelectionChanged: (Set<LibrarySubTab> s) => setState(() => _sub
           ..clear()
           ..addAll(s)),

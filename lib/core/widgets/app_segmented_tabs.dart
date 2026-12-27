@@ -19,6 +19,10 @@ class AppSegmentedTabs<T> extends StatelessWidget {
   final String? label; // 来自 l10n（可选辅助说明）
   final bool equalWidth;
 
+  /// 外框半透明：用于毛玻璃页签栏内，让背后的玻璃氛围透出；
+  /// 默认 false，其它页面外观保持不变。
+  final bool translucent;
+
   const AppSegmentedTabs({
     super.key,
     required this.selected,
@@ -26,6 +30,7 @@ class AppSegmentedTabs<T> extends StatelessWidget {
     required this.segments,
     this.label,
     this.equalWidth = true,
+    this.translucent = false,
   });
 
   @override
@@ -59,7 +64,11 @@ class AppSegmentedTabs<T> extends StatelessWidget {
     return Container(
       height: expressive ? 48 : 40,
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
+        color: translucent
+            ? scheme.surfaceContainerHighest.withValues(
+                alpha: scheme.brightness == Brightness.light ? 0.30 : 0.45,
+              )
+            : scheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(
           expressive ? NexM3E.radiusFull : AppTokens.radiusSm,
         ),
@@ -89,7 +98,9 @@ class AppSegmentedTabs<T> extends StatelessWidget {
                   duration: reduceMotion ? Duration.zero : AppTokens.durFast,
                   child: Container(
                     decoration: BoxDecoration(
-                      color: scheme.secondaryContainer,
+                      color: translucent
+                          ? scheme.secondaryContainer.withValues(alpha: 0.85)
+                          : scheme.secondaryContainer,
                       borderRadius: BorderRadius.circular(
                         expressive ? NexM3E.radiusFull : 6,
                       ),

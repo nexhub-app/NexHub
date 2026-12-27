@@ -371,6 +371,41 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+/// 与 [AppTopBar] 同源的页签 / 分段栏玻璃容器。
+///
+/// 供紧邻顶栏下方的分类、页签栏复用：与顶栏使用同一组不透明度、
+/// 模糊强度与轻微主题着色，开玻璃时一起呈毛玻璃、关玻璃时一起回落
+/// 纯色 surface，避免「顶栏玻璃 + 页签实色」的色差与接缝。
+class AppTopChromeBar extends StatelessWidget {
+  const AppTopChromeBar({
+    super.key,
+    required this.child,
+    this.border,
+    this.store,
+  });
+
+  final Widget child;
+  final Border? border;
+  final GeneralSettingsStore? store;
+
+  @override
+  Widget build(BuildContext context) {
+    final GeneralSettingsStore settingsStore =
+        store ?? GeneralSettingsStore.instance;
+    return ListenableBuilder(
+      listenable: settingsStore,
+      builder: (BuildContext context, Widget? _) => AppChrome(
+        store: settingsStore,
+        opacityOverride: settingsStore.topBarGlassOpacity,
+        blurSigmaOverride: settingsStore.topBarGlassBlurSigma,
+        glassTint: true,
+        border: border,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// 只在「滚过 / 回落」翻转时重建 [AppTopBar] 的随动容器。
 ///
 /// 保持 [PreferredSizeWidget] 契约：`builder` 返回的顶栏 `preferredSize`
