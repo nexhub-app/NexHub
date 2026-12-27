@@ -34,6 +34,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_empty_state.dart';
 import '../../../core/widgets/app_loading_indicator.dart';
+import '../../../core/widgets/app_nav_bar.dart';
 import '../../../core/widgets/source_failure_report.dart';
 import '../../features/media_server/media_server_search_section.dart';
 import '../../features/shuyuan/analyze/load_cancel.dart';
@@ -89,7 +90,8 @@ class ModuleSourceSearchScreen extends StatefulWidget {
       _ModuleSourceSearchScreenState();
 }
 
-class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
+class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
   bool _grid = true;
 
@@ -175,6 +177,56 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
   /// 点开提示条还能看到每个源的完整原因。
   final List<SourceFailure> _failedSources = <SourceFailure>[];
 
+  /// 源选择条 / 类别筛选 / 失败原因条的滚动显隐状态：
+  /// 向下浏览结果累计超过阈值 → 收起；向上回看或回到顶部 → 显现。
+  /// 与悬浮底栏共用同一套判定，手势语义保持一致。
+  final NavBarAutoHideState _chromeAutoHide = NavBarAutoHideState();
+
+  /// 收起动画控制器：0 = 完全显现（初始值），1 = 完全收起。
+  /// 用 SizeTransition 裁切高度（不压缩子节点约束，避免溢出）。
+  /// 时长比 durBase 略长、配 easeInOutCubic 匀速感：头部高度变化会带动结果区
+  /// 顶部一起移动，起步太陡的曲线会让列表「一瞬间猛跳一大截」。
+  late final AnimationController _chromeHideController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  bool _chromeHidden = false;
+
+  /// 承接结果区（含建议面板）的垂直滚动通知，驱动头部显隐。
+  /// 返回 false 让通知继续冒泡，不影响结果区的「加载更多」监听。
+  bool _onChromeScroll(ScrollNotification n) {
+    if (!_chromeAutoHide.handleScroll(n)) return false;
+    if (!mounted) return false;
+    final bool hidden = _chromeAutoHide.hidden;
+    setState(() => _chromeHidden = hidden);
+    if (hidden) {
+      _chromeHideController.forward();
+    } else {
+      _chromeHideController.reverse();
+    }
+    return false;
+  }
+
+  /// 新一轮搜索 / 清空输入时强制显现头部（不单独触发重建，由调用方的 setState 统一刷新）。
+  void _resetChrome() {
+    _chromeAutoHide.expand();
+    _chromeHidden = false;
+    _chromeHideController.reverse();
+  }
+
+  /// 滚动收起的头部容器：收起后不占高度、不响应点击，子节点始终保留状态与滚动位置。
+  Widget _collapsibleChrome(Widget child) => SizeTransition(
+        sizeFactor: Tween<double>(begin: 1, end: 0).animate(
+          CurvedAnimation(
+            parent: _chromeHideController,
+            curve: Curves.easeInOutCubic,
+          ),
+        ),
+        alignment: Alignment.topCenter,
+        child: IgnorePointer(ignoring: _chromeHidden, child: child),
+      );
+
   @override
   void initState() {
     super.initState();
@@ -253,6 +305,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     _cancelResultsFlush();
     _controller.dispose();
     _sourceScrollController.dispose();
+    _chromeHideController.dispose();
     super.dispose();
   }
 
@@ -309,6 +362,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
       _cancelResultsFlush();
       _searchLimiter = null;
       if (mounted) {
+        _resetChrome();
         setState(() {
           _results = const <MediaItem>[];
           _merger = null;
@@ -352,6 +406,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     // 本地内容（导入 + 已下载）即时匹配，先入列表；网络结果由各源
     // 并发检索、先完成先并入（_runSourceSearch）。
     final localResults = _searchLocalContent(trimmed);
+    _resetChrome();
     setState(() {
       _loading = checked.isNotEmpty;
       _needSource = false;
@@ -821,35 +876,39 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
     final l10n = AppLocalizations.of(context);
 
     // 布局切换已移入 header 区域（显眼分段按钮），AppBar 不再放图标。
-    return ModuleSearchScreen(
-      title: widget.title,
-      searchController: _controller,
-      onQueryChanged: _doSearch,
-      hint: l10n.search,
-      isGrid: _grid,
-      onLayoutChanged: (v) {
-        setState(() => _grid = v);
-      },
-      gridTooltip: l10n.gridView,
-      listTooltip: l10n.listView,
-      layoutButton: const LayoutPickerButton(),
-      results: _buildResults(context, l10n),
-      sourceType: widget.sourceType,
-      header: _buildHeader(context, l10n),
-      // 无痕模式：仅勾选单个源且该源已开启无痕时跳过搜索历史记录；
-      // 多源/媒体服务器搜索恒记录。
-      shouldRecordSearch: () {
-        final checked = context
-            .read<SourceRepository>()
-            .byType(widget.sourceType)
-            .where((s) => _checkedSourceIds.contains(s.id))
-            .toList();
-        if (checked.length == 1 &&
-            ConfigLoader.instance.isIncognito(checked.first)) {
-          return false;
-        }
-        return true;
-      },
+    // 外层监听垂直滚动：源选择 / 类别筛选 / 失败原因条向下浏览时收起、向上回看时显现。
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onChromeScroll,
+      child: ModuleSearchScreen(
+        title: widget.title,
+        searchController: _controller,
+        onQueryChanged: _doSearch,
+        hint: l10n.search,
+        isGrid: _grid,
+        onLayoutChanged: (v) {
+          setState(() => _grid = v);
+        },
+        gridTooltip: l10n.gridView,
+        listTooltip: l10n.listView,
+        layoutButton: const LayoutPickerButton(),
+        results: _buildResults(context, l10n),
+        sourceType: widget.sourceType,
+        header: _collapsibleChrome(_buildHeader(context, l10n)),
+        // 无痕模式：仅勾选单个源且该源已开启无痕时跳过搜索历史记录；
+        // 多源/媒体服务器搜索恒记录。
+        shouldRecordSearch: () {
+          final checked = context
+              .read<SourceRepository>()
+              .byType(widget.sourceType)
+              .where((s) => _checkedSourceIds.contains(s.id))
+              .toList();
+          if (checked.length == 1 &&
+              ConfigLoader.instance.isIncognito(checked.first)) {
+            return false;
+          }
+          return true;
+        },
+      ),
     );
   }
 
@@ -1097,7 +1156,7 @@ class _ModuleSourceSearchScreenState extends State<ModuleSourceSearchScreen> {
         child: Column(
           children: <Widget>[
             if (_failedSources.isNotEmpty)
-              _buildFailedSourcesBar(context, l10n),
+              _collapsibleChrome(_buildFailedSourcesBar(context, l10n)),
             Expanded(child: _grid ? _buildGrid(context) : _buildList(context)),
             if (_loading || _loadingMore)
               const LinearProgressIndicator(minHeight: 2),
