@@ -4776,35 +4776,43 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 ),
 
               // 功能2：缓冲加载动画（播放中缓冲时显示中央转圈）+ 实时网速。
+              // 转圈与中央播放/暂停按钮（56×56，Alignment.center）严格同心；
+              // 网速文字绝对定位在下方，避免推挤圆心造成错位。
               // 音频模式不显示加载转圈（播放键自身表达状态，对齐 md3）。
               if (_isBuffering && !_controller.isLocked && !_audioMode)
                 Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      const SizedBox(
-                        width: 56,
-                        height: 56,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 3,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(Colors.white70),
-                        ),
-                      ),
-                      // 缓冲时显示实时网速（mpv cache-speed，平台不支持则隐藏）。
-                      if (_bufferingSpeedText != null)
-                        Padding(
-                          padding:
-                              const EdgeInsets.only(top: AppTokens.spaceSm),
-                          child: Text(
-                            _bufferingSpeedText!,
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                  child: SizedBox(
+                    width: 120,
+                    height: 120,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        const SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            valueColor:
+                                AlwaysStoppedAnimation<Color>(Colors.white70),
                           ),
                         ),
-                    ],
+                        // 缓冲时显示实时网速（mpv cache-speed，平台不支持则隐藏）。
+                        if (_bufferingSpeedText != null)
+                          Positioned(
+                            top: 84,
+                            left: 0,
+                            right: 0,
+                            child: Text(
+                              _bufferingSpeedText!,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
 
