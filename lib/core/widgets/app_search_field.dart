@@ -3,10 +3,11 @@ import '../theme/app_tokens.dart';
 import '../theme/nex_m3e.dart';
 import '../theme/nex_surface_scope.dart';
 
-/// 带动效的搜索框：聚焦时边框变主色、加粗、底色轻微上染，平滑过渡。
+/// M3E 纯填充搜索框：全圆角药丸 + 表面色填充，聚焦时加深一档表面色并轻微抬升。
 ///
-/// 内部用 [AnimatedContainer] 提供可动画的描边（[TextField] 自带的
-/// focusedBorder 是瞬切不平滑的），配合焦点监听实现「聚焦高亮」灵动反馈。
+/// 强调不依赖主色描边或主色上染，避免聚焦时「周围被主题色包围」。
+/// 内部用 [AnimatedContainer] 平滑过渡表面色与阴影（[TextField] 自带的
+/// focusedBorder 是瞬切不平滑的），配合焦点监听实现反馈。
 ///
 /// 用法：把原本的 `TextField(... InputDecoration(border: OutlineInputBorder()))`
 /// 换成 `AppSearchField(controller: ..., hint: ..., onChanged: ...)` 即可。
@@ -65,9 +66,11 @@ class _AppSearchFieldState extends State<AppSearchField> {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool expressive = NexSurfaceScope.isExpressive(context);
     final bool reduceMotion = NexSurfaceScope.reduceMotionOf(context);
-    final Color borderColor = _focused
-        ? scheme.primary
-        : (expressive ? Colors.transparent : scheme.outline);
+    final Color fillColor = expressive
+        ? (_focused
+            ? scheme.surfaceContainerHighest
+            : scheme.surfaceContainerHigh)
+        : (_focused ? scheme.surfaceContainerHigh : scheme.surfaceContainerLow);
     return AnimatedContainer(
       duration: reduceMotion ? Duration.zero : AppTokens.durFast,
       curve: Curves.easeOutCubic,
@@ -82,13 +85,17 @@ class _AppSearchFieldState extends State<AppSearchField> {
         borderRadius: BorderRadius.circular(
           expressive ? NexM3E.radiusFull : AppTokens.radiusMd,
         ),
-        border: Border.all(color: borderColor, width: _focused ? 2 : 1),
-        // 聚焦时整框轻微上染主色，失焦还原，过渡平滑。
-        color: expressive
-            ? scheme.surfaceContainerHighest
-            : (_focused
-                ? scheme.primary.withValues(alpha: 0.06)
-                : scheme.surfaceContainerHighest.withValues(alpha: 0.45)),
+        // 不画主色描边：M3E 靠药丸形态与表面色层级强调，聚焦不出现彩色外圈。
+        color: fillColor,
+        boxShadow: expressive && _focused
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: 0.12),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
       ),
       child: TextField(
         controller: widget.controller,

@@ -89,38 +89,43 @@ void main() {
     expect(theme.appBarTheme.toolbarHeight, isNot(68));
   });
 
-  testWidgets('搜索框：expressive 药丸填充，focus 回退圆角描边', (tester) async {
+  testWidgets('搜索框：M3E 纯填充药丸，无主色描边包围', (tester) async {
     await tester.pumpWidget(_host(const AppSearchField(hint: '搜索')));
-    final AnimatedContainer expressiveBox =
-        tester.widget<AnimatedContainer>(find.byType(AnimatedContainer));
-    final BoxDecoration expressiveDecoration =
-        expressiveBox.decoration! as BoxDecoration;
+    final ColorScheme scheme = Theme.of(
+      tester.element(find.byType(AppSearchField)),
+    ).colorScheme;
+    BoxDecoration decorationOf() => (tester
+        .widget<AnimatedContainer>(find.byType(AnimatedContainer))
+        .decoration! as BoxDecoration);
+
     expect(
-      expressiveDecoration.borderRadius,
-      BorderRadius.circular(NexM3E.radiusFull),
-    );
-    expect(
-      expressiveDecoration.color,
-      Theme.of(tester.element(find.byType(AppSearchField)))
-          .colorScheme
-          .surfaceContainerHighest,
-    );
+        decorationOf().borderRadius, BorderRadius.circular(NexM3E.radiusFull));
+    expect(decorationOf().border, isNull);
+    expect(decorationOf().color, scheme.surfaceContainerHigh);
     // 高度固定为统一输入高度：与并排 40 视觉尺寸的图标按钮对齐。
     expect(
       tester.getSize(find.byType(AppSearchField)).height,
       AppTokens.inputHeight,
     );
 
+    // 聚焦靠表面色加深 + 中性轻阴影，不出主色描边或主色上染。
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(decorationOf().border, isNull);
+    expect(decorationOf().color, scheme.surfaceContainerHighest);
+    expect(decorationOf().boxShadow, isNotNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(
       _host(const AppSearchField(hint: '搜索'), expressive: false),
     );
-    final AnimatedContainer focusBox =
-        tester.widget<AnimatedContainer>(find.byType(AnimatedContainer));
-    final BoxDecoration focusDecoration = focusBox.decoration! as BoxDecoration;
+    final BoxDecoration focusDecoration = decorationOf();
     expect(
       focusDecoration.borderRadius,
       BorderRadius.circular(AppTokens.radiusMd),
     );
+    expect(focusDecoration.border, isNull);
+    expect(focusDecoration.color, scheme.surfaceContainerLow);
     expect(
       tester.getSize(find.byType(AppSearchField)).height,
       AppTokens.inputHeight,

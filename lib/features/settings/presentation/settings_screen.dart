@@ -13,6 +13,7 @@ import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/app_animations.dart';
 import '../../../core/widgets/app_glass_bar.dart';
+import '../../../core/widgets/app_search_field.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/platform/platform_service.dart';
@@ -4631,22 +4632,20 @@ class _SettingsSearchSheetState extends State<_SettingsSearchSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              TextField(
+              AppSearchField(
                 controller: _controller,
                 autofocus: true,
-                decoration: InputDecoration(
-                  hintText: l10n.search,
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear_rounded),
-                          onPressed: () {
-                            _controller.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                ),
+                hint: l10n.search,
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _controller.clear();
+                          setState(() => _query = '');
+                        },
+                      ),
                 onChanged: (String v) => setState(() => _query = v),
               ),
               const SizedBox(height: AppTokens.spaceMd),
