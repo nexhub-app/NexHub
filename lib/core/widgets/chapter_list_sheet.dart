@@ -6,6 +6,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 import '../../core/theme/app_tokens.dart';
 import '../models/episode.dart';
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import 'package:nexhub/core/widgets/app_search_field.dart';
 
 /// 显示章节目录底部面板，返回选中的章节索引；取消返回 null。
 ///
@@ -286,21 +287,12 @@ class _ChapterListBodyState extends State<_ChapterListBody> {
             Row(
               children: <Widget>[
                 Expanded(
-                  child: TextField(
+                  child: AppSearchField(
                     controller: _searchController,
-                    decoration: InputDecoration(
-                      hintText: l10n.searchChapter,
-                      prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
+                    hint: l10n.searchChapter,
+                    prefixIcon:
+                        const Icon(Icons.search_rounded, size: 20),
+                    onChanged: (String v) => setState(() => _query = v),
                   ),
                 ),
                 IconButton(

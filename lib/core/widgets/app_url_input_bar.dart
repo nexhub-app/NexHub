@@ -31,7 +31,8 @@ class AppUrlInputBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool expressive = NexSurfaceScope.isExpressive(context);
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      // 顶对齐改垂直居中：输入框与提交按钮同高（inputHeight），不再一高一矮。
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         Expanded(
           child: TextField(
@@ -44,7 +45,13 @@ class AppUrlInputBar extends StatelessWidget {
                 horizontal: AppTokens.spaceMd,
                 vertical: AppTokens.spaceSm,
               ),
+              // 与搜索框一致：前缀图标 40×40，输入框高度固定 40，不受平台
+              // 密度影响，和右侧同高按钮对齐。
               prefixIcon: const Icon(Icons.link_rounded),
+              prefixIconConstraints: const BoxConstraints.tightFor(
+                width: AppTokens.inputHeight,
+                height: AppTokens.inputHeight,
+              ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(
                   expressive ? NexM3E.radiusFull : AppTokens.radiusMd,
@@ -61,7 +68,7 @@ class AppUrlInputBar extends StatelessWidget {
           width: 100,
           child: FilledButton(
             style: FilledButton.styleFrom(
-              minimumSize: const Size(100, 44),
+              minimumSize: const Size(100, AppTokens.inputHeight),
               padding:
                   const EdgeInsets.symmetric(horizontal: AppTokens.spaceSm),
             ),

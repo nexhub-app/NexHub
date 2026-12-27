@@ -28,6 +28,7 @@ import 'package:nexhub/core/settings/general_settings.dart';
 import 'package:nexhub/core/theme/app_tokens.dart';
 import 'package:nexhub/core/widgets/app_alert_dialog.dart';
 import 'package:nexhub/core/widgets/app_empty_state.dart';
+import 'package:nexhub/core/widgets/app_search_field.dart';
 import 'package:nexhub/core/widgets/source_image.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -909,18 +910,10 @@ class _ImageFavoriteGalleryScreenState
         horizontal: AppTokens.spaceMd,
         vertical: AppTokens.spaceXs,
       ),
-      child: TextField(
+      child: AppSearchField(
+        hint: l10n.imageFavoriteSearchHint,
+        prefixIcon: const Icon(Icons.search_rounded, size: 20),
         onChanged: (String v) => setState(() => _query = v),
-        decoration: InputDecoration(
-          hintText: l10n.imageFavoriteSearchHint,
-          prefixIcon: const Icon(Icons.search_rounded),
-          isDense: true,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        ),
       ),
     );
   }

@@ -15,6 +15,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/utils/app_haptics.dart';
 import '../../../core/widgets/highlight_text.dart' show searchHitSpans;
 import 'package:nexhub/core/widgets/app_filter_chip.dart';
+import '../../../core/widgets/app_search_field.dart';
 
 /// 书内搜索结果项。
 class InBookSearchResult {
@@ -489,18 +490,10 @@ class _InBookSearchSheetState extends State<_InBookSearchSheet> {
                 child: Row(
                   children: <Widget>[
                     Expanded(
-                      child: TextField(
+                      child: AppSearchField(
                         controller: _controller,
-                        decoration: InputDecoration(
-                          hintText: l10n.searchInBook,
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          border: const OutlineInputBorder(),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          isDense: true,
-                        ),
+                        hint: l10n.searchInBook,
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         onSubmitted: (_) => _search(),
                       ),
                     ),

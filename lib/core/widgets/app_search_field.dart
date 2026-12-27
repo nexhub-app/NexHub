@@ -75,6 +75,9 @@ class _AppSearchFieldState extends State<AppSearchField> {
       // 居中的 Column 里会收缩为内容宽并整框居中，提示文字表现为「居中」
       // （2026-11-21 源管理列表实测）。现有使用点均为有界宽度，不受影响。
       width: double.infinity,
+      // 固定统一高度：与旁边图标按钮（视觉 40×40）等高，避免桌面端因
+      // 平台密度 / 字号不同被压成 34 而矮于按钮。
+      height: AppTokens.inputHeight,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(
           expressive ? NexM3E.radiusFull : AppTokens.radiusMd,
@@ -102,9 +105,19 @@ class _AppSearchFieldState extends State<AppSearchField> {
           suffixIcon: widget.suffixIcon,
           border: InputBorder.none,
           isDense: true,
+          // 固定高度后前景图标统一按 40×40 占位：默认 48（桌面密度收紧后
+          // 又有 40/44 差异）会把输入框顶高，或让清除按钮把内容挤出容器。
+          prefixIconConstraints: const BoxConstraints.tightFor(
+            width: AppTokens.inputHeight,
+            height: AppTokens.inputHeight,
+          ),
+          suffixIconConstraints: const BoxConstraints.tightFor(
+            width: AppTokens.inputHeight,
+            height: AppTokens.inputHeight,
+          ),
           contentPadding: EdgeInsets.symmetric(
             horizontal: expressive ? AppTokens.spaceMd : AppTokens.spaceSm,
-            vertical: expressive ? AppTokens.spaceSm : AppTokens.spaceXs + 4,
+            vertical: AppTokens.spaceXs + 4,
           ),
         ),
         onChanged: widget.onChanged,

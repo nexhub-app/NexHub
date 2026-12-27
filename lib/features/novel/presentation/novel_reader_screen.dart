@@ -10640,6 +10640,10 @@ class _NovelInlineSettings extends StatelessWidget {
                     decoration: InputDecoration(
                       hintText: l10n.novelSettingsSearch,
                       prefixIcon: const Icon(Icons.search_rounded),
+                      prefixIconConstraints: const BoxConstraints.tightFor(
+                        width: AppTokens.inputHeight,
+                        height: AppTokens.inputHeight,
+                      ),
                       isDense: true,
                       border: const OutlineInputBorder(),
                       contentPadding: const EdgeInsets.symmetric(

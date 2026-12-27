@@ -105,6 +105,11 @@ void main() {
           .colorScheme
           .surfaceContainerHighest,
     );
+    // 高度固定为统一输入高度：与并排 40 视觉尺寸的图标按钮对齐。
+    expect(
+      tester.getSize(find.byType(AppSearchField)).height,
+      AppTokens.inputHeight,
+    );
 
     await tester.pumpWidget(
       _host(const AppSearchField(hint: '搜索'), expressive: false),
@@ -115,6 +120,10 @@ void main() {
     expect(
       focusDecoration.borderRadius,
       BorderRadius.circular(AppTokens.radiusMd),
+    );
+    expect(
+      tester.getSize(find.byType(AppSearchField)).height,
+      AppTokens.inputHeight,
     );
   });
 
