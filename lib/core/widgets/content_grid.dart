@@ -200,6 +200,7 @@ class CoverGrid extends StatelessWidget {
     this.shrinkWrap = false,
     this.padding = EdgeInsets.zero,
     this.rowHeightForLines,
+    this.leading,
   });
 
   final CoverGridGeometry geometry;
@@ -222,6 +223,9 @@ class CoverGrid extends StatelessWidget {
   /// 自定义行高（用于文字槽位与 ContentCard 不同的卡片，如已下载卡片）。
   final double Function(int rowTitleLines)? rowHeightForLines;
 
+  /// 网格前导内容（如搜索页条件栏）：作为滚动列表第一项，随网格一起滚走。
+  final Widget? leading;
+
   int _rowTitleLines(int row) {
     final int start = row * geometry.columns;
     final int end = math.min(start + geometry.columns, titles.length);
@@ -238,6 +242,7 @@ class CoverGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     final int cols = geometry.columns;
     final int rowCount = (cellCount + cols - 1) ~/ cols;
+    final bool hasLeading = leading != null;
     return ListView.separated(
       controller: controller,
       physics: physics,
@@ -248,10 +253,12 @@ class CoverGrid extends StatelessWidget {
         geometry.horizontalInset,
         padding.bottom,
       ),
-      itemCount: rowCount,
+      itemCount: rowCount + (hasLeading ? 1 : 0),
       separatorBuilder: (BuildContext context, int row) =>
           SizedBox(height: geometry.spacing),
-      itemBuilder: (BuildContext context, int row) {
+      itemBuilder: (BuildContext context, int index) {
+        if (hasLeading && index == 0) return leading!;
+        final int row = hasLeading ? index - 1 : index;
         final int lines = _rowTitleLines(row);
         final double height = rowHeightForLines != null
             ? rowHeightForLines!(lines)

@@ -305,6 +305,23 @@ class SettingsScreen extends StatelessWidget {
         builder: (_) => const SettingsAppearanceScreen(),
         scrollKeyId: 'appearance.hero',
       ),
+      _SettingEntry(
+        icon: Icons.tune_rounded,
+        title: l10n.searchConditionDisplayTitle,
+        desc: l10n.searchConditionDisplayFollowDesc,
+        keywords: const <String>[
+          '搜索条件',
+          '搜索',
+          '源选择',
+          '分类',
+          '跟随滑动',
+          '自动隐显',
+          '隐藏',
+          '收起'
+        ],
+        builder: (_) => const SettingsAppearanceScreen(),
+        scrollKeyId: 'appearance.basic',
+      ),
 
       // ───────────────── 详情页外观（外观与语言内分组） ─────────────────
       _SettingEntry(

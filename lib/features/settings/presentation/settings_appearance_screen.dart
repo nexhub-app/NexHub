@@ -177,6 +177,16 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
         PaletteStyle.fruitSalad => l10n.paletteStyleFruitSalad,
       };
 
+  /// 搜索条件显示方式当前选的展示名（设置行 subtitle 用）。
+  String _searchConditionDesc(
+          AppLocalizations l10n, SearchConditionDisplayMode m) =>
+      switch (m) {
+        SearchConditionDisplayMode.followScroll =>
+          l10n.searchConditionDisplayFollowDesc,
+        SearchConditionDisplayMode.autoHide =>
+          l10n.searchConditionDisplayAutoHideDesc,
+      };
+
   String _launchLabel(AppLocalizations l10n, LaunchTab t) => switch (t) {
         LaunchTab.browse => l10n.navBrowse,
         LaunchTab.novel => l10n.navNovel,
@@ -613,6 +623,34 @@ class _SettingsAppearanceScreenState extends State<SettingsAppearanceScreen> {
                             v ? AppHaptics.toggleOn() : AppHaptics.toggleOff();
                             store.setFloatingBottomNav(v);
                           },
+                        ),
+                      ),
+                      hairline,
+                      // 搜索条件显示：源选择 + 分类行「跟随滑动 / 自动隐显」。
+                      SettingsTile(
+                        key: const ValueKey<String>(
+                            'appearance.searchConditionDisplay'),
+                        icon: Icons.tune_rounded,
+                        title: l10n.searchConditionDisplayTitle,
+                        subtitle: _searchConditionDesc(
+                          l10n,
+                          store.searchConditionDisplay,
+                        ),
+                        onTap: () => _showRadioSheet<SearchConditionDisplayMode>(
+                          context: context,
+                          title: l10n.searchConditionDisplayTitle,
+                          options: <(SearchConditionDisplayMode, String)>[
+                            (
+                              SearchConditionDisplayMode.followScroll,
+                              l10n.searchConditionDisplayFollow
+                            ),
+                            (
+                              SearchConditionDisplayMode.autoHide,
+                              l10n.searchConditionDisplayAutoHide
+                            ),
+                          ],
+                          selected: store.searchConditionDisplay,
+                          onSelected: store.setSearchConditionDisplay,
                         ),
                       ),
                       hairline,

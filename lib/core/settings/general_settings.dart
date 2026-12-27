@@ -94,6 +94,15 @@ enum NexBackgroundMode {
   image,
 }
 
+/// 搜索页条件栏（源选择 + 字段分类）的显示方式。
+enum SearchConditionDisplayMode {
+  /// 默认：条件栏嵌在结果列表顶部，随列表一起滚走（无高度动画，不卡顿）。
+  followScroll,
+
+  /// 条件栏固定在结果区上方，向下滚动收起、向上滚动显现（带高度动画，可能卡顿）。
+  autoHide,
+}
+
 /// 背景图压暗强度合法范围与默认值。
 const double kBackgroundDimMin = 0.0;
 const double kBackgroundDimMax = 0.8;
@@ -266,6 +275,9 @@ class GeneralSettings {
   /// 首次启动引导是否已完成（项 9）。全新安装为 false，走完引导页后置 true。
   final bool onboardingCompleted;
 
+  /// 搜索页条件栏（源选择 + 字段分类）的显示方式（默认跟随滑动）。
+  final SearchConditionDisplayMode searchConditionDisplay;
+
   const GeneralSettings({
     this.launchTab = LaunchTab.browse,
     this.dateFormat = AppDateFormat.defaultFormat,
@@ -291,6 +303,7 @@ class GeneralSettings {
     this.heroImageUrls = kDefaultHeroImageUrls,
     this.statusBarTapToTop = true,
     this.onboardingCompleted = false,
+    this.searchConditionDisplay = SearchConditionDisplayMode.followScroll,
   })  : chromeStyle = chromeStyle ??
             (glassEffectEnabled == true
                 ? NexChromeStyle.glass
@@ -325,6 +338,7 @@ class GeneralSettings {
     List<String>? heroImageUrls,
     bool? statusBarTapToTop,
     bool? onboardingCompleted,
+    SearchConditionDisplayMode? searchConditionDisplay,
   }) {
     // 档位与旧开关保持一致：显式传 chromeStyle 时旧开关跟随；仅传旧开关时
     // 档位跟随（true → glass，保留已有 liquidGlass；false → surface）。
@@ -373,6 +387,8 @@ class GeneralSettings {
       heroImageUrls: heroImageUrls ?? this.heroImageUrls,
       statusBarTapToTop: statusBarTapToTop ?? this.statusBarTapToTop,
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+      searchConditionDisplay:
+          searchConditionDisplay ?? this.searchConditionDisplay,
     );
   }
 
@@ -402,6 +418,7 @@ class GeneralSettings {
         'heroImageUrls': heroImageUrls,
         'statusBarTapToTop': statusBarTapToTop,
         'onboardingCompleted': onboardingCompleted,
+        'searchConditionDisplay': searchConditionDisplay.name,
       };
 
   /// 从 JSON 解析并迁移。
@@ -533,6 +550,11 @@ class GeneralSettings {
       statusBarTapToTop: (json['statusBarTapToTop'] as bool?) ?? true,
       // 缺省（老用户升级/脏数据）回落 false：首次启动仍走引导，走完即置 true。
       onboardingCompleted: (json['onboardingCompleted'] as bool?) ?? false,
+      // 缺省（老用户升级/脏数据）回落跟随滑动（默认，无高度动画不卡顿）。
+      searchConditionDisplay: SearchConditionDisplayMode.values.firstWhere(
+        (e) => e.name == json['searchConditionDisplay'],
+        orElse: () => SearchConditionDisplayMode.followScroll,
+      ),
     );
   }
 }
@@ -776,6 +798,16 @@ class GeneralSettingsStore extends ChangeNotifier {
   Future<void> setFloatingBottomNav(bool value) async {
     if (value == _settings.floatingBottomNav) return;
     await save(_settings.copyWith(floatingBottomNav: value));
+  }
+
+  /// 搜索页条件栏（源选择 + 字段分类）显示方式（默认跟随滑动）。
+  SearchConditionDisplayMode get searchConditionDisplay =>
+      _settings.searchConditionDisplay;
+
+  /// 设置搜索页条件栏显示方式（持久化、广播）。
+  Future<void> setSearchConditionDisplay(SearchConditionDisplayMode value) async {
+    if (value == _settings.searchConditionDisplay) return;
+    await save(_settings.copyWith(searchConditionDisplay: value));
   }
 
   /// 鸿蒙：是否轻点状态栏回到页面顶部。

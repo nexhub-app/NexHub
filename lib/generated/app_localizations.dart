@@ -1490,6 +1490,36 @@ abstract class AppLocalizations {
   /// **'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top'**
   String get statusBarTapToTopDesc;
 
+  /// No description provided for @searchConditionDisplayTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Search condition display'**
+  String get searchConditionDisplayTitle;
+
+  /// No description provided for @searchConditionDisplayFollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll with results (default)'**
+  String get searchConditionDisplayFollow;
+
+  /// No description provided for @searchConditionDisplayFollowDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Source picker and category chips scroll together with the result list'**
+  String get searchConditionDisplayFollowDesc;
+
+  /// No description provided for @searchConditionDisplayAutoHide.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto hide/show (may stutter)'**
+  String get searchConditionDisplayAutoHide;
+
+  /// No description provided for @searchConditionDisplayAutoHideDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse when scrolling down and show when scrolling up'**
+  String get searchConditionDisplayAutoHideDesc;
+
   /// Slider title: blur strength for bottom navigation bar and side rail
   ///
   /// In en, this message translates to:

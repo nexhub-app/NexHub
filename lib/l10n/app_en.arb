@@ -437,6 +437,11 @@
   "floatingBottomNavDesc": "Detach the bottom bar from the screen edges as a rounded pill floating over content; the wide-screen side rail is unaffected",
   "statusBarTapToTopTitle": "Tap status bar to top",
   "statusBarTapToTopDesc": "On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top",
+  "searchConditionDisplayTitle": "Search condition display",
+  "searchConditionDisplayFollow": "Scroll with results (default)",
+  "searchConditionDisplayFollowDesc": "Source picker and category chips scroll together with the result list",
+  "searchConditionDisplayAutoHide": "Auto hide/show (may stutter)",
+  "searchConditionDisplayAutoHideDesc": "Collapse when scrolling down and show when scrolling up",
   "glassBlurStrength": "Bottom bar / side rail blur strength",
   "@glassBlurStrength": {
     "description": "Slider title: blur strength for bottom navigation bar and side rail"

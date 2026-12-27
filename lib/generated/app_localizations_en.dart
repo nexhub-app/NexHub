@@ -776,6 +776,23 @@ class AppLocalizationsEn extends AppLocalizations {
       'On HarmonyOS, tap the system status bar to quickly scroll the current page back to the top';
 
   @override
+  String get searchConditionDisplayTitle => 'Search condition display';
+
+  @override
+  String get searchConditionDisplayFollow => 'Scroll with results (default)';
+
+  @override
+  String get searchConditionDisplayFollowDesc =>
+      'Source picker and category chips scroll together with the result list';
+
+  @override
+  String get searchConditionDisplayAutoHide => 'Auto hide/show (may stutter)';
+
+  @override
+  String get searchConditionDisplayAutoHideDesc =>
+      'Collapse when scrolling down and show when scrolling up';
+
+  @override
   String get glassBlurStrength => 'Bottom bar / side rail blur strength';
 
   @override

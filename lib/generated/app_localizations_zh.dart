@@ -743,6 +743,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get statusBarTapToTopDesc => '鸿蒙设备上轻点系统状态栏，当前页面快速滚动回顶部';
 
   @override
+  String get searchConditionDisplayTitle => '搜索条件显示';
+
+  @override
+  String get searchConditionDisplayFollow => '跟随滑动（默认）';
+
+  @override
+  String get searchConditionDisplayFollowDesc => '源选择和分类随结果列表一起滚动';
+
+  @override
+  String get searchConditionDisplayAutoHide => '自动隐显（可能出现卡顿）';
+
+  @override
+  String get searchConditionDisplayAutoHideDesc => '向下滚动收起、向上滚动显现';
+
+  @override
   String get glassBlurStrength => '底栏 / 侧栏模糊强度';
 
   @override
