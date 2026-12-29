@@ -34,97 +34,102 @@ class HomeStatsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final SourceRepository? sources = context.watch<SourceRepository?>();
-    return ListenableBuilder(
-      listenable: StatsRepository.instance,
-      builder: (BuildContext context, Widget? _) {
-        final AppLocalizations l10n = AppLocalizations.of(context);
-        // 小说 / 媒体 / 漫画三模块作品合并统计。
-        final List<WorkReadingStats> works = visibleStatsWorks(sources);
-        switch (id) {
-          case HomeSectionId.statsOverview:
-            final r = statsOverviewSum(works);
-            return _StatsCard(
-              tonal: true,
-              icon: Icons.insights_rounded,
-              title: l10n.statsSectionOverview,
-              child: _MetricsRow(
+    // 与页头 / 最近阅读 / 工具栏左右对齐：统计卡必须内缩同一边距，
+    // 否则在手机上卡片会贴住屏幕左右边缘铺满，看不到空隙。
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppTokens.spaceLg),
+      child: ListenableBuilder(
+        listenable: StatsRepository.instance,
+        builder: (BuildContext context, Widget? _) {
+          final AppLocalizations l10n = AppLocalizations.of(context);
+          // 小说 / 媒体 / 漫画三模块作品合并统计。
+          final List<WorkReadingStats> works = visibleStatsWorks(sources);
+          switch (id) {
+            case HomeSectionId.statsOverview:
+              final r = statsOverviewSum(works);
+              return _StatsCard(
                 tonal: true,
-                items: <_MetricData>[
-                  (
-                    value: formatStatsDuration(l10n, r.totalSec),
-                    label: l10n.statsTotalDuration,
-                    icon: Icons.timer_rounded,
-                  ),
-                  (
-                    value: '${r.works}',
-                    label: l10n.statsWorkCount,
-                    icon: Icons.menu_book_rounded,
-                  ),
-                  (
-                    value: '${r.sessions}',
-                    label: l10n.statsSessionCount,
-                    icon: Icons.repeat_rounded,
-                  ),
-                ],
-              ),
-            );
-          case HomeSectionId.statsActivity:
-            final r = statsActivitySum(StatsRepository.instance, works);
-            return _StatsCard(
-              icon: Icons.calendar_month_rounded,
-              title: l10n.statsSectionActivity,
-              child: _MetricsRow(
-                items: <_MetricData>[
-                  (
-                    value: '${r.days7}',
-                    label: l10n.stats7dActive,
-                    icon: Icons.calendar_view_week_rounded,
-                  ),
-                  (
-                    value: '${r.days30}',
-                    label: l10n.stats30dActive,
-                    icon: Icons.calendar_month_rounded,
-                  ),
-                  (
-                    value: '${r.activeDays}',
-                    label: l10n.statsActiveDays,
-                    icon: Icons.local_fire_department_rounded,
-                  ),
-                ],
-              ),
-            );
-          case HomeSectionId.statsPace:
-            final r = statsPaceSum(StatsRepository.instance, works);
-            return _StatsCard(
-              icon: Icons.speed_rounded,
-              title: l10n.statsSectionPace,
-              child: _MetricsRow(
-                items: <_MetricData>[
-                  (
-                    value: formatStatsDuration(l10n, r.avgSec),
-                    label: l10n.statsAvgSession,
-                    icon: Icons.av_timer_rounded,
-                  ),
-                  (
-                    value: formatStatsDuration(l10n, r.maxDailySec),
-                    label: l10n.statsMaxDaily,
-                    icon: Icons.emoji_events_rounded,
-                  ),
-                  (
-                    value: '${r.streak}',
-                    label: l10n.statsStreak,
-                    icon: Icons.whatshot_rounded,
-                  ),
-                ],
-              ),
-            );
-          case HomeSectionId.statsTrend:
-            return const _TrendCard();
-          case HomeSectionId.recent:
-          case HomeSectionId.tools:
-            return const SizedBox.shrink();
-        }
-      },
+                icon: Icons.insights_rounded,
+                title: l10n.statsSectionOverview,
+                child: _MetricsRow(
+                  tonal: true,
+                  items: <_MetricData>[
+                    (
+                      value: formatStatsDuration(l10n, r.totalSec),
+                      label: l10n.statsTotalDuration,
+                      icon: Icons.timer_rounded,
+                    ),
+                    (
+                      value: '${r.works}',
+                      label: l10n.statsWorkCount,
+                      icon: Icons.menu_book_rounded,
+                    ),
+                    (
+                      value: '${r.sessions}',
+                      label: l10n.statsSessionCount,
+                      icon: Icons.repeat_rounded,
+                    ),
+                  ],
+                ),
+              );
+            case HomeSectionId.statsActivity:
+              final r = statsActivitySum(StatsRepository.instance, works);
+              return _StatsCard(
+                icon: Icons.calendar_month_rounded,
+                title: l10n.statsSectionActivity,
+                child: _MetricsRow(
+                  items: <_MetricData>[
+                    (
+                      value: '${r.days7}',
+                      label: l10n.stats7dActive,
+                      icon: Icons.calendar_view_week_rounded,
+                    ),
+                    (
+                      value: '${r.days30}',
+                      label: l10n.stats30dActive,
+                      icon: Icons.calendar_month_rounded,
+                    ),
+                    (
+                      value: '${r.activeDays}',
+                      label: l10n.statsActiveDays,
+                      icon: Icons.local_fire_department_rounded,
+                    ),
+                  ],
+                ),
+              );
+            case HomeSectionId.statsPace:
+              final r = statsPaceSum(StatsRepository.instance, works);
+              return _StatsCard(
+                icon: Icons.speed_rounded,
+                title: l10n.statsSectionPace,
+                child: _MetricsRow(
+                  items: <_MetricData>[
+                    (
+                      value: formatStatsDuration(l10n, r.avgSec),
+                      label: l10n.statsAvgSession,
+                      icon: Icons.av_timer_rounded,
+                    ),
+                    (
+                      value: formatStatsDuration(l10n, r.maxDailySec),
+                      label: l10n.statsMaxDaily,
+                      icon: Icons.emoji_events_rounded,
+                    ),
+                    (
+                      value: '${r.streak}',
+                      label: l10n.statsStreak,
+                      icon: Icons.whatshot_rounded,
+                    ),
+                  ],
+                ),
+              );
+            case HomeSectionId.statsTrend:
+              return const _TrendCard();
+            case HomeSectionId.recent:
+            case HomeSectionId.tools:
+              return const SizedBox.shrink();
+          }
+        },
+      ),
     );
   }
 }
