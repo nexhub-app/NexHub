@@ -4,6 +4,7 @@ import '../../../core/widgets/app_animations.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/danmaku/danmaku_settings.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/nex_surface_scope.dart';
 import '../../settings/presentation/widgets/settings_widgets.dart';
@@ -33,6 +34,7 @@ class DanmakuSettingsSheet extends StatefulWidget {
     return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
@@ -105,7 +107,7 @@ class _DanmakuSettingsSheetState extends State<DanmakuSettingsSheet> {
         padding: EdgeInsets.only(bottom: bottomInset),
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+            maxHeight: nexSheetMaxHeight(context, 0.8),
           ),
           child: ListView(
             padding: const EdgeInsets.symmetric(

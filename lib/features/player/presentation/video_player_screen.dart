@@ -47,6 +47,7 @@ import '../../../core/navigation/app_page_route.dart';
 import '../../../core/widgets/app_backdrop.dart';
 import '../../../core/platform/harmony_continuation.dart';
 import '../../../core/settings/general_settings.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/player_settings.dart';
 import '../../../core/player/widgets/seek_bar.dart';
 import '../../../core/resolver/builtin_resolver.dart'
@@ -2658,10 +2659,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       final picked = await showNexFocusPanel<int>(
         context: ctx,
         isScrollControlled: true,
+        resizableKey: PanelSizeSettings.playerPanelKey,
         builder: (sheetCtx) => SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(sheetCtx).size.height * 0.6,
+              maxHeight: nexSheetMaxHeight(sheetCtx, 0.6),
             ),
             child: ListView(
               shrinkWrap: true,
@@ -2694,10 +2696,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final picked = await showNexFocusPanel<AudioTrack>(
       context: ctx,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(sheetCtx).size.height * 0.6,
+            maxHeight: nexSheetMaxHeight(sheetCtx, 0.6),
           ),
           child: ListView(
             shrinkWrap: true,
@@ -3090,6 +3093,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) {
         // 局部可变副本，便于重排 / 删除即时刷新。
         List<QueuedWork> local = List<QueuedWork>.from(queue);
@@ -3098,7 +3102,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-                maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+                maxHeight: nexSheetMaxHeight(ctx, 0.85)),
             child: StatefulBuilder(
               builder: (BuildContext bctx, StateSetter setStateLocal) {
                 return SingleChildScrollView(
@@ -4428,10 +4432,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final selected = await showNexFocusPanel<double>(
       context: ctx,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext sheetCtx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(sheetCtx).size.height * 0.85),
+              maxHeight: nexSheetMaxHeight(sheetCtx, 0.85)),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,

@@ -44,10 +44,11 @@ extension _VideoMoreMenu on _VideoPlayerScreenState {
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) => SafeArea(
         child: ConstrainedBox(
           constraints:
-              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+              BoxConstraints(maxHeight: nexSheetMaxHeight(ctx, 0.85)),
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -492,10 +493,11 @@ extension _VideoMoreMenu on _VideoPlayerScreenState {
     await showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) => SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+            maxHeight: nexSheetMaxHeight(ctx, 0.85),
           ),
           child: SingleChildScrollView(
             child: Column(

@@ -73,6 +73,7 @@ import '../../../core/reader/reading_queue_store.dart';
 import '../../../core/widgets/reading_queue_sheet.dart'
     show openReadingQueueSheet;
 import '../../../core/settings/general_settings.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/scraper/media_api_service.dart';
 import '../../../core/scraper/verification_detector.dart';
@@ -818,6 +819,9 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
   // ─────────────────────── 内联设置面板 ───────────────────────
   bool _showInlineSettings = false;
 
+  /// 移动端设置面板高度（占屏高比例）；桌面端停靠右侧不使用。
+  double _settingsPanelHeight = PanelSizeSettings.defaultReaderFraction;
+
   // ─────────────────────── 设置搜索（常用置顶 + 过滤） ───────────────────────
   final TextEditingController _settingsSearchController =
       TextEditingController();
@@ -885,6 +889,11 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _tts.addListener(_onTtsChanged);
     _chapterIndex = widget.initialChapterIndex;
     _prefs = const NovelReaderPreferences();
+    unawaited(PanelSizeSettingsStore.instance
+        .getReaderFraction(PanelSizeSettings.novelPanelKey)
+        .then((double v) {
+      if (mounted) setState(() => _settingsPanelHeight = v);
+    }));
     // 读后自动删除：dispose 阶段判定「读完」用（context 已不可用，先缓存引用）。
     try {
       _downloadManager = context.read<DownloadManager>();
@@ -8797,15 +8806,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-    final panel = Material(
-      // 面板外壳 = 阅读纸色（原设计，与阅读页融为一体，不随主题染色）；
-      // 强调色只留给面板内的卡片。
-      color: bg,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: _NovelInlineSettings(
+    final Widget content = _NovelInlineSettings(
         prefs: _prefs,
         brightness: _brightness,
         brightnessFollowSystem: _brightnessFollowSystem,
@@ -8836,7 +8837,33 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
         onGenerateIllustration: _generateAiIllustration,
         // 多角色朗读：角色与声音面板入口。
         onOpenTtsCast: _showTtsCastSheet,
+      );
+    final Widget panel = Material(
+      // 面板外壳 = 阅读纸色（原设计，与阅读页融为一体，不随主题染色）；
+      // 强调色只留给面板内的卡片。
+      color: bg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: isDesktop
+          ? content
+          : Column(
+              children: <Widget>[
+                // 与视频播放器底部弹层同款 M3E 短横条：上下拖动改面板高度。
+                NexSheetHeightDragHandle(
+                  heightFraction: _settingsPanelHeight,
+                  color: textColor.withValues(alpha: 0.4),
+                  onChanged: (double v) =>
+                      setState(() => _settingsPanelHeight = v),
+                  onChangeEnd: (double v) => unawaited(
+                    PanelSizeSettingsStore.instance
+                        .setFraction(PanelSizeSettings.novelPanelKey, v),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            ),
     );
 
     if (isDesktop) {
@@ -8851,7 +8878,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     return Align(
       alignment: Alignment.bottomCenter,
       child: FractionallySizedBox(
-        heightFactor: 0.55,
+        heightFactor: _settingsPanelHeight,
         child: panel,
       ),
     );

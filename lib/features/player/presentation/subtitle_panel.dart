@@ -14,6 +14,7 @@ import '../../../core/ai/vision_translation_client.dart';
 import '../../../core/player/player_controller.dart';
 import '../../../core/player/subtitle_offline_pipeline.dart';
 import '../../../core/player/subtitle_translation_controller.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/player_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/nex_surface_scope.dart';
@@ -61,6 +62,7 @@ class SubtitlePanel extends StatefulWidget {
     return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
@@ -156,7 +158,7 @@ class _SubtitlePanelState extends State<SubtitlePanel> {
 
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        maxHeight: nexSheetMaxHeight(context, 0.85),
       ),
       child: AppSheetBody(
         child: AnimatedBuilder(

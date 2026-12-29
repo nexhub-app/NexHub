@@ -5,6 +5,7 @@ import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/danmaku/danmaku_repository.dart';
 import '../../../core/danmaku/danmaku_source.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/nex_surface_scope.dart';
 
@@ -34,6 +35,7 @@ class DanmakuMatchSheet extends StatefulWidget {
     return showNexFocusPanel<int?>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(

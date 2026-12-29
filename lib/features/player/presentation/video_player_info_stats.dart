@@ -15,11 +15,11 @@ extension _VideoInfoStats on _VideoPlayerScreenState {
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) {
-        final mq = MediaQuery.of(ctx);
         return SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: mq.size.height * 0.85),
+            constraints: BoxConstraints(maxHeight: nexSheetMaxHeight(ctx, 0.85)),
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(AppTokens.spaceMd),
               child: Column(
@@ -82,10 +82,11 @@ extension _VideoInfoStats on _VideoPlayerScreenState {
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) => SafeArea(
         child: ConstrainedBox(
           constraints:
-              BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+              BoxConstraints(maxHeight: nexSheetMaxHeight(ctx, 0.85)),
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(AppTokens.spaceMd),
             child: StatefulBuilder(

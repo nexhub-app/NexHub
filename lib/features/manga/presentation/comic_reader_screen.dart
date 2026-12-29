@@ -44,6 +44,7 @@ import 'package:comic_motion_flutter/reader.dart'
     show InteractivePageLayer, InteractivePageLayerState;
 import 'reader_settings_sheet.dart';
 import '../../../core/settings/general_settings.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/reader_default_settings.dart';
 import '../../../core/favorites/favorites_manager.dart';
 import '../../../core/history/history_manager.dart';
@@ -492,6 +493,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _osFullscreenEntered = false;
   bool _isFav = false;
   bool _showInlineSettings = false;
+
+  /// 移动端设置面板高度（占屏高比例）；桌面端停靠右侧不使用。
+  double _settingsPanelHeight = PanelSizeSettings.defaultReaderFraction;
 
   /// 章节书签管理器与当前章书签状态（章节书签）。
   final ComicBookmarkManager _bookmarks = ComicBookmarkManager();
@@ -951,6 +955,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _zoomController.addListener(_onZoomChanged);
     _chapterIndex = widget.initialChapterIndex;
     _prefs = const ReaderPreferences();
+    unawaited(PanelSizeSettingsStore.instance
+        .getReaderFraction(PanelSizeSettings.mangaPanelKey)
+        .then((double v) {
+      if (mounted) setState(() => _settingsPanelHeight = v);
+    }));
     // 读后自动删除：dispose 阶段判定「读完」用（context 已不可用，先缓存引用）。
     try {
       _downloadManager = context.read<DownloadManager>();
@@ -5443,7 +5452,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final isDesktop =
         MediaQuery.sizeOf(context).width >= AppTokens.desktopBreakpoint;
 
-    final panel = Material(
+    final Widget content = buildComicSettingsSheet(
+      initial: _prefs,
+      // 三层覆盖：内联面板即时预览写入设备/会话层（不落盘），
+      // 关闭面板时 [_commitDeviceOverride] 提交到作品层持久化。
+      onChanged: _applyDeviceOverride,
+      onClose: () {
+        unawaited(_commitDeviceOverride());
+        _toggleInlineSettings();
+      },
+      // 睡眠定时：会话级状态回显 + 选择回调（阅读器持有 Timer 生命周期）。
+      sleepTimer: _sleepTimerState,
+      onSleepTimerChanged: _applySleepTimer,
+    );
+    final Widget panel = Material(
       elevation: 0,
       // 面板外壳 = 中性表面色（不带强调染色）；强调色只留给面板内的卡片。
       color: Theme.of(context).colorScheme.surface,
@@ -5451,19 +5473,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
       ),
       clipBehavior: Clip.antiAlias,
-      child: buildComicSettingsSheet(
-        initial: _prefs,
-        // 三层覆盖：内联面板即时预览写入设备/会话层（不落盘），
-        // 关闭面板时 [_commitDeviceOverride] 提交到作品层持久化。
-        onChanged: _applyDeviceOverride,
-        onClose: () {
-          unawaited(_commitDeviceOverride());
-          _toggleInlineSettings();
-        },
-        // 睡眠定时：会话级状态回显 + 选择回调（阅读器持有 Timer 生命周期）。
-        sleepTimer: _sleepTimerState,
-        onSleepTimerChanged: _applySleepTimer,
-      ),
+      child: isDesktop
+          ? content
+          : Column(
+              children: <Widget>[
+                // 与视频播放器底部弹层同款 M3E 短横条：上下拖动改面板高度。
+                NexSheetHeightDragHandle(
+                  heightFraction: _settingsPanelHeight,
+                  onChanged: (double v) =>
+                      setState(() => _settingsPanelHeight = v),
+                  onChangeEnd: (double v) => unawaited(
+                    PanelSizeSettingsStore.instance
+                        .setFraction(PanelSizeSettings.mangaPanelKey, v),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            ),
     );
 
     if (isDesktop) {
@@ -5478,7 +5504,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return Align(
       alignment: Alignment.bottomCenter,
       child: FractionallySizedBox(
-        heightFactor: 0.55,
+        heightFactor: _settingsPanelHeight,
         child: panel,
       ),
     );

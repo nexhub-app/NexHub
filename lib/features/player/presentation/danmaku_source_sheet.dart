@@ -3,6 +3,7 @@ import '../../../core/widgets/app_animations.dart';
 import 'package:nexhub/generated/app_localizations.dart';
 
 import '../../../core/danmaku/danmaku_source.dart';
+import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/theme/nex_surface_scope.dart';
 import '../../../core/utils/app_haptics.dart';
@@ -44,6 +45,7 @@ class DanmakuSourceSheet extends StatefulWidget {
     return showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(

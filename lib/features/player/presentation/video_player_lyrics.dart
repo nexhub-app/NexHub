@@ -9,6 +9,7 @@ extension _VideoLyrics on _VideoPlayerScreenState {
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) => _LyricsSheet(
         title: l10n.playerLyric,
         lines: lines,
@@ -106,7 +107,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.7,
+          maxHeight: nexSheetMaxHeight(context, 0.7),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,

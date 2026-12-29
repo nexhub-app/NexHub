@@ -233,6 +233,7 @@ extension _VideoLines on _VideoPlayerScreenState {
     showNexFocusPanel<void>(
       context: context,
       isScrollControlled: true,
+      resizableKey: PanelSizeSettings.playerPanelKey,
       builder: (BuildContext ctx) {
         return StatefulBuilder(
           builder: (BuildContext ctx, StateSetter setStateSheet) {
@@ -246,7 +247,7 @@ extension _VideoLines on _VideoPlayerScreenState {
             return SafeArea(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+                  maxHeight: nexSheetMaxHeight(ctx, 0.85),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
