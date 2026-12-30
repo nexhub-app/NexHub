@@ -464,9 +464,9 @@ function parseImages(raw, context){
 
 ##### 十、源公告（announcement）
 
-源作者可以用 announcement 给使用该源的用户发布一条公告（如「站点换域名，请更新源」）。公告会以横幅（banner）形式展示在源的首页与详情页顶部。
+源作者可以用 announcement 给使用该源的用户发布一条公告（如「站点换域名，请更新源」）。进入或切换到该源时，公告以弹窗形式展示（标题、正文、更新时间与「查看详情」链接）。
 
-announcement 是源顶层的可选对象：title 为必填（公告标题）；body 为可选正文；url 为可选「查看详情」链接；updatedAt 为可选更新时间（Unix 秒，用于显示「几天前」）。不填 url 时，整条公告不可点击。
+announcement 是源顶层的可选对象：title 为必填（公告标题，为空则不弹）；body 为可选正文；url 为可选「查看详情」链接；updatedAt 为可选更新时间（Unix 秒，弹窗显示为「YYYY-MM-DD HH:MM」）。不填 url 时不显示「查看详情」。同一会话内同一源只弹一次；弹窗里「取消」仅本次关闭，「以后再不显示」会按 `源id@updatedAt`（没写 updatedAt 时按标题）记住该公告，之后不再弹出——作者改了 updatedAt 或标题即视为新公告，会重新弹。
 
 | 字段 / 键 | 说明 |
 | --- | --- |

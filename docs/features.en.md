@@ -164,7 +164,7 @@ For sources that require login to view content:
 
 ## 2.15 Source announcements & web favorites (new in v0.4.x)
 
-- **Source announcement `announcement`**: source authors can declare an announcement in the source JSON (e.g. "site changed domain"), shown as a banner at the top of the source's home / detail pages — the app hard-codes no site copy;
+- **Source announcement `announcement`**: source authors can declare an announcement in the source JSON (e.g. "site changed domain"), shown as a dialog when the source is opened (close once or choose "Don't show again") — the app hard-codes no site copy;
 - **Web favorites `webFavorite`**: if the source site itself provides a "bookshelf / favorites" web page, the source can declare web-favorite config to add a "Web favorites" tab in online browsing (via the source-site account, independent of the app's local favorites); the detail page / reader / player can also offer "Add to web favorites".
 
 ## 2.16 RSS subscription

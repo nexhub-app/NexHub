@@ -461,9 +461,9 @@ Note: webFavorite and the app's local favorites are independent — local favori
 
 ##### 10. Source announcement (announcement)
 
-Source authors can publish an announcement to users of the source (e.g. 'site changed domain, please update'). It renders as a banner at the top of the source's home and detail pages.
+Source authors can publish an announcement to users of the source (e.g. 'site changed domain, please update'). It is shown as a dialog when the user opens or switches to the source (title, body, update time and a 'view details' link).
 
-announcement is an optional top-level object: title is required (announcement title); body is optional text; url is an optional 'view details' link; updatedAt is an optional update time (Unix seconds, used to show 'N days ago'). If url is omitted, the whole banner is non-clickable.
+announcement is an optional top-level object: title is required (announcement title; an empty title means no dialog); body is optional text; url is an optional 'view details' link; updatedAt is an optional update time (Unix seconds, shown as 'YYYY-MM-DD HH:MM'). If url is omitted, no link is shown. The dialog appears once per source per session; 'Cancel' closes it for this time only, while 'Don't show again' remembers the announcement by `sourceId@updatedAt` (or the title when updatedAt is absent) and skips it from then on — changing updatedAt or the title makes it a new announcement and it appears again.
 
 | Field / key | Description |
 | --- | --- |
