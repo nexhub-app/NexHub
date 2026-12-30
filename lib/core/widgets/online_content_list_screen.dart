@@ -161,6 +161,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   final Set<String> _dismissedAnnouncements = <String>{};
   static const String _kDismissedAnnouncements = 'announcement_dismissed_v1';
 
+  /// 「以后再不显示」集合是否已从磁盘读回；以及读取 Future（单例，只读一次）。
+  /// 公告判定必须等它完成——否则首帧同步判定时集合为空，已关闭的公告会再弹。
+  bool _dismissedLoaded = false;
+  Future<void>? _dismissedLoadFuture;
+
   /// 书源分类页空页自动连翻上限与间隔（legado `ExploreShowViewModel`
   /// `MAX_AUTO_PAGES` / `AUTO_PAGE_DELAY_MS` 对等）。
   static const int _categoryAutoPageLimit = 3;
@@ -257,13 +262,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
   @override
   void initState() {
     super.initState();
-    // 载入「以后再不显示」的公告集合（跨会话）。
-    SharedPreferences.getInstance().then((prefs) {
-      final list = prefs.getStringList(_kDismissedAnnouncements);
-      if (list != null && mounted) {
-        setState(() => _dismissedAnnouncements.addAll(list));
-      }
-    });
+    // 预载「以后再不显示」的公告集合（跨会话）；展示判定会 await 它就绪，
+    // 避免首帧同步判定时集合为空导致已关闭的公告再次弹出。
+    _ensureDismissedAnnouncementsLoaded();
     _tabController = TabController(length: _tabCount, vsync: this);
     _lastTabCount = _tabCount;
     _tabController.addListener(_onTabChanged);
@@ -1239,17 +1240,34 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
     _maybeShowAnnouncement(s);
   }
 
+  /// 载入「以后再不显示」的公告集合（跨会话，只读一次，多个调用共享同一 Future）。
+  Future<void> _ensureDismissedAnnouncementsLoaded() {
+    if (_dismissedLoaded) return Future<void>.value();
+    return _dismissedLoadFuture ??=
+        SharedPreferences.getInstance().then((prefs) {
+      final list = prefs.getStringList(_kDismissedAnnouncements);
+      if (list != null) _dismissedAnnouncements.addAll(list);
+      _dismissedLoaded = true;
+    });
+  }
+
   /// 进入/切换到某源时，若该源声明了公告、本页未弹过、且用户未选择「以后再不显示」，
   /// 则弹窗展示（item 7）。
   void _maybeShowAnnouncement(PluginConfig source) {
     final ann = source.announcement;
     if (ann == null || ann.title.isEmpty) return;
     if (_announcedIds.contains(source.id)) return; // 同会话不重复弹
-    final key = _announcementKey(source.id, ann);
-    if (_dismissedAnnouncements.contains(key)) return; // 用户选过「以后再不显示」
-    _announcedIds.add(source.id);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _showAnnouncementDialog(ann, key, source: source);
+    // 必须先等「以后再不显示」集合从磁盘读回再判定：首帧同步判定时集合还是
+    // 空的，会把用户已选过「以后再不显示」的公告又弹一次（旧版 bug 根因）。
+    _ensureDismissedAnnouncementsLoaded().then((_) {
+      if (!mounted) return;
+      if (_announcedIds.contains(source.id)) return;
+      final key = _announcementKey(source.id, ann);
+      if (_dismissedAnnouncements.contains(key)) return; // 用户选过「以后再不显示」
+      _announcedIds.add(source.id);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAnnouncementDialog(ann, key, source: source);
+      });
     });
   }
 
@@ -1259,12 +1277,11 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
       '$sourceId@${ann.updatedAt?.toString() ?? ann.title}';
 
   /// 记录用户对某公告选择「以后再不显示」并持久化。
-  void _dismissAnnouncement(String key) {
+  Future<void> _dismissAnnouncement(String key) async {
     _dismissedAnnouncements.add(key);
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.setStringList(
-          _kDismissedAnnouncements, _dismissedAnnouncements.toList());
-    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+        _kDismissedAnnouncements, _dismissedAnnouncements.toList());
   }
 
   /// 源公告弹窗：展示标题 / 正文 / 更新时间 / 外链；主按钮「以后再不显示」
@@ -1324,9 +1341,9 @@ class _OnlineContentListScreenState extends State<OnlineContentListScreen>
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: () {
-              _dismissAnnouncement(dismissKey);
-              Navigator.of(ctx).pop();
+            onPressed: () async {
+              await _dismissAnnouncement(dismissKey);
+              if (ctx.mounted) Navigator.of(ctx).pop();
             },
             child: Text(l10n.announcementDontShowAgain),
           ),
