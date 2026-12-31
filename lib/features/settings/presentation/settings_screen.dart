@@ -33,6 +33,7 @@ import './settings_novel_reader_screen.dart';
 import './settings_comic_reader_screen.dart';
 import './settings_motion_effects_screen.dart';
 import './settings_danmaku_display_screen.dart';
+import './settings_shortcuts_screen.dart';
 import './settings_watched_threshold_screen.dart';
 import './settings_remember_position_screen.dart';
 import './settings_network_screen.dart';
@@ -374,6 +375,24 @@ class SettingsScreen extends StatelessWidget {
         builder: (_) => const SettingsPlaybackScreen(),
         scrollKeyId: 'playback_modules',
       ),
+      // 快捷键设置仅桌面端提供（与播放与阅读页里的入口一致）。
+      if (PlatformService.instance.isDesktop)
+        _SettingEntry(
+          icon: Icons.keyboard_rounded,
+          title: l10n.shortcutsSettingsTitle,
+          desc: l10n.shortcutsSettingsDesc,
+          keywords: const <String>[
+            '快捷键',
+            '键位',
+            '按键',
+            '键盘',
+            '热键',
+            'shortcut',
+            'hotkey',
+            'keyboard'
+          ],
+          builder: (_) => const SettingsShortcutsScreen(),
+        ),
       _SettingEntry(
         icon: Icons.play_circle_rounded,
         title: l10n.playerSettingsTitle,

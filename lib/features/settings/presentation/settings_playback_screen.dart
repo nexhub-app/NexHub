@@ -11,9 +11,11 @@ import './settings_novel_reader_screen.dart';
 import './settings_comic_reader_screen.dart';
 import './settings_article_reader_screen.dart';
 import './settings_danmaku_display_screen.dart';
+import './settings_shortcuts_screen.dart';
 import './settings_watched_threshold_screen.dart';
 import './settings_remember_position_screen.dart';
 import 'widgets/nex_settings_motion.dart';
+import '../../../core/platform/platform_service.dart';
 
 /// 播放与阅读汇总页：5 个模块入口（播放器 / 漫画 / 小说 / 布局 / 弹幕显示）
 /// + 播放进度（已看阈值 / 记住位置）子入口。
@@ -103,6 +105,19 @@ class SettingsPlaybackScreen extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // 快捷键仅桌面端提供入口（手机端无实体键盘场景，不占设置版面）。
+                  if (PlatformService.instance.isDesktop)
+                    SettingsTile(
+                      key: const ValueKey<String>('playback.shortcuts'),
+                      icon: Icons.keyboard_rounded,
+                      title: l10n.shortcutsSettingsTitle,
+                      subtitle: l10n.shortcutsSettingsDesc,
+                      onTap: () => Navigator.of(context).push(
+                        NexM3ESettingsPageRoute<void>(
+                          builder: (_) => const SettingsShortcutsScreen(),
+                        ),
+                      ),
+                    ),
                 ],
               ),
               SettingsGroup(

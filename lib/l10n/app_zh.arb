@@ -6722,5 +6722,44 @@
   },
   "localBackupRestoreEmpty": "还没有本地备份",
   "localBackupDeleteConfirm": "删除这份本地备份？此操作不可撤销。",
-  "localBackupDeleteFailed": "删除备份失败"
+  "localBackupDeleteFailed": "删除备份失败",
+  "shortcutsSettingsTitle": "快捷键",
+  "shortcutsSettingsDesc": "自定义播放器与阅读器的按键绑定",
+  "shortcutsSectionPlayer": "视频播放器",
+  "shortcutsSectionComic": "漫画阅读器",
+  "shortcutsSectionNovel": "小说阅读器",
+  "shortcutPlayerPlayPause": "播放 / 暂停",
+  "shortcutPlayerSeekBackward": "快退 10 秒",
+  "shortcutPlayerSeekForward": "快进 10 秒",
+  "shortcutPlayerFrameBackward": "上一帧",
+  "shortcutPlayerFrameForward": "下一帧",
+  "shortcutPlayerFullscreen": "切换全屏",
+  "shortcutPlayerMute": "切换静音",
+  "shortcutComicPrevPage": "上一页",
+  "shortcutComicNextPage": "下一页",
+  "shortcutComicPrevHorizontal": "向左翻页",
+  "shortcutComicNextHorizontal": "向右翻页",
+  "shortcutComicPrevChapter": "上一话",
+  "shortcutComicNextChapter": "下一话",
+  "shortcutComicZoomIn": "放大",
+  "shortcutComicZoomOut": "缩小",
+  "shortcutComicFullscreen": "切换全屏",
+  "shortcutComicToggleUi": "显示 / 隐藏界面",
+  "shortcutNovelPrevPage": "上一页",
+  "shortcutNovelNextPage": "下一页",
+  "shortcutNovelPrevChapter": "上一章",
+  "shortcutNovelNextChapter": "下一章",
+  "shortcutNovelToggleUi": "显示 / 隐藏菜单",
+  "shortcutsRecordTitle": "设置快捷键",
+  "shortcutsRecordHint": "按下新的按键组合；按 Esc 取消",
+  "shortcutsConflict": "与「{name}」冲突，请换一个按键",
+  "@shortcutsConflict": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shortcutsResetAll": "全部恢复默认",
+  "shortcutsResetAllConfirm": "将所有快捷键恢复为默认设置？"
 }

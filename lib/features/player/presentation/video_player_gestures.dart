@@ -109,75 +109,74 @@ extension _VideoGestures on _VideoPlayerScreenState {
   /// 使用 media_kit 的 [Player.screenshot] 截取当前帧，
   /// 保存为 PNG 到截图目录（默认 Documents/screenshots 或用户自定义）。
 
-  /// 处理键盘事件：空格=播放/暂停，左右=seek ±10s，逗号/句号=逐帧步进，
-  /// F=全屏，M=静音。返回 `KeyEventResult.handled` 表示已处理，否则 `ignored`。
+  /// 处理键盘事件：按键组合来自用户快捷键配置（[ShortcutSettingsStore]），
+  /// 默认空格=播放/暂停，左右=seek ±10s，逗号/句号=逐帧步进，F=全屏，M=静音。
+  /// 返回 `KeyEventResult.handled` 表示已处理，否则 `ignored`。
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    // 仅响应 key down（避免重复触发），且锁定时不响应（除解锁外）。
+    // 仅响应 key down（避免重复触发）。
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.space) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      // 用户手动重播则取消进行中的连播倒计时。
-      _cancelAutoNextCountdown();
-      if (_isPlaying) {
-        _controller.pause();
-      } else {
-        _controller.play();
-      }
-      setState(() {
-        _isPlaying = !_isPlaying;
-        // 暂停时控制层常显，播放时重启自动隐藏倒计时。
-        if (!_isPlaying) _uiVisible = true;
-      });
-      if (_isPlaying) {
-        _scheduleUiHide();
-      } else {
-        _uiHideTimer?.cancel();
-      }
-      return KeyEventResult.handled;
+    final ShortcutAction? action =
+        ShortcutSettingsStore.instance.actionFor(ShortcutScope.player, event);
+    if (action == null) return KeyEventResult.ignored;
+    switch (action) {
+      case ShortcutAction.playerPlayPause:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        // 用户手动重播则取消进行中的连播倒计时。
+        _cancelAutoNextCountdown();
+        if (_isPlaying) {
+          _controller.pause();
+        } else {
+          _controller.play();
+        }
+        setState(() {
+          _isPlaying = !_isPlaying;
+          // 暂停时控制层常显，播放时重启自动隐藏倒计时。
+          if (!_isPlaying) _uiVisible = true;
+        });
+        if (_isPlaying) {
+          _scheduleUiHide();
+        } else {
+          _uiHideTimer?.cancel();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.playerSeekBackward:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        // 直播流（duration 恒 0）不支持 seek：左移会跳到缓冲区边缘之外卡死。
+        if (_duration == Duration.zero) return KeyEventResult.handled;
+        final target = (_position - const Duration(seconds: 10));
+        final clamped = target < Duration.zero ? Duration.zero : target;
+        unawaited(_onSeek(clamped));
+        return KeyEventResult.handled;
+      case ShortcutAction.playerSeekForward:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        // 直播流不支持 seek：duration 为 0 时旧逻辑会把目标 clamp 到 0
+        // （seek 到头打死播放）。
+        if (_duration == Duration.zero) return KeyEventResult.handled;
+        final target = (_position + const Duration(seconds: 10));
+        final clamped = target > _duration ? _duration : target;
+        unawaited(_onSeek(clamped));
+        return KeyEventResult.handled;
+      case ShortcutAction.playerFrameBackward:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        // 逐帧后退：mpv 命令自带「先暂停再步进」，播放中按下即转暂停态。
+        unawaited(_controller.frameStep(backward: true));
+        return KeyEventResult.handled;
+      case ShortcutAction.playerFrameForward:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        unawaited(_controller.frameStep(backward: false));
+        return KeyEventResult.handled;
+      case ShortcutAction.playerToggleFullscreen:
+        // 全屏切换即使在锁定状态也允许（与播放器 UI 解耦）。
+        unawaited(_controller.toggleFullscreen());
+        setState(() {});
+        return KeyEventResult.handled;
+      case ShortcutAction.playerToggleMute:
+        if (_controller.isLocked) return KeyEventResult.handled;
+        unawaited(_controller.toggleMute());
+        setState(() {});
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
     }
-    if (key == LogicalKeyboardKey.arrowLeft) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      // 直播流（duration 恒 0）不支持 seek：左移会跳到缓冲区边缘之外卡死。
-      if (_duration == Duration.zero) return KeyEventResult.handled;
-      final target = (_position - const Duration(seconds: 10));
-      final clamped = target < Duration.zero ? Duration.zero : target;
-      unawaited(_onSeek(clamped));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowRight) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      // 直播流不支持 seek：duration 为 0 时旧逻辑会把目标 clamp 到 0
-      // （seek 到头打死播放）。
-      if (_duration == Duration.zero) return KeyEventResult.handled;
-      final target = (_position + const Duration(seconds: 10));
-      final clamped = target > _duration ? _duration : target;
-      unawaited(_onSeek(clamped));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.comma) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      // 逐帧后退：mpv 命令自带「先暂停再步进」，播放中按下即转暂停态。
-      unawaited(_controller.frameStep(backward: true));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.period) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      unawaited(_controller.frameStep(backward: false));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.keyF) {
-      // 全屏切换即使在锁定状态也允许（与播放器 UI 解耦）。
-      unawaited(_controller.toggleFullscreen());
-      setState(() {});
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.keyM) {
-      if (_controller.isLocked) return KeyEventResult.handled;
-      unawaited(_controller.toggleMute());
-      setState(() {});
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
   }
 }

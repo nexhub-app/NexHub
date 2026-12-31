@@ -11344,4 +11344,102 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localBackupDeleteFailed => '删除备份失败';
+
+  @override
+  String get shortcutsSettingsTitle => '快捷键';
+
+  @override
+  String get shortcutsSettingsDesc => '自定义播放器与阅读器的按键绑定';
+
+  @override
+  String get shortcutsSectionPlayer => '视频播放器';
+
+  @override
+  String get shortcutsSectionComic => '漫画阅读器';
+
+  @override
+  String get shortcutsSectionNovel => '小说阅读器';
+
+  @override
+  String get shortcutPlayerPlayPause => '播放 / 暂停';
+
+  @override
+  String get shortcutPlayerSeekBackward => '快退 10 秒';
+
+  @override
+  String get shortcutPlayerSeekForward => '快进 10 秒';
+
+  @override
+  String get shortcutPlayerFrameBackward => '上一帧';
+
+  @override
+  String get shortcutPlayerFrameForward => '下一帧';
+
+  @override
+  String get shortcutPlayerFullscreen => '切换全屏';
+
+  @override
+  String get shortcutPlayerMute => '切换静音';
+
+  @override
+  String get shortcutComicPrevPage => '上一页';
+
+  @override
+  String get shortcutComicNextPage => '下一页';
+
+  @override
+  String get shortcutComicPrevHorizontal => '向左翻页';
+
+  @override
+  String get shortcutComicNextHorizontal => '向右翻页';
+
+  @override
+  String get shortcutComicPrevChapter => '上一话';
+
+  @override
+  String get shortcutComicNextChapter => '下一话';
+
+  @override
+  String get shortcutComicZoomIn => '放大';
+
+  @override
+  String get shortcutComicZoomOut => '缩小';
+
+  @override
+  String get shortcutComicFullscreen => '切换全屏';
+
+  @override
+  String get shortcutComicToggleUi => '显示 / 隐藏界面';
+
+  @override
+  String get shortcutNovelPrevPage => '上一页';
+
+  @override
+  String get shortcutNovelNextPage => '下一页';
+
+  @override
+  String get shortcutNovelPrevChapter => '上一章';
+
+  @override
+  String get shortcutNovelNextChapter => '下一章';
+
+  @override
+  String get shortcutNovelToggleUi => '显示 / 隐藏菜单';
+
+  @override
+  String get shortcutsRecordTitle => '设置快捷键';
+
+  @override
+  String get shortcutsRecordHint => '按下新的按键组合；按 Esc 取消';
+
+  @override
+  String shortcutsConflict(String name) {
+    return '与「$name」冲突，请换一个按键';
+  }
+
+  @override
+  String get shortcutsResetAll => '全部恢复默认';
+
+  @override
+  String get shortcutsResetAllConfirm => '将所有快捷键恢复为默认设置？';
 }

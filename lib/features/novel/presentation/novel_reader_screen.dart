@@ -75,6 +75,7 @@ import '../../../core/widgets/reading_queue_sheet.dart'
 import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/reader_default_settings.dart';
+import '../../../core/settings/shortcut_settings.dart';
 import '../../../core/scraper/media_api_service.dart';
 import '../../../core/scraper/verification_detector.dart';
 import '../../../core/services/novel_progress_sync_service.dart';
@@ -909,6 +910,8 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _initBrightness();
     _initTimeAndBattery();
     _init();
+    // 键盘快捷键：全局监听（设置面板内输入框由 [_onGlobalKey] 豁免）。
+    HardwareKeyboard.instance.addHandler(_onGlobalKey);
     // 跨设备接续：在线书籍注册快照（本地文件对端无法重现，不参与）。
     if (!_isLocalMode && widget.sourceId.isNotEmpty) {
       _continuationToken =
@@ -2718,6 +2721,7 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
     _tts.dispose();
     _settingsSearchController.dispose();
     _searchHighlightTimer?.cancel();
+    HardwareKeyboard.instance.removeHandler(_onGlobalKey);
     super.dispose();
   }
 
@@ -5779,6 +5783,51 @@ class _NovelReaderScreenState extends State<NovelReaderScreen>
 
   void _toggleInlineSettings() {
     setState(() => _showInlineSettings = !_showInlineSettings);
+  }
+
+  /// 键盘快捷键：按键组合来自用户快捷键配置（[ShortcutSettingsStore]）。
+  /// 默认：←/PageUp 上一页，→/PageDown 下一页，P 上一章，N 下一章，空格 显隐菜单。
+  KeyEventResult _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final ShortcutAction? action =
+        ShortcutSettingsStore.instance.actionFor(ShortcutScope.novel, event);
+    if (action == null) return KeyEventResult.ignored;
+    switch (action) {
+      case ShortcutAction.novelPrevPage:
+        _goPrevPage();
+        return KeyEventResult.handled;
+      case ShortcutAction.novelNextPage:
+        _goNextPage();
+        return KeyEventResult.handled;
+      case ShortcutAction.novelPrevChapter:
+        _goPrevChapter();
+        return KeyEventResult.handled;
+      case ShortcutAction.novelNextChapter:
+        _goNextChapter();
+        return KeyEventResult.handled;
+      case ShortcutAction.novelToggleUi:
+        _toggleUi();
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
+
+  /// [HardwareKeyboard] 全局键盘回调（initState 注册 / dispose 移除）。
+  ///
+  /// 仅在阅读器位于栈顶时生效（弹窗 / 目录等模态层打开时交还 Navigator），
+  /// 焦点在文本输入框内时不拦截。
+  bool _onGlobalKey(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    final Route<dynamic>? route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+    final FocusNode? focus = FocusManager.instance.primaryFocus;
+    if (focus != null &&
+        focus.context != null &&
+        focus.context!.findAncestorStateOfType<EditableTextState>() != null) {
+      return false;
+    }
+    return _handleKeyEvent(event) == KeyEventResult.handled;
   }
 
   /// 滑块拖动中的轻量预览：只更新内存 [_prefs]，不 setState / 不重分页 /

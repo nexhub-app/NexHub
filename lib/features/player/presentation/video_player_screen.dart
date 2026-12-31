@@ -49,6 +49,7 @@ import '../../../core/platform/harmony_continuation.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/player_settings.dart';
+import '../../../core/settings/shortcut_settings.dart';
 import '../../../core/player/widgets/seek_bar.dart';
 import '../../../core/resolver/builtin_resolver.dart'
     show clearResolvedVideoCache;

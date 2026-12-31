@@ -11696,4 +11696,105 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get localBackupDeleteFailed => 'Failed to delete the backup';
+
+  @override
+  String get shortcutsSettingsTitle => 'Keyboard Shortcuts';
+
+  @override
+  String get shortcutsSettingsDesc =>
+      'Customize keyboard shortcuts for the player and readers';
+
+  @override
+  String get shortcutsSectionPlayer => 'Video Player';
+
+  @override
+  String get shortcutsSectionComic => 'Comic Reader';
+
+  @override
+  String get shortcutsSectionNovel => 'Novel Reader';
+
+  @override
+  String get shortcutPlayerPlayPause => 'Play / Pause';
+
+  @override
+  String get shortcutPlayerSeekBackward => 'Seek Back 10s';
+
+  @override
+  String get shortcutPlayerSeekForward => 'Seek Forward 10s';
+
+  @override
+  String get shortcutPlayerFrameBackward => 'Previous Frame';
+
+  @override
+  String get shortcutPlayerFrameForward => 'Next Frame';
+
+  @override
+  String get shortcutPlayerFullscreen => 'Toggle Fullscreen';
+
+  @override
+  String get shortcutPlayerMute => 'Toggle Mute';
+
+  @override
+  String get shortcutComicPrevPage => 'Previous Page';
+
+  @override
+  String get shortcutComicNextPage => 'Next Page';
+
+  @override
+  String get shortcutComicPrevHorizontal => 'Previous Page (Left)';
+
+  @override
+  String get shortcutComicNextHorizontal => 'Next Page (Right)';
+
+  @override
+  String get shortcutComicPrevChapter => 'Previous Chapter';
+
+  @override
+  String get shortcutComicNextChapter => 'Next Chapter';
+
+  @override
+  String get shortcutComicZoomIn => 'Zoom In';
+
+  @override
+  String get shortcutComicZoomOut => 'Zoom Out';
+
+  @override
+  String get shortcutComicFullscreen => 'Toggle Fullscreen';
+
+  @override
+  String get shortcutComicToggleUi => 'Show / Hide Interface';
+
+  @override
+  String get shortcutNovelPrevPage => 'Previous Page';
+
+  @override
+  String get shortcutNovelNextPage => 'Next Page';
+
+  @override
+  String get shortcutNovelPrevChapter => 'Previous Chapter';
+
+  @override
+  String get shortcutNovelNextChapter => 'Next Chapter';
+
+  @override
+  String get shortcutNovelToggleUi => 'Show / Hide Menu';
+
+  @override
+  String get shortcutsRecordTitle => 'Set Shortcut';
+
+  @override
+  String get shortcutsRecordHint =>
+      'Press a new key combination; Esc to cancel';
+
+  @override
+  String shortcutsConflict(String name) {
+    return 'Conflicts with \"$name\"; choose another key';
+  }
+
+  @override
+  String get shortcutsResetAll => 'Reset All to Defaults';
+
+  @override
+  String get shortcutsResetAllConfirm =>
+      'Reset all keyboard shortcuts to defaults?';
 }

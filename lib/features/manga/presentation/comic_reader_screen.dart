@@ -46,6 +46,7 @@ import 'reader_settings_sheet.dart';
 import '../../../core/settings/general_settings.dart';
 import '../../../core/settings/panel_size_settings.dart';
 import '../../../core/settings/reader_default_settings.dart';
+import '../../../core/settings/shortcut_settings.dart';
 import '../../../core/favorites/favorites_manager.dart';
 import '../../../core/history/history_manager.dart';
 import '../../../core/history/media_watched_manager.dart';
@@ -4675,8 +4676,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
-  /// 键盘快捷键：方向键 / PageUp·Down 翻页，F11 全屏，Esc 关菜单 / 退出全屏，
-  /// 空格切换 UI，+/- 缩放，N·P 切换上一话 / 下一话。
+  /// 键盘快捷键：按键组合来自用户快捷键配置（[ShortcutSettingsStore]）。
+  /// 默认：方向键 / WASD / 小键盘 / PageUp·Down 翻页，F11 全屏，Esc 关菜单 / 退出全屏，
+  /// 空格切换 UI，+/- 缩放，N·P / Ctrl+方向键 切换上一话 / 下一话。
   ///
   /// 不依赖 [Focus] 焦点链：通过 [_onGlobalKey] 用 [HardwareKeyboard] 全局监听，
   /// 无论焦点落在按钮 / 设置面板 / 对话框上，快捷键都始终有效（F11/Esc 失效的根治）。
@@ -4684,7 +4686,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   KeyEventResult _handleKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    // Esc：优先关闭内联设置面板，否则桌面退出 OS 全屏。
+    // Esc：不参与自定义（固定保留），优先关闭内联设置面板，否则桌面退出 OS 全屏。
     if (key == LogicalKeyboardKey.escape) {
       if (_showInlineSettings) {
         _toggleInlineSettings();
@@ -4707,113 +4709,66 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       return KeyEventResult.ignored;
     }
-    // 全屏仅绑 F11：裸 F 键不再触发（与其他阅读器快捷键冲突且与 F11 重复）。
-    if (key == LogicalKeyboardKey.f11) {
-      _toggleFullscreen();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.space) {
-      setState(() => _uiVisible = !_uiVisible);
-      return KeyEventResult.handled;
-    }
-    // Ctrl+方向键 = 跳章：下/右 = 下一章，上/左 = 上一章。
-    if (HardwareKeyboard.instance.isControlPressed &&
-        (key == LogicalKeyboardKey.arrowUp ||
-            key == LogicalKeyboardKey.arrowDown ||
-            key == LogicalKeyboardKey.arrowLeft ||
-            key == LogicalKeyboardKey.arrowRight)) {
-      (key == LogicalKeyboardKey.arrowDown ||
-              key == LogicalKeyboardKey.arrowRight)
-          ? _goNextChapter()
-          : _goPrevChapter();
-      return KeyEventResult.handled;
-    }
+
+    final ShortcutAction? action =
+        ShortcutSettingsStore.instance.actionFor(ShortcutScope.comic, event);
+    if (action == null) return KeyEventResult.ignored;
 
     // 放大态方向键语义：方向键先平移（步长 ≈ 视口 1/3），
     // 平移到底后再翻页/滚动。
     final bool zoomed = _zoomController.value.getMaxScaleOnAxis() > 1.001;
     final bool webtoon = _prefs.readingMode.isWebtoon;
 
-    // 方向键 / WASD / 小键盘 2 4 6 8 / PageUp·Down 翻页（条漫模式下走单步滚动）。
-    // WASD 与数字小键盘 2468：W/8/上=上一页或向上滚动，S/2/下=下一页或向下滚动；
-    // A/D/4/6 在条漫模式忽略、翻页模式横向翻页。
-    // 上（W/8/↑/PageUp）。
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.keyW ||
-        key == LogicalKeyboardKey.numpad8 ||
-        key == LogicalKeyboardKey.pageUp) {
-      if (zoomed) {
-        _handleZoomedArrow(0, -1, webtoon);
-      } else {
-        _goPrevPage();
-      }
-      return KeyEventResult.handled;
-    }
-    // 下（S/2/↓/PageDown）。
-    if (key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.keyS ||
-        key == LogicalKeyboardKey.numpad2 ||
-        key == LogicalKeyboardKey.pageDown) {
-      if (zoomed) {
-        _handleZoomedArrow(0, 1, webtoon);
-      } else {
-        _goNextPage();
-      }
-      return KeyEventResult.handled;
-    }
-    // 左（A/4/←）：条漫模式忽略 A/4，但 ← 保留（放大态平移 / 未放大翻页）。
-    if (key == LogicalKeyboardKey.arrowLeft ||
-        key == LogicalKeyboardKey.keyA ||
-        key == LogicalKeyboardKey.numpad4) {
-      if (webtoon &&
-          (key == LogicalKeyboardKey.keyA ||
-              key == LogicalKeyboardKey.numpad4)) {
+    switch (action) {
+      case ShortcutAction.comicPrevPage:
+        if (zoomed) {
+          _handleZoomedArrow(0, -1, webtoon);
+        } else {
+          _goPrevPage();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.comicNextPage:
+        if (zoomed) {
+          _handleZoomedArrow(0, 1, webtoon);
+        } else {
+          _goNextPage();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.comicPrevPageHorizontal:
+        if (zoomed) {
+          _handleZoomedArrow(-1, 0, webtoon);
+        } else {
+          _goPrevPage();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.comicNextPageHorizontal:
+        if (zoomed) {
+          _handleZoomedArrow(1, 0, webtoon);
+        } else {
+          _goNextPage();
+        }
+        return KeyEventResult.handled;
+      case ShortcutAction.comicPrevChapter:
+        _goPrevChapter();
+        return KeyEventResult.handled;
+      case ShortcutAction.comicNextChapter:
+        _goNextChapter();
+        return KeyEventResult.handled;
+      case ShortcutAction.comicZoomIn:
+        _zoomBy(1.25);
+        return KeyEventResult.handled;
+      case ShortcutAction.comicZoomOut:
+        _zoomBy(0.8);
+        return KeyEventResult.handled;
+      case ShortcutAction.comicToggleFullscreen:
+        _toggleFullscreen();
+        return KeyEventResult.handled;
+      case ShortcutAction.comicToggleUi:
+        setState(() => _uiVisible = !_uiVisible);
+        return KeyEventResult.handled;
+      default:
         return KeyEventResult.ignored;
-      }
-      if (zoomed) {
-        _handleZoomedArrow(-1, 0, webtoon);
-      } else {
-        _goPrevPage();
-      }
-      return KeyEventResult.handled;
     }
-    // 右（D/6/→）：条漫模式忽略 D/6，但 → 保留。
-    if (key == LogicalKeyboardKey.arrowRight ||
-        key == LogicalKeyboardKey.keyD ||
-        key == LogicalKeyboardKey.numpad6) {
-      if (webtoon &&
-          (key == LogicalKeyboardKey.keyD ||
-              key == LogicalKeyboardKey.numpad6)) {
-        return KeyEventResult.ignored;
-      }
-      if (zoomed) {
-        _handleZoomedArrow(1, 0, webtoon);
-      } else {
-        _goNextPage();
-      }
-      return KeyEventResult.handled;
-    }
-    // N / P 切换下一话 / 上一话。
-    if (key == LogicalKeyboardKey.keyN) {
-      _goNextChapter();
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.keyP) {
-      _goPrevChapter();
-      return KeyEventResult.handled;
-    }
-    // +/- 缩放（以视口中心为锚点，下限 1x）。
-    if (key == LogicalKeyboardKey.equal ||
-        key == LogicalKeyboardKey.numpadAdd) {
-      _zoomBy(1.25);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.minus ||
-        key == LogicalKeyboardKey.numpadSubtract) {
-      _zoomBy(0.8);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
   }
 
   /// [HardwareKeyboard] 全局键盘回调（initState 注册 / dispose 移除）。

@@ -21542,6 +21542,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to delete the backup'**
   String get localBackupDeleteFailed;
+
+  /// Shortcut settings title
+  ///
+  /// In en, this message translates to:
+  /// **'Keyboard Shortcuts'**
+  String get shortcutsSettingsTitle;
+
+  /// Shortcut settings description
+  ///
+  /// In en, this message translates to:
+  /// **'Customize keyboard shortcuts for the player and readers'**
+  String get shortcutsSettingsDesc;
+
+  /// No description provided for @shortcutsSectionPlayer.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Player'**
+  String get shortcutsSectionPlayer;
+
+  /// No description provided for @shortcutsSectionComic.
+  ///
+  /// In en, this message translates to:
+  /// **'Comic Reader'**
+  String get shortcutsSectionComic;
+
+  /// No description provided for @shortcutsSectionNovel.
+  ///
+  /// In en, this message translates to:
+  /// **'Novel Reader'**
+  String get shortcutsSectionNovel;
+
+  /// No description provided for @shortcutPlayerPlayPause.
+  ///
+  /// In en, this message translates to:
+  /// **'Play / Pause'**
+  String get shortcutPlayerPlayPause;
+
+  /// No description provided for @shortcutPlayerSeekBackward.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek Back 10s'**
+  String get shortcutPlayerSeekBackward;
+
+  /// No description provided for @shortcutPlayerSeekForward.
+  ///
+  /// In en, this message translates to:
+  /// **'Seek Forward 10s'**
+  String get shortcutPlayerSeekForward;
+
+  /// No description provided for @shortcutPlayerFrameBackward.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Frame'**
+  String get shortcutPlayerFrameBackward;
+
+  /// No description provided for @shortcutPlayerFrameForward.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Frame'**
+  String get shortcutPlayerFrameForward;
+
+  /// No description provided for @shortcutPlayerFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle Fullscreen'**
+  String get shortcutPlayerFullscreen;
+
+  /// No description provided for @shortcutPlayerMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle Mute'**
+  String get shortcutPlayerMute;
+
+  /// No description provided for @shortcutComicPrevPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Page'**
+  String get shortcutComicPrevPage;
+
+  /// No description provided for @shortcutComicNextPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Page'**
+  String get shortcutComicNextPage;
+
+  /// No description provided for @shortcutComicPrevHorizontal.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Page (Left)'**
+  String get shortcutComicPrevHorizontal;
+
+  /// No description provided for @shortcutComicNextHorizontal.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Page (Right)'**
+  String get shortcutComicNextHorizontal;
+
+  /// No description provided for @shortcutComicPrevChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Chapter'**
+  String get shortcutComicPrevChapter;
+
+  /// No description provided for @shortcutComicNextChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Chapter'**
+  String get shortcutComicNextChapter;
+
+  /// No description provided for @shortcutComicZoomIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom In'**
+  String get shortcutComicZoomIn;
+
+  /// No description provided for @shortcutComicZoomOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Zoom Out'**
+  String get shortcutComicZoomOut;
+
+  /// No description provided for @shortcutComicFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle Fullscreen'**
+  String get shortcutComicFullscreen;
+
+  /// No description provided for @shortcutComicToggleUi.
+  ///
+  /// In en, this message translates to:
+  /// **'Show / Hide Interface'**
+  String get shortcutComicToggleUi;
+
+  /// No description provided for @shortcutNovelPrevPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Page'**
+  String get shortcutNovelPrevPage;
+
+  /// No description provided for @shortcutNovelNextPage.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Page'**
+  String get shortcutNovelNextPage;
+
+  /// No description provided for @shortcutNovelPrevChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous Chapter'**
+  String get shortcutNovelPrevChapter;
+
+  /// No description provided for @shortcutNovelNextChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Next Chapter'**
+  String get shortcutNovelNextChapter;
+
+  /// No description provided for @shortcutNovelToggleUi.
+  ///
+  /// In en, this message translates to:
+  /// **'Show / Hide Menu'**
+  String get shortcutNovelToggleUi;
+
+  /// No description provided for @shortcutsRecordTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Shortcut'**
+  String get shortcutsRecordTitle;
+
+  /// No description provided for @shortcutsRecordHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Press a new key combination; Esc to cancel'**
+  String get shortcutsRecordHint;
+
+  /// No description provided for @shortcutsConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflicts with \"{name}\"; choose another key'**
+  String shortcutsConflict(String name);
+
+  /// No description provided for @shortcutsResetAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset All to Defaults'**
+  String get shortcutsResetAll;
+
+  /// No description provided for @shortcutsResetAllConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset all keyboard shortcuts to defaults?'**
+  String get shortcutsResetAllConfirm;
 }
 
 class _AppLocalizationsDelegate

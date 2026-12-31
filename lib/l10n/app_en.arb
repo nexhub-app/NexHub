@@ -6814,5 +6814,50 @@
   },
   "localBackupRestoreEmpty": "No local backups yet",
   "localBackupDeleteConfirm": "Delete this local backup? This can't be undone.",
-  "localBackupDeleteFailed": "Failed to delete the backup"
+  "localBackupDeleteFailed": "Failed to delete the backup",
+  "shortcutsSettingsTitle": "Keyboard Shortcuts",
+  "@shortcutsSettingsTitle": {
+    "description": "Shortcut settings title"
+  },
+  "shortcutsSettingsDesc": "Customize keyboard shortcuts for the player and readers",
+  "@shortcutsSettingsDesc": {
+    "description": "Shortcut settings description"
+  },
+  "shortcutsSectionPlayer": "Video Player",
+  "shortcutsSectionComic": "Comic Reader",
+  "shortcutsSectionNovel": "Novel Reader",
+  "shortcutPlayerPlayPause": "Play / Pause",
+  "shortcutPlayerSeekBackward": "Seek Back 10s",
+  "shortcutPlayerSeekForward": "Seek Forward 10s",
+  "shortcutPlayerFrameBackward": "Previous Frame",
+  "shortcutPlayerFrameForward": "Next Frame",
+  "shortcutPlayerFullscreen": "Toggle Fullscreen",
+  "shortcutPlayerMute": "Toggle Mute",
+  "shortcutComicPrevPage": "Previous Page",
+  "shortcutComicNextPage": "Next Page",
+  "shortcutComicPrevHorizontal": "Previous Page (Left)",
+  "shortcutComicNextHorizontal": "Next Page (Right)",
+  "shortcutComicPrevChapter": "Previous Chapter",
+  "shortcutComicNextChapter": "Next Chapter",
+  "shortcutComicZoomIn": "Zoom In",
+  "shortcutComicZoomOut": "Zoom Out",
+  "shortcutComicFullscreen": "Toggle Fullscreen",
+  "shortcutComicToggleUi": "Show / Hide Interface",
+  "shortcutNovelPrevPage": "Previous Page",
+  "shortcutNovelNextPage": "Next Page",
+  "shortcutNovelPrevChapter": "Previous Chapter",
+  "shortcutNovelNextChapter": "Next Chapter",
+  "shortcutNovelToggleUi": "Show / Hide Menu",
+  "shortcutsRecordTitle": "Set Shortcut",
+  "shortcutsRecordHint": "Press a new key combination; Esc to cancel",
+  "shortcutsConflict": "Conflicts with \"{name}\"; choose another key",
+  "@shortcutsConflict": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shortcutsResetAll": "Reset All to Defaults",
+  "shortcutsResetAllConfirm": "Reset all keyboard shortcuts to defaults?"
 }
