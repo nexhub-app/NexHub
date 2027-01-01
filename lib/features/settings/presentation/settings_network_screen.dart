@@ -395,7 +395,7 @@ class _SettingsNetworkScreenState extends State<SettingsNetworkScreen> {
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
             onPressed: () => launchUrl(
-              Uri.parse('https://nexhub-app.github.io/website/docs.html'),
+              Uri.parse('https://nexhub-app.github.io/docs.html'),
               mode: LaunchMode.externalApplication,
             ),
             icon: const Icon(Icons.help_rounded, size: 18),
