@@ -4,7 +4,7 @@
 
 > For contributors and source authors: environment setup, project structure, and most importantly — the **tiered source-authoring tutorial** (Basic / Intermediate / Advanced) with full examples.
 >
-> 📚 Online source-authoring tutorial (bilingual with more demos): <https://nexhub-app.github.io/website/>; this document is consistent with it and kept in sync.
+> 📚 Online source-authoring tutorial (bilingual with more demos): <https://nexhub-app.github.io/>; this document is consistent with it and kept in sync.
 
 ## 4.1 Environment
 
@@ -124,7 +124,7 @@ Rules: a key that is **absent = inherit global**; a key that is set = **override
 
 ### 4.5.2 Source-authoring tutorial (tiered: Basic / Intermediate / Advanced)
 
-This section mirrors the official tutorial: 22 modules in three difficulty tiers, each with an explanation, a field table and a code sample. The online edition (bilingual, with a jumpable table of contents) is at [NexHub site · Source-authoring tutorial](https://nexhub-app.github.io/website/docs-tutorial.html).
+This section mirrors the official tutorial: 22 modules in three difficulty tiers, each with an explanation, a field table and a code sample. The online edition (bilingual, with a jumpable table of contents) is at [NexHub site · Source-authoring tutorial](https://nexhub-app.github.io/docs-tutorial.html).
 
 > Protocol details follow the actual parsing in `lib/core/models/plugin_config.dart`; this page and the official tutorial are kept in sync, and the code wins if they ever diverge.
 

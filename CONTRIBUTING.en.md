@@ -43,7 +43,7 @@ Sources are what keep this project alive, but they are **not kept in this repo**
 - Sources are maintained by the community in separate repositories / share pages; when a site changes, only the source file changes and the app stays untouched;
 - So: if a source fails to parse, report it to that source's author. Do not send a PR that hardcodes a site's parsing into the app.
 
-See the source-authoring tutorial in the [Developer Guide](docs/developer-guide.en.md) and the online bilingual tutorial at <https://nexhub-app.github.io/website/>.
+See the source-authoring tutorial in the [Developer Guide](docs/developer-guide.en.md) and the online bilingual tutorial at <https://nexhub-app.github.io/>.
 
 ---
 
