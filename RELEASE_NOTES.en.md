@@ -1,14 +1,16 @@
-# NexHub v4.0.0-beta.10
+# NexHub v4.0.0-beta.11
 
 > All-in-one media aggregation client (anime / comics / novels / video) — Source-as-Plugin · co-created community.
 
 This is NexHub's all-in-one media aggregation client (anime / comics / novels / video). NexHub **does not bundle any content sources**; all content comes from "sources" that you import yourself.
 
-> ⚠️ **This is the tenth test build of 4.0.0 (the source-compatibility branch is now merged into main)**: 39 commits relative to v4.0.0-beta.9 — continuing source-parsing alignment and performance fixes (TOC parsing stalls, image loading for JSON text sources, selectors / script call order / cookies / login / import / body illustrations), a follow-system-brightness option in the novel and manga readers, and a new NexHub vs Legado feature comparison doc. **Core features are complete and upgrading is safe.**
+> 🎊 **Happy New Year 2027**. Thank you for staying with us, testing builds and pointing out what's still rough — here's to making NexHub a little better every day this year.
 >
-> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, and groups carry over directly; old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
+> ⚠️ **This is the eleventh test build of 4.0.0 (the first build of 2027)**: 68 commits relative to v4.0.0-beta.10 — a full Material 3 Expressive UI upgrade (customizable home widgets, floating bottom bar, segmented spring motion), shell styles (solid / frosted glass / liquid glass) and background styles (solid / flowing / custom image), a major translation pipeline upgrade, player landscape orientation and landscape panels, custom desktop shortcuts, a source-manager performance fix, and source-announcement and UI fixes. **Core features are complete and upgrading is safe.**
+>
+> - **Data compatibility**: Verified by code review, **no breaking data changes** — bookshelf, favorites, progress, bookmarks, history, groups and settings carry over directly (old saves migrate to new defaults automatically); old source JSON needs no modification or re-import; reinstalling over the top works directly with the same signing key.
 > - **Platform artifacts**: Android / Windows / Linux / macOS / iOS / HarmonyOS HAP are all published together in the same pre-release Release; the HarmonyOS HAP is unsigned and must be signed by you before sideloading.
-> - **Recommendation**: This is a beta; if a non-standard source fails to parse, please report it with the in-app "Runtime Log", including device model and scenario for audio / live-stream paths.
+> - **Recommendation**: This is a beta with big visual and motion changes; if anything looks off, please report with the in-app "Runtime Log" plus device model and OS version.
 
 ## ✨ Core Features
 
@@ -38,6 +40,52 @@ Apart from the "Special Notes" in each version, **all versions have no breaking 
 **Signing key**: Since v0.3.0 a single fixed signing key has been used (injected via CI Secret, not stored in the repo), so you can reinstall over the top; older random-signed packages must be uninstalled once first. v0.2.12 introduced a fixed signature, and v0.3.1 switched to CI injection (the key itself is identical).
 
 ## 📝 Changelog (reverse order · newest first)
+
+### 📝 Changelog (v4.0.0-beta.10 → v4.0.0-beta.11)
+
+> 🧪 **Pre-release beta.** 68 commits, the first build of 2027. A full Material 3 Expressive UI upgrade, new shell and background styles, a floating bottom bar, customizable home widgets, a translation pipeline upgrade, player orientation and landscape panel improvements, custom desktop shortcuts, and a source-manager performance fix. No breaking data changes; old settings migrate automatically.
+
+**UI · Material 3 Expressive**
+- `6d633200` / `77b4da2b` / `d7d71ef4` / `e1e528bd` / `9b75f5ec`: Expressive shape and spacing tokens, theme resolver and surface scope (`NexM3E` / `NexExpressiveTheme` / `NexSurfaceScope`; Focus contexts keep the fallback style); shared components (pill `AppFilterChip`, flowing ambient background, navigation / tabs / cards / lists / sheets / state pages / inputs) switch to Expressive shapes per context; settings segmented cards, spring params and motion unified, transitions and sheets made monotonic.
+- `4b720c53` / `5237e64f` / `d5f35d08`: shell tiers (solid / frosted glass / liquid glass) and main-shell background prefs (image, dim, blur, seed extract with migration); `AppChrome` / `AppTopBar` resolve the glass layer by tier, scene boundary, platform capability and low-performance fallback; `AppGlassBar` wired; custom background layer and seed extraction.
+- `e47f0803` / `5366d750` / `66206958` / `e44e5e20` / `74e6238c` / `bf8fd01b` / `73f9ea8c` / `c3481dd1` / `a7ca7797` / `07e4edc6`: settings and sub-pages, home and browse entries (Expressive Hero and entry cards, static gradient removed), readers and player, RSS / media server / onboarding all re-skinned; settings home gains page transitions and a search sheet; formatting cleanup.
+- `64fd60f8` / `a43726f1` / `39069ef2`: regression tests for M3E scenes, appearance, settings segments and spring transitions; merge the UI evolution branch into main.
+
+**Appearance · glass and backgrounds**
+- `b1104808` / `b265aada` / `349c75f8` / `135dfdfd`: three background styles (solid following Material You color / flowing theme glow / custom image); image options show only in image mode with migration for existing data; image seed color takes priority over Material You; pushed pages such as Settings show the background image; localization and generated files.
+- `077b317e` / `724d14e0` / `873b795e` / `146338c8` / `3e5658e9` / `0d810b81` / `e7b8f282`: home top bar gains glass blur and M3E; always-on top-bar glass switch, independent opacity (default 0.55) and independent blur strength (0–40); appearance glass copy rewritten, adjusting the top bar enables frosted glass automatically; top-bar glass unified across settings / home / regular pages; decorative tint removed for a real `BackdropFilter`; `pageInset` adds the top-bar height so the first settings item is no longer covered, plus `contentPageInset`.
+- `798d18b7`: floating bottom bar switch (`floatingBottomNav`, off by default) with scroll-away and spring pop-up motion.
+- `5687dd8d`: home page becomes customizable widgets (recent reading / overview / active days / average pace / trend / tools, toggleable and reorderable), three stats modules stacked, redesigned toolbar.
+- `6c2fa294` / `910a419e` / `7aff87be`: home, detail, source-manager and online-list tab styles restored and unified with the top-bar glass layer.
+- `782961f3` / `dbd84fa0`: cloud-sync settings page gets its missing provider import; global RSS page top gap fixed.
+
+**Search · lists · details · settings polish**
+- `18450771` / `0850337d` / `966b85ec` / `01b8aacf`: search source picker becomes a dropdown next to categories, category row scrolls horizontally with the dropdown; source picker, categories and failure bar collapse on scroll down and reveal on scroll up (320 ms easing; new search and clear force-show); new "Search condition display" setting (follow scroll / auto hide-show).
+- `720ecae7` / `08af2dc2` / `9b3db2db` / `b873db31`: list pages drop the width cap; search box and adjacent buttons share one size, search box becomes a filled pill; covers share one size and reserve the row's tallest title.
+- `38075e6d`: detail metadata and tag groups show category labels and align with pills.
+- `6c106226`: home stats card gets side padding, no longer touching phone edges.
+- `adc3ad31` / `b58aebfb`: auto-next countdown becomes a compact bottom-left pill (tabular figures, fade/slide); conditional settings stay mounted inside their segment so spring collapse no longer shifts following rows; countdown copy and expansion order aligned.
+- `f54d1ad2`: chapter list scrolling uses M3E spring bounce with fixed action button sizes.
+
+**Video player**
+- `0cad2188` / `70b4f26d` / `e12a0b70`: follow-video orientation fixed — `PlayerSettings` schema v2 / v3 migrates legacy `landscape` and fallback-written `auto` to follow-video (later explicit choices persist as v3); size acquisition adds `videoParams` (no re-emit on same-resolution switches, `dw/dh` falling back to `w/h`, rotation correction) and mpv `queryVideoSize` polling; orientation is decided only after first frame / playback with known size (12 s first-frame cap); HarmonyOS receives a single `landscapeLeft` after a transition strategy and platform channel calls get timeouts; fullscreen toggling dispatches in parallel with timeouts; prefers landscape until size arrives, enters landscape immediately and flips to portrait once a portrait video arrives; `[播放方向]` diagnostics log; tests for `platformOrientations` and v2 / v3 migration.
+- `cc23782d` / `bfa8def6`: landscape sheets slide in from the right; speed becomes a vertical list above the control bar with an expand animation; subtitle / danmaku headers scroll with content; episode selection becomes an M3E list with horizontally scrolling source tabs; buffering spinner concentric with the center play button, speed text absolutely positioned.
+
+**Readers · shortcuts**
+- `e9e546a4`: novel and manga reader setting sheets and the portrait player bottom sheet share an M3E drag handle (`NexSheetHeightDragHandle` / `NexSheetDragHandle` moved into `nex_surface_scope.dart`); drag to resize, remembered per screen.
+- `cb156418`: custom shortcuts — `shortcut_settings.dart` (action / key model, defaults, `shortcut_settings_v1` persistence, per-screen conflict detection, per-item / full reset); player (7) and manga (10) bindings become configurable, novel reader gains keyboard shortcuts (page turn / chapter / toggle menu); Settings → Playback & Reading adds "Shortcuts" (desktop only) wired into settings search.
+
+**Translation pipeline**
+- `57c42439` / `7c69d55c`: prompt prefix caching for translation / polish / review (constant system plus stability-ordered user by book → chapter → batch; glossary ≤80 entries kept in order, new aliases appended); new `token_budget.dart` and `ruby_text_helper.dart` (512-token rolling context trim, dual chunk caps, symbol-only pass-through, Japanese ruby hints and cleanup); whole-book pre-scan splits `bookOverview` / `chapterDigest` / `styleGuide`, glossary adds reading / gender / type and filters temporary terms; refined-draft dedupe, adjacent-paragraph repetition guard, review completion receipt with adaptive binary recovery and revision quote guard, local review word-boundary matching, title-only translation, ISO 639 preserved, `LlmJson` repair tiers and retry-after-ms / 409 / truncated handling; fixes `AiEndpointRouter` making an extra call after the circuit opens, and exported translation appendices always looking up zh cache so Chinese translations go missing.
+
+**Source manager and source announcements**
+- `401d2555` / `0dd091f4`: source-manager lag fix — `SourceRepository` gains `structureVersion` and per-source `rowStateOf`; the page stops watching the whole repository, rows subscribe per source with cached-instance short-circuit; grouped view builds segments lazily, new `SliverCardSlab` continuous rounded slab for low-spec mode; 100-source measurement: toggle frame 221→6.5 ms, first-page build rows 100→11, first-page incremental cost 762→134 ms; low-spec group card slab inset restores side margins.
+- `9c2c1528` / `6cf37b86`: source announcement "don't show again" no longer re-appears after restart (wait for the set to load from disk, share one Future; persist before closing); developer guide / features / comparison doc updated bilingually to pop-up wording (pop-up on entering / switching source, once per session, cancel closes this time only, don't-show-again persists per source id@updatedAt, changing updatedAt / title brings it back).
+
+**Build and dependencies**
+- `4aacd761`: OpenHarmony patch packages synced to material_ui 1.14.0 / cupertino_ui 1.1.8; official analyze excludes `third_party` forks.
+- `73bf1a7c`: Windows CMake patches for pdfx / media_kit, `tool/apply_windows_deps_patch.ps1`, and offline-reusable mpv / ANGLE archives.
+- `bb86b510`: restores the official `ImmediatePiP` call after a HarmonyOS-only PiP argument slipped into shared code during the UI iteration, unblocking official-SDK builds; HarmonyOS builds still swap it via `tool/ohos/ohos_src.patch` before building.
 
 ### 📝 Changelog (v4.0.0-beta.9 → v4.0.0-beta.10)
 

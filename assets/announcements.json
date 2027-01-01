@@ -1,5 +1,27 @@
 [
   {
+    "id": "v4.0.0-beta.11-announce",
+    "date": "2027-01-01",
+    "title": "NexHub 4.0.0-beta.11 预发布测试版",
+    "titleEn": "NexHub 4.0.0-beta.11 (pre-release beta)",
+    "body": "4.0 第十一个测试版，也是 2027 年第一版：界面全面升级 Material 3 Expressive——主页可自定义小组件、悬浮底栏、分段折叠与弹簧动效；新增界面外壳样式（实色 / 毛玻璃 / 液态玻璃）与背景样式（纯色 / 流动 / 自定义背景图），顶栏毛玻璃可单独调；翻译管线升级；播放器横竖屏修复与横屏弹层优化；桌面端支持自定义快捷键；源管理列表卡顿与源公告「以后再不显示」等问题修复。新年快乐！",
+    "bodyEn": "The eleventh 4.0 beta and the first build of 2027: a full Material 3 Expressive UI upgrade with customizable home widgets, a floating bottom bar and segmented spring motion; new shell styles (solid / frosted glass / liquid glass) and background styles (solid / flowing / custom image) with adjustable top-bar glass; a translation pipeline upgrade; player orientation fixes and redesigned landscape panels; custom desktop shortcuts; plus fixes for source-manager lag and source announcements re-appearing after \"don't show again\". Happy New Year!",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
+    "id": "new-year-2027",
+    "date": "2027-01-01",
+    "title": "新年快乐 2027",
+    "titleEn": "Happy New Year 2027",
+    "body": "又是一年。谢谢你在 2026 陪 NexHub 一起折腾——写源、反馈、报 bug，每一条都算数。2027 年愿你看书不卡、追番不断更，喜欢的故事都有好结局。新年快乐！",
+    "bodyEn": "Another year gone by. Thank you for tinkering with NexHub through 2026 — writing sources, filing reports and chasing bugs; every bit of it counted. In 2027, may your pages turn smoothly, your shows never go on hiatus, and the stories you love all get the endings they deserve. Happy New Year!",
+    "url": "",
+    "urlText": "",
+    "urlTextEn": ""
+  },
+  {
     "id": "v4.0.0-beta.10-announce",
     "date": "2026-12-25",
     "title": "NexHub 4.0.0-beta.10 预发布测试版",
