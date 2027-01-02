@@ -45,7 +45,7 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<!-- Bangumi OAuth 回调深链：bgm.tv 授权后跳回 nexhub://oauth/callback -->
+	<!-- 深链协议：OAuth 回调 nexhub://oauth/callback 与官网源导入 nexhub://import/source?url= -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

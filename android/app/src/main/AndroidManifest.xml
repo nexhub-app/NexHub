@@ -82,6 +82,15 @@
                     android:host="oauth"
                     android:pathPrefix="/callback" />
             </intent-filter>
+            <!-- 官网源导入深链：nexhub://import/source?url=<源 JSON 地址> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="nexhub"
+                    android:host="import" />
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

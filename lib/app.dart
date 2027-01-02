@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:saf/saf.dart';
 import 'core/locale/locale_controller.dart';
 import 'core/navigation/app_navigator.dart';
+import 'core/navigation/deep_link_service.dart';
 import 'core/platform/harmony_continuation.dart';
 import 'core/platform/platform_service.dart';
 import 'core/theme/app_theme.dart';
@@ -174,6 +175,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
       _consumeContinuation();
       _initHomeWidget();
       _initRssNotifications();
+      _initDeepLinks();
     }
   }
 
@@ -239,6 +241,16 @@ class _AppBootstrapState extends State<_AppBootstrap> {
     });
   }
 
+  /// 官网导入深链：首帧后注册监听并消费冷启动暂存链接。
+  /// 未完成引导时不消费，等引导结束后再触发（见 [_onOnboardingDone]）。
+  void _initDeepLinks() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      DeepLinkService.instance.start();
+      DeepLinkService.instance.flushPending();
+    });
+  }
+
   void _onOnboardingDone() {
     GeneralSettingsStore.instance.save(
       GeneralSettingsStore.instance.settings
@@ -250,6 +262,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
     _consumeContinuation();
     _initHomeWidget();
     _initRssNotifications();
+    _initDeepLinks();
   }
 
   /// 引导用户选择公开下载目录（仅 Android + 尚未设置过目录时）。

@@ -1,5 +1,6 @@
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -31,7 +32,10 @@ enum _ImportTab { url, file, json, library }
 
 /// 源导入页：支持 URL / 本地文件 / 手动 JSON 三种方式，校验后保存。
 class SourceImportScreen extends StatefulWidget {
-  const SourceImportScreen({super.key});
+  const SourceImportScreen({super.key, this.initialUrl});
+
+  /// 官网深链传入的源 JSON 地址；非空时进入即自动拉取并进入导入预览。
+  final String? initialUrl;
 
   @override
   State<SourceImportScreen> createState() => _SourceImportScreenState();
@@ -58,6 +62,19 @@ class _SourceImportScreenState extends State<SourceImportScreen> {
 
   /// 因年龄限制被拦截（未进入导入预览）的 18+ 源数量。
   int _ageBlockedCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final String? initial = widget.initialUrl?.trim();
+    if (initial == null || initial.isEmpty) return;
+    _tab = _ImportTab.url;
+    _urlController.text = initial;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_importFromUrl());
+    });
+  }
 
   @override
   void dispose() {
